@@ -300,7 +300,8 @@ mod tests {
         refuse: bool,
         /// Its views need the event loop to keep running, as GTK's do.
         polled: bool,
-        window: Option<ParentWindow>,
+        /// Only held, so that it drops after the views (the order under test).
+        _window: Option<ParentWindow>,
     }
 
     struct FakeView {
@@ -594,7 +595,7 @@ mod tests {
         let calls = std::rc::Rc::default();
         let w = Window::new(Fake {
             calls: std::rc::Rc::clone(&calls),
-            window: Some(ParentWindow(std::rc::Rc::clone(&calls))),
+            _window: Some(ParentWindow(std::rc::Rc::clone(&calls))),
             ..Default::default()
         });
         let web = w.web;
