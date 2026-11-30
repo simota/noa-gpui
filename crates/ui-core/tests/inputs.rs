@@ -2,7 +2,7 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
     DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
-    ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, RangeChanged,
+    ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
     SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TextArea, TextChanged, TextField,
     TextView, TokenField, TokensChanged, ValueChanged, drive_find,
 };
@@ -268,6 +268,94 @@ fn the_stepper_inside_the_field_steps_up_and_down() {
     assert_eq!(h.get::<NumberInput>(id).value(), 3.0);
     h.click(h.at(id, 85.0, height - 6.0));
     assert_eq!(h.get::<NumberInput>(id).value(), 2.0);
+}
+
+#[test]
+fn disabling_a_number_input_parent_cancels_its_held_arrow_and_a_new_press_can_repeat() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    let top = h.at(id, 85.0, 6.0);
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(h.root, false);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.tree.set_enabled(h.root, true);
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(2.0)]);
+    h.tree.animate(12.0 + REPEAT_DELAY, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 3.0);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(3.0)]);
+    assert!(h.tree.wants_animation_frame());
+    h.up(top);
+    h.tree.animate(13.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 3.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn reenabling_a_number_input_before_the_next_frame_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    h.down(h.at(id, 85.0, 6.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(id, false);
+    h.tree.set_enabled(id, true);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn pressing_a_reenabled_number_input_text_does_not_resume_the_old_arrow() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    h.down(h.at(id, 85.0, 6.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(id, false);
+    // Draw the disabled field and deliver its pending focus loss without animating.
+    h.prepare();
+    h.tree.set_enabled(id, true);
+    // The text area captures the pointer again before the pending repeat frame runs.
+    let text = h.at(id, 20.0, 12.0);
+    h.down(text);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+    h.up(text);
+}
+
+#[test]
+fn showing_a_hidden_number_input_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    h.down(h.at(id, 85.0, 6.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_hidden(id, true);
+    h.prepare();
+    h.tree.animate(11.0, &mut h.text);
+    assert!(!h.tree.wants_animation_frame());
+    h.tree.set_hidden(id, false);
+    h.prepare();
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
 }
 
 #[test]
