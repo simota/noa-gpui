@@ -347,6 +347,10 @@ impl Widget for NumberInput {
                 pos,
                 button: PointerButton::Primary,
             } if !composing => {
+                // A new text press must not inherit a cancelled arrow's repeat.
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
+                }
                 let p = cx.local(*pos);
                 if self.stepper && self.stepper_rect(cx.size().height).contains(p) {
                     let rect = self.stepper_rect(cx.size().height);
@@ -409,6 +413,12 @@ impl Widget for NumberInput {
             }
             Event::AnimationFrame { now } => {
                 if let Some((up, over)) = self.pressed {
+                    // Disabling or hiding the control releases capture without a PointerUp.
+                    if !cx.has_capture() {
+                        self.pressed = None;
+                        cx.request_paint();
+                        return;
+                    }
                     if over && *now >= self.next_repeat {
                         self.step_by(cx, if up { 1.0 } else { -1.0 });
                         self.next_repeat = now + REPEAT_INTERVAL;

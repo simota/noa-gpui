@@ -340,6 +340,76 @@ fn holding_a_stepper_arrow_repeats_after_a_delay_while_the_pointer_is_over_it() 
 }
 
 #[test]
+fn disabling_a_stepper_cancels_its_held_arrow_and_a_new_press_can_repeat() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    let top = h.at(stepper, 8.0, 4.0);
+    h.tree.set_now(10.0);
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(stepper, false);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.tree.set_enabled(stepper, true);
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(2.0)]);
+    h.tree.animate(12.0 + REPEAT_DELAY, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 3.0);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(3.0)]);
+    assert!(h.tree.wants_animation_frame());
+    h.up(top);
+    h.tree.animate(13.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 3.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn reenabling_a_stepper_parent_before_the_next_frame_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    h.tree.set_now(10.0);
+    h.down(h.at(stepper, 8.0, 4.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(h.root, false);
+    h.tree.set_enabled(h.root, true);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn showing_a_hidden_stepper_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    h.tree.set_now(10.0);
+    h.down(h.at(stepper, 8.0, 4.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_hidden(stepper, true);
+    h.prepare();
+    h.tree.animate(11.0, &mut h.text);
+    assert!(!h.tree.wants_animation_frame());
+    h.tree.set_hidden(stepper, false);
+    h.prepare();
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
 fn hsv_conversion_round_trips() {
     for rgb in [0xff3b30, 0x34c759, 0x007aff, 0x808080, 0x000000, 0xffffff] {
         let color = Color::hex(rgb);
