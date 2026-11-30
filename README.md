@@ -41,6 +41,8 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 >
 > On the Web, the accessibility tree is mirrored as ARIA elements inside the canvas (see [docs/architecture.md](docs/architecture.md), "Web Accessibility Support").
 >
+> On the Web, ⌘/Ctrl+C, X and V exchange text with the OS clipboard, in text fields and in the data grid, so cells copied from a spreadsheet paste into the browser too (see [docs/architecture.md](docs/architecture.md), "Web Clipboard Support").
+>
 > iOS and Android are not supported. File dialogs on the Web are not supported yet. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
 
 ## Who it is for

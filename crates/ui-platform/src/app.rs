@@ -308,7 +308,14 @@ impl App {
     ) -> Self {
         let waker = Waker::default();
         let gfx = Graphics::new(ctx, Box::new(build), &waker);
-        Self::with_parts(options, Some(instance), Some(gfx), waker, canvas)
+        let mut app = Self::with_parts(options, Some(instance), Some(gfx), waker, canvas);
+        // The OS clipboard, through the clipboard events of the IME text area.
+        if let (Some(web_ime), Some(gfx)) = (&app.web_ime, &mut app.gfx) {
+            gfx.screen
+                .tree_mut()
+                .set_clipboard(Box::new(web_ime.clipboard()));
+        }
+        app
     }
 
     /// Desktop: restyle the main screen from the Noa Style sheet at `path` whenever the

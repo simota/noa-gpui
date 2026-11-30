@@ -497,11 +497,22 @@ AccessKit has no Web adapter, so on the Web the same `TreeUpdate` the desktop se
 - **Split:** `crates/ui-platform/src/web_aria.rs` keeps what the DOM holds and turns each `TreeUpdate` into a short list of DOM operations (create, set or remove an attribute, set the text, append in order, remove, move focus). It holds no DOM types, so it is tested on the desktop. `crates/ui-platform/src/web_a11y.rs` (wasm32 only) carries the operations out.
 - **Where the elements live:** Inside the canvas, as its fallback content. Browsers expose a rendered canvas's fallback content to assistive technology, and events on it bubble to the canvas, so winit's keyboard listeners still see keys typed while a mirrored element has focus. Fallback content is not laid out, so bounds are not mirrored.
 - **Mapping:** Every node is a `div` with the ARIA role for its AccessKit role (none for role-less nodes). Static text and text inputs carry their text as content; other elements carry `aria-label` and `aria-valuetext`. Toggled, expanded, selected, disabled, required, read-only, modal, pop-up, numeric value and range, level, row index and count, orientation and live state become the matching `aria-*` attributes. Nodes that take Click or Focus get `tabindex="-1"`, so the page's Tab order stays the canvas's.
-- **Focus:** The canvas gets `role="application"` (unless the page gave it a role) and `aria-activedescendant` names the focused widget's element, so DOM focus stays on the canvas or the IME text area. When assistive technology moves focus to an element, a Focus action is queued and focus goes back to the canvas. While a text widget is edited, the IME text area has DOM focus, where `aria-activedescendant` cannot point; it takes the widget's accessible name (its label, or the names of the nodes in its `labelled_by`) as `aria-label`.
+- **Focus:** The canvas gets `role="application"` (unless the page gave it a role) and `aria-activedescendant` names the focused widget's element, so DOM focus stays on the canvas or the IME text area. When assistive technology moves focus to an element, a Focus action is queued and focus goes back to the canvas (from inside the canvas's `focusin` listener, which that runs again; the listener is an `Fn` closure so the nested call is allowed). While a text widget is edited, the IME text area has DOM focus, where `aria-activedescendant` cannot point; it takes the widget's accessible name (its label, or the names of the nodes in its `labelled_by`) as `aria-label`.
 - **Label relationships:** `labelled_by` (for example a control inside a `FormField`) becomes `aria-labelledby` with the labelling elements' IDs.
 - **Actions:** A click on an element (or inside one) queues a Click action. Actions run on the next redraw through the same path as the desktop (`run_accessibility_actions` in `screen.rs`).
 - **Cost:** The tree is rebuilt and compared on every frame where the widget tree changed, as on the desktop when assistive technology is active. On the Web there is no way to tell whether a screen reader is running, so it is always on.
 - **Not verified automatically:** Screen readers (VoiceOver, NVDA, JAWS) with real browsers. Only the translation in `web_aria.rs` is tested.
+
+## Appendix: Web Clipboard Support
+
+A page gets the OS clipboard's text only in a `paste` event (`navigator.clipboard.readText` asks the user for permission first), and gives text to it in a `copy` / `cut` event or through `navigator.clipboard.writeText` (secure contexts only). The `Clipboard` trait is synchronous, so the clipboard events carry the text in and out around the key the app handles ([docs/plans/web-clipboard.md](plans/web-clipboard.md)).
+
+- **Split:** `web_text.rs` decides which keys are clipboard shortcuts (the command modifier with C, X or V, with or without Shift: the terminal's clipboard shortcuts are Ctrl+Shift+C / V where Ctrl+C / V belong to the program), holds `ClipboardText` (the text the app reads and what it copied for the current key), and turns a `paste` into the paste key; it holds no DOM types and is tested on the desktop. `web_ime.rs` installs `WebClipboard` as the tree's clipboard (`App::with_gpu`) and listens for the clipboard events on the IME text area.
+- **Copy and cut:** The key is not `preventDefault`ed. The app handles it first (winit runs the handler inside the DOM callback, and the text area's queue in a microtask, both before the browser's default action), so the `copy` / `cut` event that follows carries what the app wrote. The text area holds no selection, so where the event does not reach the app's listener (Firefox with clipboard events turned off), the browser's own copy copies nothing rather than stray text. A write also goes to `navigator.clipboard.writeText` where it exists, which covers copies no key made (a Copy menu item or button) while the user's activation lasts.
+- **Paste:** The key reaches the app only when the `paste` event brought the text: `WebTextInput::paste` sends the key after `ClipboardText::pasted`. If no `paste` event follows (a browser that fires none), the key is sent when it is released, and the app pastes what it copied last.
+- **Keys on the canvas:** winit `preventDefault`s every `keydown` on the canvas, which would stop the clipboard events. A capture-phase listener on the window takes the clipboard shortcuts first, stops them from reaching winit, and moves focus to the text area, which handles the key and gets the event; the event (or the key's release) gives focus back to the canvas.
+- **Limits:** A read outside a paste shortcut (a Paste menu item) sees the last pasted or copied text, not the OS clipboard. Only `text/plain` is exchanged.
+- **Tested:** `apps/web/tests/clipboard.e2e.mjs` runs the real Web build in headless Chromium (Playwright): pasting text and spreadsheet cells from another page into a text field and the data grid, copying and cutting back, with the copy event alone and with `navigator.clipboard` alone. It is run by hand; it is not part of `scripts/verify.sh` or CI. Other browsers are not tested.
 
 ## Appendix: Decisions Made While Implementing Phase 4
 
@@ -601,7 +612,7 @@ Mechanisms added as groundwork for implementing the standard macOS components ([
   - Selection gestures: drag, double-click (word), triple-click (line), Shift+click.
   - TextField scrolls overflowing text horizontally to keep the caret visible and clips its interior.
   - noa-gpui-text gained multi-line caret positions, hit testing, and selection rectangles.
-  - The clipboard is swapped via the `Clipboard` trait. Desktop uses the OS clipboard (arboard); the Web uses in-app memory.
+  - The clipboard is swapped via the `Clipboard` trait. Desktop uses the OS clipboard (arboard); the Web reaches the OS clipboard through the browser's clipboard events (see "Web Clipboard Support").
   - Bug fixed: `MeasureInput::wrap_width` wrapped at a width that included padding. It now uses the content box width.
 - **Drag and drop:**
   - A Widget starts it with `start_drag`. `DragOver` propagates from the Widget under the pointer to its ancestors, and the Widget that calls `accept_drop` becomes the drop target.
@@ -634,7 +645,7 @@ Mechanisms added as groundwork for implementing the standard macOS components ([
 
 - **Reading text aloud:** The contents of text inputs are passed as the AccessKit value. However, they do not appear in AT-SPI's Text interface (because AccessKit's `TextRun` node is not implemented). For a screen reader to read the text being typed, `TextRun` is required.
 - **File drops from the OS:** On some platforms winit does not report the pointer position during a drag. In that case the drop position is the last known pointer position. On the Web, winit does not support file drops.
-- **Web constraints:** The OS clipboard and multiple windows are not supported. (Accessibility on the Web was added later; see "Web Accessibility Support".)
+- **Web constraints:** Multiple windows are not supported. (Accessibility and the OS clipboard on the Web were added later; see "Web Accessibility Support" and "Web Clipboard Support".)
 - **Not verified:**
   - Accessibility (VoiceOver / Narrator) and multiple windows on real macOS and Windows machines.
   - File drops from the OS (not checked on any platform).

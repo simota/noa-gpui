@@ -23,7 +23,10 @@ use web_sys::{Document, Element, FocusOptions, HtmlCanvasElement};
 use crate::wake::Waker;
 use crate::web_aria::{AriaMirror, DomOp, ELEMENT_ID_PREFIX, element_id};
 
-type Listener = Closure<dyn FnMut(web_sys::Event)>;
+/// `Fn`, not `FnMut`: focusing the canvas from its `focusin` listener runs that
+/// listener again, inside the first call, which an `FnMut` closure refuses with an
+/// error.
+type Listener = Closure<dyn Fn(web_sys::Event)>;
 
 pub(crate) struct WebA11y {
     canvas: HtmlCanvasElement,
@@ -50,7 +53,7 @@ impl WebA11y {
         let actions = Rc::new(RefCell::new(Vec::new()));
         let listen = |action: Action, refocus: bool| {
             let (actions, waker, canvas) = (actions.clone(), waker.clone(), canvas.clone());
-            Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            Closure::<dyn Fn(web_sys::Event)>::new(move |event: web_sys::Event| {
                 let Some(node) = mirrored_node(&event) else {
                     return;
                 };
