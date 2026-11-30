@@ -79,7 +79,10 @@ impl WebTextInput {
     }
 
     /// The clipboard shortcut `key` is: the command modifier (Cmd on Apple platforms,
-    /// Ctrl elsewhere) alone with C, X or V.
+    /// Ctrl elsewhere) with C, X or V, with or without Shift. Shift counts because the
+    /// terminal takes Ctrl+Shift+C / V for the clipboard where Ctrl+C / V belong to the
+    /// program, and text editing pastes on ⇧⌘V too; the key reaches the app with its
+    /// modifiers either way.
     pub fn clipboard_key(&self, key: &DomKey<'_>) -> Option<ClipboardKey> {
         let m = key.modifiers;
         let command = if self.command_is_meta {
@@ -87,7 +90,7 @@ impl WebTextInput {
         } else {
             m.ctrl && !m.meta
         };
-        if !command || m.alt || m.shift || key.for_ime() {
+        if !command || m.alt || key.for_ime() {
             return None;
         }
         match character_key(key.key) {
@@ -386,19 +389,23 @@ mod tests {
     }
 
     #[test]
-    fn only_the_command_modifier_alone_makes_a_clipboard_key() {
+    fn only_the_command_modifier_with_or_without_shift_makes_a_clipboard_key() {
         let input = WebTextInput::new(false);
         let with = |modifiers: DomModifiers| DomKey {
             modifiers,
             ..key("v")
         };
         assert_eq!(input.clipboard_key(&key("v")), None);
-        for modifiers in [
-            DomModifiers {
+        // The terminal's Ctrl+Shift+V.
+        assert_eq!(
+            input.clipboard_key(&with(DomModifiers {
                 ctrl: true,
                 shift: true,
                 ..Default::default()
-            },
+            })),
+            Some(ClipboardKey::Paste)
+        );
+        for modifiers in [
             DomModifiers {
                 ctrl: true,
                 alt: true,

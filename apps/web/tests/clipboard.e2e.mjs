@@ -207,6 +207,21 @@ describe("pasting", () => {
     await eventually(app, () => text(app, field), "Pasted from outside, 日本語!");
   });
 
+  test("the shifted shortcuts the terminal uses reach the clipboard too", async () => {
+    // Ctrl+Shift+C / V are the terminal's clipboard keys where Ctrl+C / V belong to
+    // the program; a text field takes them as copy and paste too.
+    const field = await widget(app, "textbox", "Sample text");
+    await focus(app, field);
+    await app.keyboard.press(`${command}+A`);
+    await setClipboard(app, "shifted paste");
+    await app.keyboard.press(`${command}+Shift+V`);
+    await eventually(app, () => text(app, field), "shifted paste");
+    await app.keyboard.press(`${command}+A`);
+    await setClipboard(app, "older");
+    await app.keyboard.press(`${command}+Shift+C`);
+    await eventually(app, clipboard, "shifted paste", "shifted copy");
+  });
+
   test("cells copied in a spreadsheet are pasted into the data grid", async () => {
     const grid = await widget(app, "table", "Figures by region");
     await focus(app, grid);
