@@ -3,21 +3,28 @@
 //! so the IME's candidate window opens there; its events become [`Event`]s through
 //! [`WebTextInput`] and are queued for the event loop, which a nudge of the
 //! [`Waker`] wakes.
+//!
+//! It also carries the OS clipboard in and out ([`WebClipboard`]). The clipboard
+//! shortcuts are left to the browser so that it fires `copy`, `cut` and `paste` on the
+//! text area: while a text widget has focus the text area has it too, and when the
+//! canvas has focus the shortcut is taken before winit (which prevents every key's
+//! default action) and focus moves to the text area for that one clipboard event.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use noa_gpui_core::Event;
+use noa_gpui_core::clipboard::Clipboard;
 use noa_gpui_scene::Rect;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
-    CompositionEvent, FocusOptions, HtmlCanvasElement, HtmlTextAreaElement, InputEvent,
-    KeyboardEvent,
+    ClipboardEvent, CompositionEvent, EventTarget, FocusOptions, HtmlCanvasElement,
+    HtmlTextAreaElement, InputEvent, KeyboardEvent,
 };
 
 use crate::wake::Waker;
-use crate::web_text::{DomKey, DomModifiers, WebTextInput};
+use crate::web_text::{ClipboardKey, ClipboardText, DomKey, DomModifiers, WebTextInput};
 
 type Listener = Closure<dyn FnMut(web_sys::Event)>;
 /// Turns one DOM event of the text area into input events.
@@ -27,11 +34,15 @@ pub(crate) struct WebIme {
     textarea: HtmlTextAreaElement,
     canvas: HtmlCanvasElement,
     queue: Rc<RefCell<Vec<Event>>>,
+    clipboard: Rc<RefCell<ClipboardText>>,
+    /// The text area has focus only for a clipboard shortcut pressed on the canvas,
+    /// until its clipboard event (or the key's release) gives focus back.
+    borrowed: Rc<Cell<bool>>,
     /// The caret area the text area was last placed at; `None` while no text widget
     /// has focus.
     area: Option<Rect>,
-    /// Removed from the text area when this is dropped.
-    listeners: Vec<(&'static str, Listener)>,
+    /// Removed from their targets when this is dropped.
+    listeners: Vec<(EventTarget, &'static str, bool, Listener)>,
 }
 
 impl WebIme {
@@ -72,6 +83,8 @@ impl WebIme {
 
         let state = Rc::new(RefCell::new(WebTextInput::new(crate::command_is_meta())));
         let queue = Rc::new(RefCell::new(Vec::new()));
+        let clipboard = Rc::new(RefCell::new(ClipboardText::default()));
+        let borrowed = Rc::new(Cell::new(false));
         let listen = |handle: Handler| {
             let (state, queue, waker) = (state.clone(), queue.clone(), waker.clone());
             Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
@@ -87,26 +100,60 @@ impl WebIme {
         let clear = move || field.set_value("");
         let clear_after_input = clear.clone();
         let listeners: Vec<(&'static str, Listener)> = vec![
+            ("keydown", listen(Box::new(key_down(clipboard.clone())))),
             (
-                "keydown",
-                listen(Box::new(|event, input| {
-                    let Some(event) = event.dyn_ref::<KeyboardEvent>() else {
-                        return vec![];
-                    };
-                    let outcome = input.key_down(dom_key(event, &event.key()));
-                    if outcome.prevent_default {
-                        event.prevent_default();
+                "keyup",
+                listen(Box::new({
+                    let (borrowed, canvas) = (borrowed.clone(), canvas.clone());
+                    move |event, input| {
+                        let Some(event) = event.dyn_ref::<KeyboardEvent>() else {
+                            return vec![];
+                        };
+                        // No clipboard event came for a borrowed shortcut.
+                        if borrowed.take() {
+                            let _ = canvas.focus();
+                        }
+                        input.key_up(dom_key(event, &event.key()))
                     }
-                    outcome.events
                 })),
             ),
             (
-                "keyup",
-                listen(Box::new(|event, input| {
-                    let Some(event) = event.dyn_ref::<KeyboardEvent>() else {
-                        return vec![];
-                    };
-                    input.key_up(dom_key(event, &event.key()))
+                "copy",
+                listen(Box::new(copied(
+                    clipboard.clone(),
+                    borrowed.clone(),
+                    canvas.clone(),
+                ))),
+            ),
+            (
+                "cut",
+                listen(Box::new(copied(
+                    clipboard.clone(),
+                    borrowed.clone(),
+                    canvas.clone(),
+                ))),
+            ),
+            (
+                "paste",
+                listen(Box::new({
+                    let (clipboard, borrowed, canvas) =
+                        (clipboard.clone(), borrowed.clone(), canvas.clone());
+                    move |event, input| {
+                        let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
+                            return vec![];
+                        };
+                        // The text goes to the app, not into the text area.
+                        event.prevent_default();
+                        let text = event
+                            .clipboard_data()
+                            .and_then(|data| data.get_data("text/plain").ok())
+                            .unwrap_or_default();
+                        clipboard.borrow_mut().pasted(&text);
+                        if borrowed.take() {
+                            let _ = canvas.focus();
+                        }
+                        input.paste()
+                    }
                 })),
             ),
             (
@@ -147,17 +194,64 @@ impl WebIme {
                 })),
             ),
         ];
-        for (name, listener) in &listeners {
-            let _ =
-                textarea.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        let mut listeners: Vec<(EventTarget, &'static str, bool, Listener)> = listeners
+            .into_iter()
+            .map(|(name, listener)| (textarea.clone().into(), name, false, listener))
+            .collect();
+        // A clipboard shortcut on the canvas: taken in the capture phase, before
+        // winit's listener on the canvas prevents its default action, and handled by
+        // the text area, which gets focus for the clipboard event that follows.
+        let window = web_sys::window()?;
+        listeners.push((
+            window.into(),
+            "keydown",
+            true,
+            listen(Box::new({
+                let (canvas, field, borrowed) =
+                    (canvas.clone(), textarea.clone(), borrowed.clone());
+                let key_down = key_down(clipboard.clone());
+                move |event, input| {
+                    let Some(key) = event.dyn_ref::<KeyboardEvent>() else {
+                        return vec![];
+                    };
+                    let on_canvas = event
+                        .target()
+                        .and_then(|t| t.dyn_into::<HtmlCanvasElement>().ok())
+                        .is_some_and(|target| target == canvas);
+                    if !on_canvas || input.clipboard_key(&dom_key(key, &key.key())).is_none() {
+                        return vec![];
+                    }
+                    event.stop_immediate_propagation();
+                    field.set_value("");
+                    let options = FocusOptions::new();
+                    options.set_prevent_scroll(true);
+                    let _ = field.focus_with_options(&options);
+                    borrowed.set(true);
+                    key_down(event, input)
+                }
+            })),
+        ));
+        for (target, name, capture, listener) in &listeners {
+            let _ = target.add_event_listener_with_callback_and_bool(
+                name,
+                listener.as_ref().unchecked_ref(),
+                *capture,
+            );
         }
         Some(Self {
             textarea,
             canvas: canvas.clone(),
             queue,
+            clipboard,
+            borrowed,
             area: None,
             listeners,
         })
+    }
+
+    /// The app's clipboard: what the clipboard events bring and take.
+    pub fn clipboard(&self) -> WebClipboard {
+        WebClipboard::new(self.clipboard.clone())
     }
 
     /// The events the text area produced since the last call.
@@ -199,6 +293,8 @@ impl WebIme {
                     let _ = self.textarea.focus_with_options(&options);
                 }
             }
+            // A clipboard shortcut from the canvas keeps the text area until its event.
+            None if self.borrowed.get() => {}
             None if self.area.is_some() => {
                 if self.focused() {
                     let _ = self.canvas.focus();
@@ -220,10 +316,12 @@ impl WebIme {
 
 impl Drop for WebIme {
     fn drop(&mut self) {
-        for (name, listener) in &self.listeners {
-            let _ = self
-                .textarea
-                .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        for (target, name, capture, listener) in &self.listeners {
+            let _ = target.remove_event_listener_with_callback_and_bool(
+                name,
+                listener.as_ref().unchecked_ref(),
+                *capture,
+            );
         }
         self.textarea.remove();
     }
@@ -240,5 +338,103 @@ fn dom_key<'a>(event: &KeyboardEvent, key: &'a str) -> DomKey<'a> {
             alt: event.alt_key(),
             meta: event.meta_key(),
         },
+    }
+}
+
+/// A `keydown` on the text area (or a clipboard shortcut taken from the canvas).
+fn key_down(
+    clipboard: Rc<RefCell<ClipboardText>>,
+) -> impl Fn(&web_sys::Event, &mut WebTextInput) -> Vec<Event> {
+    move |event, input| {
+        let Some(event) = event.dyn_ref::<KeyboardEvent>() else {
+            return vec![];
+        };
+        let name = event.key();
+        let key = dom_key(event, &name);
+        // The text area holds no selection to copy: its default copy copies nothing
+        // where the event does not reach this listener.
+        if matches!(
+            input.clipboard_key(&key),
+            Some(ClipboardKey::Copy | ClipboardKey::Cut)
+        ) {
+            clipboard.borrow_mut().clipboard_key_down();
+        }
+        let outcome = input.key_down(key);
+        if outcome.prevent_default {
+            event.prevent_default();
+        }
+        outcome.events
+    }
+}
+
+/// A `copy` or `cut` event: it carries what the app copied for the key (the app
+/// handled the key first, in the same task), and never the text area's own text.
+fn copied(
+    clipboard: Rc<RefCell<ClipboardText>>,
+    borrowed: Rc<Cell<bool>>,
+    canvas: HtmlCanvasElement,
+) -> impl Fn(&web_sys::Event, &mut WebTextInput) -> Vec<Event> {
+    move |event, _| {
+        let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
+            return vec![];
+        };
+        event.prevent_default();
+        if let Some(text) = clipboard.borrow_mut().take_copied()
+            && let Some(data) = event.clipboard_data()
+        {
+            let _ = data.set_data("text/plain", &text);
+        }
+        if let Some(field) = event
+            .target()
+            .and_then(|t| t.dyn_into::<HtmlTextAreaElement>().ok())
+        {
+            field.set_value("");
+        }
+        if borrowed.take() {
+            let _ = canvas.focus();
+        }
+        vec![]
+    }
+}
+
+/// The app's clipboard on the Web. Reads give the text of the last paste or what the
+/// app copied since; a browser gives a page the OS clipboard only in a `paste` event,
+/// so a read outside a paste shortcut (a Paste menu item) sees that text, not the
+/// clipboard's. Writes go out in the `copy` or `cut` event of the key being handled,
+/// and also through `navigator.clipboard` where the page may use it (a secure
+/// context), for copies no key made (a Copy menu item or button).
+pub(crate) struct WebClipboard {
+    text: Rc<RefCell<ClipboardText>>,
+    /// Logs a write `navigator.clipboard` refused; one closure serves every write.
+    refused: Closure<dyn FnMut(wasm_bindgen::JsValue)>,
+}
+
+impl WebClipboard {
+    fn new(text: Rc<RefCell<ClipboardText>>) -> Self {
+        Self {
+            text,
+            refused: Closure::new(|error: wasm_bindgen::JsValue| {
+                log::warn!("could not write the clipboard: {error:?}");
+            }),
+        }
+    }
+}
+
+impl Clipboard for WebClipboard {
+    fn read_text(&mut self) -> Option<String> {
+        self.text.borrow().read()
+    }
+
+    fn write_text(&mut self, text: &str) {
+        self.text.borrow_mut().write(text);
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let clipboard = window.navigator().clipboard();
+        // `navigator.clipboard` is undefined outside a secure context.
+        if clipboard.is_undefined() {
+            return;
+        }
+        let _ = clipboard.write_text(text).catch(&self.refused);
     }
 }
