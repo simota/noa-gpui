@@ -359,3 +359,20 @@ impl CachedText {
         }
     }
 }
+
+/// `min..=max` as bounds a value can be clamped to: given the wrong way around they are
+/// swapped, and one that is not a number is the other (both: zero). With `value`
+/// clamped into them (a value that is not a number is the lower bound).
+pub(crate) fn ordered_range(min: f64, max: f64, value: f64) -> (f64, f64, f64) {
+    let (min, max) = if min.is_nan() && max.is_nan() {
+        (0.0, 0.0)
+    } else {
+        (min.min(max), max.max(min))
+    };
+    let value = if value.is_nan() {
+        min
+    } else {
+        value.clamp(min, max)
+    };
+    (min, max, value)
+}

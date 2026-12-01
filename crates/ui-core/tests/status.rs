@@ -398,3 +398,22 @@ fn a_rating_disabled_mid_drag_does_not_follow_a_later_hover() {
         .dispatch(Event::PointerMove { pos: later }, &mut h.text);
     assert!(values(&h.messages()).is_empty());
 }
+
+#[test]
+fn a_level_with_bounds_the_wrong_way_around_or_not_a_number_does_not_panic() {
+    let mut h = Harness::new();
+    for (min, max) in [(5.0, 0.0), (f64::NAN, 5.0), (1.0, f64::NAN)] {
+        let id = h
+            .add(LevelIndicator::new(LevelStyle::ContinuousCapacity, min, max, 3.0).editable(true));
+        h.prepare();
+        h.tree.set_focus(Some(id));
+        h.key(Key::ArrowRight);
+        assert!(
+            h.tree
+                .get::<LevelIndicator>(id)
+                .unwrap()
+                .value()
+                .is_finite()
+        );
+    }
+}

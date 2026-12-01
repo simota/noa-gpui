@@ -46,11 +46,14 @@ pub struct RangeChanged {
 
 impl Slider {
     /// Horizontal; `value` is clamped.
+    /// Bounds given the wrong way around are swapped; one that is not a number is the
+    /// other.
     pub fn new(min: f64, max: f64, value: f64) -> Self {
+        let (min, max, value) = super::ordered_range(min, max, value);
         Self {
             min,
             max,
-            value: value.clamp(min, max),
+            value,
             step: None,
             ticks: 0,
             only_ticks: false,
@@ -68,9 +71,10 @@ impl Slider {
     /// A slider with two knobs picking `low..=high` within `min..=max` (horizontal, or
     /// vertical with [`Slider::vertical`]; not circular).
     pub fn range(min: f64, max: f64, low: f64, high: f64) -> Self {
-        let low = low.clamp(min, max);
+        let (min, max, low) = super::ordered_range(min, max, low);
         let mut slider = Self::new(min, max, low);
-        slider.high = Some(high.clamp(low, max));
+        let (_, _, high) = super::ordered_range(low, max, high);
+        slider.high = Some(high);
         slider
     }
 

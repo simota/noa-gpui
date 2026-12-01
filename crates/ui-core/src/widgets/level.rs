@@ -38,12 +38,15 @@ pub struct LevelIndicator {
 }
 
 impl LevelIndicator {
+    /// Bounds given the wrong way around are swapped; one that is not a number is the
+    /// other.
     pub fn new(style: LevelStyle, min: f64, max: f64, value: f64) -> Self {
+        let (min, max, value) = super::ordered_range(min, max, value);
         Self {
             style,
             min,
             max,
-            value: value.clamp(min, max),
+            value,
             warning: None,
             critical: None,
             editable: false,

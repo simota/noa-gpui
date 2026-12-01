@@ -1002,3 +1002,31 @@ fn a_clock_disabled_mid_drag_does_not_follow_a_later_hover() {
     h.drag_to(h.at(picker, cx, cy + 70.0));
     assert_eq!(h.tree.get::<DatePicker>(picker).unwrap().value(), before);
 }
+
+#[test]
+fn bounds_given_the_wrong_way_around_or_not_a_number_do_not_panic() {
+    let mut h = Harness::new();
+    for (min, max, value) in [
+        (100.0, 0.0, 50.0),
+        (f64::NAN, 10.0, 5.0),
+        (0.0, f64::NAN, 5.0),
+        (0.0, 10.0, f64::NAN),
+    ] {
+        let slider = h.add(Slider::new(min, max, value));
+        let range = h.add(Slider::range(min, max, value, value));
+        let stepper = h.add(Stepper::new(min, max, value));
+        h.prepare();
+        for id in [slider, range, stepper] {
+            h.tree.set_focus(Some(id));
+            h.key(Key::ArrowUp);
+            h.key(Key::End);
+        }
+        let s = h.tree.get::<Slider>(slider).unwrap().value();
+        assert!(s.is_finite(), "{min} {max} {value}: {s}");
+        let st = h.tree.get::<Stepper>(stepper).unwrap().value();
+        assert!(st.is_finite(), "{min} {max} {value}: {st}");
+    }
+    // Swapped bounds are the same range.
+    assert_eq!(Slider::new(100.0, 0.0, 30.0).value(), 30.0);
+    assert_eq!(Stepper::new(100.0, 0.0, 30.0).value(), 30.0);
+}

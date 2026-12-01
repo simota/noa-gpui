@@ -29,11 +29,14 @@ pub struct Stepper {
 }
 
 impl Stepper {
+    /// Bounds given the wrong way around are swapped; one that is not a number is the
+    /// other.
     pub fn new(min: f64, max: f64, value: f64) -> Self {
+        let (min, max, value) = super::ordered_range(min, max, value);
         Self {
             min,
             max,
-            value: value.clamp(min, max),
+            value,
             increment: 1.0,
             wraps: false,
             autorepeat: true,
