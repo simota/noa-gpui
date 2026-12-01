@@ -444,9 +444,15 @@ impl ComboBox {
         }
     }
 
+    /// The text being completed.
+    fn completion_query(&self) -> String {
+        self.text()[self.completing_from()..]
+            .trim_start()
+            .to_owned()
+    }
+
     fn update_completions(&mut self, cx: &mut EventCx) {
-        let from = self.completing_from();
-        let query = self.text()[from..].trim_start().to_owned();
+        let query = self.completion_query();
         let exclude = if self.multiple {
             let mut values = self.values();
             if !query.is_empty() {
@@ -479,6 +485,10 @@ impl ComboBox {
         };
         self.line.edit.editor.select_all();
         self.line.edit.editor.insert(&text);
+        // The list stays closed until the text changes: a key that leaves it as it is
+        // (Return to submit, an arrow) must not match the accepted text again.
+        let query = self.completion_query();
+        self.completer.settle(&query);
         cx.emit(TextChanged(text));
         if !self.multiple
             && let Some(index) = self.items.iter().position(|i| *i == first)

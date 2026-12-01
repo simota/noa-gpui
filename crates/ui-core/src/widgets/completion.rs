@@ -463,6 +463,12 @@ impl Completer {
         self.query = None;
     }
 
+    /// Take `query` as matched already, with the list closed: [`Self::update`] opens it
+    /// again only for another query.
+    pub fn settle(&mut self, query: &str) {
+        self.query = Some(query.to_owned());
+    }
+
     /// The completions Return takes: the checked ones, or else the highlighted one.
     fn accepted(&self) -> Vec<String> {
         let checked = self.checked();

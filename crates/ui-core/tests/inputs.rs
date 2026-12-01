@@ -1328,3 +1328,23 @@ fn replace_moves_on_past_text_that_only_matches_part_of_a_character() {
     }
     assert_eq!(h.get::<TextView>(view).text(), "cafe\u{301} tea");
 }
+
+#[test]
+fn an_accepted_completion_stays_closed_while_the_field_is_submitted_or_the_caret_moves() {
+    for key in [Key::Enter, Key::ArrowLeft, Key::End] {
+        let mut h = Harness::new();
+        let combo = h.add(ComboBox::new(FRUITS, 220.0).completion_list(true));
+        h.focus(Some(combo));
+        h.type_text("gr");
+        assert!(h.get::<ComboBox>(combo).completions_open());
+        h.key(Key::Enter);
+        assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+        assert!(!h.get::<ComboBox>(combo).completions_open());
+        h.key(key);
+        assert!(!h.get::<ComboBox>(combo).completions_open(), "{key:?}");
+        // Typing opens it again.
+        h.type_text("s");
+        h.key(Key::Backspace);
+        assert!(h.get::<ComboBox>(combo).completions_open(), "{key:?}");
+    }
+}
