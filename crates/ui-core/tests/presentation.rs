@@ -985,3 +985,30 @@ fn a_tooltip_closes_when_its_widget_is_removed_or_hidden() {
         assert!(!h.tree.contains(tip), "hide: {hide}");
     }
 }
+
+#[test]
+fn a_panel_held_against_the_window_edge_keeps_its_grab_point() {
+    let mut h = Harness::new();
+    let panel = Panel::new("Inspector").open(&mut h.tree, Point::new(10.0, 100.0));
+    h.tree.insert(Some(panel), Label::new("Width"));
+    h.prepare();
+    h.run(0.3);
+    let grab = Point::new(60.0, 100.0 + PANEL_TITLE_BAR / 2.0);
+    h.dispatch(Event::PointerDown {
+        pos: grab,
+        button: PointerButton::Primary,
+    });
+    // Past the left edge: the panel stops at 0.
+    h.hover(Point::new(grab.x - 100.0, grab.y));
+    assert_eq!(h.rect(panel).x, 0.0);
+    // Back to 50 left of the grab: still past it, so still at 0.
+    h.hover(Point::new(grab.x - 50.0, grab.y));
+    assert_eq!(h.rect(panel).x, 0.0);
+    // Back to the grab point: where it started.
+    h.hover(grab);
+    h.dispatch(Event::PointerUp {
+        pos: grab,
+        button: PointerButton::Primary,
+    });
+    assert_eq!(h.rect(panel).x, 10.0);
+}
