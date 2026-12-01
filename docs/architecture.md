@@ -317,7 +317,7 @@ The starting point for the common specification is `wgpu::Limits::downlevel_webg
 | Shader | WGSL |
 | Present Mode | FIFO (VSync) |
 | Frame Latency | 2 to start |
-| Surface Format | Prefer sRGB among supported Formats |
+| Surface Format | Prefer sRGB among supported Formats; where none is offered (a WebGPU canvas), draw through an sRGB view of the surface's format |
 | MSAA | Initially 1; add more if needed |
 
 In wgpu 30, `SurfaceConfiguration::desired_maximum_frame_latency` adjusts the balance between latency and throughput. If the UI is light, 1 is also a strong option, but measure with 2 first and then decide.
@@ -414,7 +414,7 @@ While implementing Phase 1 ([#1](https://github.com/simota/noa-gpui/issues/1)), 
 - **Order-preserving batching (`noa-gpui-scene::batch`):** Besides consecutive commands, a command joins the previous batch of the same kind only if it does not overlap any batch in between. The result looks identical to drawing "strictly in order." Overlap checks use a uniform grid of 32 logical px, so the time is nearly linear in the number of Widgets.
 - **Text uses one glyphon `TextRenderer` per batch:** One Atlas is shared while the ordering between text and shapes is preserved.
 - **No `first_instance`:** WebGL2 lacks it, so instance buffers are specified as byte-offset slices.
-- **Color handling:** Input colors are sRGB. If the surface is an sRGB format (desktop, WebGL2), the shader converts to linear; otherwise (WebGPU's `Bgra8Unorm`) it outputs as is. glyphon picks `ColorMode::Accurate` / `Web` by the same rule.
+- **Color handling:** Input colors are sRGB. If the target is an sRGB format (desktop, WebGL2), the shader converts to linear and blending happens in linear space; otherwise it outputs as is and blends sRGB-encoded values. glyphon picks `ColorMode::Accurate` / `Web` by the same rule. (Later: a WebGPU canvas offers only `bgra8unorm` / `rgba8unorm`, so the WebGPU build blended in sRGB space and its translucent fills, edges and text differed from the desktop and WebGL2. `GpuContext` now configures such a surface with the sRGB form of its format as a view format and draws through that view (`surface_formats`, `GpuContext::view`); the non-sRGB path is left for surfaces that allow no view formats. See "Web Rendering Parity".)
 - **Images:** In Phase 1, one texture per image. Atlasing is handled in Phase 4 ([#4](https://github.com/simota/noa-gpui/issues/4)).
 - **Fonts:** The Web has no system fonts, so Inter (OFL) is bundled. Japanese displays on desktop through fallback to system fonts, but is not supported on the Web. (Later the Web loader fetches Noto Sans JP and hands it to `App::with_font`; see README.)
 
@@ -513,6 +513,14 @@ A page gets the OS clipboard's text only in a `paste` event (`navigator.clipboar
 - **Keys on the canvas:** winit `preventDefault`s every `keydown` on the canvas, which would stop the clipboard events. A capture-phase listener on the window takes the clipboard shortcuts first, stops them from reaching winit, and moves focus to the text area, which handles the key and gets the event; the event (or the key's release) gives focus back to the canvas.
 - **Limits:** A read outside a paste shortcut (a Paste menu item) sees the last pasted or copied text, not the OS clipboard. Only `text/plain` is exchanged.
 - **Tested:** `apps/web/tests/clipboard.e2e.mjs` runs the real Web build in headless Chromium (Playwright): pasting text and spreadsheet cells from another page into a text field and the data grid, copying and cutting back, with the copy event alone and with `navigator.clipboard` alone. It is run by hand; it is not part of `scripts/verify.sh` or CI. Other browsers are not tested.
+
+## Appendix: Web Rendering Parity
+
+The loader prefers the WebGPU build, but until 2026-12 nothing had run it: the e2e tests launched Chromium with ANGLE's SwiftShader, under which presenting a WebGPU canvas drops the GPU instance (a plain WebGPU page does the same), so the build seemed to "panic in the renderer". With SwiftShader's Vulkan (`--use-angle=vulkan --use-vulkan=swiftshader`) it runs, and it drew differently from the desktop and WebGL2. It blended in sRGB space because its canvas had no sRGB format (see "Color handling" above) ([docs/plans/webgpu-parity.md](plans/webgpu-parity.md)).
+
+- **Fix:** `surface_formats` picks an sRGB surface format where one is offered, else the first format with an sRGB form, configured with that form as its view format when the adapter allows view formats (`DownlevelFlags::SURFACE_VIEW_FORMATS`; WebGPU does). `GpuContext::format` / `WindowSurface::format` give the format to draw in, and `view` makes a frame's view in it. Desktop surfaces that offer an sRGB format are configured as before.
+- **Tested:** `apps/web/tests/render.e2e.mjs` renders the first screen of the `ui`, `minios` and `catalog` scenes and the catalog's visual effect views with both builds and compares them pixel by pixel (at most 0.1 % of pixels may differ by more than 2 levels, outside the header strip that names the backend). Before the fix 1.7–4.0 % differed; after it, only the backend's name does. `apps/web/tests/run.sh` builds both variants and runs every Web e2e suite on both (the parity test once). It is run by hand; it is not part of `scripts/verify.sh` or CI.
+- **Not covered:** Real GPUs and browsers other than Chromium. The comparison runs both builds on SwiftShader.
 
 ## Appendix: Opening and Saving Files on the Desktop and the Web
 

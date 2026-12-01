@@ -39,6 +39,43 @@ trials until a later applicable task supplies evidence for retaining them.
   case that the ordinary disable/re-enable tests do not. Keep this rule as a trial
   until then; do not broaden every UI test into a lifecycle matrix.
 
+### Trial: prove each test guard against a constructed failure
+
+- Evidence (2026-12-01): two guards were added to `render.e2e.mjs`. The backend-log
+  check failed as meant against a dist with the WebGL2 build in place of the WebGPU
+  one, so it stayed. A device-lost hook stayed silent against the flags known to lose
+  the device, so it was removed rather than kept as untested reassurance.
+- Apply when adding an assertion whose purpose is to catch a failure mode, not to
+  describe the expected result.
+- Construct that failure (swap a file, revert the fix, change a flag) and keep the
+  guard only if it fails.
+- Confirm on the next applicable test change.
+
+### Trial: check "cannot be verified here" against a minimal control
+
+- Evidence (2026-12-01): two records said the WebGPU Web build "panics in the
+  renderer" in headless Chromium. A 10-line WebGPU page with no project code failed the
+  same way, which showed a harness flag problem. Under other flags the build ran, and a
+  real color bug became visible.
+- Apply when a record or failure blames the environment for an unverifiable result.
+- Reproduce with the smallest control that has none of the project's code before
+  accepting it, and change one environment variable at a time.
+- Confirm on the next "not verified" item met.
+
+### Running the `gpu` check without a GPU
+
+Playwright's Chromium ships SwiftShader's Vulkan driver. With
+`VK_ICD_FILENAMES=/opt/pw-browsers/chromium-1243/chrome-linux64/vk_swiftshader_icd.json`
+(the path depends on the installed Chromium) wgpu finds a Vulkan adapter, and
+`./scripts/verify.sh` runs the 19 GPU render tests. It is a software rasterizer: it does
+not stand in for real GPUs, but it catches what an adapter-less sandbox cannot.
+
+## Run: 2026-12-01 (WebGPU parity)
+
+- Goal and results: [docs/plans/webgpu-parity.md](plans/webgpu-parity.md). Done; next
+  candidate: recovering from a lost WebGPU device, then wiring `apps/web/tests/run.sh`
+  into CI (needs a maintainer).
+
 ## Run: 2026-11-30
 
 ### Scope and success criteria

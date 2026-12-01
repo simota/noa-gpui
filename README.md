@@ -53,7 +53,7 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 noa-gpui is for dense desktop applications written in Rust — admin consoles, data tools, developer tools, and in-house business software — that should also run in the browser from the same code.
 
 - **Components for data-heavy work, built in.** A data grid with per-cell editing, range selection, paste from spreadsheets, undo, and CSV / TSV import and export; a table that keeps every frame under 16ms at 100,000 rows (checked in CI by `cargo bench -p noa-gpui-core --bench table`); rows grouped by a column with totals, and rows loaded from a server a page at a time; a command palette, an inspector, a rule editor, and view state that is saved and restored between runs.
-- **WebGL2 as the floor.** The renderer needs no Compute Shaders or Storage Buffers, so the same screens draw on WebGPU and on WebGL2 browsers. Some platform features are still desktop-only (see the status above).
+- **WebGL2 as the floor.** The renderer needs no Compute Shaders or Storage Buffers, so the same screens draw on WebGPU and on WebGL2 browsers, pixel for pixel (`apps/web/tests/render.e2e.mjs` compares the two builds). Some platform features are still desktop-only (see the status above).
 - **Japanese input from the start.** IME composition is part of the text widgets' event model, not an afterthought, on the desktop and the Web. Forms can take the reading of a name from the IME for its furigana field.
 - **Testable without a window.** `Headless` renders a widget tree or a screen to PNG, on the CPU when there is no GPU; input recorded from a real session can be replayed and the result compared with a saved image, and widgets are tested by sending events to a `UiTree`.
 - **Styled with CSS-like sheets**, reloaded on save, rather than a separate UI language. An inspector shows which rules shape the widget under the pointer.
@@ -195,6 +195,12 @@ The Web has no system fonts, so the bundled Inter covers Latin text only. The lo
 ./scripts/verify.sh --full   # The above, plus the wasm clippy and benchmarks (same as CI)
 cargo test --workspace --exclude web --features demo/native,noa-gpui-render-wgpu/native   # Tests only
 ```
+
+```sh
+./apps/web/tests/run.sh      # Build both Web variants and run every Web e2e test on both, in headless Chromium (needs Playwright; no GPU)
+```
+
+The Web e2e tests drive the real Web build as a user would (keys, the clipboard, the file chooser, downloads, reloads), and `render.e2e.mjs` checks that the WebGPU build draws the same pixels as the WebGL2 build. They are run by hand; they are not part of `scripts/verify.sh` or CI.
 
 The `noa-gpui-render-wgpu` tests actually render offscreen on the GPU and read the pixels back to verify them (a GPU adapter is required). The full output of a failed check goes to `.verify/<check-name>.log`. The command that runs only one feature's tests is in [docs/feature-map.md](docs/feature-map.md).
 

@@ -78,6 +78,76 @@ pub fn limits_with(adapter: &wgpu::Adapter, options: GpuOptions) -> wgpu::Limits
     limits
 }
 
+/// The format a surface is configured with, and the format the renderer draws in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceFormats {
+    pub surface: wgpu::TextureFormat,
+    pub render: wgpu::TextureFormat,
+}
+
+impl SurfaceFormats {
+    fn view_formats(self) -> Vec<wgpu::TextureFormat> {
+        if self.render == self.surface {
+            Vec::new()
+        } else {
+            vec![self.render]
+        }
+    }
+}
+
+/// Picks the surface format from those a surface offers (`formats`, preferred first),
+/// and the format to draw in. The renderer blends in linear space only when it draws
+/// into an sRGB format; into any other format it blends sRGB-encoded colors, and
+/// translucent fills, anti-aliased edges and text come out different from the
+/// desktop. So an sRGB format is taken when one is offered. A WebGPU canvas offers
+/// none (only `bgra8unorm`, `rgba8unorm` and `rgba16float`), but takes the sRGB form
+/// of its format as a view format when `view_formats` (the adapter's
+/// [`wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS`]) allows it: the surface keeps its
+/// format, and the renderer draws through an sRGB view of each frame.
+pub fn surface_formats(
+    formats: &[wgpu::TextureFormat],
+    view_formats: bool,
+) -> Option<SurfaceFormats> {
+    if let Some(&srgb) = formats.iter().find(|f| f.is_srgb()) {
+        return Some(SurfaceFormats {
+            surface: srgb,
+            render: srgb,
+        });
+    }
+    if view_formats && let Some(&surface) = formats.iter().find(|f| f.add_srgb_suffix() != **f) {
+        return Some(SurfaceFormats {
+            surface,
+            render: surface.add_srgb_suffix(),
+        });
+    }
+    formats.first().map(|&surface| SurfaceFormats {
+        surface,
+        render: surface,
+    })
+}
+
+fn surface_view_formats(adapter: &wgpu::Adapter) -> bool {
+    adapter
+        .get_downlevel_capabilities()
+        .flags
+        .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
+}
+
+fn render_format(config: &wgpu::SurfaceConfiguration) -> wgpu::TextureFormat {
+    config
+        .view_formats
+        .first()
+        .copied()
+        .unwrap_or(config.format)
+}
+
+fn view(frame: &wgpu::SurfaceTexture, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
+    frame.texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(render_format(config)),
+        ..Default::default()
+    })
+}
+
 pub struct GpuContext {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
@@ -122,33 +192,33 @@ impl GpuContext {
             .map_err(InitError::Device)?;
 
         let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .or_else(|| caps.formats.first().copied())
+        let formats = surface_formats(&caps.formats, surface_view_formats(&adapter))
             .ok_or(InitError::NoSurfaceFormat)?;
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
+            format: formats.surface,
             width: width.max(1),
             height: height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
             alpha_mode: alpha_mode(&caps.alpha_modes, options.transparent),
-            view_formats: vec![],
+            view_formats: formats.view_formats(),
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &config);
 
         let info = adapter.get_info();
         log::info!(
-            "GPU: {} ({:?}), surface format {:?}, alpha {:?}",
+            "GPU: {} ({:?}), surface format {:?}{}, alpha {:?}",
             info.name,
             info.backend,
-            format,
+            formats.surface,
+            if formats.render == formats.surface {
+                String::new()
+            } else {
+                format!(" drawn through {:?}", formats.render)
+            },
             config.alpha_mode
         );
 
@@ -161,8 +231,16 @@ impl GpuContext {
         })
     }
 
+    /// The format to render into: the surface's own, or the sRGB view of it that the
+    /// surface was configured with (see [`surface_formats`]). Build the
+    /// [`crate::Renderer`] with it and draw into [`GpuContext::view`].
     pub fn format(&self) -> wgpu::TextureFormat {
-        self.config.format
+        render_format(&self.config)
+    }
+
+    /// A view of a frame acquired from this surface, in [`GpuContext::format`].
+    pub fn view(&self, frame: &wgpu::SurfaceTexture) -> wgpu::TextureView {
+        view(frame, &self.config)
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -194,18 +272,16 @@ impl GpuContext {
         height: u32,
     ) -> Result<WindowSurface, InitError> {
         let caps = surface.get_capabilities(&self.adapter);
-        let format = if caps.formats.contains(&self.config.format) {
-            self.config.format
+        let (format, view_formats) = if caps.formats.contains(&self.config.format) {
+            (self.config.format, self.config.view_formats.clone())
         } else {
-            caps.formats
-                .iter()
-                .copied()
-                .find(wgpu::TextureFormat::is_srgb)
-                .or_else(|| caps.formats.first().copied())
-                .ok_or(InitError::NoSurfaceFormat)?
+            let formats = surface_formats(&caps.formats, surface_view_formats(&self.adapter))
+                .ok_or(InitError::NoSurfaceFormat)?;
+            (formats.surface, formats.view_formats())
         };
         let config = wgpu::SurfaceConfiguration {
             format,
+            view_formats,
             width: width.max(1),
             height: height.max(1),
             alpha_mode: caps.alpha_modes[0],
@@ -222,8 +298,14 @@ pub struct WindowSurface {
 }
 
 impl WindowSurface {
+    /// The format to render into (see [`GpuContext::format`]).
     pub fn format(&self) -> wgpu::TextureFormat {
-        self.config.format
+        render_format(&self.config)
+    }
+
+    /// A view of a frame acquired from this surface, in [`WindowSurface::format`].
+    pub fn view(&self, frame: &wgpu::SurfaceTexture) -> wgpu::TextureView {
+        view(frame, &self.config)
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -286,5 +368,47 @@ mod tests {
         // Where nothing blends, the window stays opaque.
         assert_eq!(alpha_mode(&[Mode::Opaque], true), Mode::Opaque);
         assert_eq!(alpha_mode(&[], false), Mode::Auto);
+    }
+
+    #[test]
+    fn a_surface_with_an_srgb_format_is_drawn_in_it() {
+        use wgpu::TextureFormat as F;
+        // What desktop surfaces and WebGL2 canvases offer.
+        let desktop = [F::Bgra8Unorm, F::Bgra8UnormSrgb, F::Rgba16Float];
+        for view_formats in [true, false] {
+            let formats = surface_formats(&desktop, view_formats).unwrap();
+            assert_eq!(formats.surface, F::Bgra8UnormSrgb);
+            assert_eq!(formats.render, F::Bgra8UnormSrgb);
+            assert!(formats.view_formats().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_webgpu_canvas_is_drawn_through_an_srgb_view() {
+        use wgpu::TextureFormat as F;
+        // A WebGPU canvas: the preferred format first, never an sRGB one.
+        let canvas = [F::Rgba8Unorm, F::Bgra8Unorm, F::Rgba16Float];
+        let formats = surface_formats(&canvas, true).unwrap();
+        assert_eq!(formats.surface, F::Rgba8Unorm);
+        assert_eq!(formats.render, F::Rgba8UnormSrgb);
+        assert_eq!(formats.view_formats(), [F::Rgba8UnormSrgb]);
+        // A format with no sRGB form is passed over for one that has it.
+        let float_first = [F::Rgba16Float, F::Bgra8Unorm];
+        let formats = surface_formats(&float_first, true).unwrap();
+        assert_eq!(formats.surface, F::Bgra8Unorm);
+        assert_eq!(formats.render, F::Bgra8UnormSrgb);
+    }
+
+    #[test]
+    fn without_view_formats_the_surface_format_is_drawn_in_as_it_is() {
+        use wgpu::TextureFormat as F;
+        let formats = surface_formats(&[F::Rgba8Unorm, F::Bgra8Unorm], false).unwrap();
+        assert_eq!(formats.surface, F::Rgba8Unorm);
+        assert_eq!(formats.render, F::Rgba8Unorm);
+        assert!(formats.view_formats().is_empty());
+        // Nothing with an sRGB form: the first format, as before.
+        let formats = surface_formats(&[F::Rgba16Float], true).unwrap();
+        assert_eq!(formats.render, F::Rgba16Float);
+        assert_eq!(surface_formats(&[], true), None);
     }
 }

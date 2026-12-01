@@ -678,9 +678,7 @@ impl App {
             }
         };
         let acquired = Instant::now();
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = gfx.ctx.view(&frame);
         let mut encoder = gfx
             .ctx
             .device
