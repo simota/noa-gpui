@@ -219,6 +219,8 @@ fn check_golden_with(
     let expected = RgbaImage::load_png(path)?;
     let Some(diff) = image.diff(&expected, tolerance.channel) else {
         image.save_png(&actual_path)?;
+        // A diff of an earlier mismatch would be mistaken for this run's.
+        remove_if_present(&diff_path)?;
         return Err(GoldenError::Size {
             expected: (expected.width, expected.height),
             actual: (image.width, image.height),
@@ -323,10 +325,15 @@ mod tests {
         assert!(!actual.exists() && !diff.exists(), "leftovers removed");
 
         let small = image(2, 2, [0; 4]);
+        // A mismatch, then a size error: no diff of the earlier run is left beside it.
+        check_golden_with(&changed, &path, exact, false).expect_err("mismatch");
+        assert!(diff.exists());
         assert!(matches!(
             check_golden_with(&small, &path, exact, false),
             Err(GoldenError::Size { .. })
         ));
+        assert!(!diff.exists(), "the earlier diff is removed");
+        assert_eq!(RgbaImage::load_png(&actual).unwrap(), small);
         check_golden_with(&small, &path, exact, true).expect("updated");
         assert_eq!(RgbaImage::load_png(&path).unwrap(), small);
         let _ = std::fs::remove_dir_all(dir);
