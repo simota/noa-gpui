@@ -1379,7 +1379,7 @@ impl TableView {
     }
 
     /// Draw a checkbox before the first column of every row, and one in the header.
-    /// Group rows have none. Each change emits [`RowSelectionChanged`].
+    /// Group rows have none. Each change emits [`super::RowSelectionChanged`].
     ///
     /// The checkboxes are not a column of the data: column numbers, the copied and
     /// exported text, sorting and type to select are as without them. A data grid

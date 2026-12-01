@@ -30,7 +30,7 @@ pub struct CellStyle {
     pub inverse: bool,
 }
 
-/// One character cell. The cell right of a wide character holds [`WIDE_TAIL`].
+/// One character cell. The cell right of a wide character holds `'\0'`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalCell {
     pub ch: char,
