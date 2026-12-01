@@ -1673,3 +1673,23 @@ fn a_text_field_disabled_mid_selection_does_not_select_on_a_later_hover() {
     );
     assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), caret);
 }
+
+#[test]
+fn setting_the_text_a_field_has_keeps_its_caret_and_undo() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0));
+    h.focus(field);
+    h.type_text("abc");
+    h.key(Key::ArrowLeft);
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_text(cx, "abc"));
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), 2..2);
+    h.command('z');
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().text(), "");
+    // Other text replaces it, puts the caret at the end and cannot be undone.
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_text(cx, "new"));
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), 3..3);
+    h.command('z');
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().text(), "new");
+}

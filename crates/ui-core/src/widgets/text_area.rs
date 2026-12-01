@@ -70,6 +70,9 @@ impl TextArea {
     }
 
     /// Replace the content and move the caret to the end. Clears the undo history.
+    /// Does nothing when `text` is the content already, so that setting the text a
+    /// [`super::TextChanged`] reported (or a model that follows it) keeps the caret
+    /// and the undo history of the person typing.
     pub fn set_text(&mut self, cx: &mut UpdateCx, text: impl Into<String>) {
         let text = text.into();
         if text != self.text() {
