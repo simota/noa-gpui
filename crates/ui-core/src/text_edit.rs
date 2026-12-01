@@ -223,15 +223,18 @@ impl TextEditor {
 
     pub fn paste(&mut self, clipboard: &mut dyn Clipboard) -> bool {
         match clipboard.read_text() {
-            Some(text) => {
-                // A paste is its own undo step.
-                self.last_edit = None;
-                let changed = self.insert(&text);
-                self.last_edit = None;
-                changed
-            }
+            Some(text) => self.replace_selection(&text),
             None => false,
         }
+    }
+
+    /// Like [`Self::insert`], as an undo step of its own that typing does not join: for
+    /// text put in other than by typing (a paste, a replacement, a chosen completion).
+    pub fn replace_selection(&mut self, text: &str) -> bool {
+        self.last_edit = None;
+        let changed = self.insert(text);
+        self.last_edit = None;
+        changed
     }
 
     /// Keys that need layout (Up / Down in multi-line text) are not handled here.

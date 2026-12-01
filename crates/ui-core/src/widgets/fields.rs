@@ -193,7 +193,7 @@ impl SearchField {
             return;
         }
         self.line.edit.editor.select_all();
-        self.line.edit.editor.insert("");
+        self.line.edit.editor.replace_selection("");
         cx.emit(TextChanged(String::new()));
         cx.request_layout();
     }
@@ -484,7 +484,7 @@ impl ComboBox {
             first.clone()
         };
         self.line.edit.editor.select_all();
-        self.line.edit.editor.insert(&text);
+        self.line.edit.editor.replace_selection(&text);
         // The list stays closed until the text changes: a key that leaves it as it is
         // (Return to submit, an arrow) must not match the accepted text again.
         let query = self.completion_query();

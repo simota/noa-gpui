@@ -269,7 +269,7 @@ impl Finder {
                         let text = edit.editor.text().to_owned();
                         if let Ok(re) = compile(&self.query, self.options) {
                             let with = expand(&text, &selected, &re, self.options, replacement);
-                            edit.editor.insert(&with);
+                            edit.editor.replace_selection(&with);
                         }
                         self.search(edit);
                         // Go on from the caret, after what was put in: the old range
@@ -291,7 +291,7 @@ impl Finder {
                     && count > 0
                 {
                     edit.editor.select_all();
-                    edit.editor.insert(&new);
+                    edit.editor.replace_selection(&new);
                     status.replaced = Some(count);
                 }
                 edit.found_current = None;

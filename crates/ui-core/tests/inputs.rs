@@ -1348,3 +1348,41 @@ fn an_accepted_completion_stays_closed_while_the_field_is_submitted_or_the_caret
         assert!(h.get::<ComboBox>(combo).completions_open(), "{key:?}");
     }
 }
+
+#[test]
+fn typing_after_a_replace_or_a_taken_completion_is_its_own_undo_step() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(100.0).width(300.0));
+    h.tree
+        .update::<TextView, _>(view, |v, cx| v.set_text(cx, "foo"));
+    let find = |h: &mut Harness, action: FindAction| {
+        h.tree
+            .update::<TextView, _>(view, |v, cx| v.find(cx, &action));
+        h.prepare();
+    };
+    find(
+        &mut h,
+        FindAction::Search {
+            query: "foo".into(),
+            options: Default::default(),
+        },
+    );
+    find(&mut h, FindAction::Replace("bar".into()));
+    find(&mut h, FindAction::Replace("bar".into()));
+    assert_eq!(h.get::<TextView>(view).text(), "bar");
+    h.focus(Some(view));
+    h.type_text("x");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<TextView>(view).text(), "bar");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<TextView>(view).text(), "foo");
+
+    let combo = h.add(ComboBox::new(FRUITS, 220.0).completion_list(true));
+    h.focus(Some(combo));
+    h.type_text("gr");
+    h.key(Key::Enter);
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+    h.type_text("s");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+}
