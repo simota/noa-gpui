@@ -982,8 +982,6 @@ pub(crate) fn char_width(c: char) -> usize {
         | 0xfe30..=0xfe4f
         | 0xff00..=0xff60
         | 0xffe0..=0xffe6
-        | 0x1f300..=0x1f64f
-        | 0x1f900..=0x1f9ff
         | 0x20000..=0x3fffd => 2,
         // Emoji that Unicode makes East Asian wide (as wcwidth counts them) outside
         // the blocks above.
@@ -1025,10 +1023,49 @@ pub(crate) fn char_width(c: char) -> usize {
         | 0x1f0cf
         | 0x1f18e
         | 0x1f191..=0x1f19a
-        | 0x1f200..=0x1f2ff
-        | 0x1f680..=0x1f6ff
+        | 0x1f200..=0x1f202
+        | 0x1f210..=0x1f23b
+        | 0x1f240..=0x1f248
+        | 0x1f250..=0x1f251
+        | 0x1f260..=0x1f265
+        // The emoji blocks hold symbols of text width too (🌡 U+1F321, 🛠 U+1F6E0):
+        // only the wide subranges.
+        | 0x1f300..=0x1f320
+        | 0x1f32d..=0x1f335
+        | 0x1f337..=0x1f37c
+        | 0x1f37e..=0x1f393
+        | 0x1f3a0..=0x1f3ca
+        | 0x1f3cf..=0x1f3d3
+        | 0x1f3e0..=0x1f3f0
+        | 0x1f3f4
+        | 0x1f3f8..=0x1f43e
+        | 0x1f440
+        | 0x1f442..=0x1f4fc
+        | 0x1f4ff..=0x1f53d
+        | 0x1f54b..=0x1f54e
+        | 0x1f550..=0x1f567
+        | 0x1f57a
+        | 0x1f595..=0x1f596
+        | 0x1f5a4
+        | 0x1f5fb..=0x1f64f
+        | 0x1f680..=0x1f6c5
+        | 0x1f6cc
+        | 0x1f6d0..=0x1f6d2
+        | 0x1f6d5..=0x1f6d7
+        | 0x1f6dc..=0x1f6df
+        | 0x1f6eb..=0x1f6ec
+        | 0x1f6f4..=0x1f6fc
         | 0x1f7e0..=0x1f7eb
-        | 0x1fa70..=0x1faff => 2,
+        | 0x1f7f0
+        | 0x1f90c..=0x1f93a
+        | 0x1f93c..=0x1f945
+        | 0x1f947..=0x1f9ff
+        | 0x1fa70..=0x1fa7c
+        | 0x1fa80..=0x1fa89
+        | 0x1fa8f..=0x1fac6
+        | 0x1face..=0x1fadc
+        | 0x1fadf..=0x1fae9
+        | 0x1faf0..=0x1faf8 => 2,
         _ => 1,
     }
 }
@@ -1110,7 +1147,18 @@ mod tests {
         for c in ['🚀', '✅', '⚡', '⭐', '⌚', '🟢', '🫠', '🀄', '😀', '🤖'] {
             assert_eq!(char_width(c), 2, "{c}");
         }
-        for c in ['a', 'é', '→', '★', '✓'] {
+        // Symbols of text width in the emoji blocks (wcwidth gives them one).
+        for c in [
+            'a',
+            'é',
+            '→',
+            '★',
+            '✓',
+            '\u{1f6e0}',
+            '\u{1f321}',
+            '\u{1f549}',
+            '\u{1f6f0}',
+        ] {
             assert_eq!(char_width(c), 1, "{c}");
         }
         let mut screen = VtScreen::new(10, 2, 0);
