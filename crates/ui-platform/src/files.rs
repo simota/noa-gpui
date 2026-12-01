@@ -170,6 +170,70 @@ pub(crate) fn media_type(file_name: &str) -> &'static str {
     }
 }
 
+/// Results handed out in the order their transfers were started, whatever order
+/// they end in (a save on the Web ends at once, an open when the user has chosen).
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug)]
+pub(crate) struct InOrder<T> {
+    /// The ticket of the first slot.
+    first: u64,
+    slots: std::collections::VecDeque<Option<T>>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T> Default for InOrder<T> {
+    fn default() -> Self {
+        Self {
+            first: 0,
+            slots: std::collections::VecDeque::new(),
+        }
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<T> InOrder<T> {
+    /// A place for the next transfer's result; give its ticket to [`InOrder::fill`].
+    pub(crate) fn reserve(&mut self) -> u64 {
+        self.slots.push_back(None);
+        self.first + self.slots.len() as u64 - 1
+    }
+
+    /// Put the result of `ticket`, unless it has one already (the first answer
+    /// counts). Returns whether it was put.
+    pub(crate) fn fill(&mut self, ticket: u64, result: T) -> bool {
+        let Some(slot) = ticket
+            .checked_sub(self.first)
+            .and_then(|i| self.slots.get_mut(i as usize))
+        else {
+            return false;
+        };
+        if slot.is_some() {
+            return false;
+        }
+        *slot = Some(result);
+        true
+    }
+
+    pub(crate) fn is_filled(&self, ticket: u64) -> bool {
+        ticket < self.first
+            || self
+                .slots
+                .get((ticket - self.first) as usize)
+                .is_some_and(Option::is_some)
+    }
+
+    /// The results ready to hand out: those at the front, up to the first that has
+    /// not ended.
+    pub(crate) fn take_ready(&mut self) -> Vec<T> {
+        let mut ready = Vec::new();
+        while let Some(Some(_)) = self.slots.front() {
+            ready.extend(self.slots.pop_front().flatten());
+            self.first += 1;
+        }
+        ready
+    }
+}
+
 /// Read the files at `paths` (desktop). Fails on the first that cannot be read.
 #[cfg(any(feature = "native", test))]
 pub(crate) fn read_files(paths: &[PathBuf]) -> FileTransferResult {
@@ -216,6 +280,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn results_come_out_in_the_order_their_transfers_started() {
+        let mut queue = InOrder::default();
+        let open = queue.reserve();
+        let save = queue.reserve();
+        assert!(queue.fill(save, "saved"));
+        assert!(
+            queue.take_ready().is_empty(),
+            "the open has not answered yet"
+        );
+        assert!(!queue.is_filled(open));
+        assert!(queue.fill(open, "opened"));
+        assert!(!queue.fill(open, "cancelled"), "the first answer counts");
+        assert_eq!(queue.take_ready(), ["opened", "saved"]);
+        assert!(queue.is_filled(open), "handed out");
+        assert!(
+            !queue.fill(save, "late"),
+            "an answer after it was handed out"
+        );
+        let next = queue.reserve();
+        assert_eq!(next, 2);
+        assert!(queue.fill(next, "third"));
+        assert_eq!(queue.take_ready(), ["third"]);
+        assert!(queue.take_ready().is_empty());
     }
 
     #[test]

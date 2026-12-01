@@ -7,7 +7,6 @@
 //! still waiting, which then ends as cancelled.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
 
 use wasm_bindgen::closure::Closure;
@@ -16,7 +15,7 @@ use web_sys::js_sys::{self, Array, Uint8Array};
 use web_sys::{Blob, BlobPropertyBag, Document, HtmlAnchorElement, HtmlInputElement, Url};
 use web_time::{Duration, Instant};
 
-use crate::files::{FileTransfer, FileTransferResult, OpenedFile, accept, media_type};
+use crate::files::{FileTransfer, FileTransferResult, InOrder, OpenedFile, accept, media_type};
 use crate::wake::Waker;
 
 type Callback = Closure<dyn FnMut(JsValue)>;
@@ -37,15 +36,16 @@ pub(crate) struct WebFiles {
 
 #[derive(Default)]
 struct Shared {
-    finished: VecDeque<FileTransferResult>,
-    /// The chooser has answered (and its closures may be dropped).
-    answered: bool,
+    /// Results, handed out in the order the transfers started.
+    finished: InOrder<FileTransferResult>,
     /// The names of the files chosen, for the contents read.
     names: Vec<String>,
 }
 
 /// An open in progress. Its closures live until it has answered.
 struct Chooser {
+    /// Where its result goes in `Shared::finished`.
+    ticket: u64,
     input: HtmlInputElement,
     on_change: Callback,
     on_cancel: Callback,
@@ -90,34 +90,35 @@ impl WebFiles {
                     },
                     Err(e) => FileTransferResult::Failed(format!("{e:?}")),
                 };
-                self.shared.borrow_mut().finished.push_back(result);
+                let mut shared = self.shared.borrow_mut();
+                let ticket = shared.finished.reserve();
+                shared.finished.fill(ticket, result);
             }
             FileTransfer::Open {
                 filters, multiple, ..
             } => {
                 if let Some(old) = self.open.take() {
                     old.remove();
-                    let mut shared = self.shared.borrow_mut();
-                    if !shared.answered {
-                        shared.finished.push_back(FileTransferResult::Cancelled);
-                    }
+                    // Unless it has answered already.
+                    self.shared
+                        .borrow_mut()
+                        .finished
+                        .fill(old.ticket, FileTransferResult::Cancelled);
                 }
-                self.shared.borrow_mut().answered = false;
-                match self.choose(&accept(&filters), multiple, waker) {
+                let ticket = self.shared.borrow_mut().finished.reserve();
+                match self.choose(ticket, &accept(&filters), multiple, waker) {
                     Ok(chooser) => self.open = Some(chooser),
                     Err(e) => {
-                        let mut shared = self.shared.borrow_mut();
-                        shared.answered = true;
-                        shared
-                            .finished
-                            .push_back(FileTransferResult::Failed(format!("{e:?}")));
+                        let failed = FileTransferResult::Failed(format!("{e:?}"));
+                        self.shared.borrow_mut().finished.fill(ticket, failed);
                     }
                 }
             }
         }
     }
 
-    /// The transfers that have ended since the last call, in order.
+    /// The transfers that have ended since the last call, in the order they started:
+    /// one that ended stays until those started before it have ended too.
     pub(crate) fn take_finished(&mut self) -> Vec<FileTransferResult> {
         self.downloads.retain(|(url, started)| {
             let keep = started.elapsed() < DOWNLOAD_LIFETIME;
@@ -126,13 +127,15 @@ impl WebFiles {
             }
             keep
         });
-        if self.shared.borrow().answered
-            && let Some(chooser) = self.open.take()
-        {
+        let answered = self
+            .open
+            .as_ref()
+            .is_some_and(|c| self.shared.borrow().finished.is_filled(c.ticket));
+        if answered && let Some(chooser) = self.open.take() {
             // Outside the chooser's own callbacks, which may now be dropped.
             chooser.remove();
         }
-        self.shared.borrow_mut().finished.drain(..).collect()
+        self.shared.borrow_mut().finished.take_ready()
     }
 
     fn download(&mut self, file_name: &str, contents: &[u8]) -> Result<(), JsValue> {
@@ -153,7 +156,13 @@ impl WebFiles {
         Ok(())
     }
 
-    fn choose(&self, accept: &str, multiple: bool, waker: &Waker) -> Result<Chooser, JsValue> {
+    fn choose(
+        &self,
+        ticket: u64,
+        accept: &str,
+        multiple: bool,
+        waker: &Waker,
+    ) -> Result<Chooser, JsValue> {
         let input: HtmlInputElement = self.document.create_element("input")?.dyn_into()?;
         input.set_type("file");
         input.set_accept(accept);
@@ -167,10 +176,7 @@ impl WebFiles {
         let finish = {
             let (shared, waker) = (self.shared.clone(), waker.clone());
             move |result: FileTransferResult| {
-                let mut state = shared.borrow_mut();
-                state.answered = true;
-                state.finished.push_back(result);
-                drop(state);
+                shared.borrow_mut().finished.fill(ticket, result);
                 waker.nudge();
             }
         };
@@ -226,6 +232,7 @@ impl WebFiles {
         input.add_event_listener_with_callback("cancel", on_cancel.as_ref().unchecked_ref())?;
         input.click();
         Ok(Chooser {
+            ticket,
             input,
             on_change,
             on_cancel,
