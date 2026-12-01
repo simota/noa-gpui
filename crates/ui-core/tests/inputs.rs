@@ -1289,3 +1289,18 @@ fn a_number_input_disabled_mid_scrub_does_not_follow_a_later_hover() {
     assert_eq!(h.get::<NumberInput>(id).value(), 0.0);
     assert!(values::<ValueChanged>(&h.messages()).is_empty());
 }
+
+#[test]
+fn stepping_a_huge_number_keeps_it_finite() {
+    let mut h = Harness::new();
+    // No bounds: the arrow keys step 1e300 by one, which leaves it as it is.
+    let id = h.add(NumberInput::new(f64::NAN, f64::NAN, 1e300));
+    h.focus(Some(id));
+    h.key(Key::ArrowUp);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1e300);
+    // A bound past it is not where a step lands.
+    let bounded = h.add(NumberInput::new(0.0, f64::MAX, 1e300));
+    h.focus(Some(bounded));
+    h.key(Key::ArrowDown);
+    assert_eq!(h.get::<NumberInput>(bounded).value(), 1e300);
+}

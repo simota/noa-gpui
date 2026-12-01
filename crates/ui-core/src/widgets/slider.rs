@@ -437,6 +437,14 @@ impl Widget for Slider {
             }
             Event::PointerMove { pos } if self.dragging => {
                 let value = self.value_at(cx.local(*pos), cx.size());
+                // Knobs on top of each other part the way the pointer goes: the upper
+                // one cannot pass below the lower one, nor the lower above the upper.
+                if let Some(high) = self.high
+                    && high == self.value
+                    && value != high
+                {
+                    self.high_active = value > high;
+                }
                 self.change(cx, value);
                 cx.set_handled();
             }
@@ -456,7 +464,9 @@ impl Widget for Slider {
             }
             Event::KeyDown { key, .. } => {
                 let step = self.keyboard_step();
-                let page = (self.max - self.min) / 10.0;
+                // A tenth of the range, and at least a step: rounded to ticks five
+                // apart, a tenth would not move at all.
+                let page = ((self.max - self.min) / 10.0).max(step);
                 let current = self.key_value();
                 let value = match key {
                     Key::ArrowRight | Key::ArrowUp => current + step,

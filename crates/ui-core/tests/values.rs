@@ -2,7 +2,8 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     ColorChanged, ColorPicker, ColorWell, Container, DateChanged, DateElements, DateFormat,
     DateOrder, DatePicker, DatePickerStyle, Menu, PathControl, PathItemClicked, PathStyle,
-    REPEAT_DELAY, REPEAT_INTERVAL, Slider, Stepper, ValueChanged, from_hsv, hex_string, to_hsv,
+    REPEAT_DELAY, REPEAT_INTERVAL, RangeChanged, Slider, Stepper, ValueChanged, from_hsv,
+    hex_string, to_hsv,
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id,
@@ -890,4 +891,75 @@ fn a_color_picker_disabled_mid_drag_does_not_follow_a_later_hover() {
     h.messages();
     h.drag_to(h.at(picker, 100.0, 100.0));
     assert!(values::<ColorChanged>(&h.messages()).is_empty());
+}
+
+#[test]
+fn page_keys_move_a_slider_at_least_one_step() {
+    let mut h = Harness::new();
+    let ticks = h.add(
+        Slider::new(0.0, 100.0, 0.0)
+            .tick_marks(5)
+            .snap_to_ticks(true),
+    );
+    h.tree.set_focus(Some(ticks));
+    h.key(Key::PageUp);
+    h.key(Key::PageUp);
+    h.key(Key::PageDown);
+    assert_eq!(
+        values::<ValueChanged>(&h.messages()),
+        [ValueChanged(25.0), ValueChanged(50.0), ValueChanged(25.0)]
+    );
+    let stepped = h.add(Slider::new(0.0, 100.0, 0.0).step(30.0));
+    h.tree.set_focus(Some(stepped));
+    h.key(Key::PageUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(30.0)]);
+    // Without ticks or a step, a page is a tenth of the range.
+    let plain = h.add(Slider::new(0.0, 100.0, 0.0));
+    h.tree.set_focus(Some(plain));
+    h.key(Key::PageUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(10.0)]);
+}
+
+#[test]
+fn knobs_on_top_of_each_other_part_whichever_way_they_are_dragged() {
+    for (start, pressed_at, to, expected) in [
+        (
+            100.0,
+            LENGTH - 2.0,
+            0.5,
+            RangeChanged {
+                low: 50.0,
+                high: 100.0,
+            },
+        ),
+        (
+            0.0,
+            2.0,
+            0.5,
+            RangeChanged {
+                low: 0.0,
+                high: 50.0,
+            },
+        ),
+    ] {
+        let mut h = Harness::new();
+        let slider = h.add(Slider::range(0.0, 100.0, start, start));
+        h.down(h.at(slider, pressed_at, 9.0));
+        h.drag_to(h.at(slider, slider_x(to), 9.0));
+        h.up(h.at(slider, slider_x(to), 9.0));
+        assert_eq!(
+            values::<RangeChanged>(&h.messages()).last(),
+            Some(&expected),
+            "knobs at {start}"
+        );
+    }
+}
+
+#[test]
+fn stepping_a_huge_stepper_value_stays_where_it_is() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, f64::MAX, 1e300));
+    h.tree.set_focus(Some(stepper));
+    h.key(Key::ArrowUp);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1e300);
 }
