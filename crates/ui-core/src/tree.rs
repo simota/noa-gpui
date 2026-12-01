@@ -1981,6 +1981,12 @@ impl UiTree {
         }
     }
 
+    /// The size the tree was last laid out at ([`UiTree::prepare`]); `None` before the
+    /// first layout.
+    pub fn viewport(&self) -> Option<Size> {
+        self.viewport
+    }
+
     pub fn needs_update(&self, viewport: Size) -> bool {
         // Focus can be lost while a frame is put together (a hidden page held it); the
         // next `prepare` tells the widgets.
