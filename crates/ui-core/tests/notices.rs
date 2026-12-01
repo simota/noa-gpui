@@ -580,3 +580,23 @@ fn a_status_bar_spans_the_width_with_items_at_both_ends() {
     assert!(h.tree.window_rect(position).unwrap().right() > VIEWPORT.width - 20.0);
     assert_eq!(h.role(parts.bar), accesskit::Role::Status);
 }
+
+#[test]
+fn a_hover_card_closes_when_its_widget_is_removed() {
+    let mut h = Harness::new();
+    let (card, name, follow) = hover_card(&mut h);
+    h.tree.set_now(1.0);
+    h.dispatch(Event::PointerMove {
+        pos: h.at(name, 5.0, 5.0),
+    });
+    h.frame(1.0 + HOVER_CARD_DELAY);
+    let panel = h.tree.hover_card_overlay().expect("shown");
+    // The pointer rests on the card's panel while the app removes the widget.
+    h.dispatch(Event::PointerMove {
+        pos: h.at(follow, 2.0, 2.0),
+    });
+    h.tree.remove(card, &mut h.text);
+    h.prepare();
+    assert!(h.tree.hover_card_overlay().is_none());
+    assert!(!h.tree.contains(panel));
+}

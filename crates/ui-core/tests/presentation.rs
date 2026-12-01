@@ -965,3 +965,23 @@ fn the_font_panel_changes_family_typeface_and_size() {
     let preview = *children.last().unwrap();
     assert!(h.rect(preview).height > 26.0);
 }
+
+#[test]
+fn a_tooltip_closes_when_its_widget_is_removed_or_hidden() {
+    for hide in [false, true] {
+        let mut h = Harness::new();
+        let a = h.add(Button::new("A").tooltip("First"));
+        h.prepare();
+        h.hover(h.center(a));
+        h.run(1.0);
+        let tip = h.tree.tooltip_overlay().expect("shown");
+        if hide {
+            h.tree.set_hidden(a, true);
+        } else {
+            h.tree.remove(a, &mut h.text);
+        }
+        h.prepare();
+        assert!(h.tree.tooltip_overlay().is_none(), "hide: {hide}");
+        assert!(!h.tree.contains(tip), "hide: {hide}");
+    }
+}

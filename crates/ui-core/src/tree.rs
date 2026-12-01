@@ -1993,6 +1993,7 @@ impl UiTree {
     /// call.
     pub fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> Option<&DisplayList> {
         self.deliver_focus_changes(text);
+        self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
         let root = self.root?;
         let resized = self.viewport != Some(viewport);
@@ -3137,6 +3138,30 @@ impl UiTree {
             self.hover_card.source = found;
             self.hover_card.due = found.map(|_| self.now + HOVER_CARD_DELAY);
         }
+    }
+
+    /// Close the tooltip and hover card of a widget removed or hidden since they opened:
+    /// nothing else closes them until the pointer moves.
+    fn close_orphaned_popups(&mut self, text: &mut TextStore) {
+        let gone = |tree: &Self, id: WidgetId| !tree.contains(id) || tree.is_hidden_in_path(id);
+        if let Some((source, _)) = &self.tooltip.source
+            && gone(self, *source)
+        {
+            self.hide_tooltip(false, text);
+        }
+        if self.hover_card.panel.is_some()
+            && self
+                .hover_card
+                .source
+                .is_none_or(|source| gone(self, source))
+        {
+            self.hide_hover_card(text);
+        }
+    }
+
+    fn is_hidden_in_path(&self, id: WidgetId) -> bool {
+        self.ancestors(id)
+            .any(|a| self.node(a).is_some_and(|n| n.hidden))
     }
 
     fn show_hover_card(&mut self) {
