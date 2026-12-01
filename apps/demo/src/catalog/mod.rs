@@ -164,6 +164,13 @@ pub struct Catalog {
     #[cfg(feature = "native")]
     file_dialogs: Vec<FileDialogRequest>,
     file_transfers: Vec<noa_gpui_platform::FileTransfer>,
+    /// PDFs of the window to save (File › Export as PDF…).
+    pdf_exports: Vec<noa_gpui_platform::FileTransfer>,
+    /// For each transfer handed out and not yet answered, whether it is a PDF export
+    /// (answered here) or a section's.
+    awaiting: std::collections::VecDeque<bool>,
+    /// The images the sections draw, for the PDF.
+    images: Vec<(noa_gpui_scene::ImageId, noa_gpui_platform::RgbaImage)>,
     #[cfg(feature = "native")]
     alerts: Vec<AlertRequest>,
     meter: Meter,
@@ -360,6 +367,9 @@ impl Catalog {
             #[cfg(feature = "native")]
             file_dialogs: Vec::new(),
             file_transfers: Vec::new(),
+            pdf_exports: Vec::new(),
+            awaiting: std::collections::VecDeque::new(),
+            images: assets.pixels.clone(),
             #[cfg(feature = "native")]
             alerts: Vec::new(),
         };
@@ -383,6 +393,7 @@ impl Catalog {
             MenuItem::new("New Note Window")
                 .key(Shortcut::command('n'))
                 .enabled(cfg!(feature = "native")),
+            MenuItem::new("Export as PDF…").key(Shortcut::command('p')),
             MenuItem::separator(),
             MenuItem::new("Go to Top").key(Shortcut::command('t')),
         ];
@@ -440,6 +451,39 @@ impl Catalog {
         }
     }
 
+    /// Ask to save what the window shows as a one-page vector PDF, the size of the
+    /// window: a file panel on the desktop, a download on the Web.
+    fn export_pdf(&mut self, text: &mut TextStore) {
+        let Some(viewport) = self.tree.viewport() else {
+            return;
+        };
+        // Lay out again, so the menu the command was chosen from is gone.
+        self.tree.prepare(viewport, text);
+        let mut pdf = noa_gpui_platform::PdfDocument::new();
+        for (id, image) in &self.images {
+            pdf.set_image(*id, image.clone());
+        }
+        let background = Screen::background(self);
+        pdf.add_page(self.tree.display_list(), text, viewport, Some(background));
+        self.pdf_exports.push(noa_gpui_platform::FileTransfer::save(
+            "Export as PDF",
+            "catalog.pdf",
+            "PDF",
+            &["pdf"],
+            pdf.finish(),
+        ));
+    }
+
+    fn pdf_exported(&mut self, result: &noa_gpui_platform::FileTransferResult) {
+        use noa_gpui_platform::FileTransferResult;
+        let message = match result {
+            FileTransferResult::Saved { name, .. } => format!("Saved the window as {name}"),
+            FileTransferResult::Failed(reason) => format!("Could not save the PDF: {reason}"),
+            FileTransferResult::Cancelled | FileTransferResult::Opened(_) => return,
+        };
+        noa_gpui_core::widgets::Toast::new(message).show(&mut self.tree);
+    }
+
     fn section_index(&self, title: &str) -> Option<usize> {
         GROUPS
             .iter()
@@ -487,6 +531,7 @@ impl Catalog {
                     min_size: None,
                 });
             }
+            ("File", "Export as PDF…") => self.export_pdf(text),
             ("File", "Go to Top") | ("Help", "About This Catalog") => self.scroll_to(0),
             ("View", "Command Palette…") => self.open_palette(),
             ("Help", "Keyboard Shortcuts") => {
@@ -805,7 +850,11 @@ impl Screen for Catalog {
     }
 
     fn take_file_transfers(&mut self) -> Vec<noa_gpui_platform::FileTransfer> {
-        std::mem::take(&mut self.file_transfers)
+        let mut transfers = std::mem::take(&mut self.file_transfers);
+        self.awaiting.extend(transfers.iter().map(|_| false));
+        self.awaiting.extend(self.pdf_exports.iter().map(|_| true));
+        transfers.append(&mut self.pdf_exports);
+        transfers
     }
 
     fn file_transfer_finished(
@@ -813,6 +862,10 @@ impl Screen for Catalog {
         result: noa_gpui_platform::FileTransferResult,
         text: &mut TextStore,
     ) {
+        if self.awaiting.pop_front() == Some(true) {
+            self.pdf_exported(&result);
+            return;
+        }
         self.with_demos(text, |demo, cx| demo.file_transfer_finished(cx, &result));
     }
 
@@ -1318,6 +1371,105 @@ mod tests {
         // An answer nobody asked for is ignored.
         catalog.file_transfer_finished(FileTransferResult::Failed("late".into()), &mut text);
         assert!(!shows(&catalog, "could not import: late"));
+    }
+
+    #[test]
+    fn export_as_pdf_saves_the_window_with_its_images_and_says_where() {
+        use noa_gpui_core::widgets::Toast;
+        use noa_gpui_platform::{FileTransfer, FileTransferResult};
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        // Where the banner image shows.
+        let index = catalog.section_index("Visual effect view").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        // The palette lists it with the other menu items.
+        catalog.open_palette();
+        let (palette, _) = catalog.palette.clone().unwrap();
+        assert!(
+            catalog
+                .tree
+                .get::<CommandPalette>(palette)
+                .unwrap()
+                .commands()
+                .iter()
+                .any(|c| c.title() == "Export as PDF…")
+        );
+        catalog.tree.close_overlay(palette, &mut text);
+
+        catalog.perform("File", "Export as PDF…", &mut text);
+        let transfers = catalog.take_file_transfers();
+        let [
+            FileTransfer::Save {
+                file_name,
+                contents,
+                filters,
+                ..
+            },
+        ] = transfers.as_slice()
+        else {
+            panic!("one save: {transfers:?}");
+        };
+        assert_eq!(file_name, "catalog.pdf");
+        assert_eq!(filters, &[("PDF".to_owned(), vec!["pdf".to_owned()])]);
+        let pdf = String::from_utf8_lossy(contents);
+        assert!(pdf.starts_with("%PDF-"), "a PDF file");
+        assert!(
+            pdf.contains("/MediaBox [0 0 1280 800]"),
+            "the window's size"
+        );
+        assert!(pdf.contains("/Subtype /Image"), "the banner is embedded");
+        assert!(pdf.trim_end().ends_with("%%EOF"));
+
+        let toasts = |c: &Catalog| -> Vec<String> {
+            // Toasts sit in a stack overlay.
+            c.tree
+                .overlays()
+                .flat_map(|o| c.tree.children(o).iter().copied())
+                .filter_map(|t| c.tree.get::<Toast>(t))
+                .map(|t| t.message().to_owned())
+                .collect()
+        };
+        catalog.file_transfer_finished(
+            FileTransferResult::Saved {
+                name: "catalog.pdf".into(),
+                path: None,
+            },
+            &mut text,
+        );
+        assert_eq!(toasts(&catalog), ["Saved the window as catalog.pdf"]);
+
+        // A section's transfer asked for in the same frame is answered first, and goes
+        // to the section, not to the PDF.
+        catalog
+            .file_transfers
+            .push(FileTransfer::open("Other", "CSV", &["csv"]));
+        catalog.perform("File", "Export as PDF…", &mut text);
+        assert_eq!(catalog.take_file_transfers().len(), 2);
+        assert_eq!(catalog.awaiting, [false, true]);
+        catalog.file_transfer_finished(FileTransferResult::Failed("disk full".into()), &mut text);
+        assert!(
+            !toasts(&catalog)
+                .iter()
+                .any(|t| t == "Could not save the PDF: disk full")
+        );
+        catalog.file_transfer_finished(FileTransferResult::Failed("disk full".into()), &mut text);
+        assert!(
+            toasts(&catalog)
+                .iter()
+                .any(|t| t == "Could not save the PDF: disk full")
+        );
+        assert!(catalog.awaiting.is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // Opening and saving files in the real Web build, in headless Chromium: the data
-// grid's Export CSV… downloads the grid, and Import CSV… reads a file chosen in the
-// browser's file chooser (`FileTransfer`, crates/ui-platform/src/web_files.rs).
+// grid's Export CSV… downloads the grid, Import CSV… reads a file chosen in the
+// browser's file chooser (`FileTransfer`, crates/ui-platform/src/web_files.rs), and
+// File › Export as PDF… downloads the window as a PDF.
 //
 //   ./apps/web/build.sh            # or a directory with the same files: NOA_WEB_DIST=...
 //   node --test apps/web/tests/files.e2e.mjs
@@ -147,4 +148,17 @@ test("a file the grid cannot show leaves it as it was", async () => {
   await (await chooser).setFiles({ name: "empty.csv", mimeType: "text/csv", buffer: Buffer.from("Region,Jan\n") });
   await eventually(() => shows("could not import empty.csv: the file has no rows"), true);
   assert.deepEqual(await rows(2), before);
+});
+
+test("Export as PDF… (the command key with P) downloads the window as a PDF", async () => {
+  const command = process.platform === "darwin" ? "Meta" : "Control";
+  const download = app.waitForEvent("download", { timeout: 30_000 });
+  await app.keyboard.press(`${command}+P`);
+  const file = await download;
+  assert.equal(file.suggestedFilename(), "catalog.pdf");
+  const pdf = readFileSync(await file.path(), "latin1");
+  assert.match(pdf, /^%PDF-/);
+  assert.match(pdf, /\/MediaBox \[0 0 1280 800\]/, "the window's size");
+  assert.match(pdf.trimEnd(), /%%EOF$/);
+  await eventually(() => shows("Saved the window as catalog.pdf"), true, "a toast says so");
 });

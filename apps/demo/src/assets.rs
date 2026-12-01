@@ -1,6 +1,6 @@
 //! Procedurally generated images, so the demo ships no image files.
 
-use noa_gpui_render_wgpu::{Renderer, wgpu};
+use noa_gpui_render_wgpu::{Renderer, RgbaImage, wgpu};
 use noa_gpui_scene::ImageId;
 
 const ICON: u32 = 32;
@@ -8,6 +8,9 @@ const ICON: u32 = 32;
 pub struct Assets {
     pub icons: [ImageId; 4],
     pub banner: ImageId,
+    /// The pixels of each image, for writing them where the GPU's copy cannot go (a
+    /// PDF).
+    pub pixels: Vec<(ImageId, RgbaImage)>,
 }
 
 impl Assets {
@@ -17,6 +20,7 @@ impl Assets {
 
     /// `create` receives width, height and RGBA8 pixels.
     pub fn generate(mut create: impl FnMut(u32, u32, &[u8]) -> ImageId) -> Self {
+        let mut pixels = Vec::new();
         let mut upload = |w: u32, h: u32, f: &dyn Fn(f32, f32) -> [u8; 4]| {
             let mut rgba = Vec::with_capacity((w * h * 4) as usize);
             for y in 0..h {
@@ -26,7 +30,14 @@ impl Assets {
                     rgba.extend_from_slice(&f(u, v));
                 }
             }
-            create(w, h, &rgba)
+            let id = create(w, h, &rgba);
+            let image = RgbaImage {
+                width: w,
+                height: h,
+                pixels: rgba,
+            };
+            pixels.push((id, image));
+            id
         };
 
         let disc = upload(ICON, ICON, &|u, v| {
@@ -63,6 +74,7 @@ impl Assets {
         Self {
             icons: [disc, ring, checker, gradient],
             banner,
+            pixels,
         }
     }
 }
