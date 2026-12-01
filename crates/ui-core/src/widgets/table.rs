@@ -1331,9 +1331,11 @@ impl TableView {
         if !self.cell_mode {
             return false;
         }
+        // Only cells that are shown: neither rows the filter hides nor hidden columns
+        // can be focused.
         let shown = changes.iter().filter_map(|c| {
             let pos = *self.position.get(c.row)?;
-            (pos != HIDDEN).then_some((pos, c.column))
+            (pos != HIDDEN && self.is_column_visible(c.column)).then_some((pos, c.column))
         });
         let Some((top, bottom, left, right)) = shown.fold(None, |acc, (pos, c)| {
             Some(match acc {

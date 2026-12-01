@@ -1233,6 +1233,34 @@ fn set_visible(h: &mut Harness, id: WidgetId, column: usize, visible: bool) {
 }
 
 #[test]
+fn undo_neither_focuses_nor_edits_a_hidden_column() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 5, 0);
+    h.click(cell(&h, id, 1, 1));
+    h.tree.clipboard().write_text("a\tb");
+    h.key_with(Key::Char('v'), CMD);
+    assert_eq!(table(&h, id).focused_cell().map(|(_, c)| c), Some(2));
+    set_visible(&mut h, id, 2, false);
+    for redo in [false, true] {
+        let modifiers = Modifiers { shift: redo, ..CMD };
+        h.key_with(Key::Char('z'), modifiers);
+        let (_, column) = table(&h, id).focused_cell().unwrap();
+        assert!(
+            table(&h, id).is_column_visible(column),
+            "focus on hidden {column}"
+        );
+        h.key(Key::Enter);
+        if let Some((_, column)) = table(&h, id).editing_cell() {
+            assert!(
+                table(&h, id).is_column_visible(column),
+                "editing hidden {column}"
+            );
+            h.key(Key::Escape);
+        }
+    }
+}
+
+#[test]
 fn the_keyboard_passes_over_hidden_columns_of_a_data_grid() {
     let mut h = Harness::new();
     let id = data_grid(&mut h, 5, 0);
