@@ -150,6 +150,23 @@ pub trait Screen {
     #[cfg(feature = "native")]
     fn file_dialog_finished(&mut self, _result: FileDialogResult, _text: &mut TextStore) {}
 
+    /// Files to open or save by their contents, collected since the last call: the
+    /// OS's panels on the desktop, the browser's file chooser and downloads on the Web
+    /// (see [`crate::FileTransfer`]). Read after each input event, so ask for one while
+    /// handling a click or key: the Web shows its chooser only then.
+    fn take_file_transfers(&mut self) -> Vec<crate::FileTransfer> {
+        Vec::new()
+    }
+
+    /// How a transfer from [`Screen::take_file_transfers`] ended; one call for each,
+    /// in the order they were asked for.
+    fn file_transfer_finished(
+        &mut self,
+        _result: crate::FileTransferResult,
+        _text: &mut TextStore,
+    ) {
+    }
+
     /// Alerts to show, collected since the last call. They are shown one after the
     /// other, each answered through [`Screen::alert_finished`] before the next.
     #[cfg(feature = "native")]

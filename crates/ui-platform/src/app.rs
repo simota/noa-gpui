@@ -187,6 +187,9 @@ pub struct App {
     /// The accessibility tree as ARIA elements inside the canvas.
     #[cfg(target_arch = "wasm32")]
     web_a11y: Option<crate::web_a11y::WebA11y>,
+    /// The file chooser and downloads of the main screen's file transfers.
+    #[cfg(target_arch = "wasm32")]
+    web_files: Option<crate::web_files::WebFiles>,
     #[cfg(feature = "native")]
     stylesheet: Option<crate::stylesheet::StyleSheetWatcher>,
     #[cfg(feature = "native")]
@@ -250,6 +253,8 @@ impl App {
             web_ime: crate::web_ime::WebIme::new(&canvas, &waker),
             #[cfg(target_arch = "wasm32")]
             web_a11y: crate::web_a11y::WebA11y::new(&canvas, &waker),
+            #[cfg(target_arch = "wasm32")]
+            web_files: crate::web_files::WebFiles::new(),
             #[cfg(all(feature = "native", any(target_os = "macos", target_os = "windows")))]
             system_menus: crate::system_menu::SystemMenus::new(&options),
             #[cfg(all(feature = "native", target_os = "linux"))]
@@ -772,6 +777,59 @@ impl App {
         }
     }
 
+    /// Carry out the file transfers the main screen asked for and hand back how each
+    /// ended: with the OS's panels on the desktop, one after the other; on the Web the
+    /// chooser answers later, and its answer is handed back on a later call.
+    fn run_file_transfers(&mut self) {
+        let Some(gfx) = &mut self.gfx else {
+            return;
+        };
+        let transfers = gfx.screen.take_file_transfers();
+        let mut finished: Vec<crate::files::FileTransferResult> = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        match &mut self.web_files {
+            Some(files) => {
+                for transfer in transfers {
+                    files.start(transfer, &self.waker);
+                }
+                finished = files.take_finished();
+            }
+            None => finished.extend(transfers.iter().map(|_| {
+                crate::files::FileTransferResult::Failed("the page has no document".into())
+            })),
+        }
+        #[cfg(all(
+            feature = "native",
+            any(target_os = "macos", target_os = "windows", target_os = "linux")
+        ))]
+        if let Some(window) = &self.window {
+            finished.extend(
+                transfers
+                    .into_iter()
+                    .map(|transfer| desktop_file_transfer(window, transfer)),
+            );
+        }
+        #[cfg(not(any(
+            target_arch = "wasm32",
+            all(
+                feature = "native",
+                any(target_os = "macos", target_os = "windows", target_os = "linux")
+            )
+        )))]
+        finished.extend(transfers.iter().map(|_| {
+            crate::files::FileTransferResult::Failed("files cannot be opened or saved here".into())
+        }));
+        if finished.is_empty() {
+            return;
+        }
+        for result in finished {
+            gfx.screen.file_transfer_finished(result, &mut self.text);
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
     /// Show the alerts the screen asked for (the OS's own), one after the other, and
     /// hand back each answer.
     #[cfg(all(
@@ -988,6 +1046,51 @@ fn cursor_icon(cursor: noa_gpui_core::Cursor) -> winit::window::CursorIcon {
     }
 }
 
+/// Show the OS's open or save panel for `transfer` and read or write the file chosen.
+#[cfg(all(
+    feature = "native",
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+fn desktop_file_transfer(
+    window: &Window,
+    transfer: crate::files::FileTransfer,
+) -> crate::files::FileTransferResult {
+    use crate::files::{FileTransfer, FileTransferResult, read_files, write_file};
+    let dialog = |title: &str, filters: &[(String, Vec<String>)]| {
+        let mut dialog = rfd::FileDialog::new().set_title(title).set_parent(window);
+        for (name, extensions) in filters {
+            dialog = dialog.add_filter(name, extensions);
+        }
+        dialog
+    };
+    match transfer {
+        FileTransfer::Open {
+            title,
+            filters,
+            multiple,
+        } => {
+            let dialog = dialog(&title, &filters);
+            let paths = if multiple {
+                dialog.pick_files()
+            } else {
+                dialog.pick_file().map(|p| vec![p])
+            };
+            paths.map_or(FileTransferResult::Cancelled, |paths| read_files(&paths))
+        }
+        FileTransfer::Save {
+            title,
+            file_name,
+            filters,
+            contents,
+        } => dialog(&title, &filters)
+            .set_file_name(&file_name)
+            .save_file()
+            .map_or(FileTransferResult::Cancelled, |path| {
+                write_file(path, &contents)
+            }),
+    }
+}
+
 /// The visibility to switch the main window to, if `request` changes it.
 fn visibility_change(hidden: bool, request: Option<bool>) -> Option<bool> {
     request.filter(|&visible| visible == hidden)
@@ -1170,6 +1273,7 @@ impl ApplicationHandler<Wake> for App {
             any(target_os = "macos", target_os = "windows", target_os = "linux")
         ))]
         self.run_file_dialogs();
+        self.run_file_transfers();
         #[cfg(all(
             feature = "native",
             any(target_os = "macos", target_os = "windows", target_os = "linux")

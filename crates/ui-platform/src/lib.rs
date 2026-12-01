@@ -7,6 +7,7 @@ mod accessibility;
 mod app;
 #[cfg(feature = "native")]
 mod clipboard;
+mod files;
 #[cfg(feature = "native")]
 mod headless;
 #[cfg(all(feature = "native", target_os = "macos"))]
@@ -35,6 +36,8 @@ mod web_a11y;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_aria;
 #[cfg(target_arch = "wasm32")]
+mod web_files;
+#[cfg(target_arch = "wasm32")]
 mod web_ime;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_text;
@@ -52,6 +55,7 @@ mod windows;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::WindowBackground;
 pub use app::{App, AppOptions, FrameReport, Setup};
+pub use files::{FileTransfer, FileTransferResult, OpenedFile};
 #[cfg(feature = "native")]
 pub use headless::Headless;
 pub use input::command_is_meta;
