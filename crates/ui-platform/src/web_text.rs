@@ -22,6 +22,7 @@ pub(crate) struct DomModifiers {
     pub meta: bool,
     /// `getModifierState("AltGraph")`: AltGr, which Windows browsers also report as
     /// Ctrl+Alt. It types characters (`@` on a German keyboard) rather than shortcuts.
+    /// Ignored on Apple platforms, where Option may be reported as AltGraph.
     pub alt_graph: bool,
 }
 
@@ -121,8 +122,9 @@ impl WebTextInput {
                 prevent_default: false,
             };
         }
-        let shortcut = ((key.modifiers.ctrl && !key.modifiers.alt_graph) || key.modifiers.meta)
-            && clipboard.is_none();
+        let altgr = key.modifiers.alt_graph && !self.command_is_meta;
+        let shortcut =
+            ((key.modifiers.ctrl && !altgr) || key.modifiers.meta) && clipboard.is_none();
         let (key, named) = match named_key(key.key) {
             Some(named) => (named, true),
             None => (character_key(key.key), false),
@@ -203,8 +205,9 @@ impl WebTextInput {
     }
 
     fn modifiers_changed(&mut self, dom: DomModifiers) -> Vec<Event> {
-        // AltGr is neither Ctrl nor Alt (the desktop leaves it out too).
-        let dom = if dom.alt_graph {
+        // AltGr is neither Ctrl nor Alt (the desktop leaves it out too). Not on Apple
+        // platforms, where a browser may report Option as AltGraph: Option is Alt there.
+        let dom = if dom.alt_graph && !self.command_is_meta {
             DomModifiers {
                 ctrl: false,
                 alt: false,
@@ -395,6 +398,22 @@ mod tests {
                 }
             }
         }
+        // On a Mac, where browsers may report Option as AltGraph, Option stays Alt
+        // (Option+Arrow moves by words).
+        let mut mac = WebTextInput::new(true);
+        let option = DomModifiers {
+            alt: true,
+            alt_graph: true,
+            ..Default::default()
+        };
+        let outcome = mac.key_down(DomKey {
+            modifiers: option,
+            ..key("ArrowLeft")
+        });
+        let Some(Event::KeyDown { modifiers, .. }) = outcome.events.last() else {
+            panic!("expected a key, got {:?}", outcome.events);
+        };
+        assert!(modifiers.alt);
         // Ctrl+Alt without AltGr is still a shortcut.
         let outcome = input.key_down(DomKey {
             modifiers: DomModifiers {
