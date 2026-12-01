@@ -180,7 +180,7 @@ pub(crate) fn parse_numbers(s: &str) -> Option<Vec<f32>> {
 }
 
 /// Item paths (titles from the top down) as one line: titles joined by `/`, with `/`
-/// and `\` in titles escaped by a backslash.
+/// and `\` in titles escaped by a backslash and line breaks written as `\n` and `\r`.
 pub(crate) fn join_path<'a>(titles: impl IntoIterator<Item = &'a str>) -> String {
     let mut out = String::new();
     for (i, title) in titles.into_iter().enumerate() {
@@ -188,10 +188,16 @@ pub(crate) fn join_path<'a>(titles: impl IntoIterator<Item = &'a str>) -> String
             out.push('/');
         }
         for c in title.chars() {
-            if matches!(c, '/' | '\\') {
-                out.push('\\');
+            // Line breaks are escaped too: a widget's state keeps one path per line.
+            match c {
+                '/' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                _ => out.push(c),
             }
-            out.push(c);
         }
     }
     out
@@ -256,5 +262,7 @@ mod tests {
     fn paths_escape_slashes() {
         let path = join_path(["Places", "a/b", "c\\d"]);
         assert_eq!(path, "Places/a\\/b/c\\\\d");
+        assert_eq!(join_path(["a\nb", "c\r\nd"]), "a\\nb/c\\r\\nd");
+        assert_ne!(join_path(["a\nb"]), join_path(["a\\nb"]));
     }
 }
