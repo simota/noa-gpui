@@ -921,6 +921,23 @@ fn page_keys_move_a_slider_at_least_one_step() {
 }
 
 #[test]
+fn a_knob_dragged_into_the_other_stops_there() {
+    let mut h = Harness::new();
+    let slider = h.add(Slider::range(0.0, 100.0, 30.0, 50.0));
+    h.down(h.at(slider, slider_x(0.3), 9.0));
+    h.drag_to(h.at(slider, slider_x(0.7), 9.0));
+    h.drag_to(h.at(slider, slider_x(0.8), 9.0));
+    h.up(h.at(slider, slider_x(0.8), 9.0));
+    assert_eq!(
+        values::<RangeChanged>(&h.messages()).last(),
+        Some(&RangeChanged {
+            low: 50.0,
+            high: 50.0
+        })
+    );
+}
+
+#[test]
 fn knobs_on_top_of_each_other_part_whichever_way_they_are_dragged() {
     for (start, pressed_at, to, expected) in [
         (

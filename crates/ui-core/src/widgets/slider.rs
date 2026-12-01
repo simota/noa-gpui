@@ -29,6 +29,9 @@ pub struct Slider {
     length: f32,
     size: ControlSize,
     dragging: bool,
+    /// The press found the range knobs on top of each other: the first move picks the
+    /// one that can go its way.
+    parting: bool,
     /// The upper value of a range slider (`value` is the lower one).
     high: Option<f64>,
     high_active: bool,
@@ -56,6 +59,7 @@ impl Slider {
             length: 160.0,
             size: ControlSize::Regular,
             dragging: false,
+            parting: false,
             high: None,
             high_active: false,
         }
@@ -425,6 +429,7 @@ impl Widget for Slider {
                 self.dragging = true;
                 cx.capture_pointer();
                 let value = self.value_at(cx.local(*pos), cx.size());
+                self.parting = self.high == Some(self.value);
                 if let Some(high) = self.high {
                     // The nearer knob; past the upper one (or on it, to the right),
                     // the upper one.
@@ -437,13 +442,16 @@ impl Widget for Slider {
             }
             Event::PointerMove { pos } if self.dragging => {
                 let value = self.value_at(cx.local(*pos), cx.size());
-                // Knobs on top of each other part the way the pointer goes: the upper
-                // one cannot pass below the lower one, nor the lower above the upper.
-                if let Some(high) = self.high
+                // Knobs pressed on top of each other part the way the pointer goes:
+                // the upper one cannot pass below the lower one, nor the lower above
+                // the upper. A knob dragged into the other stops there.
+                if self.parting
+                    && let Some(high) = self.high
                     && high == self.value
                     && value != high
                 {
                     self.high_active = value > high;
+                    self.parting = false;
                 }
                 self.change(cx, value);
                 cx.set_handled();
