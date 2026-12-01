@@ -53,8 +53,12 @@ impl FileTransfer {
     ) -> Self {
         let file_name = file_name.into();
         let mut extensions: Vec<&str> = extensions.to_vec();
+        // As `Path::extension` reads it: a dotfile (`.bashrc`) or a name ending in a
+        // dot has none.
         if extensions.is_empty()
-            && let Some((_, extension)) = file_name.rsplit_once('.')
+            && let Some(extension) = std::path::Path::new(&file_name)
+                .extension()
+                .and_then(|e| e.to_str())
         {
             extensions.push(extension);
         }
@@ -81,13 +85,14 @@ impl FileTransfer {
 }
 
 fn filters(kind: String, extensions: &[&str]) -> Vec<(String, Vec<String>)> {
+    let extensions: Vec<String> = extensions
+        .iter()
+        .map(|e| e.trim_start_matches('.').to_owned())
+        .filter(|e| !e.is_empty())
+        .collect();
     if extensions.is_empty() {
         return Vec::new();
     }
-    let extensions = extensions
-        .iter()
-        .map(|e| e.trim_start_matches('.').to_owned())
-        .collect();
     vec![(kind, extensions)]
 }
 
@@ -342,6 +347,18 @@ mod tests {
             }
         );
         assert_eq!(save.clone().multiple(true), save, "saves stay single");
+        // A dotfile or a name ending in a dot has no extension: any file goes.
+        for name in [".bashrc", "archive.", "README"] {
+            let FileTransfer::Save { filters, .. } = FileTransfer::save("E", name, "Any", &[], "")
+            else {
+                unreachable!()
+            };
+            assert_eq!(filters, Vec::<(String, Vec<String>)>::new(), "{name}");
+        }
+        let FileTransfer::Open { filters, .. } = FileTransfer::open("I", "Any", &["", "."]) else {
+            unreachable!()
+        };
+        assert!(filters.is_empty(), "no empty extension is offered");
     }
 
     #[test]
