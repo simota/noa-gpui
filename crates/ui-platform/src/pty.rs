@@ -135,6 +135,8 @@ impl Pty {
         }
         let master = File::from(master);
         let mut reader = master.try_clone()?;
+        // Before the program starts: past that point an error must reap it.
+        let mut writer = master.try_clone()?;
         let (send, output) = mpsc::channel();
         let mut child = command.spawn()?;
         drop(command);
@@ -159,7 +161,6 @@ impl Pty {
                 drop(send);
                 reader_waker.wake();
             });
-        let mut writer = master.try_clone()?;
         let (input, typed) = mpsc::channel::<Vec<u8>>();
         let spawned = spawned.and_then(|_| {
             std::thread::Builder::new()
