@@ -254,6 +254,9 @@ impl Menu {
 
     fn step(&self, forward: bool) -> Option<usize> {
         let n = self.items.len();
+        if n == 0 {
+            return None;
+        }
         let start = self.highlighted.unwrap_or(if forward { n - 1 } else { 0 });
         (1..=n)
             .map(|k| {
