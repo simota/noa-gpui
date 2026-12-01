@@ -435,6 +435,10 @@ impl Scroller {
                 true
             }
             Event::PointerMove { pos } => {
+                if !cx.has_capture() {
+                    // Disabling or hiding the widget took the capture without a PointerUp.
+                    self.dragging = None;
+                }
                 let Some((axis, grab)) = self.dragging else {
                     return false;
                 };

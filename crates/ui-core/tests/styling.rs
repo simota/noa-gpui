@@ -790,6 +790,79 @@ fn positional_selectors_keep_matching_while_one_row_changes_state() {
 }
 
 #[test]
+fn positions_without_sibling_combinators_keep_later_siblings_styled_through_state_changes() {
+    // Positions only change with the child list, so hover and class changes restyle
+    // the changed node's subtree; its later siblings must keep their own styles.
+    let mut tree = UiTree::new();
+    let root = root(&mut tree);
+    tree.set_stylesheet(
+        StyleSheet::parse(
+            r#"
+            .card:nth-child(2n) > Container { background-color: theme(outline); }
+            .card:hover > Container { background-color: theme(accent); }
+            .card:last-child > Container { border-radius: 3px; }
+            .hot > Container { border-width: 2px; }
+            "#,
+        )
+        .unwrap(),
+    );
+    let cards: Vec<_> = (0..3)
+        .map(|_| tree.insert(Some(root), sized(100.0, 40.0)))
+        .collect();
+    let inners: Vec<_> = cards
+        .iter()
+        .map(|&card| tree.insert(Some(card), sized(20.0, 20.0)))
+        .collect();
+    for &card in &cards {
+        tree.set_style_meta(card, StyleMeta::new().class("card"));
+    }
+    let mut text = text_store();
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let expect = |tree: &UiTree, hovered: Option<usize>, hot: Option<usize>| {
+        for (i, &inner) in inners.iter().enumerate() {
+            let style = tree.computed_style(inner).unwrap();
+            let background = if hovered == Some(i) {
+                Some(Role::Accent.into())
+            } else if i % 2 == 1 {
+                Some(Role::Outline.into())
+            } else {
+                None
+            };
+            assert_eq!(style.background_color, background, "inner {i}");
+            assert_eq!(style.border_radius, (i == 2).then_some(3.0), "inner {i}");
+            assert_eq!(
+                style.border_width,
+                (hot == Some(i)).then_some(2.0),
+                "inner {i}"
+            );
+        }
+    };
+    expect(&tree, None, None);
+
+    for (card, y) in [(1, 60.0), (0, 20.0), (2, 100.0)] {
+        tree.dispatch(
+            Event::PointerMove {
+                pos: Point::new(60.0, y),
+            },
+            &mut text,
+        );
+        tree.prepare(VIEWPORT, &mut text);
+        expect(&tree, Some(card), None);
+    }
+
+    tree.set_style_meta(cards[0], StyleMeta::new().class("card").class("hot"));
+    tree.prepare(VIEWPORT, &mut text);
+    expect(&tree, Some(2), Some(0));
+
+    // The child list changes: positions are resolved again.
+    tree.remove(cards[2], &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    let style = tree.computed_style(inners[1]).unwrap();
+    assert_eq!(style.border_radius, Some(3.0));
+    assert_eq!(style.background_color, Some(Role::Outline.into()));
+}
+
+#[test]
 fn focus_visible_is_for_focus_that_did_not_come_from_a_press() {
     let mut tree = UiTree::new();
     let root = root(&mut tree);

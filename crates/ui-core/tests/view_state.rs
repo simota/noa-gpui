@@ -431,6 +431,35 @@ fn an_outline_finds_its_expanded_items_by_their_titles() {
 }
 
 #[test]
+fn an_outline_item_whose_title_has_a_line_break_keeps_its_state() {
+    let outline = || {
+        OutlineView::new(vec![
+            OutlineItem::new("Q1\nReport")
+                .expanded(true)
+                .child(OutlineItem::new("Sales\r\nEast").child(OutlineItem::new("x"))),
+        ])
+    };
+    let mut h = Harness::new();
+    let o = h.add(outline());
+    h.tree.set_autosave_name(o, "reports");
+    // Close the first item and open the one inside it.
+    h.tree.update::<OutlineView, _>(o, |v, cx| {
+        v.set_expanded(cx, 1, true);
+        v.set_expanded(cx, 0, false);
+    });
+    let saved = h.saved();
+    assert_eq!(saved.get("reports").map(|s| s.lines().count()), Some(2));
+
+    let mut next = Harness::new();
+    next.tree.restore_view_state(saved);
+    let o = next.add(outline());
+    next.tree.set_autosave_name(o, "reports");
+    next.prepare();
+    let view = next.tree.get::<OutlineView>(o).unwrap();
+    assert!(!view.is_expanded(0) && view.is_expanded(1));
+}
+
+#[test]
 fn collapsing_an_outline_item_on_restore_moves_a_hidden_selection_to_it() {
     let mut h = Harness::new();
     let o = h.add(places(false));

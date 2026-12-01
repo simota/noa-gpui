@@ -250,13 +250,15 @@ impl<K> LayoutTree<K> {
     ///
     /// Each axis must be fixed by something other than the node's content: a length, a
     /// percentage or flex-stretch of a parent that is itself fixed, or flexing with a fixed
-    /// basis and minimum among fixed siblings. Conservative: unknown cases count as
-    /// content-sized.
+    /// basis and minimum among fixed siblings. Its padding, border and size limits must
+    /// not be percentages of the parent, which a layout of the node alone cannot see.
+    /// Conservative: unknown cases count as content-sized.
     pub fn is_boundary(&self, node: LayoutId) -> bool {
         let style = self.style(node);
         style.display != taffy::Display::None
             && style.position != taffy::Position::Absolute
             && style.aspect_ratio.is_none()
+            && !depends_on_parent(style)
             && self.fixed(node, Axis::X, 0)
             && self.fixed(node, Axis::Y, 0)
     }
@@ -379,6 +381,25 @@ impl<K> LayoutTree<K> {
             ),
         }
     }
+}
+
+/// Whether `style` gives the node's padding, border or size limits as a part of its
+/// parent's size: laid out alone (as a root), the node would take them as a part of
+/// its own size instead.
+fn depends_on_parent(style: &Style) -> bool {
+    use taffy::style::{ExpandedLengthPercentage as P, ExpandedLengthPercentageAuto as A};
+    let edges = [style.padding, style.border];
+    let edges_fixed = edges.iter().all(|r| {
+        [r.left, r.right, r.top, r.bottom]
+            .iter()
+            .all(|v| matches!(v.expand(), P::Length(_)))
+    });
+    let limits_fixed = [style.min_size, style.max_size].iter().all(|s| {
+        [s.width, s.height]
+            .iter()
+            .all(|v| matches!(v.expand(), A::Length(_) | A::Auto))
+    });
+    !(edges_fixed && limits_fixed)
 }
 
 #[cfg(test)]
@@ -512,6 +533,65 @@ mod tests {
         run(&mut tree, &mut measured);
         assert!(measured.iter().all(|&k| k == 1), "measured {measured:?}");
         assert!(!measured.is_empty());
+    }
+
+    #[test]
+    fn a_boundary_lays_out_alone_as_the_whole_tree_lays_it_out() {
+        // Percentages of the parent in the node's own padding, border and limits.
+        let styles = [
+            Style {
+                padding: Rect {
+                    left: percent(0.1),
+                    ..Rect::zero()
+                },
+                ..fixed(100.0, 100.0)
+            },
+            Style {
+                border: Rect {
+                    top: percent(0.05),
+                    ..Rect::zero()
+                },
+                ..fixed(100.0, 100.0)
+            },
+            Style {
+                max_size: Size {
+                    width: percent(0.5),
+                    height: auto(),
+                },
+                ..fixed(300.0, 100.0)
+            },
+            Style {
+                padding: Rect::length(5.0),
+                ..fixed(100.0, 100.0)
+            },
+        ];
+        for style in styles {
+            let mut tree: LayoutTree<u32> = LayoutTree::new();
+            let leaf = tree.add(fixed(10.0, 10.0), None);
+            let node = tree.add(
+                Style {
+                    flex_shrink: 0.0,
+                    ..style.clone()
+                },
+                None,
+            );
+            tree.set_children(node, &[leaf]);
+            let root = tree.add(fixed(400.0, 400.0), None);
+            tree.set_children(root, &[node]);
+            let viewport = noa_gpui_scene::Size::new(400.0, 400.0);
+            tree.compute(root, viewport, |_, _| noa_gpui_scene::Size::new(0.0, 0.0));
+            let whole = (tree.layout(node).rect, tree.layout(leaf).rect);
+            if !tree.is_boundary(node) {
+                continue;
+            }
+            let r = whole.0;
+            tree.compute_subtree(
+                node,
+                noa_gpui_scene::Size::new(r.width, r.height),
+                |_, _| noa_gpui_scene::Size::new(0.0, 0.0),
+            );
+            assert_eq!(tree.layout(leaf).rect, whole.1, "{style:?}");
+        }
     }
 
     #[test]

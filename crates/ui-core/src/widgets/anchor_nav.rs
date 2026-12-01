@@ -54,7 +54,8 @@ impl AnchorNav {
             scroll,
             entries: Vec::new(),
             anchors: Vec::new(),
-            active: Some(0),
+            // The first anchor, once there is one.
+            active: None,
             active_text: CachedText::default(),
             margin: 0.0,
             synced: Some(0.0),
@@ -72,6 +73,9 @@ impl AnchorNav {
 
     /// `target` is a widget inside the scroll view.
     pub fn anchor(mut self, title: impl Into<String>, target: WidgetId) -> Self {
+        if self.anchors.is_empty() {
+            self.active = Some(0);
+        }
         self.anchors.push(self.entries.len());
         self.push(title.into(), Some(target));
         self
@@ -155,11 +159,12 @@ impl AnchorNav {
             .rposition(|top| top.is_some_and(|y| y <= probe))
             .unwrap_or(0);
         let before = this.active;
-        tree.update::<AnchorNav, _>(nav, |n, cx| {
+        let after = tree.update::<AnchorNav, _>(nav, |n, cx| {
             n.synced = Some(offset);
             n.set_active(cx, Some(active));
+            n.active
         });
-        before != Some(active)
+        after.is_some_and(|after| after != before)
     }
 
     /// Scrolls to the top of the scroll view, less the [`AnchorNav::scroll_margin`].
@@ -321,6 +326,12 @@ impl Widget for AnchorNav {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed.is_some() && !cx.has_capture() {
+            self.pressed = None;
+            cx.request_paint();
+        }
         match event {
             Event::PointerMove { pos } => {
                 let hovered = self.anchor_at(cx.local(*pos).y);

@@ -882,3 +882,41 @@ fn underlined_segments_are_tabs_with_a_line_under_the_selected_one() {
     assert!(lines[0].x >= first.right());
     assert_eq!(inks, [theme.muted, theme.text, theme.muted]);
 }
+
+#[test]
+fn a_button_disabled_mid_press_is_not_drawn_pressed_once_enabled() {
+    use noa_gpui_core::widgets::{Label, Pressable};
+    let drawn = |press: bool, pressable: bool| {
+        let mut h = Harness::new();
+        let id = if pressable {
+            let id = h.add(Pressable::new(Style::default()).label("Box"));
+            h.tree.insert(Some(id), Label::new("Box"));
+            id
+        } else {
+            h.add(Button::new("OK").default_button(true))
+        };
+        h.prepare();
+        let pos = h.center(id);
+        if press {
+            let button = PointerButton::Primary;
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            h.tree.set_enabled(id, false);
+            h.prepare();
+            h.tree
+                .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+            h.tree.set_enabled(id, true);
+        }
+        h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+        h.tree.animate(10.0, &mut h.text);
+        h.prepare();
+        format!("{:?}", h.tree.display_list().commands())
+    };
+    for pressable in [false, true] {
+        assert_eq!(
+            drawn(true, pressable),
+            drawn(false, pressable),
+            "pressable: {pressable}"
+        );
+    }
+}

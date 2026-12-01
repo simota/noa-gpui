@@ -100,12 +100,15 @@ pub fn nice_ticks(min: f64, max: f64, count: usize) -> (f64, f64, f64) {
 /// as tell the steps of the axis apart; thousands and millions shortened (12.5k, 3M).
 fn format_value(value: f64, step: f64) -> String {
     let abs = value.abs();
-    if abs >= 1e6 && step >= 1e5 {
-        return trim(format!("{:.1}", value / 1e6)) + "M";
-    }
-    if abs >= 1e4 && step >= 1e3 {
-        return trim(format!("{:.1}", value / 1e3)) + "k";
-    }
+    // Shortened values keep a decimal (12.3k) and more where the steps need them
+    // (1.25M on an axis of quarter millions).
+    let (value, step, suffix, least) = if abs >= 1e6 && step >= 1e5 {
+        (value / 1e6, step / 1e6, "M", 1)
+    } else if abs >= 1e4 && step >= 1e3 {
+        (value / 1e3, step / 1e3, "k", 1)
+    } else {
+        (value, step, "", 0)
+    };
     let decimals = if step > 0.0 && step.is_finite() {
         (0..=6usize)
             .find(|&d| {
@@ -115,8 +118,9 @@ fn format_value(value: f64, step: f64) -> String {
             .unwrap_or(6)
     } else {
         0
-    };
-    trim(format!("{value:.decimals$}"))
+    }
+    .max(least);
+    trim(format!("{value:.decimals$}")) + suffix
 }
 
 fn trim(text: String) -> String {
@@ -748,7 +752,8 @@ impl Widget for Chart {
             }
 
             // Value axis labels: the widest sets the plot's left edge.
-            let count = ((hi - lo) / step).round().max(1.0) as usize;
+            // A fixed range need not be a whole number of steps: no line past its top.
+            let count = ((hi - lo) / step + 1e-6).floor().max(1.0) as usize;
             let ticks: Vec<f64> = (0..=count).map(|k| lo + step * k as f64).collect();
             let shaped: Vec<_> = ticks
                 .iter()
@@ -1021,6 +1026,12 @@ mod tests {
         assert_eq!(format_value(7.5, 2.5), "7.5");
         assert_eq!(format_value(5.0, 2.5), "5");
         assert_eq!(format_value(0.125, 0.025), "0.125");
+        // Quarter millions and thousands keep the digits that tell them apart.
+        assert_eq!(format_value(1_250_000.0, 250_000.0), "1.25M");
+        assert_eq!(format_value(1_750_000.0, 250_000.0), "1.75M");
+        assert_eq!(format_value(1_500_000.0, 500_000.0), "1.5M");
+        assert_eq!(format_value(12_250.0, 250.0), "12250");
+        assert_eq!(format_value(-1_250_000.0, 250_000.0), "-1.25M");
     }
 
     #[test]

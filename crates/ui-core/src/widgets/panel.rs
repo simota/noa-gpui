@@ -37,7 +37,8 @@ pub struct Panel {
     style: PanelStyle,
     width: f32,
     title_text: CachedText,
-    /// The last pointer position (window coordinates) while dragging the title bar.
+    /// Where the title bar was pressed (panel coordinates) while it is dragged: that
+    /// point follows the pointer, also after the window's edge held the panel back.
     dragging: Option<Point>,
     close_pressed: bool,
     close_hovered: bool,
@@ -221,13 +222,20 @@ impl Widget for Panel {
                     self.close_hovered = true;
                     cx.request_paint();
                 } else {
-                    self.dragging = Some(*pos);
+                    self.dragging = Some(local);
                 }
             }
             Event::PointerMove { pos } => {
-                if let Some(last) = self.dragging {
-                    cx.move_overlay(Point::new(pos.x - last.x, pos.y - last.y));
-                    self.dragging = Some(*pos);
+                if !cx.has_capture() && (self.dragging.is_some() || self.close_pressed) {
+                    // Disabling or hiding the widget took the capture without a PointerUp.
+                    self.dragging = None;
+                    self.close_pressed = false;
+                    self.close_hovered = false;
+                    cx.request_paint();
+                }
+                if let Some(grab) = self.dragging {
+                    let local = cx.local(*pos);
+                    cx.move_overlay(Point::new(local.x - grab.x, local.y - grab.y));
                     cx.set_handled();
                 } else if self.close_pressed {
                     let over = Self::close_rect().contains(cx.local(*pos));

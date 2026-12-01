@@ -2,7 +2,8 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     ColorChanged, ColorPicker, ColorWell, Container, DateChanged, DateElements, DateFormat,
     DateOrder, DatePicker, DatePickerStyle, Menu, PathControl, PathItemClicked, PathStyle,
-    REPEAT_DELAY, REPEAT_INTERVAL, Slider, Stepper, ValueChanged, from_hsv, hex_string, to_hsv,
+    REPEAT_DELAY, REPEAT_INTERVAL, RangeChanged, Slider, Stepper, ValueChanged, from_hsv,
+    hex_string, to_hsv,
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id,
@@ -340,6 +341,76 @@ fn holding_a_stepper_arrow_repeats_after_a_delay_while_the_pointer_is_over_it() 
 }
 
 #[test]
+fn disabling_a_stepper_cancels_its_held_arrow_and_a_new_press_can_repeat() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    let top = h.at(stepper, 8.0, 4.0);
+    h.tree.set_now(10.0);
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(stepper, false);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.tree.set_enabled(stepper, true);
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+
+    h.down(top);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(2.0)]);
+    h.tree.animate(12.0 + REPEAT_DELAY, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 3.0);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(3.0)]);
+    assert!(h.tree.wants_animation_frame());
+    h.up(top);
+    h.tree.animate(13.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 3.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn reenabling_a_stepper_parent_before_the_next_frame_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    h.tree.set_now(10.0);
+    h.down(h.at(stepper, 8.0, 4.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_enabled(h.root, false);
+    h.tree.set_enabled(h.root, true);
+    h.tree.animate(11.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
+fn showing_a_hidden_stepper_does_not_resume_the_old_press() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, 100.0, 0.0));
+    h.tree.set_now(10.0);
+    h.down(h.at(stepper, 8.0, 4.0));
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(1.0)]);
+
+    h.tree.set_hidden(stepper, true);
+    h.prepare();
+    h.tree.animate(11.0, &mut h.text);
+    assert!(!h.tree.wants_animation_frame());
+    h.tree.set_hidden(stepper, false);
+    h.prepare();
+    h.tree.animate(12.0, &mut h.text);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    assert!(!h.tree.wants_animation_frame());
+}
+
+#[test]
 fn hsv_conversion_round_trips() {
     for rgb in [0xff3b30, 0x34c759, 0x007aff, 0x808080, 0x000000, 0xffffff] {
         let color = Color::hex(rgb);
@@ -481,6 +552,19 @@ fn date_formats_order_the_fields_and_typing_follows_that_order() {
         "13.11.2026, 21:05"
     );
     assert_eq!(shown(DateFormat::for_locale("en-GB")), "13/11/2026, 21:05");
+    // Extension subtags ("-u-ca-gregory": a calendar, not Canada) are not the region.
+    assert_eq!(
+        DateFormat::for_locale("en-u-ca-gregory"),
+        DateFormat::for_locale("en")
+    );
+    assert_eq!(
+        DateFormat::for_locale("en-GB-u-hc-h23"),
+        DateFormat::for_locale("en-GB")
+    );
+    assert_eq!(
+        DateFormat::for_locale("de-x-ca"),
+        DateFormat::for_locale("de")
+    );
     assert_eq!(
         shown(DateFormat::for_locale("en-US")),
         "11/13/2026, 9:05 PM"
@@ -500,6 +584,41 @@ fn date_formats_order_the_fields_and_typing_follows_that_order() {
     assert_eq!(
         h.tree.get::<DatePicker>(picker).unwrap().value(),
         DateTime::new(2025, 3, 4, 21, 5).unwrap()
+    );
+}
+
+#[test]
+fn a_typed_day_waits_for_the_month_and_year_typed_with_it() {
+    let mut h = Harness::new();
+    // Month, day, year from November 2026 (not a leap year): February 29, 2024.
+    let picker = h.add(DatePicker::new(date(2026, 11, 12)));
+    h.tree.set_focus(Some(picker));
+    h.type_text("02");
+    h.type_text("29");
+    h.type_text("2024");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2024, 2, 29)
+    );
+    // Day, month, year from February: January 31, 2025.
+    let picker = h.add(DatePicker::new(date(2026, 2, 12)).format(DateFormat::for_locale("de-DE")));
+    h.tree.set_focus(Some(picker));
+    h.type_text("31");
+    h.type_text("01");
+    h.type_text("2025");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2025, 1, 31)
+    );
+    // A day typed before a month that cannot have it is the month's last day.
+    let picker = h.add(DatePicker::new(date(2026, 1, 12)).format(DateFormat::for_locale("de-DE")));
+    h.tree.set_focus(Some(picker));
+    h.type_text("31");
+    h.type_text("04");
+    h.type_text("2026");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2026, 4, 30)
     );
 }
 
@@ -723,4 +842,191 @@ fn the_pop_up_path_lists_every_component_in_a_menu() {
         [PathItemClicked(1)]
     );
     assert_eq!(h.tree.focused(), Some(path));
+}
+
+#[test]
+fn a_slider_disabled_or_hidden_mid_drag_does_not_follow_a_later_hover() {
+    for hide in [false, true] {
+        let mut h = Harness::new();
+        let slider = h.add(Slider::new(0.0, 100.0, 50.0));
+        h.down(h.at(slider, slider_x(0.5), 9.0));
+        h.messages();
+        if hide {
+            h.tree.set_hidden(slider, true);
+        } else {
+            h.tree.set_enabled(slider, false);
+        }
+        h.prepare();
+        h.up(h.at(slider, slider_x(0.5), 9.0));
+        if hide {
+            h.tree.set_hidden(slider, false);
+        } else {
+            h.tree.set_enabled(slider, true);
+        }
+        h.prepare();
+        h.drag_to(h.at(slider, slider_x(0.9), 9.0));
+        assert!(
+            values::<ValueChanged>(&h.messages()).is_empty(),
+            "hide: {hide}"
+        );
+        assert_eq!(h.tree.get::<Slider>(slider).unwrap().value(), 50.0);
+        // A new drag still works.
+        h.down(h.at(slider, slider_x(0.5), 9.0));
+        h.drag_to(h.at(slider, slider_x(1.0), 9.0));
+        h.up(h.at(slider, slider_x(1.0), 9.0));
+        assert_eq!(h.tree.get::<Slider>(slider).unwrap().value(), 100.0);
+    }
+}
+
+#[test]
+fn a_color_picker_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let picker = h.add(ColorPicker::new(Color::hex(0xff0000)));
+    h.down(h.at(picker, 12.0, 12.0));
+    h.tree.set_enabled(picker, false);
+    h.prepare();
+    h.up(h.at(picker, 12.0, 12.0));
+    h.tree.set_enabled(picker, true);
+    h.prepare();
+    h.messages();
+    h.drag_to(h.at(picker, 100.0, 100.0));
+    assert!(values::<ColorChanged>(&h.messages()).is_empty());
+}
+
+#[test]
+fn page_keys_move_a_slider_at_least_one_step() {
+    let mut h = Harness::new();
+    let ticks = h.add(
+        Slider::new(0.0, 100.0, 0.0)
+            .tick_marks(5)
+            .snap_to_ticks(true),
+    );
+    h.tree.set_focus(Some(ticks));
+    h.key(Key::PageUp);
+    h.key(Key::PageUp);
+    h.key(Key::PageDown);
+    assert_eq!(
+        values::<ValueChanged>(&h.messages()),
+        [ValueChanged(25.0), ValueChanged(50.0), ValueChanged(25.0)]
+    );
+    let stepped = h.add(Slider::new(0.0, 100.0, 0.0).step(30.0));
+    h.tree.set_focus(Some(stepped));
+    h.key(Key::PageUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(30.0)]);
+    // Without ticks or a step, a page is a tenth of the range.
+    let plain = h.add(Slider::new(0.0, 100.0, 0.0));
+    h.tree.set_focus(Some(plain));
+    h.key(Key::PageUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(10.0)]);
+}
+
+#[test]
+fn a_knob_dragged_into_the_other_stops_there() {
+    let mut h = Harness::new();
+    let slider = h.add(Slider::range(0.0, 100.0, 30.0, 50.0));
+    h.down(h.at(slider, slider_x(0.3), 9.0));
+    h.drag_to(h.at(slider, slider_x(0.7), 9.0));
+    h.drag_to(h.at(slider, slider_x(0.8), 9.0));
+    h.up(h.at(slider, slider_x(0.8), 9.0));
+    assert_eq!(
+        values::<RangeChanged>(&h.messages()).last(),
+        Some(&RangeChanged {
+            low: 50.0,
+            high: 50.0
+        })
+    );
+}
+
+#[test]
+fn knobs_on_top_of_each_other_part_whichever_way_they_are_dragged() {
+    for (start, pressed_at, to, expected) in [
+        (
+            100.0,
+            LENGTH - 2.0,
+            0.5,
+            RangeChanged {
+                low: 50.0,
+                high: 100.0,
+            },
+        ),
+        (
+            0.0,
+            2.0,
+            0.5,
+            RangeChanged {
+                low: 0.0,
+                high: 50.0,
+            },
+        ),
+    ] {
+        let mut h = Harness::new();
+        let slider = h.add(Slider::range(0.0, 100.0, start, start));
+        h.down(h.at(slider, pressed_at, 9.0));
+        h.drag_to(h.at(slider, slider_x(to), 9.0));
+        h.up(h.at(slider, slider_x(to), 9.0));
+        assert_eq!(
+            values::<RangeChanged>(&h.messages()).last(),
+            Some(&expected),
+            "knobs at {start}"
+        );
+    }
+}
+
+#[test]
+fn stepping_a_huge_stepper_value_stays_where_it_is() {
+    let mut h = Harness::new();
+    let stepper = h.add(Stepper::new(0.0, f64::MAX, 1e300));
+    h.tree.set_focus(Some(stepper));
+    h.key(Key::ArrowUp);
+    assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1e300);
+}
+
+#[test]
+fn a_clock_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(DateTime::new(2026, 11, 12, 15, 0).unwrap())
+            .style(DatePickerStyle::Graphical)
+            .elements(DateElements::DateAndTime),
+    );
+    let (cx, cy) = (8.0 + 7.0 * 28.0 + 16.0 + 75.0, 8.0 + 75.0);
+    let three = h.at(picker, cx + 70.0, cy);
+    h.down(three);
+    h.tree.set_enabled(picker, false);
+    h.prepare();
+    h.up(three);
+    h.tree.set_enabled(picker, true);
+    h.prepare();
+    let before = h.tree.get::<DatePicker>(picker).unwrap().value();
+    // Over 6 o'clock with no button held.
+    h.drag_to(h.at(picker, cx, cy + 70.0));
+    assert_eq!(h.tree.get::<DatePicker>(picker).unwrap().value(), before);
+}
+
+#[test]
+fn bounds_given_the_wrong_way_around_or_not_a_number_do_not_panic() {
+    let mut h = Harness::new();
+    for (min, max, value) in [
+        (100.0, 0.0, 50.0),
+        (f64::NAN, 10.0, 5.0),
+        (0.0, f64::NAN, 5.0),
+        (0.0, 10.0, f64::NAN),
+    ] {
+        let slider = h.add(Slider::new(min, max, value));
+        let range = h.add(Slider::range(min, max, value, value));
+        let stepper = h.add(Stepper::new(min, max, value));
+        h.prepare();
+        for id in [slider, range, stepper] {
+            h.tree.set_focus(Some(id));
+            h.key(Key::ArrowUp);
+            h.key(Key::End);
+        }
+        let s = h.tree.get::<Slider>(slider).unwrap().value();
+        assert!(s.is_finite(), "{min} {max} {value}: {s}");
+        let st = h.tree.get::<Stepper>(stepper).unwrap().value();
+        assert!(st.is_finite(), "{min} {max} {value}: {st}");
+    }
+    // Swapped bounds are the same range.
+    assert_eq!(Slider::new(100.0, 0.0, 30.0).value(), 30.0);
+    assert_eq!(Stepper::new(100.0, 0.0, 30.0).value(), 30.0);
 }

@@ -29,6 +29,9 @@ pub struct Slider {
     length: f32,
     size: ControlSize,
     dragging: bool,
+    /// The press found the range knobs on top of each other: the first move picks the
+    /// one that can go its way.
+    parting: bool,
     /// The upper value of a range slider (`value` is the lower one).
     high: Option<f64>,
     high_active: bool,
@@ -43,11 +46,14 @@ pub struct RangeChanged {
 
 impl Slider {
     /// Horizontal; `value` is clamped.
+    /// Bounds given the wrong way around are swapped; one that is not a number is the
+    /// other.
     pub fn new(min: f64, max: f64, value: f64) -> Self {
+        let (min, max, value) = super::ordered_range(min, max, value);
         Self {
             min,
             max,
-            value: value.clamp(min, max),
+            value,
             step: None,
             ticks: 0,
             only_ticks: false,
@@ -56,6 +62,7 @@ impl Slider {
             length: 160.0,
             size: ControlSize::Regular,
             dragging: false,
+            parting: false,
             high: None,
             high_active: false,
         }
@@ -64,9 +71,10 @@ impl Slider {
     /// A slider with two knobs picking `low..=high` within `min..=max` (horizontal, or
     /// vertical with [`Slider::vertical`]; not circular).
     pub fn range(min: f64, max: f64, low: f64, high: f64) -> Self {
-        let low = low.clamp(min, max);
+        let (min, max, low) = super::ordered_range(min, max, low);
         let mut slider = Self::new(min, max, low);
-        slider.high = Some(high.clamp(low, max));
+        let (_, _, high) = super::ordered_range(low, max, high);
+        slider.high = Some(high);
         slider
     }
 
@@ -412,6 +420,11 @@ impl Widget for Slider {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the slider takes the capture without a PointerUp.
+        if self.dragging && !cx.has_capture() {
+            self.dragging = false;
+            cx.request_paint();
+        }
         match event {
             Event::PointerDown {
                 pos,
@@ -420,6 +433,7 @@ impl Widget for Slider {
                 self.dragging = true;
                 cx.capture_pointer();
                 let value = self.value_at(cx.local(*pos), cx.size());
+                self.parting = self.high == Some(self.value);
                 if let Some(high) = self.high {
                     // The nearer knob; past the upper one (or on it, to the right),
                     // the upper one.
@@ -432,6 +446,17 @@ impl Widget for Slider {
             }
             Event::PointerMove { pos } if self.dragging => {
                 let value = self.value_at(cx.local(*pos), cx.size());
+                // Knobs pressed on top of each other part the way the pointer goes:
+                // the upper one cannot pass below the lower one, nor the lower above
+                // the upper. A knob dragged into the other stops there.
+                if self.parting
+                    && let Some(high) = self.high
+                    && high == self.value
+                    && value != high
+                {
+                    self.high_active = value > high;
+                    self.parting = false;
+                }
                 self.change(cx, value);
                 cx.set_handled();
             }
@@ -451,7 +476,9 @@ impl Widget for Slider {
             }
             Event::KeyDown { key, .. } => {
                 let step = self.keyboard_step();
-                let page = (self.max - self.min) / 10.0;
+                // A tenth of the range, and at least a step: rounded to ticks five
+                // apart, a tenth would not move at all.
+                let page = ((self.max - self.min) / 10.0).max(step);
                 let current = self.key_value();
                 let value = match key {
                     Key::ArrowRight | Key::ArrowUp => current + step,

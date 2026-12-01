@@ -30,7 +30,7 @@ pub struct CellStyle {
     pub inverse: bool,
 }
 
-/// One character cell. The cell right of a wide character holds [`WIDE_TAIL`].
+/// One character cell. The cell right of a wide character holds `'\0'`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TerminalCell {
     pub ch: char,
@@ -87,8 +87,9 @@ pub(crate) struct VtScreen {
     cols: usize,
     rows: usize,
     lines: Vec<Line>,
-    /// The main screen and its cursor while the alternate screen is shown.
-    saved_main: Option<(Vec<Line>, Cursor)>,
+    /// The main screen, its cursor and its saved cursor (DECSC) while the alternate
+    /// screen is shown: each screen saves a cursor of its own, as in xterm.
+    saved_main: Option<(Vec<Line>, Cursor, Cursor)>,
     scrollback: VecDeque<Line>,
     max_scrollback: usize,
     /// Lines that left the top of the main screen and are no longer in the scrollback.
@@ -111,10 +112,19 @@ pub(crate) struct VtScreen {
     pub title: String,
     state: State,
     params: Vec<u16>,
+    /// Whether each of [`Self::params`] followed a colon: a sub-parameter of the one
+    /// before it (`38:2::255:128:0`).
+    sub_params: Vec<bool>,
+    /// The parameter being read follows a colon.
+    in_sub_param: bool,
     param: Option<u32>,
     private: Option<u8>,
     intermediate: Option<u8>,
     string: Vec<u8>,
+    /// The string being read is an OSC (other strings, such as DCS, set nothing).
+    osc: bool,
+    /// The last character printed, for REP (`CSI Ps b`).
+    last_char: Option<char>,
     utf8: Vec<u8>,
     /// Replies to the program (cursor position reports), to write to its input.
     responses: Vec<u8>,
@@ -144,10 +154,14 @@ impl VtScreen {
             title: String::new(),
             state: State::Ground,
             params: Vec::new(),
+            sub_params: Vec::new(),
+            in_sub_param: false,
             param: None,
             private: None,
             intermediate: None,
             string: Vec::new(),
+            osc: false,
+            last_char: None,
             utf8: Vec::new(),
             responses: Vec::new(),
         }
@@ -213,9 +227,10 @@ impl VtScreen {
             self.cursor.row -= shift;
         }
         fit(&mut self.lines, cols, rows);
-        if let Some((main, cursor)) = &mut self.saved_main {
+        if let Some((main, cursor, saved)) = &mut self.saved_main {
             fit(main, cols, rows);
             clamp_cursor(cursor, cols, rows);
+            clamp_cursor(saved, cols, rows);
         }
         self.cols = cols;
         self.rows = rows;
@@ -235,7 +250,14 @@ impl VtScreen {
         match self.state {
             State::Ground => self.ground(byte),
             State::Escape => self.escape(byte),
-            State::EscapeIntermediate => self.state = State::Ground,
+            State::EscapeIntermediate => match byte {
+                // More intermediates; the final byte ends the sequence.
+                0x20..=0x2f => {}
+                0x1b => self.state = State::Escape,
+                0x18 | 0x1a | 0x30..=0x7e => self.state = State::Ground,
+                0x00..=0x1f => self.control(byte),
+                _ => {}
+            },
             State::Csi => self.csi_byte(byte),
             State::CsiIgnore => match byte {
                 0x1b => self.state = State::Escape,
@@ -324,8 +346,17 @@ impl VtScreen {
     fn escape(&mut self, byte: u8) {
         self.state = State::Ground;
         match byte {
+            // ESC starts over; CAN and SUB cancel; other controls act inside it.
+            0x1b => self.state = State::Escape,
+            0x18 | 0x1a => {}
+            0x00..=0x1f => {
+                self.control(byte);
+                self.state = State::Escape;
+            }
             b'[' => {
                 self.params.clear();
+                self.sub_params.clear();
+                self.in_sub_param = false;
                 self.param = None;
                 self.private = None;
                 self.intermediate = None;
@@ -333,9 +364,11 @@ impl VtScreen {
             }
             b']' | b'P' | b'X' | b'^' | b'_' => {
                 self.string.clear();
+                self.osc = byte == b']';
                 self.state = State::String;
             }
-            b'(' | b')' | b'*' | b'+' | b'#' | b'%' => self.state = State::EscapeIntermediate,
+            // Character set selection (`ESC ( B`), S7C1T (`ESC SP F`) and the like.
+            0x20..=0x2f => self.state = State::EscapeIntermediate,
             b'7' => self.saved_cursor = self.cursor,
             b'8' => self.restore_cursor(),
             b'D' => self.linefeed(),
@@ -366,8 +399,11 @@ impl VtScreen {
                 // A separator starts another parameter, even when it is empty.
                 if self.params.len() < MAX_PARAMS - 1 {
                     self.params.push(self.param.take().unwrap_or(0) as u16);
+                    self.sub_params.push(self.in_sub_param);
+                    self.in_sub_param = byte == b':';
                 } else {
                     self.params.clear();
+                    self.sub_params.clear();
                     self.param = None;
                     self.state = State::CsiIgnore;
                 }
@@ -375,10 +411,13 @@ impl VtScreen {
             b'?' | b'>' | b'=' | b'<' if self.params.is_empty() && self.param.is_none() => {
                 self.private = Some(byte);
             }
+            // A private marker after the parameters: not a sequence anything knows.
+            b'?' | b'>' | b'=' | b'<' => self.state = State::CsiIgnore,
             0x20..=0x2f => self.intermediate = Some(byte),
             0x40..=0x7e => {
                 if let Some(p) = self.param.take() {
                     self.params.push(p as u16);
+                    self.sub_params.push(self.in_sub_param);
                 }
                 self.state = State::Ground;
                 self.csi(byte);
@@ -386,15 +425,19 @@ impl VtScreen {
             0x1b => self.state = State::Escape,
             0x18 | 0x1a => self.state = State::Ground,
             0x00..=0x1f => self.control(byte),
+            // DEL is ignored anywhere.
+            0x7f => {}
             _ => self.state = State::Ground,
         }
     }
 
     fn end_string(&mut self) {
         self.state = State::Ground;
-        // OSC 0 and 2 set the window title.
+        // OSC 0 and 2 set the window title (a DCS, SOS, PM or APC sets nothing).
         let text = String::from_utf8_lossy(&self.string);
-        if let Some(title) = text.strip_prefix("0;").or_else(|| text.strip_prefix("2;")) {
+        if self.osc
+            && let Some(title) = text.strip_prefix("0;").or_else(|| text.strip_prefix("2;"))
+        {
             self.title = title.to_owned();
         }
         self.string.clear();
@@ -448,6 +491,15 @@ impl VtScreen {
                 let end = (col + n).min(self.cols);
                 let blank = self.blank();
                 clear_cells(&mut self.lines[row], col, end, blank);
+            }
+            (None, b'b') => {
+                // REP: ncurses uses it for runs of one character (xterm-256color's
+                // `rep`). Never more than fills the screen.
+                if let Some(c) = self.last_char {
+                    for _ in 0..n.min(self.cols * self.rows) {
+                        self.print(c);
+                    }
+                }
             }
             (None, b'S') => self.scroll_up(n),
             (None, b'T') => self.scroll_down(n),
@@ -518,14 +570,12 @@ impl VtScreen {
             }
             let blank = vec![blank_line(self.cols, CellStyle::default()); self.rows];
             let main = std::mem::replace(&mut self.lines, blank);
-            self.saved_main = Some((main, self.cursor));
-        } else if !on && let Some((main, cursor)) = self.saved_main.take() {
+            self.saved_main = Some((main, self.cursor, self.saved_cursor));
+        } else if !on && let Some((main, cursor, saved)) = self.saved_main.take() {
+            // A cursor saved on the alternate screen stays there.
             self.lines = main;
-            self.cursor = if save_cursor {
-                self.saved_cursor
-            } else {
-                cursor
-            };
+            self.saved_cursor = saved;
+            self.cursor = if save_cursor { saved } else { cursor };
         }
         self.top = 0;
         self.bottom = self.rows - 1;
@@ -549,12 +599,18 @@ impl VtScreen {
         let mut i = 0;
         while i < self.params.len() {
             let p = self.params[i];
+            // The sub-parameters after a colon belong to `p` alone (ITU T.416).
+            let subs_end = (i + 1..self.params.len())
+                .find(|&j| !self.sub_params.get(j).copied().unwrap_or(false))
+                .unwrap_or(self.params.len());
+            let subs = &self.params[i + 1..subs_end];
             match p {
                 0 => *style = CellStyle::default(),
                 1 => style.bold = true,
                 2 => style.dim = true,
                 3 => style.italic = true,
-                4 => style.underline = true,
+                // `4:0` is no underline; `4:1` to `4:5` are underline styles.
+                4 => style.underline = subs.first() != Some(&0),
                 7 => style.inverse = true,
                 22 => {
                     style.bold = false;
@@ -570,11 +626,25 @@ impl VtScreen {
                 90..=97 => style.fg = TermColor::Indexed(p as u8 - 90 + 8),
                 100..=107 => style.bg = TermColor::Indexed(p as u8 - 100 + 8),
                 38 | 48 => {
-                    let rest = &self.params[i + 1..];
-                    let (color, used) = match rest {
-                        [5, n, ..] => (Some(TermColor::Indexed(*n as u8)), 2),
-                        [2, r, g, b, ..] => (Some(TermColor::Rgb(*r as u8, *g as u8, *b as u8)), 4),
-                        _ => (None, rest.len()),
+                    let (color, used) = if subs.is_empty() {
+                        // `38;5;n` and `38;2;r;g;b`: the color takes the next parameters.
+                        match &self.params[i + 1..] {
+                            [5, n, ..] => (Some(TermColor::Indexed(*n as u8)), 2),
+                            [2, r, g, b, ..] => {
+                                (Some(TermColor::Rgb(*r as u8, *g as u8, *b as u8)), 4)
+                            }
+                            rest => (None, rest.len()),
+                        }
+                    } else {
+                        // `38:5:n`, `38:2:r:g:b`, and `38:2:id:r:g:b` with a color space.
+                        let color = match subs {
+                            [5, n, ..] => Some(TermColor::Indexed(*n as u8)),
+                            [2, _, r, g, b, ..] | [2, r, g, b] => {
+                                Some(TermColor::Rgb(*r as u8, *g as u8, *b as u8))
+                            }
+                            _ => None,
+                        };
+                        (color, subs.len())
                     };
                     if let Some(color) = color {
                         if p == 38 {
@@ -587,7 +657,7 @@ impl VtScreen {
                 }
                 _ => {}
             }
-            i += 1;
+            i = (i + 1).max(subs_end);
         }
     }
 
@@ -607,6 +677,7 @@ impl VtScreen {
         if width == 0 {
             return;
         }
+        self.last_char = Some(c);
         if self.cursor.pending_wrap && self.autowrap {
             self.cursor.col = 0;
             self.linefeed();
@@ -911,9 +982,90 @@ pub(crate) fn char_width(c: char) -> usize {
         | 0xfe30..=0xfe4f
         | 0xff00..=0xff60
         | 0xffe0..=0xffe6
-        | 0x1f300..=0x1f64f
-        | 0x1f900..=0x1f9ff
         | 0x20000..=0x3fffd => 2,
+        // Emoji that Unicode makes East Asian wide (as wcwidth counts them) outside
+        // the blocks above.
+        0x231a..=0x231b
+        | 0x2329..=0x232a
+        | 0x23e9..=0x23ec
+        | 0x23f0
+        | 0x23f3
+        | 0x25fd..=0x25fe
+        | 0x2614..=0x2615
+        | 0x2648..=0x2653
+        | 0x267f
+        | 0x2693
+        | 0x26a1
+        | 0x26aa..=0x26ab
+        | 0x26bd..=0x26be
+        | 0x26c4..=0x26c5
+        | 0x26ce
+        | 0x26d4
+        | 0x26ea
+        | 0x26f2..=0x26f3
+        | 0x26f5
+        | 0x26fa
+        | 0x26fd
+        | 0x2705
+        | 0x270a..=0x270b
+        | 0x2728
+        | 0x274c
+        | 0x274e
+        | 0x2753..=0x2755
+        | 0x2757
+        | 0x2795..=0x2797
+        | 0x27b0
+        | 0x27bf
+        | 0x2b1b..=0x2b1c
+        | 0x2b50
+        | 0x2b55
+        | 0x1f004
+        | 0x1f0cf
+        | 0x1f18e
+        | 0x1f191..=0x1f19a
+        | 0x1f200..=0x1f202
+        | 0x1f210..=0x1f23b
+        | 0x1f240..=0x1f248
+        | 0x1f250..=0x1f251
+        | 0x1f260..=0x1f265
+        // The emoji blocks hold symbols of text width too (🌡 U+1F321, 🛠 U+1F6E0):
+        // only the wide subranges.
+        | 0x1f300..=0x1f320
+        | 0x1f32d..=0x1f335
+        | 0x1f337..=0x1f37c
+        | 0x1f37e..=0x1f393
+        | 0x1f3a0..=0x1f3ca
+        | 0x1f3cf..=0x1f3d3
+        | 0x1f3e0..=0x1f3f0
+        | 0x1f3f4
+        | 0x1f3f8..=0x1f43e
+        | 0x1f440
+        | 0x1f442..=0x1f4fc
+        | 0x1f4ff..=0x1f53d
+        | 0x1f54b..=0x1f54e
+        | 0x1f550..=0x1f567
+        | 0x1f57a
+        | 0x1f595..=0x1f596
+        | 0x1f5a4
+        | 0x1f5fb..=0x1f64f
+        | 0x1f680..=0x1f6c5
+        | 0x1f6cc
+        | 0x1f6d0..=0x1f6d2
+        | 0x1f6d5..=0x1f6d7
+        | 0x1f6dc..=0x1f6df
+        | 0x1f6eb..=0x1f6ec
+        | 0x1f6f4..=0x1f6fc
+        | 0x1f7e0..=0x1f7eb
+        | 0x1f7f0
+        | 0x1f90c..=0x1f93a
+        | 0x1f93c..=0x1f945
+        | 0x1f947..=0x1f9ff
+        | 0x1fa70..=0x1fa7c
+        | 0x1fa80..=0x1fa89
+        | 0x1fa8f..=0x1fac6
+        | 0x1face..=0x1fadc
+        | 0x1fadf..=0x1fae9
+        | 0x1faf0..=0x1faf8 => 2,
         _ => 1,
     }
 }
@@ -966,5 +1118,108 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn text(screen: &VtScreen, row: usize) -> String {
+        screen
+            .line(row)
+            .iter()
+            .filter(|c| c.ch != WIDE_TAIL)
+            .map(|c| c.ch)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn leaving_the_alternate_screen_restores_the_main_screens_saved_cursor() {
+        let mut screen = VtScreen::new(10, 6, 0);
+        // A program that saves the cursor on the alternate screen (tmux, less).
+        screen.feed(b"abc\x1b[?1049h\x1b[5;5H\x1b7\x1b[?1049l");
+        assert_eq!(screen.cursor(), (3, 0));
+        // DECSC on the main screen is still what DECRC restores there.
+        screen.feed(b"\x1b[2;2H\x1b7\x1b[?1049h\x1b[4;4H\x1b7\x1b[?1049l\x1b[6;6H\x1b8");
+        assert_eq!(screen.cursor(), (1, 1));
+    }
+
+    #[test]
+    fn emoji_take_two_columns() {
+        for c in ['🚀', '✅', '⚡', '⭐', '⌚', '🟢', '🫠', '🀄', '😀', '🤖'] {
+            assert_eq!(char_width(c), 2, "{c}");
+        }
+        // Symbols of text width in the emoji blocks (wcwidth gives them one).
+        for c in [
+            'a',
+            'é',
+            '→',
+            '★',
+            '✓',
+            '\u{1f6e0}',
+            '\u{1f321}',
+            '\u{1f549}',
+            '\u{1f6f0}',
+        ] {
+            assert_eq!(char_width(c), 1, "{c}");
+        }
+        let mut screen = VtScreen::new(10, 2, 0);
+        screen.feed("🚀x".as_bytes());
+        assert_eq!(screen.line(0)[1].ch, WIDE_TAIL);
+        assert_eq!(screen.line(0)[2].ch, 'x');
+    }
+
+    #[test]
+    fn colon_separated_sgr_parameters_belong_to_their_attribute() {
+        let mut screen = VtScreen::new(10, 2, 0);
+        screen.feed(b"\x1b[1;38:2::255:128:0mX");
+        let style = screen.line(0)[0].style;
+        assert_eq!(style.fg, TermColor::Rgb(255, 128, 0));
+        assert!(style.bold);
+        screen.feed(b"\x1b[0;48:2:1:2:3;4mY");
+        let style = screen.line(0)[1].style;
+        assert_eq!(style.bg, TermColor::Rgb(1, 2, 3));
+        assert!(style.underline);
+        screen.feed(b"\x1b[0;1;4:0mZ\x1b[4:3mW\x1b[38:5:200mV");
+        let line = screen.line(0);
+        assert!(line[2].style.bold && !line[2].style.underline);
+        assert!(line[3].style.bold && line[3].style.underline);
+        assert_eq!(line[4].style.fg, TermColor::Indexed(200));
+        // The semicolon forms still work.
+        screen.feed(b"\x1b[0;38;2;9;8;7;1mU");
+        let style = screen.line(0)[5].style;
+        assert_eq!(style.fg, TermColor::Rgb(9, 8, 7));
+        assert!(style.bold);
+    }
+
+    #[test]
+    fn rep_repeats_the_last_character() {
+        let mut screen = VtScreen::new(10, 2, 0);
+        screen.feed(b"-\x1b[4b|");
+        assert_eq!(text(&screen, 0), "-----|");
+        screen.feed(b"\r\n\x1b[3b");
+        assert_eq!(text(&screen, 1), "|||");
+    }
+
+    #[test]
+    fn only_osc_0_and_2_set_the_title() {
+        let mut screen = VtScreen::new(10, 2, 0);
+        for string in [
+            &b"\x1bP0;1|17/41\x1b\\"[..],
+            b"\x1bX2;sos\x1b\\",
+            b"\x1b_0;apc\x07",
+        ] {
+            screen.feed(string);
+            assert_eq!(screen.title, "");
+        }
+        screen.feed(b"\x1b]2;shell\x07");
+        assert_eq!(screen.title, "shell");
+        assert_eq!(text(&screen, 0), "");
+    }
+
+    #[test]
+    fn escape_sequences_are_not_printed() {
+        let mut screen = VtScreen::new(10, 2, 0);
+        // S7C1T, an intermediate run, ESC ESC, a misplaced private marker, DEL in a CSI.
+        screen.feed(b"\x1b G\x1b-A\x1b\x1b[1C\x1b[1?h\x1b[1\x7fCx");
+        assert_eq!(text(&screen, 0), "  x");
     }
 }

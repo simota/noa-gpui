@@ -1233,6 +1233,34 @@ fn set_visible(h: &mut Harness, id: WidgetId, column: usize, visible: bool) {
 }
 
 #[test]
+fn undo_neither_focuses_nor_edits_a_hidden_column() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 5, 0);
+    h.click(cell(&h, id, 1, 1));
+    h.tree.clipboard().write_text("a\tb");
+    h.key_with(Key::Char('v'), CMD);
+    assert_eq!(table(&h, id).focused_cell().map(|(_, c)| c), Some(2));
+    set_visible(&mut h, id, 2, false);
+    for redo in [false, true] {
+        let modifiers = Modifiers { shift: redo, ..CMD };
+        h.key_with(Key::Char('z'), modifiers);
+        let (_, column) = table(&h, id).focused_cell().unwrap();
+        assert!(
+            table(&h, id).is_column_visible(column),
+            "focus on hidden {column}"
+        );
+        h.key(Key::Enter);
+        if let Some((_, column)) = table(&h, id).editing_cell() {
+            assert!(
+                table(&h, id).is_column_visible(column),
+                "editing hidden {column}"
+            );
+            h.key(Key::Escape);
+        }
+    }
+}
+
+#[test]
 fn the_keyboard_passes_over_hidden_columns_of_a_data_grid() {
     let mut h = Harness::new();
     let id = data_grid(&mut h, 5, 0);
@@ -2274,6 +2302,39 @@ fn bars_stand_on_zero_and_sparklines_ignore_the_pointer() {
     assert_eq!(chart(&h, spark).inspected(), None);
     assert!(values::<ChartPointActivated>(&h.messages()).is_empty());
     assert_ne!(h.tree.focused(), Some(spark));
+}
+
+#[test]
+fn a_fixed_range_axis_labels_no_value_beyond_its_range() {
+    for (lo, hi) in [(0.0, 90.0), (0.0, 70.0), (0.0, 7.0), (0.0, 100.0)] {
+        let mut h = Harness::new();
+        h.add(
+            Chart::line(days(3))
+                .series(ChartSeries::new("T", vec![lo, hi / 2.0, hi]))
+                .range(lo, hi)
+                .width(300.0)
+                .height(150.0),
+        );
+        h.prepare();
+        let labels: Vec<f64> = h
+            .tree
+            .display_list()
+            .commands()
+            .iter()
+            .filter_map(|c| match c {
+                DrawCommand::Text { layout, .. } => h.text.layouts().buffer(*layout).lines[0]
+                    .text()
+                    .parse()
+                    .ok(),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&lo), "{lo}..{hi}: {labels:?}");
+        assert!(
+            labels.iter().all(|&v| (lo..=hi).contains(&v)),
+            "{lo}..{hi}: {labels:?}"
+        );
+    }
 }
 
 #[test]

@@ -434,7 +434,8 @@ fn stroke(polylines: &[(Vec<Point>, bool)], width: f32, w: usize, h: usize, out:
         }
     };
     for (points, closed) in polylines {
-        if points.len() == 1 {
+        // A move alone draws nothing; a closed one is a dot, as with round caps.
+        if points.len() == 1 && *closed {
             segment(points[0], points[0]);
         }
         for pair in points.windows(2) {
@@ -767,7 +768,11 @@ mod svg {
 
     impl Style {
         fn apply(&mut self, attributes: &[(&str, &str)]) {
-            for &(name, value) in attributes {
+            // The `style` attribute outranks presentation attributes wherever it is
+            // written: apply it last.
+            let (styles, presentation): (Vec<_>, Vec<_>) =
+                attributes.iter().partition(|&&(name, _)| name == "style");
+            for &(name, value) in presentation.into_iter().chain(styles) {
                 match name {
                     "fill" => {
                         self.fill = value != "none";
@@ -885,8 +890,12 @@ mod svg {
             }
             let path = match name {
                 "path" => get("d").unwrap_or_default().to_owned(),
+                // Shapes of no size are not drawn (SVG: zero disables rendering).
                 "circle" => {
                     let r = number("r").unwrap_or(0.0);
+                    if r <= 0.0 {
+                        continue;
+                    }
                     ellipse(
                         number("cx").unwrap_or(0.0),
                         number("cy").unwrap_or(0.0),
@@ -894,18 +903,27 @@ mod svg {
                         r,
                     )
                 }
-                "ellipse" => ellipse(
-                    number("cx").unwrap_or(0.0),
-                    number("cy").unwrap_or(0.0),
-                    number("rx").unwrap_or(0.0),
-                    number("ry").unwrap_or(0.0),
-                ),
+                "ellipse" => {
+                    let (rx, ry) = (number("rx").unwrap_or(0.0), number("ry").unwrap_or(0.0));
+                    if rx <= 0.0 || ry <= 0.0 {
+                        continue;
+                    }
+                    ellipse(
+                        number("cx").unwrap_or(0.0),
+                        number("cy").unwrap_or(0.0),
+                        rx,
+                        ry,
+                    )
+                }
                 "rect" => {
                     let (x, y) = (number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
                     let (w, h) = (
                         number("width").unwrap_or(0.0),
                         number("height").unwrap_or(0.0),
                     );
+                    if w <= 0.0 || h <= 0.0 {
+                        continue;
+                    }
                     let rx = number("rx").or(number("ry")).unwrap_or(0.0);
                     let ry = number("ry").unwrap_or(rx);
                     rect(x, y, w, h, rx.min(w / 2.0), ry.min(h / 2.0))
@@ -1325,5 +1343,41 @@ mod layer_tests {
                 Point::new(10.0, 5.0)
             ))
         );
+    }
+
+    #[test]
+    fn shapes_of_no_size_and_lone_moves_draw_nothing() {
+        for shape in [
+            r#"<circle cx="5" cy="5" r="0"/>"#,
+            r#"<ellipse cx="5" cy="5" rx="0" ry="3"/>"#,
+            r#"<rect x="5" y="0" width="0" height="10"/>"#,
+            r#"<rect x="0" y="5" width="10" height="0"/>"#,
+            r#"<path d="M5 5"/>"#,
+        ] {
+            let svg = format!(
+                r#"<svg viewBox="0 0 10 10" fill="none" stroke="black" stroke-width="2">{shape}</svg>"#
+            );
+            let icon = VectorIcon::from_svg(&svg).unwrap();
+            let mask = icon.rasterize(10, 10);
+            assert!(mask.iter().all(|&a| a == 0), "{shape}");
+        }
+        // A move with nothing drawn from it before another: only the line is drawn.
+        let icon = VectorIcon::builder(10.0, 10.0)
+            .stroke("M2 2 M5 5L8 8", 1.0)
+            .unwrap()
+            .build();
+        let mask = icon.rasterize(10, 10);
+        assert_eq!(mask[2 * 10 + 2], 0);
+        assert!(mask[6 * 10 + 6] > 0);
+    }
+
+    #[test]
+    fn a_style_attribute_outranks_presentation_attributes_after_it() {
+        let svg =
+            r#"<svg viewBox="0 0 4 4"><path style="fill:none" fill="red" d="M0 0h4v4H0z"/></svg>"#;
+        assert!(VectorIcon::from_svg(svg).unwrap().layers().is_empty());
+        let svg =
+            r#"<svg viewBox="0 0 4 4"><path fill="none" style="fill:red" d="M0 0h4v4H0z"/></svg>"#;
+        assert_eq!(VectorIcon::from_svg(svg).unwrap().layers().len(), 1);
     }
 }

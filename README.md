@@ -23,7 +23,7 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 > - Rows loaded a page at a time: `RemoteRows::new(total, page_size)` gives a `TableView` data whose rows are asked for only when drawn (`on_request` wakes the app, `take_requests` hands out the pages, `fulfill` stores them, `TableView::data_changed` redraws); rows on their way show `CellLook::Loading`. `TableView::sorts_rows(false)` leaves sorting to the source, `reset` drops the pages after the source's order changed and refuses pages fetched for the old order
 > - CSS-like styling (Noa Style): selectors on Widget type, ID, class, and state, combinators, cascade and inheritance, `@media`, and variables declaratively override layout and rendering. Background, border, and corner radius work on any Widget (including custom Widgets), and text inputs can also change the border and text color and size. On desktop, the sheet is loaded from a file and reapplied on the spot every time it is saved (`App::watch_stylesheet`, the demo's `--stylesheet`) ([docs/styling.md](docs/styling.md))
 > - Filtering: `set_filter_text` on TableView and OutlineView (shows only the rows and items that contain every word in the search field; case-insensitive, highlights the matched part, and keeps the order, the scroll position, and the selection of displayed rows; OutlineView expands the parents of matching items to show them, and when the filter is cleared it shows the selected item in its place), `set_filter` on TableView (column conditions; `RuleEditor::matcher` passes a rule editor's conditions as is)
-> - Saving and restoring view state: what the user arranged by hand (table column widths, order, and hidden columns, SplitView divider positions and collapsed panes, selected tabs, expanded DisclosureGroups and OutlineView items, ScrollView positions, InnerWindow position, size, and maximization) is written to `ViewState` per name attached to a Widget (`UiTree::set_autosave_name`; corresponds to macOS's autosave name) and restored at the next launch. Windows opened later are also restored when they are given a name. On desktop, `App::autosave_view_state` handles reading and writing the file as well as the main window's size and position (the demo's `--view-state`)
+> - Saving and restoring view state: what the user arranged by hand (table column widths, order, and hidden columns, SplitView divider positions and collapsed panes, selected tabs, expanded DisclosureGroups and OutlineView items, ScrollView positions, InnerWindow position, size, and maximization) is written to `ViewState` per name attached to a Widget (`UiTree::set_autosave_name`; corresponds to macOS's autosave name) and restored at the next launch. Windows opened later are also restored when they are given a name. On desktop, `App::autosave_view_state` handles reading and writing the file as well as the main window's size and position (the demo's `--view-state`); on the Web, `App::autosave_view_state_in_browser` keeps it in the browser's `localStorage`, written when the page is hidden or left (the Web demo keeps each scene's; `?view-state=off` starts afresh)
 >
 > - Japanese form input: `TextField::capture_reading` collects the reading typed into the IME before each conversion and emits `ReadingChanged`, for filling a furigana field as a name is typed; `kana` converts between hiragana and katakana and normalizes widths (full-width ASCII to half-width, half-width katakana to full-width)
 >
@@ -35,22 +35,25 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 > - Accessibility through AccessKit
 > - The OS menu bar (macOS), menu bar extras / the system tray (macOS, Windows, Linux; on Linux, desktops that can show StatusNotifierItem), open / save file dialogs
 > - Windowless rendering (`Headless`): writes the Widget Tree or the screen to PNG. In environments without a GPU adapter, it renders on the CPU
-> - PDF output: `PdfDocument` writes display lists as vector PDF pages (rounded rectangles, shapes, gradients, icons and images; text as glyph outlines, so no fonts are embedded and the text cannot be selected), with nothing beyond the standard library. The demo's `--snapshot=FILE.pdf` writes the first frame as a PDF
 > - Recording and replaying input: `App::record_input` writes the main window's input to a text file as it happens (one step per line, `noa_gpui_core::recording`), `noa_gpui_platform::replay` plays it back into a screen, and `check_golden` compares the rendered image with a saved one, writing the rendered image and a picture of the differences on a mismatch (`NOA_GPUI_UPDATE_GOLDEN=1` rewrites them). The demo takes `--record=FILE` and `--replay=FILE` (with `--snapshot`)
 > - Inspector: with `App::inspector(true)` (on in the desktop demo), ⇧⌘I / Ctrl+Shift+I outlines the widget under the pointer and shows it as a selector (`Button#save.primary:hover`) with its frame, ancestors and the Noa Style rules that apply, strongest last; a click pins it. `UiTree::inspect`, `UiTree::outline` and `StyleSheet::matching_rules` give the same information to code
 >
 > On the Web, the accessibility tree is mirrored as ARIA elements inside the canvas (see [docs/architecture.md](docs/architecture.md), "Web Accessibility Support").
 >
+> PDF output works on the desktop and the Web: `PdfDocument` writes display lists as vector PDF pages (rounded rectangles, shapes, gradients, icons and images; text as glyph outlines, so no fonts are embedded and the text cannot be selected), with nothing beyond the standard library. In the demo, File › Export as PDF… (⌘/Ctrl+P, also in the command palette) saves what the window shows as a PDF through a `FileTransfer` (a download on the Web), and the desktop's `--snapshot=FILE.pdf` writes the first frame as a PDF.
+>
+> Opening and saving files works on the desktop and the Web from the same code: a screen asks for a `FileTransfer` (open, by the chosen files' contents; save, from contents it gives) and gets a `FileTransferResult` back. The desktop shows the OS's own panels; the Web shows the browser's file chooser and saves as a download. The demo's data grid exports and imports CSV this way in both (see [docs/architecture.md](docs/architecture.md), "Opening and Saving Files on the Desktop and the Web").
+>
 > On the Web, ⌘/Ctrl+C, X and V exchange text with the OS clipboard, in text fields and in the data grid, so cells copied from a spreadsheet paste into the browser too (see [docs/architecture.md](docs/architecture.md), "Web Clipboard Support").
 >
-> iOS and Android are not supported. File dialogs on the Web are not supported yet. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
+> iOS and Android are not supported. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
 
 ## Who it is for
 
 noa-gpui is for dense desktop applications written in Rust — admin consoles, data tools, developer tools, and in-house business software — that should also run in the browser from the same code.
 
 - **Components for data-heavy work, built in.** A data grid with per-cell editing, range selection, paste from spreadsheets, undo, and CSV / TSV import and export; a table that keeps every frame under 16ms at 100,000 rows (checked in CI by `cargo bench -p noa-gpui-core --bench table`); rows grouped by a column with totals, and rows loaded from a server a page at a time; a command palette, an inspector, a rule editor, and view state that is saved and restored between runs.
-- **WebGL2 as the floor.** The renderer needs no Compute Shaders or Storage Buffers, so the same screens draw on WebGPU and on WebGL2 browsers. Some platform features are still desktop-only (see the status above).
+- **WebGL2 as the floor.** The renderer needs no Compute Shaders or Storage Buffers, so the same screens draw on WebGPU and on WebGL2 browsers, pixel for pixel (`apps/web/tests/render.e2e.mjs` compares the two builds). Some platform features are still desktop-only (see the status above).
 - **Japanese input from the start.** IME composition is part of the text widgets' event model, not an afterthought, on the desktop and the Web. Forms can take the reading of a name from the IME for its furigana field.
 - **Testable without a window.** `Headless` renders a widget tree or a screen to PNG, on the CPU when there is no GPU; input recorded from a real session can be replayed and the result compared with a saved image, and widgets are tested by sending events to a `UiTree`.
 - **Styled with CSS-like sheets**, reloaded on save, rather than a separate UI language. An inspector shows which rules shape the widget under the pointer.
@@ -123,7 +126,7 @@ On the Web, initialize the GPU from a canvas and then use `App::with_gpu` (`apps
 
 ## Running
 
-Requires Rust 1.89 or later (a requirement of the cosmic-text 0.19 dependency).
+Requires Rust 1.90 or later (a requirement of the tray-icon 0.25 and muda 0.20 dependencies used on macOS and Windows).
 
 ### Desktop
 
@@ -192,6 +195,12 @@ The Web has no system fonts, so the bundled Inter covers Latin text only. The lo
 ./scripts/verify.sh --full   # The above, plus the wasm clippy and benchmarks (same as CI)
 cargo test --workspace --exclude web --features demo/native,noa-gpui-render-wgpu/native   # Tests only
 ```
+
+```sh
+./apps/web/tests/run.sh      # Build both Web variants and run every Web e2e test on both, in headless Chromium (needs Playwright; no GPU)
+```
+
+The Web e2e tests drive the real Web build as a user would (keys, the clipboard, the file chooser, downloads, reloads), and `render.e2e.mjs` checks that the WebGPU build draws the same pixels as the WebGL2 build. They are run by hand; they are not part of `scripts/verify.sh` or CI.
 
 The `noa-gpui-render-wgpu` tests actually render offscreen on the GPU and read the pixels back to verify them (a GPU adapter is required). The full output of a failed check goes to `.verify/<check-name>.log`. The command that runs only one feature's tests is in [docs/feature-map.md](docs/feature-map.md).
 

@@ -193,7 +193,7 @@ impl SearchField {
             return;
         }
         self.line.edit.editor.select_all();
-        self.line.edit.editor.insert("");
+        self.line.edit.editor.replace_selection("");
         cx.emit(TextChanged(String::new()));
         cx.request_layout();
     }
@@ -444,9 +444,15 @@ impl ComboBox {
         }
     }
 
+    /// The text being completed.
+    fn completion_query(&self) -> String {
+        self.text()[self.completing_from()..]
+            .trim_start()
+            .to_owned()
+    }
+
     fn update_completions(&mut self, cx: &mut EventCx) {
-        let from = self.completing_from();
-        let query = self.text()[from..].trim_start().to_owned();
+        let query = self.completion_query();
         let exclude = if self.multiple {
             let mut values = self.values();
             if !query.is_empty() {
@@ -478,7 +484,11 @@ impl ComboBox {
             first.clone()
         };
         self.line.edit.editor.select_all();
-        self.line.edit.editor.insert(&text);
+        self.line.edit.editor.replace_selection(&text);
+        // The list stays closed until the text changes: a key that leaves it as it is
+        // (Return to submit, an arrow) must not match the accepted text again.
+        let query = self.completion_query();
+        self.completer.settle(&query);
         cx.emit(TextChanged(text));
         if !self.multiple
             && let Some(index) = self.items.iter().position(|i| *i == first)
@@ -544,14 +554,12 @@ impl ComboBox {
             return;
         }
         let lower = typed.to_lowercase();
-        let Some(item) = self
-            .items
-            .iter()
-            .find(|i| i.len() > typed.len() && i.to_lowercase().starts_with(&lower))
-        else {
-            return;
-        };
-        let Some(rest) = item.get(typed.len()..) else {
+        // Compare the item's own first bytes: lowercasing can change the length ("İ"
+        // is two characters lowercased), which would cut the rest in the wrong place.
+        let Some(rest) = self.items.iter().find_map(|i| {
+            let rest = i.get(typed.len()..).filter(|rest| !rest.is_empty())?;
+            (i[..typed.len()].to_lowercase() == lower).then_some(rest)
+        }) else {
             return;
         };
         editor.insert(rest);

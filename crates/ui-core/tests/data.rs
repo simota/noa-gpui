@@ -512,6 +512,22 @@ fn dragging_a_header_edge_resizes_the_column_down_to_its_minimum() {
 }
 
 #[test]
+fn a_table_disabled_mid_column_resize_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 10);
+    let edge = h.at(t, 1.0 + 160.0, TABLE_HEADER / 2.0);
+    h.down(edge);
+    h.tree.set_enabled(t, false);
+    h.prepare();
+    h.up(edge);
+    h.tree.set_enabled(t, true);
+    h.prepare();
+    h.move_to(Point::new(edge.x + 40.0, edge.y));
+    assert_eq!(get(&h, t).columns()[0].width(), 160.0);
+    assert!(values::<ColumnResized>(&h.messages()).is_empty());
+}
+
+#[test]
 fn reorderable_rows_move_together_to_where_they_are_dropped() {
     let mut h = Harness::new();
     let t = h.add(
@@ -4536,6 +4552,37 @@ fn without_sorting_rows_a_header_click_only_reports_the_sort() {
     h.prepare();
     // Sorting would have read every row; nothing beyond the screen is asked for.
     assert!(rows.take_requests().len() <= 1);
+}
+
+#[test]
+fn reading_remote_rows_off_screen_asks_for_no_pages() {
+    let mut h = Harness::new();
+    let rows = RemoteRows::new(10_000, 100);
+    let t = h.add(
+        TableView::new(remote_columns(), rows.data())
+            .sorts_rows(false)
+            .height(TEN_ROWS),
+    );
+    h.prepare();
+    for request in rows.take_requests() {
+        rows.fulfill(request.page, remote_page(request.rows));
+    }
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.data_changed(cx));
+    h.prepare();
+    h.click(row(&h, t, 0));
+    // Type-select reads every row's name: no row starts with "q".
+    h.type_text("q");
+    // Selecting everything and copying reads every row too.
+    h.key_with(Key::Char('a'), CMD);
+    h.key_with(Key::Char('c'), CMD);
+    // A filter reads every row.
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_filter_text(cx, "item 5"));
+    h.prepare();
+    let pages: Vec<usize> = rows.take_requests().iter().map(|r| r.page).collect();
+    assert!(pages.len() <= 1, "only what is on screen: {pages:?}");
+    assert_eq!(rows.loaded_pages(), 1, "the page on screen stays loaded");
 }
 
 #[test]

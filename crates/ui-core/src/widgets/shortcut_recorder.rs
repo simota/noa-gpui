@@ -246,8 +246,9 @@ impl Widget for ShortcutRecorder {
                         cx.request_layout();
                     }
                     Key::Backspace | Key::Delete if bare => self.change(cx, None),
-                    // Leaving with Tab stops recording; the tree moves the focus.
-                    Key::Tab if bare => {
+                    // Leaving with Tab or Shift+Tab stops recording; the tree moves the
+                    // focus. Tab without Cmd, Ctrl or Alt is no shortcut to record.
+                    Key::Tab if !(modifiers.command || modifiers.ctrl || modifiers.alt) => {
                         self.recording = false;
                         cx.request_layout();
                         return;

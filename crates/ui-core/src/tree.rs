@@ -1614,11 +1614,10 @@ impl UiTree {
         if parent.is_some_and(|parent| self.restyle_children.contains(&parent)) {
             return;
         }
-        // A node's state and classes reach its later siblings only through sibling
-        // combinators; positional pseudo-classes depend on where it is, which is the same.
-        let parent = parent.filter(|_| self.stylesheet.needs_sibling_combinators());
         self.refresh_style_subtree(id);
-        if let Some(parent) = parent {
+        // Positions do not depend on this node's state or metadata: later siblings can
+        // only match through it with a sibling combinator.
+        if let Some(parent) = parent.filter(|_| self.stylesheet.has_sibling_combinators()) {
             // Sibling combinators look backwards: only later siblings (and their
             // descendants) can match through this node.
             let index = self.node(id).map_or(0, |node| node.sibling_index as usize);
@@ -1994,6 +1993,7 @@ impl UiTree {
     /// call.
     pub fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> Option<&DisplayList> {
         self.deliver_focus_changes(text);
+        self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
         let root = self.root?;
         let resized = self.viewport != Some(viewport);
@@ -2901,17 +2901,16 @@ impl UiTree {
                         self.focus_next(modifiers.shift);
                         return;
                     }
-                    Key::ContextMenu | Key::F10
+                    Key::ContextMenu | Key::F10 => {
                         if (*key == Key::ContextMenu || modifiers.shift)
                             && let Some(focused) = self.focused
                             && let Some(rect) = self.window_rect(focused)
-                            && let Some((owner, items)) = self.context_menu_at(
-                                focused,
-                                Point::new(rect.x + 1.0, rect.y + 1.0),
-                            ) =>
-                    {
-                        self.open_context_menu(owner, items, Point::new(rect.x, rect.bottom()));
-                        return;
+                            && let Some((owner, items)) = self
+                                .context_menu_at(focused, Point::new(rect.x + 1.0, rect.y + 1.0))
+                        {
+                            self.open_context_menu(owner, items, Point::new(rect.x, rect.bottom()));
+                            return;
+                        }
                     }
                     Key::ArrowLeft | Key::ArrowUp | Key::ArrowRight | Key::ArrowDown
                         if self.focus_in_group(matches!(key, Key::ArrowRight | Key::ArrowDown)) =>
@@ -3139,6 +3138,30 @@ impl UiTree {
             self.hover_card.source = found;
             self.hover_card.due = found.map(|_| self.now + HOVER_CARD_DELAY);
         }
+    }
+
+    /// Close the tooltip and hover card of a widget removed or hidden since they opened:
+    /// nothing else closes them until the pointer moves.
+    fn close_orphaned_popups(&mut self, text: &mut TextStore) {
+        let gone = |tree: &Self, id: WidgetId| !tree.contains(id) || tree.is_hidden_in_path(id);
+        if let Some((source, _)) = &self.tooltip.source
+            && gone(self, *source)
+        {
+            self.hide_tooltip(false, text);
+        }
+        if self.hover_card.panel.is_some()
+            && self
+                .hover_card
+                .source
+                .is_none_or(|source| gone(self, source))
+        {
+            self.hide_hover_card(text);
+        }
+    }
+
+    fn is_hidden_in_path(&self, id: WidgetId) -> bool {
+        self.ancestors(id)
+            .any(|a| self.node(a).is_some_and(|n| n.hidden))
     }
 
     fn show_hover_card(&mut self) {

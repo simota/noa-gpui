@@ -104,6 +104,12 @@ impl Inspector {
     /// Look at an input event before the app does. Returns `true` when the inspector
     /// took it (the app must not see it).
     pub fn filter(&mut self, event: &Event, tree: &UiTree) -> bool {
+        // Where the pointer is, also while off: turned on, it shows what is there now.
+        match event {
+            Event::PointerMove { pos } => self.pointer = Some(*pos),
+            Event::PointerLeave => self.pointer = None,
+            _ => {}
+        }
         match event {
             Event::KeyDown {
                 key: Key::Char('i'),
@@ -122,14 +128,6 @@ impl Inspector {
                 true
             }
             _ if !self.active => false,
-            Event::PointerMove { pos } => {
-                self.pointer = Some(*pos);
-                false
-            }
-            Event::PointerLeave => {
-                self.pointer = None;
-                false
-            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -263,6 +261,28 @@ mod tests {
 
     fn panel_text(inspector: &Inspector) -> &str {
         &inspector.shown
+    }
+
+    #[test]
+    fn turned_on_again_it_shows_where_the_pointer_is_now() {
+        let (tree, button, _) = app();
+        let mut inspector = Inspector::new();
+        let over = Event::PointerMove {
+            pos: Point::new(30.0, 30.0),
+        };
+        inspector.filter(&toggle(), &tree);
+        assert!(!inspector.filter(&over, &tree));
+        assert!(inspector.target(&tree).is_some());
+        inspector.filter(&toggle(), &tree);
+        // The pointer leaves while it is off, and moves are the app's.
+        assert!(!inspector.filter(&Event::PointerLeave, &tree));
+        inspector.filter(&toggle(), &tree);
+        assert_eq!(inspector.target(&tree), None);
+        inspector.filter(&toggle(), &tree);
+        assert!(!inspector.filter(&over, &tree));
+        inspector.filter(&toggle(), &tree);
+        let target = inspector.target(&tree).unwrap();
+        assert!(tree.ancestors(button).any(|a| a == target) || target == button);
     }
 
     #[test]

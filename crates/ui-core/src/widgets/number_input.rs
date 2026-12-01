@@ -3,7 +3,7 @@ use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::TextStore;
 
 use super::editable::SingleLine;
-use super::stepper::{REPEAT_DELAY, REPEAT_INTERVAL};
+use super::stepper::{REPEAT_DELAY, REPEAT_INTERVAL, without_float_noise};
 use super::text_field::{Affix, paint_field_box};
 use super::{TextSubmitted, ValueChanged, pressed_tint};
 use crate::event::{Cursor, Event, Key, PointerButton};
@@ -223,9 +223,7 @@ impl NumberInput {
     /// Step `steps` times from the typed number (or the value).
     fn step_by(&mut self, cx: &mut EventCx, steps: f64) {
         let base = parse_number(self.text(), &self.unit.text).unwrap_or(self.value);
-        let value = base + steps * self.step;
-        // Drop float noise such as 0.1 + 0.2 = 0.30000000000000004.
-        let value = (value * 1e9).round() / 1e9;
+        let value = without_float_noise(base + steps * self.step);
         self.apply(cx, value);
         self.line.edit.editor.select_all();
     }
@@ -296,8 +294,7 @@ impl NumberInput {
             1.0
         };
         let steps = (dx / SCRUB_PIXELS).trunc() as f64 * factor;
-        let value = scrub.start_value + steps * self.step;
-        let value = (value * 1e9).round() / 1e9;
+        let value = without_float_noise(scrub.start_value + steps * self.step);
         self.apply(cx, value);
     }
 }
@@ -347,6 +344,10 @@ impl Widget for NumberInput {
                 pos,
                 button: PointerButton::Primary,
             } if !composing => {
+                // A new text press must not inherit a cancelled arrow's repeat.
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
+                }
                 let p = cx.local(*pos);
                 if self.stepper && self.stepper_rect(cx.size().height).contains(p) {
                     let rect = self.stepper_rect(cx.size().height);
@@ -370,6 +371,15 @@ impl Widget for NumberInput {
                     cx.set_handled();
                     return;
                 }
+            }
+            Event::PointerMove { .. }
+                if (self.scrub.is_some() || self.pressed.is_some()) && !cx.has_capture() =>
+            {
+                // Disabling or hiding the widget took the capture without a PointerUp.
+                self.scrub = None;
+                self.pressed = None;
+                cx.request_layout();
+                return;
             }
             Event::PointerMove { pos } if self.scrub.is_some() => {
                 let x = cx.local(*pos).x;
@@ -409,6 +419,12 @@ impl Widget for NumberInput {
             }
             Event::AnimationFrame { now } => {
                 if let Some((up, over)) = self.pressed {
+                    // Disabling or hiding the control releases capture without a PointerUp.
+                    if !cx.has_capture() {
+                        self.pressed = None;
+                        cx.request_paint();
+                        return;
+                    }
                     if over && *now >= self.next_repeat {
                         self.step_by(cx, if up { 1.0 } else { -1.0 });
                         self.next_repeat = now + REPEAT_INTERVAL;

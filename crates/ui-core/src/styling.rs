@@ -2,7 +2,7 @@
 //! subset of CSS is supported, and a missing declaration never overwrites a widget's
 //! native defaults.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use noa_gpui_layout::Style;
@@ -506,7 +506,7 @@ pub struct StyleSheet {
     viewport: Option<(f32, f32)>,
     needs_ancestors: bool,
     needs_siblings: bool,
-    needs_sibling_combinators: bool,
+    has_sibling_combinators: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -515,8 +515,8 @@ struct Rule {
     /// The declarations as written, one per entry, for showing which rules apply.
     declarations: Vec<String>,
     patch: StylePatch,
-    /// `None` when the rule has no `!important` declarations (most rules), so that
-    /// resolving does not compare a whole patch with an empty one for each match.
+    /// `None` for the many rules without `!important` declarations, so resolving a
+    /// node does not compare an empty patch for each rule that applies.
     important: Option<StylePatch>,
     media: Option<Media>,
 }
@@ -600,6 +600,7 @@ fn collect_blocks<'a>(
     media: Option<Media>,
     blocks: &mut Vec<Block<'a>>,
     vars: &mut Vars,
+    important_vars: &mut HashSet<String>,
 ) -> Result<(), StyleError> {
     let mut remaining = source;
     while !remaining.trim().is_empty() {
@@ -623,7 +624,13 @@ fn collect_blocks<'a>(
                     (level == 0).then_some(i)
                 })
                 .ok_or_else(|| StyleError::new("unclosed @media block"))?;
-            collect_blocks(&after_open[..end], Some(Media::parse(query)?), blocks, vars)?;
+            collect_blocks(
+                &after_open[..end],
+                Some(Media::parse(query)?),
+                blocks,
+                vars,
+                important_vars,
+            )?;
             remaining = &after_open[end + 1..];
             continue;
         }
@@ -652,8 +659,17 @@ fn collect_blocks<'a>(
                     )));
                 }
                 // As in CSS, `!important` ranks the custom property itself; it is not
-                // part of the value that var() copies.
-                let value = value.strip_suffix("!important").unwrap_or(value).trim_end();
+                // part of the value that var() copies. A later declaration without it
+                // does not replace an important one.
+                let (value, important) = match value.strip_suffix("!important") {
+                    Some(value) => (value.trim_end(), true),
+                    None => (value, false),
+                };
+                if important {
+                    important_vars.insert(name.to_owned());
+                } else if important_vars.contains(name) {
+                    continue;
+                }
                 vars.insert(name.to_owned(), value.to_owned());
             }
         }
@@ -692,7 +708,7 @@ impl StyleSheet {
         let clean = without_comments(source)?;
         let mut blocks = Vec::new();
         let mut vars = Vars::new();
-        collect_blocks(&clean, None, &mut blocks, &mut vars)?;
+        collect_blocks(&clean, None, &mut blocks, &mut vars, &mut HashSet::new())?;
         let vars = resolve_vars(&vars)?;
         let mut rules = Vec::new();
         for (selectors, body, media) in blocks {
@@ -718,7 +734,7 @@ impl StyleSheet {
         Ok(Self {
             needs_ancestors: rules.iter().any(|rule| !rule.selector.chain.is_empty()),
             needs_siblings: rules.iter().any(|rule| rule.selector.needs_siblings()),
-            needs_sibling_combinators: rules
+            has_sibling_combinators: rules
                 .iter()
                 .any(|rule| rule.selector.has_sibling_combinator()),
             rules,
@@ -823,11 +839,11 @@ impl StyleSheet {
         self.needs_siblings
     }
 
-    /// Whether any selector has a sibling combinator (`+`, `~`), so that a change to a
-    /// node's own state or classes can restyle its later siblings. Positional
-    /// pseudo-classes alone (`:nth-child`) do not: they only see where a node is.
-    pub(crate) fn needs_sibling_combinators(&self) -> bool {
-        self.needs_sibling_combinators
+    /// Whether any selector relates a node to an earlier sibling (`+`, `~`), so that
+    /// a change to a node's own state or metadata can restyle its later siblings.
+    /// Positions (`:nth-child`) alone do not: they change only with the child list.
+    pub(crate) fn has_sibling_combinators(&self) -> bool {
+        self.has_sibling_combinators
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2040,6 +2056,13 @@ mod tests {
         )
         .unwrap();
         assert!(sheet.needs_siblings());
+        assert!(sheet.has_sibling_combinators());
+        let positions = StyleSheet::parse(
+            "Label:first-child { width: 1px; } .row:nth-child(2n) Label { height: 2px; }",
+        )
+        .unwrap();
+        assert!(positions.needs_siblings());
+        assert!(!positions.has_sibling_combinators());
         let (plain, lead) = (StyleMeta::new(), StyleMeta::new().class("lead"));
         let family = Family {
             parent: node("Container", &plain),
@@ -2254,6 +2277,37 @@ mod tests {
             &inline,
         );
         assert_eq!(resolved.color, Some(Paint::Fixed(Color::WHITE)));
+    }
+
+    #[test]
+    fn an_important_variable_outranks_a_later_plain_declaration() {
+        let resolve = |source: &str| {
+            StyleSheet::parse(source)
+                .unwrap()
+                .resolve("Label", &StyleMeta::new(), StyleState::default())
+                .color
+        };
+        let red = Some(Paint::Fixed(Color::hex(0xff0000)));
+        let blue = Some(Paint::Fixed(Color::hex(0x0000ff)));
+        let uses = "Label { color: var(--c); }";
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00 !important; }} :root {{ --c: #00f; }} {uses}"
+            )),
+            red
+        );
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00 !important; --c: #00f !important; }} {uses}"
+            )),
+            blue
+        );
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00; }} :root {{ --c: #00f; }} {uses}"
+            )),
+            blue
+        );
     }
 
     #[test]

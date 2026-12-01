@@ -27,7 +27,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{
     Appearance, Event, Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
 };
-use noa_gpui_scene::{Color, Point};
+use noa_gpui_scene::{Color, Point, Size};
 use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
@@ -80,6 +80,14 @@ pub trait Demo {
     #[cfg(feature = "native")]
     fn file_dialog_finished(&mut self, _cx: &mut DemoCx, _result: &FileDialogResult) {}
 
+    /// How a transfer this section asked for in [`DemoCx::file_transfers`] ended.
+    fn file_transfer_finished(
+        &mut self,
+        _cx: &mut DemoCx,
+        _result: &noa_gpui_platform::FileTransferResult,
+    ) {
+    }
+
     #[cfg(feature = "native")]
     fn alert_finished(&mut self, _cx: &mut DemoCx, _result: AlertResult) {}
 }
@@ -104,6 +112,8 @@ pub struct DemoCx<'a> {
     pub windows: &'a mut Vec<WindowRequest>,
     #[cfg(feature = "native")]
     pub file_dialogs: &'a mut Vec<FileDialogRequest>,
+    /// Files to open or save, on the desktop and the Web.
+    pub file_transfers: &'a mut Vec<noa_gpui_platform::FileTransfer>,
     #[cfg(feature = "native")]
     pub alerts: &'a mut Vec<AlertRequest>,
     pub status_item: &'a mut StatusItem,
@@ -153,6 +163,16 @@ pub struct Catalog {
     window_requests: Vec<WindowRequest>,
     #[cfg(feature = "native")]
     file_dialogs: Vec<FileDialogRequest>,
+    file_transfers: Vec<noa_gpui_platform::FileTransfer>,
+    /// File › Export as PDF… was chosen; the PDF is written in the next `prepare`.
+    pdf_requested: bool,
+    /// PDFs of the window to save (File › Export as PDF…).
+    pdf_exports: Vec<noa_gpui_platform::FileTransfer>,
+    /// For each transfer handed out and not yet answered, whether it is a PDF export
+    /// (answered here) or a section's.
+    awaiting: std::collections::VecDeque<bool>,
+    /// The images the sections draw, for the PDF.
+    images: Vec<(noa_gpui_scene::ImageId, noa_gpui_platform::RgbaImage)>,
     #[cfg(feature = "native")]
     alerts: Vec<AlertRequest>,
     meter: Meter,
@@ -348,6 +368,11 @@ impl Catalog {
             window_requests: Vec::new(),
             #[cfg(feature = "native")]
             file_dialogs: Vec::new(),
+            file_transfers: Vec::new(),
+            pdf_requested: false,
+            pdf_exports: Vec::new(),
+            awaiting: std::collections::VecDeque::new(),
+            images: assets.pixels.clone(),
             #[cfg(feature = "native")]
             alerts: Vec::new(),
         };
@@ -371,6 +396,7 @@ impl Catalog {
             MenuItem::new("New Note Window")
                 .key(Shortcut::command('n'))
                 .enabled(cfg!(feature = "native")),
+            MenuItem::new("Export as PDF…").key(Shortcut::command('p')),
             MenuItem::separator(),
             MenuItem::new("Go to Top").key(Shortcut::command('t')),
         ];
@@ -428,6 +454,40 @@ impl Catalog {
         }
     }
 
+    /// Ask to save what the window shows as a one-page vector PDF, the size of the
+    /// window: a file panel on the desktop, a download on the Web.
+    /// Done in the next frame's [`Screen::prepare`], once the menu the command was
+    /// chosen from is gone, so the frame still presents what changed.
+    fn export_pdf(&mut self) {
+        self.pdf_requested = true;
+    }
+
+    fn write_pdf(&mut self, viewport: Size, text: &mut TextStore) {
+        let mut pdf = noa_gpui_platform::PdfDocument::new();
+        for (id, image) in &self.images {
+            pdf.set_image(*id, image.clone());
+        }
+        let background = Screen::background(self);
+        pdf.add_page(self.tree.display_list(), text, viewport, Some(background));
+        self.pdf_exports.push(noa_gpui_platform::FileTransfer::save(
+            "Export as PDF",
+            "catalog.pdf",
+            "PDF",
+            &["pdf"],
+            pdf.finish(),
+        ));
+    }
+
+    fn pdf_exported(&mut self, result: &noa_gpui_platform::FileTransferResult) {
+        use noa_gpui_platform::FileTransferResult;
+        let message = match result {
+            FileTransferResult::Saved { name, .. } => format!("Saved the window as {name}"),
+            FileTransferResult::Failed(reason) => format!("Could not save the PDF: {reason}"),
+            FileTransferResult::Cancelled | FileTransferResult::Opened(_) => return,
+        };
+        noa_gpui_core::widgets::Toast::new(message).show(&mut self.tree);
+    }
+
     fn section_index(&self, title: &str) -> Option<usize> {
         GROUPS
             .iter()
@@ -475,6 +535,7 @@ impl Catalog {
                     min_size: None,
                 });
             }
+            ("File", "Export as PDF…") => self.export_pdf(),
             ("File", "Go to Top") | ("Help", "About This Catalog") => self.scroll_to(0),
             ("View", "Command Palette…") => self.open_palette(),
             ("Help", "Keyboard Shortcuts") => {
@@ -556,6 +617,7 @@ impl Catalog {
             windows: &mut self.window_requests,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
+            file_transfers: &mut self.file_transfers,
             #[cfg(feature = "native")]
             alerts: &mut self.alerts,
             status_item: &mut self.status_item,
@@ -623,6 +685,14 @@ impl Screen for Catalog {
 
     fn tree_mut(&mut self) -> &mut UiTree {
         &mut self.tree
+    }
+
+    fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
+        let changed = self.tree.prepare(viewport, text).is_some();
+        if std::mem::take(&mut self.pdf_requested) {
+            self.write_pdf(viewport, text);
+        }
+        changed
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
@@ -699,6 +769,7 @@ impl Screen for Catalog {
             windows: &mut self.window_requests,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
+            file_transfers: &mut self.file_transfers,
             #[cfg(feature = "native")]
             alerts: &mut self.alerts,
             status_item: &mut self.status_item,
@@ -788,6 +859,26 @@ impl Screen for Catalog {
     #[cfg(feature = "native")]
     fn file_dialog_finished(&mut self, result: FileDialogResult, text: &mut TextStore) {
         self.with_demos(text, |demo, cx| demo.file_dialog_finished(cx, &result));
+    }
+
+    fn take_file_transfers(&mut self) -> Vec<noa_gpui_platform::FileTransfer> {
+        let mut transfers = std::mem::take(&mut self.file_transfers);
+        self.awaiting.extend(transfers.iter().map(|_| false));
+        self.awaiting.extend(self.pdf_exports.iter().map(|_| true));
+        transfers.append(&mut self.pdf_exports);
+        transfers
+    }
+
+    fn file_transfer_finished(
+        &mut self,
+        result: noa_gpui_platform::FileTransferResult,
+        text: &mut TextStore,
+    ) {
+        if self.awaiting.pop_front() == Some(true) {
+            self.pdf_exported(&result);
+            return;
+        }
+        self.with_demos(text, |demo, cx| demo.file_transfer_finished(cx, &result));
     }
 
     #[cfg(feature = "native")]
@@ -1132,6 +1223,271 @@ mod tests {
         act(&mut catalog, &mut text, 2);
         assert_eq!(alerts(&catalog), 0);
         assert_eq!(titles(&catalog), ["Untitled 2"]);
+    }
+
+    #[test]
+    fn the_data_grid_exports_and_imports_csv_through_file_transfers() {
+        use noa_gpui_core::widgets::{Button, Label, TableText, TableView};
+        use noa_gpui_platform::{FileTransfer, FileTransferResult, OpenedFile};
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        let index = catalog.section_index("Data grid").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        let mut ids = vec![catalog.tree.root().unwrap()];
+        let (mut grid, mut buttons, mut labels) = (None, Vec::new(), Vec::new());
+        while let Some(id) = ids.pop() {
+            if catalog.tree.accessible_label(id) == Some("Figures by region") {
+                grid = Some(id);
+            }
+            if let Some(b) = catalog.tree.get::<Button>(id) {
+                buttons.push((b.label().to_owned(), id));
+            }
+            if catalog.tree.get::<Label>(id).is_some() {
+                labels.push(id);
+            }
+            ids.extend_from_slice(catalog.tree.children(id));
+        }
+        let grid = grid.expect("the data grid");
+        let button = |name: &str| buttons.iter().find(|(n, _)| n == name).unwrap().1;
+        // As assistive technology (or the Web's ARIA mirror) presses a button.
+        let click = |catalog: &mut Catalog, text: &mut TextStore, id: WidgetId| {
+            use noa_gpui_core::accesskit;
+            let request = accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: noa_gpui_core::access_id(id),
+                data: None,
+            };
+            catalog.tree.accessibility_action(&request, text);
+            for message in catalog.tree.take_messages() {
+                catalog.handle(message, text);
+            }
+            catalog.tree.prepare(viewport, text);
+        };
+        let shows = |c: &Catalog, wanted: &str| {
+            labels
+                .iter()
+                .any(|&l| c.tree.get::<Label>(l).is_some_and(|l| l.text() == wanted))
+        };
+        let csv = |c: &Catalog| {
+            c.tree
+                .get::<TableView>(grid)
+                .unwrap()
+                .export_text(TableText::Csv)
+        };
+
+        // Export: the grid as CSV, with a header row, offered as figures.csv.
+        click(&mut catalog, &mut text, button("Export CSV…"));
+        let transfers = catalog.take_file_transfers();
+        let [
+            FileTransfer::Save {
+                file_name,
+                contents,
+                filters,
+                ..
+            },
+        ] = transfers.as_slice()
+        else {
+            panic!("one save: {transfers:?}");
+        };
+        assert_eq!(file_name, "figures.csv");
+        assert_eq!(filters, &[("CSV".to_owned(), vec!["csv".to_owned()])]);
+        let exported = String::from_utf8(contents.clone()).unwrap();
+        assert!(exported.starts_with("Region,Jan,Feb,Mar,Apr,May,Jun\nNorth,120,"));
+        assert_eq!(exported, csv(&catalog) + "\n");
+        catalog.file_transfer_finished(
+            FileTransferResult::Saved {
+                name: "figures.csv".into(),
+                path: None,
+            },
+            &mut text,
+        );
+        assert!(shows(&catalog, "exported 8 rows to figures.csv"));
+
+        // Import: what the export wrote, changed in a spreadsheet, with its BOM.
+        click(&mut catalog, &mut text, button("Import CSV…"));
+        let transfers = catalog.take_file_transfers();
+        assert!(
+            matches!(
+                transfers.as_slice(),
+                [FileTransfer::Open {
+                    multiple: false,
+                    ..
+                }]
+            ),
+            "{transfers:?}"
+        );
+        let changed = exported.replacen("North,120,", "Northeast,999,", 1);
+        let file = |name: &str, contents: &[u8]| OpenedFile {
+            name: name.into(),
+            path: None,
+            contents: contents.to_vec(),
+        };
+        let mut bytes = "\u{feff}".as_bytes().to_vec();
+        bytes.extend_from_slice(changed.as_bytes());
+        catalog.file_transfer_finished(
+            FileTransferResult::Opened(vec![file("figures.csv", &bytes)]),
+            &mut text,
+        );
+        assert!(shows(&catalog, "imported 8 regions from figures.csv"));
+        assert!(
+            csv(&catalog).contains("\nNortheast,999,"),
+            "{}",
+            csv(&catalog)
+        );
+        assert!(!catalog.tree.get::<TableView>(grid).unwrap().can_undo());
+
+        // Tab-separated text, as a spreadsheet's copy saved to a file.
+        click(&mut catalog, &mut text, button("Import CSV…"));
+        let _ = catalog.take_file_transfers();
+        catalog.file_transfer_finished(
+            FileTransferResult::Opened(vec![file("copied.tsv", b"Hills\t1\t2\n")]),
+            &mut text,
+        );
+        assert!(shows(&catalog, "imported 1 regions from copied.tsv"));
+        assert_eq!(catalog.tree.get::<TableView>(grid).unwrap().row_count(), 1);
+
+        // Files the grid cannot show leave it as it was and say why.
+        let before = csv(&catalog);
+        for (result, status) in [
+            (
+                FileTransferResult::Opened(vec![file("empty.csv", b"Region,Jan\n")]),
+                "could not import empty.csv: the file has no rows",
+            ),
+            (
+                FileTransferResult::Opened(vec![file("binary.csv", b"\xff\xfe\0")]),
+                "could not import binary.csv: it is not UTF-8 text",
+            ),
+            (
+                FileTransferResult::Failed("permission denied".into()),
+                "could not import: permission denied",
+            ),
+            (FileTransferResult::Cancelled, "cancelled"),
+        ] {
+            click(&mut catalog, &mut text, button("Import CSV…"));
+            let _ = catalog.take_file_transfers();
+            catalog.file_transfer_finished(result, &mut text);
+            assert!(shows(&catalog, status), "{status}");
+            assert_eq!(csv(&catalog), before);
+        }
+        // An answer nobody asked for is ignored.
+        catalog.file_transfer_finished(FileTransferResult::Failed("late".into()), &mut text);
+        assert!(!shows(&catalog, "could not import: late"));
+    }
+
+    #[test]
+    fn export_as_pdf_saves_the_window_with_its_images_and_says_where() {
+        use noa_gpui_core::widgets::Toast;
+        use noa_gpui_platform::{FileTransfer, FileTransferResult};
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        // Where the banner image shows.
+        let index = catalog.section_index("Visual effect view").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        // The palette lists it with the other menu items.
+        catalog.open_palette();
+        let (palette, _) = catalog.palette.clone().unwrap();
+        assert!(
+            catalog
+                .tree
+                .get::<CommandPalette>(palette)
+                .unwrap()
+                .commands()
+                .iter()
+                .any(|c| c.title() == "Export as PDF…")
+        );
+        catalog.tree.close_overlay(palette, &mut text);
+
+        catalog.perform("File", "Export as PDF…", &mut text);
+        assert!(
+            catalog.take_file_transfers().is_empty(),
+            "written in the next frame"
+        );
+        assert!(Screen::prepare(&mut catalog, viewport, &mut text));
+        let transfers = catalog.take_file_transfers();
+        let [
+            FileTransfer::Save {
+                file_name,
+                contents,
+                filters,
+                ..
+            },
+        ] = transfers.as_slice()
+        else {
+            panic!("one save: {transfers:?}");
+        };
+        assert_eq!(file_name, "catalog.pdf");
+        assert_eq!(filters, &[("PDF".to_owned(), vec!["pdf".to_owned()])]);
+        let pdf = String::from_utf8_lossy(contents);
+        assert!(pdf.starts_with("%PDF-"), "a PDF file");
+        assert!(
+            pdf.contains("/MediaBox [0 0 1280 800]"),
+            "the window's size"
+        );
+        assert!(pdf.contains("/Subtype /Image"), "the banner is embedded");
+        assert!(pdf.trim_end().ends_with("%%EOF"));
+
+        let toasts = |c: &Catalog| -> Vec<String> {
+            // Toasts sit in a stack overlay.
+            c.tree
+                .overlays()
+                .flat_map(|o| c.tree.children(o).iter().copied())
+                .filter_map(|t| c.tree.get::<Toast>(t))
+                .map(|t| t.message().to_owned())
+                .collect()
+        };
+        catalog.file_transfer_finished(
+            FileTransferResult::Saved {
+                name: "catalog.pdf".into(),
+                path: None,
+            },
+            &mut text,
+        );
+        assert_eq!(toasts(&catalog), ["Saved the window as catalog.pdf"]);
+
+        // A section's transfer asked for in the same frame is answered first, and goes
+        // to the section, not to the PDF.
+        catalog
+            .file_transfers
+            .push(FileTransfer::open("Other", "CSV", &["csv"]));
+        catalog.perform("File", "Export as PDF…", &mut text);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        assert_eq!(catalog.take_file_transfers().len(), 2);
+        assert_eq!(catalog.awaiting, [false, true]);
+        catalog.file_transfer_finished(FileTransferResult::Failed("disk full".into()), &mut text);
+        assert!(
+            !toasts(&catalog)
+                .iter()
+                .any(|t| t == "Could not save the PDF: disk full")
+        );
+        catalog.file_transfer_finished(FileTransferResult::Failed("disk full".into()), &mut text);
+        assert!(
+            toasts(&catalog)
+                .iter()
+                .any(|t| t == "Could not save the PDF: disk full")
+        );
+        assert!(catalog.awaiting.is_empty());
     }
 
     #[test]

@@ -187,6 +187,13 @@ pub struct App {
     /// The accessibility tree as ARIA elements inside the canvas.
     #[cfg(target_arch = "wasm32")]
     web_a11y: Option<crate::web_a11y::WebA11y>,
+    /// The file chooser and downloads of the main screen's file transfers.
+    #[cfg(target_arch = "wasm32")]
+    web_files: Option<crate::web_files::WebFiles>,
+    /// Where the view state is kept between visits (see
+    /// [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    web_view_state: Option<crate::web_view_state::BrowserViewState>,
     #[cfg(feature = "native")]
     stylesheet: Option<crate::stylesheet::StyleSheetWatcher>,
     #[cfg(feature = "native")]
@@ -250,6 +257,10 @@ impl App {
             web_ime: crate::web_ime::WebIme::new(&canvas, &waker),
             #[cfg(target_arch = "wasm32")]
             web_a11y: crate::web_a11y::WebA11y::new(&canvas, &waker),
+            #[cfg(target_arch = "wasm32")]
+            web_files: crate::web_files::WebFiles::new(),
+            #[cfg(target_arch = "wasm32")]
+            web_view_state: None,
             #[cfg(all(feature = "native", any(target_os = "macos", target_os = "windows")))]
             system_menus: crate::system_menu::SystemMenus::new(&options),
             #[cfg(all(feature = "native", target_os = "linux"))]
@@ -360,16 +371,45 @@ impl App {
     /// maximized state between runs, in the file at `path`.
     /// The file is read now and written when the application ends. A saved position
     /// that is on no monitor any more is not used. A file that cannot be read or written
-    /// is reported in the log; the application runs as without it.
+    /// is reported in the log; the application runs as without it, and a file it could
+    /// not read is left as it is.
     #[cfg(feature = "native")]
     pub fn autosave_view_state(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         let file = crate::ViewStateFile::new(path);
-        let state = file.load().unwrap_or_else(|e| {
-            log::warn!("view state not read from {}: {e}", file.path().display());
-            noa_gpui_core::ViewState::new()
-        });
-        self.view_state = Some((file, state));
+        match file.load() {
+            Ok(state) => self.view_state = Some((file, state)),
+            // Not written either: saving the live widgets alone would replace what the
+            // file holds for the others.
+            Err(e) => log::warn!(
+                "view state not read from {}, nor saved: {e}",
+                file.path().display()
+            ),
+        }
         self
+    }
+
+    /// Web: keep the states of the widgets named with
+    /// [`noa_gpui_core::UiTree::set_autosave_name`] between visits, in the browser's
+    /// `localStorage` under `key` (one key for each app on the same origin). The state
+    /// is read and restored now, and written when the page is hidden or left (a tab
+    /// switched away from, a reload, a navigation). Where the page may not use storage,
+    /// this is logged and the app runs as without it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn autosave_view_state_in_browser(mut self, key: impl Into<String>) -> Self {
+        let (store, state) = crate::web_view_state::BrowserViewState::load(key.into());
+        if let Some(gfx) = &mut self.gfx {
+            gfx.screen.tree_mut().restore_view_state(state);
+        }
+        self.web_view_state = Some(store);
+        self
+    }
+
+    /// Web: write the view state now (see [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    fn save_view_state_in_browser(&mut self) {
+        if let (Some(store), Some(gfx)) = (&mut self.web_view_state, &self.gfx) {
+            store.save(&gfx.screen.tree().view_state());
+        }
     }
 
     /// The main window's saved geometry, if [`App::autosave_view_state`] read one.
@@ -433,7 +473,7 @@ impl App {
 
     /// Add a font (TrueType or OpenType data) for characters the other fonts lack, such
     /// as Japanese on the Web, where no system fonts are loaded. Call it before
-    /// [`App::run`] / [`App::spawn`], so that all text is laid out with it.
+    /// [`App::run`] (`App::spawn` on the Web), so that all text is laid out with it.
     pub fn with_font(mut self, data: Vec<u8>) -> Self {
         self.text.load_font(data);
         self
@@ -643,9 +683,7 @@ impl App {
             }
         };
         let acquired = Instant::now();
-        let view = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        let view = gfx.ctx.view(&frame);
         let mut encoder = gfx
             .ctx
             .device
@@ -768,6 +806,59 @@ impl App {
                     .map_or(FileDialogResult::Cancelled, FileDialogResult::Opened)
             };
             gfx.screen.file_dialog_finished(result, &mut self.text);
+            window.request_redraw();
+        }
+    }
+
+    /// Carry out the file transfers the main screen asked for and hand back how each
+    /// ended: with the OS's panels on the desktop, one after the other; on the Web the
+    /// chooser answers later, and its answer is handed back on a later call.
+    fn run_file_transfers(&mut self) {
+        let Some(gfx) = &mut self.gfx else {
+            return;
+        };
+        let transfers = gfx.screen.take_file_transfers();
+        let mut finished: Vec<crate::files::FileTransferResult> = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        match &mut self.web_files {
+            Some(files) => {
+                for transfer in transfers {
+                    files.start(transfer, &self.waker);
+                }
+                finished = files.take_finished();
+            }
+            None => finished.extend(transfers.iter().map(|_| {
+                crate::files::FileTransferResult::Failed("the page has no document".into())
+            })),
+        }
+        #[cfg(all(
+            feature = "native",
+            any(target_os = "macos", target_os = "windows", target_os = "linux")
+        ))]
+        if let Some(window) = &self.window {
+            finished.extend(
+                transfers
+                    .into_iter()
+                    .map(|transfer| desktop_file_transfer(window, transfer)),
+            );
+        }
+        #[cfg(not(any(
+            target_arch = "wasm32",
+            all(
+                feature = "native",
+                any(target_os = "macos", target_os = "windows", target_os = "linux")
+            )
+        )))]
+        finished.extend(transfers.iter().map(|_| {
+            crate::files::FileTransferResult::Failed("files cannot be opened or saved here".into())
+        }));
+        if finished.is_empty() {
+            return;
+        }
+        for result in finished {
+            gfx.screen.file_transfer_finished(result, &mut self.text);
+        }
+        if let Some(window) = &self.window {
             window.request_redraw();
         }
     }
@@ -988,6 +1079,51 @@ fn cursor_icon(cursor: noa_gpui_core::Cursor) -> winit::window::CursorIcon {
     }
 }
 
+/// Show the OS's open or save panel for `transfer` and read or write the file chosen.
+#[cfg(all(
+    feature = "native",
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+fn desktop_file_transfer(
+    window: &Window,
+    transfer: crate::files::FileTransfer,
+) -> crate::files::FileTransferResult {
+    use crate::files::{FileTransfer, FileTransferResult, read_files, write_file};
+    let dialog = |title: &str, filters: &[(String, Vec<String>)]| {
+        let mut dialog = rfd::FileDialog::new().set_title(title).set_parent(window);
+        for (name, extensions) in filters {
+            dialog = dialog.add_filter(name, extensions);
+        }
+        dialog
+    };
+    match transfer {
+        FileTransfer::Open {
+            title,
+            filters,
+            multiple,
+        } => {
+            let dialog = dialog(&title, &filters);
+            let paths = if multiple {
+                dialog.pick_files()
+            } else {
+                dialog.pick_file().map(|p| vec![p])
+            };
+            paths.map_or(FileTransferResult::Cancelled, |paths| read_files(&paths))
+        }
+        FileTransfer::Save {
+            title,
+            file_name,
+            filters,
+            contents,
+        } => dialog(&title, &filters)
+            .set_file_name(&file_name)
+            .save_file()
+            .map_or(FileTransferResult::Cancelled, |path| {
+                write_file(path, &contents)
+            }),
+    }
+}
+
 /// The visibility to switch the main window to, if `request` changes it.
 fn visibility_change(hidden: bool, request: Option<bool>) -> Option<bool> {
     request.filter(|&visible| visible == hidden)
@@ -1130,6 +1266,10 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            // The page was hidden (another tab, a minimized browser) or is being left:
+            // it may not run again.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Occluded(true) => self.save_view_state_in_browser(),
             WindowEvent::ThemeChanged(theme) => {
                 self.apply_system_theme(Some(theme));
                 #[cfg(feature = "native")]
@@ -1149,9 +1289,18 @@ impl ApplicationHandler<Wake> for App {
         self.apply_main_window_request();
     }
 
+    /// On the Web, when the page is being unloaded (`pagehide`).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(feature = "native")]
         self.save_view_state();
+        #[cfg(target_arch = "wasm32")]
+        self.save_view_state_in_browser();
+    }
+
+    /// On the Web, when the page goes into the back-forward cache.
+    #[cfg(target_arch = "wasm32")]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_view_state_in_browser();
     }
 
     /// Items chosen from the system menus arrive between window events; timers are
@@ -1170,6 +1319,7 @@ impl ApplicationHandler<Wake> for App {
             any(target_os = "macos", target_os = "windows", target_os = "linux")
         ))]
         self.run_file_dialogs();
+        self.run_file_transfers();
         #[cfg(all(
             feature = "native",
             any(target_os = "macos", target_os = "windows", target_os = "linux")

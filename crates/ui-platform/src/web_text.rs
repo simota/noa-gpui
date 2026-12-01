@@ -20,6 +20,10 @@ pub(crate) struct DomModifiers {
     pub ctrl: bool,
     pub alt: bool,
     pub meta: bool,
+    /// `getModifierState("AltGraph")`: AltGr, which Windows browsers also report as
+    /// Ctrl+Alt. It types characters (`@` on a German keyboard) rather than shortcuts.
+    /// Ignored on Apple platforms, where Option may be reported as AltGraph.
+    pub alt_graph: bool,
 }
 
 /// A DOM `keydown` / `keyup` event.
@@ -118,7 +122,9 @@ impl WebTextInput {
                 prevent_default: false,
             };
         }
-        let shortcut = (key.modifiers.ctrl || key.modifiers.meta) && clipboard.is_none();
+        let altgr = key.modifiers.alt_graph && !self.command_is_meta;
+        let shortcut =
+            ((key.modifiers.ctrl && !altgr) || key.modifiers.meta) && clipboard.is_none();
         let (key, named) = match named_key(key.key) {
             Some(named) => (named, true),
             None => (character_key(key.key), false),
@@ -199,6 +205,17 @@ impl WebTextInput {
     }
 
     fn modifiers_changed(&mut self, dom: DomModifiers) -> Vec<Event> {
+        // AltGr is neither Ctrl nor Alt (the desktop leaves it out too). Not on Apple
+        // platforms, where a browser may report Option as AltGraph: Option is Alt there.
+        let dom = if dom.alt_graph && !self.command_is_meta {
+            DomModifiers {
+                ctrl: false,
+                alt: false,
+                ..dom
+            }
+        } else {
+            dom
+        };
         let modifiers = Modifiers {
             shift: dom.shift,
             ctrl: dom.ctrl,
@@ -356,6 +373,57 @@ mod tests {
         };
         assert_eq!(*key, Key::Char('z'));
         assert!(modifiers.command && modifiers.meta);
+    }
+
+    #[test]
+    fn altgr_characters_are_typed_not_taken_as_shortcuts() {
+        // Windows browsers report AltGr as Ctrl+Alt, with the AltGraph state.
+        let mut input = WebTextInput::new(false);
+        let altgr = DomModifiers {
+            ctrl: true,
+            alt: true,
+            alt_graph: true,
+            ..Default::default()
+        };
+        for name in ["@", "€", "{"] {
+            let outcome = input.key_down(DomKey {
+                modifiers: altgr,
+                ..key(name)
+            });
+            assert!(!outcome.prevent_default, "{name} is typed through `input`");
+            for event in &outcome.events {
+                if let Event::KeyDown { modifiers, .. } | Event::ModifiersChanged(modifiers) = event
+                {
+                    assert!(!modifiers.command && !modifiers.ctrl && !modifiers.alt);
+                }
+            }
+        }
+        // On a Mac, where browsers may report Option as AltGraph, Option stays Alt
+        // (Option+Arrow moves by words).
+        let mut mac = WebTextInput::new(true);
+        let option = DomModifiers {
+            alt: true,
+            alt_graph: true,
+            ..Default::default()
+        };
+        let outcome = mac.key_down(DomKey {
+            modifiers: option,
+            ..key("ArrowLeft")
+        });
+        let Some(Event::KeyDown { modifiers, .. }) = outcome.events.last() else {
+            panic!("expected a key, got {:?}", outcome.events);
+        };
+        assert!(modifiers.alt);
+        // Ctrl+Alt without AltGr is still a shortcut.
+        let outcome = input.key_down(DomKey {
+            modifiers: DomModifiers {
+                ctrl: true,
+                alt: true,
+                ..Default::default()
+            },
+            ..key("s")
+        });
+        assert!(outcome.prevent_default);
     }
 
     fn command(input: &WebTextInput, name: &str) -> DomKey<'static> {

@@ -13,12 +13,11 @@ mod icons;
 mod images;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
-#[cfg(not(target_arch = "wasm32"))]
 mod pdf;
 mod pipelines;
-#[cfg(not(target_arch = "wasm32"))]
 mod png;
 mod renderer;
+mod rgba;
 #[cfg(not(target_arch = "wasm32"))]
 mod software;
 
@@ -26,13 +25,14 @@ pub use glyphon;
 #[cfg(not(target_arch = "wasm32"))]
 pub use golden::{GoldenError, ImageDiff, Tolerance, check_golden};
 pub use gpu::{
-    AcquireError, GpuContext, GpuOptions, InitError, WindowSurface, limits_with, required_limits,
+    AcquireError, GpuContext, GpuOptions, InitError, SurfaceFormats, WindowSurface, limits_with,
+    required_limits, surface_formats,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer, RgbaImage};
-#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer};
 pub use pdf::PdfDocument;
 pub use renderer::{FrameStats, RenderError, Renderer, Viewport};
+pub use rgba::RgbaImage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use software::SoftwareRenderer;
 pub use wgpu;

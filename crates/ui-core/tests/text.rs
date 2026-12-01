@@ -542,6 +542,40 @@ fn secure_fields_hide_the_text_and_refuse_copying() {
 }
 
 #[test]
+fn word_deletion_in_a_secure_field_does_not_reveal_word_breaks() {
+    let mut h = Harness::new();
+    let field = h.add(SecureTextField::new("Password", 200.0));
+    h.focus(field);
+    let text = |h: &Harness| {
+        h.tree
+            .get::<SecureTextField>(field)
+            .unwrap()
+            .text()
+            .to_owned()
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let ctrl = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    for (key, modifiers) in [(Key::Backspace, alt), (Key::Backspace, ctrl)] {
+        h.type_text("correct horse");
+        h.key_with(key, modifiers);
+        assert_eq!(text(&h), "", "{modifiers:?}");
+    }
+    for modifiers in [alt, ctrl] {
+        h.type_text("battery staple");
+        h.key(Key::Home);
+        h.key_with(Key::Delete, modifiers);
+        assert_eq!(text(&h), "", "{modifiers:?}");
+    }
+}
+
+#[test]
 fn search_fields_start_with_saved_recents_and_keep_adding_to_them() {
     let mut h = Harness::new();
     let saved = ["gpu", "", "text", "gpu"];
@@ -669,6 +703,22 @@ fn token_fields_wrap_and_select_tokens_by_click() {
     h.press(h.at(field, 12.0, 14.0));
     assert_eq!(h.tree.focused(), Some(field));
     assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), Some(0));
+}
+
+#[test]
+fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
+    let mut h = Harness::new();
+    // "İ" lowercases to two characters: "İstanbul" does not start with "I", "Izmir" does.
+    let combo = h.add(ComboBox::new(["İstanbul", "Izmir"], 200.0));
+    h.focus(combo);
+    h.type_text("I");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("Izmir", 1..5));
+    let combo = h.add(ComboBox::new(["İstanbul"], 200.0));
+    h.focus(combo);
+    h.type_text("İs");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("İstanbul", 3..9));
 }
 
 #[test]
@@ -1315,6 +1365,16 @@ fn text_fields_capture_the_reading_of_converted_text() {
         "やまだたろう"
     );
 
+    // Nor of a character typed on another layout, which no key handles.
+    h.compose("かな");
+    h.compose("");
+    h.key(Key::Char('ж'));
+    h.type_text("ж");
+    assert_eq!(
+        h.tree.get::<TextField>(field).unwrap().reading(),
+        "やまだたろう"
+    );
+
     h.command('a');
     h.key(Key::Backspace);
     assert_eq!(h.tree.get::<TextField>(field).unwrap().reading(), "");
@@ -1587,4 +1647,49 @@ fn a_highlighted_line_is_one_layout_with_its_background_and_underline() {
         .map(|g| (g.font_weight.0, g.color_opt.is_some()))
         .collect();
     assert_eq!(styles[..3], [(700, true), (700, true), (400, false)]);
+}
+
+#[test]
+fn a_text_field_disabled_mid_selection_does_not_select_on_a_later_hover() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("hello world", 200.0));
+    h.prepare();
+    let button = PointerButton::Primary;
+    let start = h.at(field, 6.0, 10.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos: start, button }, &mut h.text);
+    h.tree.set_enabled(field, false);
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerUp { pos: start, button }, &mut h.text);
+    h.tree.set_enabled(field, true);
+    h.prepare();
+    let caret = h.tree.get::<TextField>(field).unwrap().selection();
+    h.tree.dispatch(
+        Event::PointerMove {
+            pos: h.at(field, 150.0, 10.0),
+        },
+        &mut h.text,
+    );
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), caret);
+}
+
+#[test]
+fn setting_the_text_a_field_has_keeps_its_caret_and_undo() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0));
+    h.focus(field);
+    h.type_text("abc");
+    h.key(Key::ArrowLeft);
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_text(cx, "abc"));
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), 2..2);
+    h.command('z');
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().text(), "");
+    // Other text replaces it, puts the caret at the end and cannot be undone.
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_text(cx, "new"));
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), 3..3);
+    h.command('z');
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().text(), "new");
 }

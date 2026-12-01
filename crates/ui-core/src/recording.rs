@@ -150,7 +150,13 @@ impl Recording {
 
 /// One step as a line, without the line break; `None` when its event is not input.
 pub fn step_line(step: &Step) -> Option<String> {
-    let mut line = format!("{:.3} ", step.at);
+    // Milliseconds where they say the time exactly; otherwise every digit, so that
+    // replayed clicks fall on the same side of the double-click interval.
+    let mut line = match format!("{:.3}", step.at) {
+        short if short.parse() == Ok(step.at) => short,
+        _ => step.at.to_string(),
+    };
+    line.push(' ');
     let point = |line: &mut String, p: Point| {
         let _ = write!(line, "{} {}", number(p.x), number(p.y));
     };
@@ -323,16 +329,11 @@ fn parse_key(word: &str) -> Result<Key, String> {
         .strip_prefix("Char('")
         .and_then(|w| w.strip_suffix("')"))
     {
-        let unescaped = match inner {
-            "\\'" => "'".to_owned(),
-            "\\\\" => "\\".to_owned(),
-            _ => inner.to_owned(),
-        };
-        let mut chars = unescaped.chars();
-        return match (chars.next(), chars.next()) {
-            (Some(c), None) => Ok(Key::Char(c)),
-            _ => Err(format!("not a key: {word}")),
-        };
+        // As `char`'s `Debug` writes it: escapes for quotes, backslashes, controls,
+        // and `\u{…}` for marks and characters that do not print.
+        return unescape_char(inner)
+            .map(Key::Char)
+            .ok_or_else(|| format!("not a key: {word}"));
     }
     Ok(match word {
         "Tab" => Key::Tab,
@@ -378,6 +379,28 @@ fn parse_modifiers(word: &str) -> Result<Modifiers, String> {
         *flag = true;
     }
     Ok(m)
+}
+
+/// The character `text` writes as Rust's `char` `Debug` does, between its quotes.
+fn unescape_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let c = match chars.next()? {
+        '\\' => match chars.next()? {
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            '0' => '\0',
+            c @ ('\'' | '"' | '\\') => c,
+            'u' => {
+                let hex = chars.as_str().strip_prefix('{')?.strip_suffix('}')?;
+                chars = "".chars();
+                char::from_u32(u32::from_str_radix(hex, 16).ok()?)?
+            }
+            _ => return None,
+        },
+        c => c,
+    };
+    chars.next().is_none().then_some(c)
 }
 
 /// The quoted string at the start of `args` and what follows it.

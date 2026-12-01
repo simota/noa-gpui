@@ -30,7 +30,7 @@ use noa_gpui_scene::{
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{Command, SwashCache};
 
-use crate::offscreen::RgbaImage;
+use crate::rgba::RgbaImage;
 
 /// Glyph outlines are taken at this many times the text's size, then scaled down, so
 /// their positions are not rounded to whole points.
@@ -407,10 +407,10 @@ impl PdfDocument {
         let dx = rect.x + (rect.width - vb.width * scale) / 2.0 - vb.x * scale;
         let dy = rect.y + (rect.height - vb.height * scale) / 2.0 - vb.y * scale;
         let map = |p: Point| Point::new(p.x * scale + dx, p.y * scale + dy);
+        // All of it in the one color drawn with, as on screen (`SvgIcon::multicolor`
+        // draws a part per color, each with its own command).
+        let ink = color;
         for layer in icon.layers() {
-            let ink = layer
-                .color
-                .map_or(color, |c| Color::rgba(c.r, c.g, c.b, c.a * color.a));
             let path = |out: &mut Content| {
                 let mut current = Point::new(0.0, 0.0);
                 for command in &layer.commands {
@@ -474,6 +474,8 @@ impl PdfDocument {
         // Glyph space: TEXT_SCALE times larger, y down like the page.
         out.op(format_args!("{} 0 0 {} 0 0 cm", num(1.0 / s), num(1.0 / s)));
         let mut ink_now: Option<(u32, u32, u32, u16)> = None;
+        // The text starts opaque; a translucent span's alpha is set back after it.
+        let mut alpha_now = 1000;
         for run in buffer.layout_runs() {
             let line_y = run.line_y * s;
             for glyph in run.glyphs {
@@ -511,7 +513,8 @@ impl PdfDocument {
                 if ink_now != Some(key) {
                     ink_now = Some(key);
                     let alpha = (ink.a.clamp(0.0, 1.0) * 1000.0).round() as u16;
-                    if alpha < 1000 {
+                    if alpha != alpha_now {
+                        alpha_now = alpha;
                         self.alphas.insert(alpha, ());
                         out.op(format_args!("/A{alpha} gs"));
                     }
@@ -595,13 +598,15 @@ impl Content {
         self.curve_to(a, b, p);
     }
 
+    /// A rectangle of negative size covers nothing, as on screen (PDF would take a
+    /// negative width as reaching left of `x`).
     fn rect(&mut self, r: Rect) {
         self.op(format_args!(
             "{} {} {} {} re",
             num(r.x),
             num(r.y),
-            num(r.width),
-            num(r.height)
+            num(r.width.max(0.0)),
+            num(r.height.max(0.0))
         ));
     }
 
@@ -1001,6 +1006,87 @@ mod tests {
         let closed = lines.iter().filter(|l| **l == "Q").count();
         assert!(opened > 0);
         assert_eq!(opened, closed, "balanced q / Q");
+    }
+
+    #[test]
+    fn rectangles_and_clips_of_negative_size_cover_nothing() {
+        let mut list = DisplayList::new();
+        list.fill_rect(
+            Rect::new(50.0, 0.0, -10.0, 10.0),
+            Color::rgba(1.0, 0.0, 0.0, 1.0),
+        );
+        list.push_clip(Rect::new(80.0, 0.0, 10.0, -10.0));
+        list.fill_rect(Rect::new(0.0, 0.0, 100.0, 100.0), Color::BLACK);
+        list.pop_clip();
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains(" re")).unwrap();
+        // Every rectangle is drawn with a size of zero or more (PDF takes a negative
+        // width as reaching left).
+        for op in content.lines().filter(|l| l.ends_with(" re")) {
+            let numbers: Vec<f32> = op.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+            assert!(numbers[2] >= 0.0 && numbers[3] >= 0.0, "{op}");
+        }
+    }
+
+    #[test]
+    fn icons_print_in_the_color_they_are_drawn_in() {
+        // The path has the SVG's default fill, black; it is drawn white, as on screen.
+        let icon = VectorIcon::from_svg(r#"<svg viewBox="0 0 4 4"><path d="M0 0H4V4H0Z"/></svg>"#)
+            .unwrap();
+        let red = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><path fill="red" d="M0 0H4V4H0Z"/></svg>"#,
+        )
+        .unwrap();
+        let mut list = DisplayList::new();
+        for (x, icon) in [(0.0, icon), (10.0, red)] {
+            list.push(DrawCommand::Icon {
+                rect: Rect::new(x, 0.0, 4.0, 4.0),
+                icon,
+                color: Color::WHITE,
+            });
+        }
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(20.0, 4.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains(" rg")).unwrap();
+        let inks: Vec<&str> = content.lines().filter(|l| l.ends_with(" rg")).collect();
+        assert_eq!(inks, ["1 1 1 rg", "1 1 1 rg"], "{content}");
+    }
+
+    #[test]
+    fn a_translucent_span_leaves_the_glyphs_after_it_opaque() {
+        let mut text = TextStore::new(FontOptions::default());
+        let red = noa_gpui_text::TextSpan::new(0..1).color(Color::rgba(1.0, 0.0, 0.0, 0.5));
+        let layout = text.create_rich("ab", &[red], TextStyle::new(16.0), None);
+        let size = text.layouts().size(layout);
+        let mut list = DisplayList::new();
+        list.text(
+            Rect::new(10.0, 10.0, size.width, size.height),
+            layout,
+            Color::BLACK,
+        );
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains("1 0 0 rg")).unwrap();
+        // The state each fill color is drawn with: the last alpha set before it.
+        let mut alpha = "none";
+        let mut inks = Vec::new();
+        for op in content.lines() {
+            if let Some(key) = op.strip_suffix(" gs") {
+                alpha = key;
+            } else if op.ends_with(" rg") {
+                inks.push((op, alpha));
+            }
+        }
+        assert_eq!(inks.len(), 2, "{content}");
+        assert_eq!(inks[0].0, "1 0 0 rg");
+        assert_ne!(inks[0].1, "none");
+        assert_eq!(inks[1], ("0 0 0 rg", "/A1000"), "{content}");
     }
 
     #[test]

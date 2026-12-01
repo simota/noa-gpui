@@ -184,6 +184,12 @@ impl Widget for Checkbox {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
         match event {
             Event::PointerDown {
                 button: PointerButton::Primary,
@@ -570,6 +576,12 @@ impl Widget for Switch {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
         match event {
             Event::PointerDown {
                 button: PointerButton::Primary,
@@ -770,6 +782,12 @@ impl Widget for Disclosure {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
         match event {
             Event::PointerDown {
                 button: PointerButton::Primary,
