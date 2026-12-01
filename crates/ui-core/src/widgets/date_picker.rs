@@ -99,8 +99,10 @@ impl DateFormat {
         let mut parts = locale.split(['-', '_', '.', '@']);
         let language = parts.next().unwrap_or("").to_ascii_lowercase();
         // The region is the first two-letter (or three-digit) subtag after the language;
-        // a script subtag such as "Hant" comes before it.
+        // a script subtag such as "Hant" comes before it. A one-letter subtag starts the
+        // extensions ("-u-ca-gregory"), which name no region.
         let region = parts
+            .take_while(|p| p.len() != 1)
             .find(|p| p.len() == 2 || (p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit())))
             .unwrap_or("")
             .to_ascii_uppercase();

@@ -551,6 +551,19 @@ fn date_formats_order_the_fields_and_typing_follows_that_order() {
         "13.11.2026, 21:05"
     );
     assert_eq!(shown(DateFormat::for_locale("en-GB")), "13/11/2026, 21:05");
+    // Extension subtags ("-u-ca-gregory": a calendar, not Canada) are not the region.
+    assert_eq!(
+        DateFormat::for_locale("en-u-ca-gregory"),
+        DateFormat::for_locale("en")
+    );
+    assert_eq!(
+        DateFormat::for_locale("en-GB-u-hc-h23"),
+        DateFormat::for_locale("en-GB")
+    );
+    assert_eq!(
+        DateFormat::for_locale("de-x-ca"),
+        DateFormat::for_locale("de")
+    );
     assert_eq!(
         shown(DateFormat::for_locale("en-US")),
         "11/13/2026, 9:05 PM"
