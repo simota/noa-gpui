@@ -25,7 +25,8 @@ pub use glyphon;
 #[cfg(not(target_arch = "wasm32"))]
 pub use golden::{GoldenError, ImageDiff, Tolerance, check_golden};
 pub use gpu::{
-    AcquireError, GpuContext, GpuOptions, InitError, WindowSurface, limits_with, required_limits,
+    AcquireError, GpuContext, GpuOptions, InitError, SurfaceFormats, WindowSurface, limits_with,
+    required_limits, surface_formats,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer};
