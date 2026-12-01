@@ -407,10 +407,10 @@ impl PdfDocument {
         let dx = rect.x + (rect.width - vb.width * scale) / 2.0 - vb.x * scale;
         let dy = rect.y + (rect.height - vb.height * scale) / 2.0 - vb.y * scale;
         let map = |p: Point| Point::new(p.x * scale + dx, p.y * scale + dy);
+        // All of it in the one color drawn with, as on screen (`SvgIcon::multicolor`
+        // draws a part per color, each with its own command).
+        let ink = color;
         for layer in icon.layers() {
-            let ink = layer
-                .color
-                .map_or(color, |c| Color::rgba(c.r, c.g, c.b, c.a * color.a));
             let path = |out: &mut Content| {
                 let mut current = Point::new(0.0, 0.0);
                 for command in &layer.commands {
@@ -1004,6 +1004,32 @@ mod tests {
         let closed = lines.iter().filter(|l| **l == "Q").count();
         assert!(opened > 0);
         assert_eq!(opened, closed, "balanced q / Q");
+    }
+
+    #[test]
+    fn icons_print_in_the_color_they_are_drawn_in() {
+        // The path has the SVG's default fill, black; it is drawn white, as on screen.
+        let icon = VectorIcon::from_svg(r#"<svg viewBox="0 0 4 4"><path d="M0 0H4V4H0Z"/></svg>"#)
+            .unwrap();
+        let red = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><path fill="red" d="M0 0H4V4H0Z"/></svg>"#,
+        )
+        .unwrap();
+        let mut list = DisplayList::new();
+        for (x, icon) in [(0.0, icon), (10.0, red)] {
+            list.push(DrawCommand::Icon {
+                rect: Rect::new(x, 0.0, 4.0, 4.0),
+                icon,
+                color: Color::WHITE,
+            });
+        }
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(20.0, 4.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains(" rg")).unwrap();
+        let inks: Vec<&str> = content.lines().filter(|l| l.ends_with(" rg")).collect();
+        assert_eq!(inks, ["1 1 1 rg", "1 1 1 rg"], "{content}");
     }
 
     #[test]
