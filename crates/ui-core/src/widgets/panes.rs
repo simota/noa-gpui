@@ -712,9 +712,8 @@ impl TabView {
             if index < view.selected || view.selected >= view.titles.len() {
                 view.selected = view.selected.saturating_sub(1);
             }
-            if let TabPress::Tab { .. } | TabPress::Close(_) = view.press {
-                view.press = TabPress::None;
-            }
+            // A press on any tab or segment was on the tabs as they were.
+            view.press = TabPress::None;
             cx.request_layout();
             cx.request_paint();
         });
