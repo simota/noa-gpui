@@ -515,7 +515,9 @@ struct Rule {
     /// The declarations as written, one per entry, for showing which rules apply.
     declarations: Vec<String>,
     patch: StylePatch,
-    important: StylePatch,
+    /// `None` for the many rules without `!important` declarations, so resolving a
+    /// node does not compare an empty patch for each rule that applies.
+    important: Option<StylePatch>,
     media: Option<Media>,
 }
 
@@ -705,7 +707,7 @@ impl StyleSheet {
                     selector,
                     declarations: written.clone(),
                     patch: parsed.normal.clone(),
-                    important: parsed.important.clone(),
+                    important: (!parsed.important.is_empty()).then(|| parsed.important.clone()),
                     media,
                 });
             }
@@ -780,8 +782,8 @@ impl StyleSheet {
         for rule in &self.rules {
             if rule.applies(self.viewport, &node, tree, id) {
                 result.overlay(&rule.patch);
-                if !rule.important.is_empty() {
-                    important.push(&rule.important);
+                if let Some(patch) = &rule.important {
+                    important.push(patch);
                 }
             }
         }
