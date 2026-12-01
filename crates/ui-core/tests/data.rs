@@ -4539,6 +4539,37 @@ fn without_sorting_rows_a_header_click_only_reports_the_sort() {
 }
 
 #[test]
+fn reading_remote_rows_off_screen_asks_for_no_pages() {
+    let mut h = Harness::new();
+    let rows = RemoteRows::new(10_000, 100);
+    let t = h.add(
+        TableView::new(remote_columns(), rows.data())
+            .sorts_rows(false)
+            .height(TEN_ROWS),
+    );
+    h.prepare();
+    for request in rows.take_requests() {
+        rows.fulfill(request.page, remote_page(request.rows));
+    }
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.data_changed(cx));
+    h.prepare();
+    h.click(row(&h, t, 0));
+    // Type-select reads every row's name: no row starts with "q".
+    h.type_text("q");
+    // Selecting everything and copying reads every row too.
+    h.key_with(Key::Char('a'), CMD);
+    h.key_with(Key::Char('c'), CMD);
+    // A filter reads every row.
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_filter_text(cx, "item 5"));
+    h.prepare();
+    let pages: Vec<usize> = rows.take_requests().iter().map(|r| r.page).collect();
+    assert!(pages.len() <= 1, "only what is on screen: {pages:?}");
+    assert_eq!(rows.loaded_pages(), 1, "the page on screen stays loaded");
+}
+
+#[test]
 fn remote_rows_keep_a_bounded_number_of_pages() {
     let rows = RemoteRows::new(1_000, 10).cached_pages(3);
     for page in 0..5 {

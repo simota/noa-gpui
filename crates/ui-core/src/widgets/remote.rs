@@ -216,21 +216,27 @@ impl RemoteRows {
         self.state.borrow().pages.len()
     }
 
-    /// The cell if its page is loaded; otherwise the page is asked for.
+    /// The cell if its page is loaded. Asks for nothing: only drawing a row does (see
+    /// [`RemoteRows::request`]), so that reading every row (type-select, copying,
+    /// filtering) does not fetch every page.
     fn cell(&self, row: usize, column: usize) -> Option<String> {
+        let s = self.state.borrow();
+        let page = row / s.page_size;
+        s.pages.get(&page).map(|rows| {
+            rows.get(row - page * s.page_size)
+                .and_then(|cells| cells.get(column))
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+
+    /// Ask for the page of `row` unless it is loaded or already asked for.
+    fn request(&self, row: usize) {
         let notify = {
             let mut s = self.state.borrow_mut();
             let page = row / s.page_size;
-            if let Some(rows) = s.pages.get(&page) {
-                return Some(
-                    rows.get(row - page * s.page_size)
-                        .and_then(|cells| cells.get(column))
-                        .cloned()
-                        .unwrap_or_default(),
-                );
-            }
-            if row >= s.total || !s.requested.insert(page) {
-                return None;
+            if s.pages.contains_key(&page) || row >= s.total || !s.requested.insert(page) {
+                return;
             }
             let first = s.pending.is_empty();
             s.pending.push(page);
@@ -240,7 +246,6 @@ impl RemoteRows {
         if let Some(notify) = notify {
             notify();
         }
-        None
     }
 }
 
@@ -267,11 +272,11 @@ impl TableData for RemoteData {
 
     /// A row drawn before its page is loaded is a placeholder, and asks for the page
     /// (the table draws a placeholder without reading the cell).
-    fn cell_look(&self, row: usize, column: usize) -> CellLook {
+    fn cell_look(&self, row: usize, _column: usize) -> CellLook {
         if self.rows.is_loaded(row) {
             CellLook::Text
         } else {
-            self.rows.cell(row, column);
+            self.rows.request(row);
             CellLook::Loading
         }
     }

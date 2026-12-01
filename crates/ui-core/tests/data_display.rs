@@ -2308,7 +2308,7 @@ fn bars_stand_on_zero_and_sparklines_ignore_the_pointer() {
 fn a_fixed_range_axis_labels_no_value_beyond_its_range() {
     for (lo, hi) in [(0.0, 90.0), (0.0, 70.0), (0.0, 7.0), (0.0, 100.0)] {
         let mut h = Harness::new();
-        let id = h.add(
+        h.add(
             Chart::line(days(3))
                 .series(ChartSeries::new("T", vec![lo, hi / 2.0, hi]))
                 .range(lo, hi)
