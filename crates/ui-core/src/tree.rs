@@ -1615,7 +1615,9 @@ impl UiTree {
             return;
         }
         self.refresh_style_subtree(id);
-        if let Some(parent) = parent {
+        // Positions do not depend on this node's state or metadata: later siblings can
+        // only match through it with a sibling combinator.
+        if let Some(parent) = parent.filter(|_| self.stylesheet.has_sibling_combinators()) {
             // Sibling combinators look backwards: only later siblings (and their
             // descendants) can match through this node.
             let index = self.node(id).map_or(0, |node| node.sibling_index as usize);

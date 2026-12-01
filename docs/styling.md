@@ -177,7 +177,7 @@ Conditions are evaluated against the viewport passed to `UiTree::prepare`, and s
 .row:not(:last-child) { margin-bottom: 4px; }
 ```
 
-When the state, ID, or class of an ancestor or sibling changes, the nodes that could match through it are re-resolved. For a style sheet with no rules that use combinators, this traversal is skipped. For a style sheet with rules that look at siblings or position (`+`, `~`, `:nth-child`, and so on), styles are not resolved on every child insertion, removal, or reorder; instead the parent's children are resolved together at the next `prepare`. The `computed_style` of a just-inserted node is also determined then.
+When the state, ID, or class of an ancestor or sibling changes, the nodes that could match through it are re-resolved. For a style sheet with no rules that use combinators, this traversal is skipped. Later siblings (and their subtrees) are re-resolved only when some rule uses a sibling combinator (`+`, `~`): positions such as `:nth-child` change only with the child list, not with a sibling's state. For a style sheet with rules that look at siblings or position (`+`, `~`, `:nth-child`, and so on), styles are not resolved on every child insertion, removal, or reorder; instead the parent's children are resolved together at the next `prepare`. The `computed_style` of a just-inserted node is also determined then.
 
 ## Variables
 

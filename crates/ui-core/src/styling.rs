@@ -506,6 +506,7 @@ pub struct StyleSheet {
     viewport: Option<(f32, f32)>,
     needs_ancestors: bool,
     needs_siblings: bool,
+    has_sibling_combinators: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -715,6 +716,9 @@ impl StyleSheet {
         Ok(Self {
             needs_ancestors: rules.iter().any(|rule| !rule.selector.chain.is_empty()),
             needs_siblings: rules.iter().any(|rule| rule.selector.needs_siblings()),
+            has_sibling_combinators: rules
+                .iter()
+                .any(|rule| rule.selector.has_sibling_combinator()),
             rules,
             vars,
             viewport: None,
@@ -817,6 +821,13 @@ impl StyleSheet {
         self.needs_siblings
     }
 
+    /// Whether any selector relates a node to an earlier sibling (`+`, `~`), so that
+    /// a change to a node's own state or metadata can restyle its later siblings.
+    /// Positions (`:nth-child`) alone do not: they change only with the child list.
+    pub(crate) fn has_sibling_combinators(&self) -> bool {
+        self.has_sibling_combinators
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
@@ -912,6 +923,15 @@ impl Selector {
                         Combinator::NextSibling | Combinator::SubsequentSibling
                     )
             })
+    }
+
+    fn has_sibling_combinator(&self) -> bool {
+        self.chain.iter().any(|(combinator, _)| {
+            matches!(
+                combinator,
+                Combinator::NextSibling | Combinator::SubsequentSibling
+            )
+        })
     }
 
     fn specificity(&self) -> (usize, usize, usize) {
@@ -2018,6 +2038,13 @@ mod tests {
         )
         .unwrap();
         assert!(sheet.needs_siblings());
+        assert!(sheet.has_sibling_combinators());
+        let positions = StyleSheet::parse(
+            "Label:first-child { width: 1px; } .row:nth-child(2n) Label { height: 2px; }",
+        )
+        .unwrap();
+        assert!(positions.needs_siblings());
+        assert!(!positions.has_sibling_combinators());
         let (plain, lead) = (StyleMeta::new(), StyleMeta::new().class("lead"));
         let family = Family {
             parent: node("Container", &plain),
