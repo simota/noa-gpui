@@ -587,6 +587,41 @@ fn date_formats_order_the_fields_and_typing_follows_that_order() {
 }
 
 #[test]
+fn a_typed_day_waits_for_the_month_and_year_typed_with_it() {
+    let mut h = Harness::new();
+    // Month, day, year from November 2026 (not a leap year): February 29, 2024.
+    let picker = h.add(DatePicker::new(date(2026, 11, 12)));
+    h.tree.set_focus(Some(picker));
+    h.type_text("02");
+    h.type_text("29");
+    h.type_text("2024");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2024, 2, 29)
+    );
+    // Day, month, year from February: January 31, 2025.
+    let picker = h.add(DatePicker::new(date(2026, 2, 12)).format(DateFormat::for_locale("de-DE")));
+    h.tree.set_focus(Some(picker));
+    h.type_text("31");
+    h.type_text("01");
+    h.type_text("2025");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2025, 1, 31)
+    );
+    // A day typed before a month that cannot have it is the month's last day.
+    let picker = h.add(DatePicker::new(date(2026, 1, 12)).format(DateFormat::for_locale("de-DE")));
+    h.tree.set_focus(Some(picker));
+    h.type_text("31");
+    h.type_text("04");
+    h.type_text("2026");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2026, 4, 30)
+    );
+}
+
+#[test]
 fn twelve_hour_clocks_keep_am_or_pm_and_toggle_it_with_a_p_and_the_arrows() {
     let mut h = Harness::new();
     let picker = h.add(
