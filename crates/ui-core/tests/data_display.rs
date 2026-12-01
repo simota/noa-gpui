@@ -2277,6 +2277,39 @@ fn bars_stand_on_zero_and_sparklines_ignore_the_pointer() {
 }
 
 #[test]
+fn a_fixed_range_axis_labels_no_value_beyond_its_range() {
+    for (lo, hi) in [(0.0, 90.0), (0.0, 70.0), (0.0, 7.0), (0.0, 100.0)] {
+        let mut h = Harness::new();
+        let id = h.add(
+            Chart::line(days(3))
+                .series(ChartSeries::new("T", vec![lo, hi / 2.0, hi]))
+                .range(lo, hi)
+                .width(300.0)
+                .height(150.0),
+        );
+        h.prepare();
+        let labels: Vec<f64> = h
+            .tree
+            .display_list()
+            .commands()
+            .iter()
+            .filter_map(|c| match c {
+                DrawCommand::Text { layout, .. } => h.text.layouts().buffer(*layout).lines[0]
+                    .text()
+                    .parse()
+                    .ok(),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&lo), "{lo}..{hi}: {labels:?}");
+        assert!(
+            labels.iter().all(|&v| (lo..=hi).contains(&v)),
+            "{lo}..{hi}: {labels:?}"
+        );
+    }
+}
+
+#[test]
 fn a_line_through_values_outside_a_fixed_range_keeps_its_slope() {
     let mut h = Harness::new();
     let id = h.add(
