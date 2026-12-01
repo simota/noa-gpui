@@ -86,7 +86,7 @@ optional = true
 # The hidden text area for keyboard and IME input on the Web (`web_ime`), the
 # accessibility tree mirrored as ARIA elements (`web_a11y`), and the `<iframe>`s of
 # `WebView` widgets (`webview_web`), and the file chooser and downloads of file
-# transfers (`web_files`).
+# transfers (`web_files`), and the view state kept in `localStorage` (`web_view_state`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = [
@@ -122,6 +122,7 @@ web-sys = { workspace = true, features = [
     "Blob",
     "BlobPropertyBag",
     "Url",
+    "Storage",
 ] }
 
 [[example]]

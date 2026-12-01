@@ -41,6 +41,8 @@ mod web_files;
 mod web_ime;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_text;
+#[cfg(target_arch = "wasm32")]
+mod web_view_state;
 mod webview;
 #[cfg(any(
     all(feature = "native", any(target_os = "macos", target_os = "windows")),

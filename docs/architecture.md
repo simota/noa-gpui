@@ -524,6 +524,16 @@ The Web has no file paths, so the path-based `FileDialogRequest` (desktop only) 
 - **Web, save:** The contents become a `Blob` with a media type from the file's extension, and an `<a download>` is clicked. It ends as `Saved` at once: the browser saves to the downloads folder or asks where, and the page is not told whether the user cancelled there. The object URL is revoked a minute later, since revoking it before the browser has read the blob cancels the download in some browsers.
 - **Tested:** `files.rs` unit tests (filters, `accept`, media types, reading and writing files, failures); the demo's data grid round trip through `FileTransfer` (`the_data_grid_exports_and_imports_csv_through_file_transfers` in `apps/demo/src/catalog/mod.rs`); and `apps/web/tests/files.e2e.mjs`, which runs the real Web build in headless Chromium: Export CSV… downloads the grid, Import CSV… reads a file set in the chooser, and a file the grid cannot show leaves it as it was. It is run by hand, like the clipboard test. Other browsers, and cancelling a chooser, are not tested automatically.
 
+## Appendix: View State on the Web
+
+`App::autosave_view_state_in_browser(key)` keeps what `UiTree::view_state` gives (the widgets named with `set_autosave_name`) in the page's `localStorage` under `key`, in the same text form as the desktop's file (`ViewState::to_text`). It is read and restored when the app is built, as the desktop's is.
+
+- **When it is written:** A page may be closed or discarded without notice, and its last chance to run is when it is hidden or left. The state is written when winit reports the canvas hidden (`WindowEvent::Occluded(true)`, from `visibilitychange`: another tab, a minimized window, and also the start of a reload or navigation), when the page goes into the back-forward cache (`suspended`), and when it is unloaded (`pagehide`, which winit reports as `exiting`). Nothing is written while the page shows, and an unchanged state is not written again. A browser that crashes keeps the state from the last time the page was hidden.
+- **Where storage is refused** (turned off, some private windows, a full quota): the refusal is logged and the app runs as without it.
+- **Not kept:** The window's geometry; the page's size is the browser's.
+- **The demo:** Each scene keeps its own (`noa-gpui-demo.<scene>`); `?view-state=NAME` uses another name, `?view-state=off` neither reads nor writes.
+- **Tested:** `apps/web/tests/view-state.e2e.mjs` in headless Chromium (run by hand): a tab and a disclosure group come back after a reload, the state is written on `visibilitychange`, and `view-state=off` leaves the kept state alone.
+
 ## Appendix: Decisions Made While Implementing Phase 4
 
 Decisions made in Phase 4 ([#4](https://github.com/simota/noa-gpui/issues/4)).

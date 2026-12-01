@@ -190,6 +190,10 @@ pub struct App {
     /// The file chooser and downloads of the main screen's file transfers.
     #[cfg(target_arch = "wasm32")]
     web_files: Option<crate::web_files::WebFiles>,
+    /// Where the view state is kept between visits (see
+    /// [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    web_view_state: Option<crate::web_view_state::BrowserViewState>,
     #[cfg(feature = "native")]
     stylesheet: Option<crate::stylesheet::StyleSheetWatcher>,
     #[cfg(feature = "native")]
@@ -255,6 +259,8 @@ impl App {
             web_a11y: crate::web_a11y::WebA11y::new(&canvas, &waker),
             #[cfg(target_arch = "wasm32")]
             web_files: crate::web_files::WebFiles::new(),
+            #[cfg(target_arch = "wasm32")]
+            web_view_state: None,
             #[cfg(all(feature = "native", any(target_os = "macos", target_os = "windows")))]
             system_menus: crate::system_menu::SystemMenus::new(&options),
             #[cfg(all(feature = "native", target_os = "linux"))]
@@ -375,6 +381,30 @@ impl App {
         });
         self.view_state = Some((file, state));
         self
+    }
+
+    /// Web: keep the states of the widgets named with
+    /// [`noa_gpui_core::UiTree::set_autosave_name`] between visits, in the browser's
+    /// `localStorage` under `key` (one key for each app on the same origin). The state
+    /// is read and restored now, and written when the page is hidden or left (a tab
+    /// switched away from, a reload, a navigation). Where the page may not use storage,
+    /// this is logged and the app runs as without it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn autosave_view_state_in_browser(mut self, key: impl Into<String>) -> Self {
+        let (store, state) = crate::web_view_state::BrowserViewState::load(key.into());
+        if let Some(gfx) = &mut self.gfx {
+            gfx.screen.tree_mut().restore_view_state(state);
+        }
+        self.web_view_state = Some(store);
+        self
+    }
+
+    /// Web: write the view state now (see [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    fn save_view_state_in_browser(&mut self) {
+        if let (Some(store), Some(gfx)) = (&mut self.web_view_state, &self.gfx) {
+            store.save(&gfx.screen.tree().view_state());
+        }
     }
 
     /// The main window's saved geometry, if [`App::autosave_view_state`] read one.
@@ -1233,6 +1263,10 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            // The page was hidden (another tab, a minimized browser) or is being left:
+            // it may not run again.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Occluded(true) => self.save_view_state_in_browser(),
             WindowEvent::ThemeChanged(theme) => {
                 self.apply_system_theme(Some(theme));
                 #[cfg(feature = "native")]
@@ -1252,9 +1286,18 @@ impl ApplicationHandler<Wake> for App {
         self.apply_main_window_request();
     }
 
+    /// On the Web, when the page is being unloaded (`pagehide`).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(feature = "native")]
         self.save_view_state();
+        #[cfg(target_arch = "wasm32")]
+        self.save_view_state_in_browser();
+    }
+
+    /// On the Web, when the page goes into the back-forward cache.
+    #[cfg(target_arch = "wasm32")]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_view_state_in_browser();
     }
 
     /// Items chosen from the system menus arrive between window events; timers are
