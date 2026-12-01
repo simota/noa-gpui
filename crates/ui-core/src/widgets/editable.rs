@@ -379,6 +379,25 @@ impl Editable {
                 cx.set_handled();
                 false
             }
+            Event::KeyDown {
+                key: key @ (Key::Backspace | Key::Delete),
+                modifiers,
+            } if self.secure
+                && !self.editor.has_selection()
+                && (modifiers.alt || (modifiers.command && !modifiers.meta)) =>
+            {
+                // Deleting a word would reveal where the hidden words break: delete to
+                // the end, as the arrows go there.
+                let caret = self.editor.caret();
+                let range = if *key == Key::Backspace {
+                    0..caret
+                } else {
+                    caret..self.editor.text().len()
+                };
+                self.editor.select(range);
+                cx.set_handled();
+                self.editor.backspace(false)
+            }
             Event::KeyDown { key, modifiers } => {
                 if self.editor.is_multiline()
                     && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End)

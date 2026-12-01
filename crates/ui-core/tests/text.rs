@@ -542,6 +542,40 @@ fn secure_fields_hide_the_text_and_refuse_copying() {
 }
 
 #[test]
+fn word_deletion_in_a_secure_field_does_not_reveal_word_breaks() {
+    let mut h = Harness::new();
+    let field = h.add(SecureTextField::new("Password", 200.0));
+    h.focus(field);
+    let text = |h: &Harness| {
+        h.tree
+            .get::<SecureTextField>(field)
+            .unwrap()
+            .text()
+            .to_owned()
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let ctrl = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Default::default()
+    };
+    for (key, modifiers) in [(Key::Backspace, alt), (Key::Backspace, ctrl)] {
+        h.type_text("correct horse");
+        h.key_with(key, modifiers);
+        assert_eq!(text(&h), "", "{modifiers:?}");
+    }
+    for modifiers in [alt, ctrl] {
+        h.type_text("battery staple");
+        h.key(Key::Home);
+        h.key_with(Key::Delete, modifiers);
+        assert_eq!(text(&h), "", "{modifiers:?}");
+    }
+}
+
+#[test]
 fn search_fields_start_with_saved_recents_and_keep_adding_to_them() {
     let mut h = Harness::new();
     let saved = ["gpu", "", "text", "gpu"];
