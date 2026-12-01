@@ -1272,3 +1272,20 @@ fn a_number_input_survives_bounds_and_values_that_are_not_numbers() {
     assert_eq!(h.get::<NumberInput>(id).value(), 4.0);
     assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(4.0)]);
 }
+
+#[test]
+fn a_number_input_disabled_mid_scrub_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    // Not editing: a press on the text starts a scrub.
+    h.down(h.at(id, 20.0, 12.0));
+    h.tree.set_enabled(id, false);
+    h.prepare();
+    h.up(h.at(id, 20.0, 12.0));
+    h.tree.set_enabled(id, true);
+    h.prepare();
+    h.messages();
+    h.drag_to(h.at(id, 60.0, 12.0));
+    assert_eq!(h.get::<NumberInput>(id).value(), 0.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+}

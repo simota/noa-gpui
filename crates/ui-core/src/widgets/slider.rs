@@ -412,6 +412,11 @@ impl Widget for Slider {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the slider takes the capture without a PointerUp.
+        if self.dragging && !cx.has_capture() {
+            self.dragging = false;
+            cx.request_paint();
+        }
         match event {
             Event::PointerDown {
                 pos,

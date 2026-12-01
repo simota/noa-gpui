@@ -269,6 +269,11 @@ impl Widget for ResizableBox {
                 }
             }
             Event::PointerMove { pos } => {
+                if self.drag.is_some() && !cx.has_capture() {
+                    // Disabling or hiding the widget took the capture without a PointerUp.
+                    self.drag = None;
+                    cx.request_paint();
+                }
                 let Some((edges, from, start)) = self.drag else {
                     return;
                 };

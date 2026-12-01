@@ -377,3 +377,24 @@ fn images_fit_fill_or_keep_their_size() {
         .frame(ImageFrame::Bezel);
     assert_eq!(framed.picture_rect(), Rect::new(4.0, 4.0, 92.0, 92.0));
 }
+
+#[test]
+fn a_rating_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let rating = h.add(LevelIndicator::new(LevelStyle::Rating, 0.0, 5.0, 2.0).editable(true));
+    let button = PointerButton::Primary;
+    let pos = h.at(rating, 19.0 + 8.0, 9.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    h.tree.set_enabled(rating, false);
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    h.tree.set_enabled(rating, true);
+    h.prepare();
+    h.messages();
+    let later = h.at(rating, 4.0 * 19.0 + 8.0, 9.0);
+    h.tree
+        .dispatch(Event::PointerMove { pos: later }, &mut h.text);
+    assert!(values(&h.messages()).is_empty());
+}

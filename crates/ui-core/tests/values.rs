@@ -842,3 +842,52 @@ fn the_pop_up_path_lists_every_component_in_a_menu() {
     );
     assert_eq!(h.tree.focused(), Some(path));
 }
+
+#[test]
+fn a_slider_disabled_or_hidden_mid_drag_does_not_follow_a_later_hover() {
+    for hide in [false, true] {
+        let mut h = Harness::new();
+        let slider = h.add(Slider::new(0.0, 100.0, 50.0));
+        h.down(h.at(slider, slider_x(0.5), 9.0));
+        h.messages();
+        if hide {
+            h.tree.set_hidden(slider, true);
+        } else {
+            h.tree.set_enabled(slider, false);
+        }
+        h.prepare();
+        h.up(h.at(slider, slider_x(0.5), 9.0));
+        if hide {
+            h.tree.set_hidden(slider, false);
+        } else {
+            h.tree.set_enabled(slider, true);
+        }
+        h.prepare();
+        h.drag_to(h.at(slider, slider_x(0.9), 9.0));
+        assert!(
+            values::<ValueChanged>(&h.messages()).is_empty(),
+            "hide: {hide}"
+        );
+        assert_eq!(h.tree.get::<Slider>(slider).unwrap().value(), 50.0);
+        // A new drag still works.
+        h.down(h.at(slider, slider_x(0.5), 9.0));
+        h.drag_to(h.at(slider, slider_x(1.0), 9.0));
+        h.up(h.at(slider, slider_x(1.0), 9.0));
+        assert_eq!(h.tree.get::<Slider>(slider).unwrap().value(), 100.0);
+    }
+}
+
+#[test]
+fn a_color_picker_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let picker = h.add(ColorPicker::new(Color::hex(0xff0000)));
+    h.down(h.at(picker, 12.0, 12.0));
+    h.tree.set_enabled(picker, false);
+    h.prepare();
+    h.up(h.at(picker, 12.0, 12.0));
+    h.tree.set_enabled(picker, true);
+    h.prepare();
+    h.messages();
+    h.drag_to(h.at(picker, 100.0, 100.0));
+    assert!(values::<ColorChanged>(&h.messages()).is_empty());
+}

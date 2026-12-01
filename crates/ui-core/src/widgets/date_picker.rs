@@ -402,6 +402,11 @@ impl DatePicker {
                 cx.capture_pointer();
                 true
             }
+            Event::PointerMove { .. } if self.range_dragging && !cx.has_capture() => {
+                // Disabling or hiding the widget took the capture without a PointerUp.
+                self.range_dragging = false;
+                true
+            }
             Event::PointerMove { pos } if self.range_dragging => {
                 if let Some(day) = self.day_at(calendar, cx.local(*pos)) {
                     let date = day_date(self, day);

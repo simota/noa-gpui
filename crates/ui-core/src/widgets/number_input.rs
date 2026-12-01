@@ -375,6 +375,15 @@ impl Widget for NumberInput {
                     return;
                 }
             }
+            Event::PointerMove { .. }
+                if (self.scrub.is_some() || self.pressed.is_some()) && !cx.has_capture() =>
+            {
+                // Disabling or hiding the widget took the capture without a PointerUp.
+                self.scrub = None;
+                self.pressed = None;
+                cx.request_layout();
+                return;
+            }
             Event::PointerMove { pos } if self.scrub.is_some() => {
                 let x = cx.local(*pos).x;
                 self.scrub_to(cx, x);

@@ -225,6 +225,13 @@ impl Widget for Panel {
                 }
             }
             Event::PointerMove { pos } => {
+                if !cx.has_capture() && (self.dragging.is_some() || self.close_pressed) {
+                    // Disabling or hiding the widget took the capture without a PointerUp.
+                    self.dragging = None;
+                    self.close_pressed = false;
+                    self.close_hovered = false;
+                    cx.request_paint();
+                }
                 if let Some(last) = self.dragging {
                     cx.move_overlay(Point::new(pos.x - last.x, pos.y - last.y));
                     self.dragging = Some(*pos);

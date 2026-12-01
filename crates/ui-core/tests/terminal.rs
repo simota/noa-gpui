@@ -655,3 +655,23 @@ fn a_drag_ends_when_the_line_it_started_on_leaves_the_scrollback() {
         assert!(h.term().selected_text().is_some());
     }
 }
+
+#[test]
+fn a_terminal_disabled_mid_selection_does_not_select_on_a_later_hover() {
+    let mut h = Harness::new(Terminal::new().rows(4));
+    h.feed(b"hello world");
+    let terminal = h.tree.focused().expect("the harness focuses the terminal");
+    let (from, to) = (h.cell_center(0, 0), h.cell_center(8, 0));
+    let button = PointerButton::Primary;
+    h.tree
+        .dispatch(Event::PointerDown { pos: from, button }, &mut h.text);
+    h.tree.set_enabled(terminal, false);
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerUp { pos: from, button }, &mut h.text);
+    h.tree.set_enabled(terminal, true);
+    h.prepare();
+    h.tree.dispatch(Event::PointerMove { pos: to }, &mut h.text);
+    h.prepare();
+    assert_eq!(h.term().selected_text(), None);
+}

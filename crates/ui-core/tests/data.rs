@@ -512,6 +512,22 @@ fn dragging_a_header_edge_resizes_the_column_down_to_its_minimum() {
 }
 
 #[test]
+fn a_table_disabled_mid_column_resize_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 10);
+    let edge = h.at(t, 1.0 + 160.0, TABLE_HEADER / 2.0);
+    h.down(edge);
+    h.tree.set_enabled(t, false);
+    h.prepare();
+    h.up(edge);
+    h.tree.set_enabled(t, true);
+    h.prepare();
+    h.move_to(Point::new(edge.x + 40.0, edge.y));
+    assert_eq!(get(&h, t).columns()[0].width(), 160.0);
+    assert!(values::<ColumnResized>(&h.messages()).is_empty());
+}
+
+#[test]
 fn reorderable_rows_move_together_to_where_they_are_dropped() {
     let mut h = Harness::new();
     let t = h.add(

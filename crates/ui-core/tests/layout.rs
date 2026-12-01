@@ -296,6 +296,31 @@ fn dragging_a_divider_resizes_panes_within_their_minimums() {
 }
 
 #[test]
+fn a_divider_disabled_or_hidden_mid_drag_does_not_follow_a_later_hover() {
+    for hide in [false, true] {
+        let mut h = Harness::new(600.0, 400.0);
+        let (split, [left, ..]) = split(&mut h);
+        let divider = Point::new(150.0 + DIVIDER / 2.0, 200.0);
+        h.down(divider);
+        if hide {
+            h.tree.set_hidden(split, true);
+        } else {
+            h.tree.set_enabled(split, false);
+        }
+        h.prepare();
+        h.up(divider);
+        if hide {
+            h.tree.set_hidden(split, false);
+        } else {
+            h.tree.set_enabled(split, true);
+        }
+        h.prepare();
+        h.move_to(Point::new(200.0 + DIVIDER / 2.0, 200.0));
+        assert_eq!(h.rect(left).width, 150.0, "hide: {hide}");
+    }
+}
+
+#[test]
 fn double_clicking_a_divider_collapses_and_restores_a_pane() {
     let mut h = Harness::new(600.0, 400.0);
     let (split, [left, middle, _]) = split(&mut h);
@@ -1051,4 +1076,38 @@ fn keyboard_focus_scrolls_into_view() {
     h.click(Point::new(fourth.x + 10.0, fourth.y + 6.0));
     assert_eq!(h.tree.focused(), Some(fields[3]));
     assert_eq!(position(&h), Point::new(0.0, 20.0));
+}
+
+#[test]
+fn a_scroll_view_disabled_mid_thumb_drag_does_not_scroll_on_a_later_hover() {
+    let mut h = Harness::new(400.0, 300.0);
+    let scroll = h.add(
+        ScrollView::new(Style {
+            size: LayoutSize {
+                width: length(200.0),
+                height: length(100.0),
+            },
+            flex_direction: FlexDirection::Column,
+            flex_shrink: 0.0,
+            ..Default::default()
+        })
+        .scroller_style(ScrollerStyle::Legacy),
+    );
+    h.block(scroll, 150.0, 1000.0);
+    let view = h.tree.window_rect(scroll).unwrap();
+    // The top of the vertical thumb.
+    let thumb = Point::new(view.right() - LEGACY_TRACK / 2.0, view.y + 4.0);
+    h.down(thumb);
+    h.tree.set_enabled(scroll, false);
+    h.prepare();
+    h.up(thumb);
+    h.tree.set_enabled(scroll, true);
+    h.prepare();
+    h.move_to(Point::new(thumb.x, thumb.y + 50.0));
+    assert_eq!(h.tree.get::<ScrollView>(scroll).unwrap().offset(), 0.0);
+    // The thumb still drags.
+    h.down(thumb);
+    h.move_to(Point::new(thumb.x, thumb.y + 50.0));
+    h.up(Point::new(thumb.x, thumb.y + 50.0));
+    assert!(h.tree.get::<ScrollView>(scroll).unwrap().offset() > 0.0);
 }

@@ -1588,3 +1588,28 @@ fn a_highlighted_line_is_one_layout_with_its_background_and_underline() {
         .collect();
     assert_eq!(styles[..3], [(700, true), (700, true), (400, false)]);
 }
+
+#[test]
+fn a_text_field_disabled_mid_selection_does_not_select_on_a_later_hover() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("hello world", 200.0));
+    h.prepare();
+    let button = PointerButton::Primary;
+    let start = h.at(field, 6.0, 10.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos: start, button }, &mut h.text);
+    h.tree.set_enabled(field, false);
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerUp { pos: start, button }, &mut h.text);
+    h.tree.set_enabled(field, true);
+    h.prepare();
+    let caret = h.tree.get::<TextField>(field).unwrap().selection();
+    h.tree.dispatch(
+        Event::PointerMove {
+            pos: h.at(field, 150.0, 10.0),
+        },
+        &mut h.text,
+    );
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().selection(), caret);
+}
