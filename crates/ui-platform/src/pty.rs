@@ -78,6 +78,9 @@ fn check(result: c_int) -> io::Result<c_int> {
 /// ```
 pub struct Pty {
     master: File,
+    /// Input for the program, written on a thread of its own: a program that does not
+    /// read it would otherwise stop the event loop once the terminal's buffer is full.
+    input: mpsc::Sender<Vec<u8>>,
     child: Child,
     output: Receiver<Vec<u8>>,
     waker: Waker,
@@ -151,6 +154,21 @@ impl Pty {
                 drop(send);
                 reader_waker.wake();
             });
+        let mut writer = master.try_clone()?;
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        let spawned = spawned.and_then(|_| {
+            std::thread::Builder::new()
+                .name("pty writer".into())
+                .spawn(move || {
+                    // Ends when the Pty is dropped, or the program can no longer be
+                    // written to (it exited): then `write` reports a broken pipe.
+                    for bytes in typed {
+                        if writer.write_all(&bytes).is_err() {
+                            break;
+                        }
+                    }
+                })
+        });
         if let Err(error) = spawned {
             // A failed spawn returns no Pty whose Drop could reap the child.
             let _ = child.kill();
@@ -159,6 +177,7 @@ impl Pty {
         }
         Ok(Self {
             master,
+            input,
             child,
             output,
             waker,
@@ -192,9 +211,16 @@ impl Pty {
         self.closed
     }
 
-    /// Send `bytes` to the program as typed input.
+    /// Send `bytes` to the program as typed input. Never waits for the program to read
+    /// it: the bytes are queued, in order, and written on a background thread. An
+    /// error means the program can no longer take input (it exited).
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.master.write_all(bytes)
+        self.input.send(bytes.to_vec()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the program no longer reads its terminal",
+            )
+        })
     }
 
     /// Tell the program the terminal is now `cols` × `rows` (it gets `SIGWINCH`).
@@ -330,5 +356,21 @@ mod tests {
         done.recv_timeout(Duration::from_secs(5))
             .expect("dropping the terminal must not require a consumer");
         dropper.join().unwrap();
+    }
+
+    #[test]
+    fn writing_to_a_program_that_reads_nothing_does_not_wait() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 3"]);
+        let mut pty = Pty::spawn(command, 80, 24, Waker::default()).expect("spawn");
+        // Far more than the terminal's input buffer holds.
+        let started = Instant::now();
+        let written = pty.write(&b"a\n".repeat(512 * 1024));
+        assert!(written.is_ok(), "{written:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
