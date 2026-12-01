@@ -47,8 +47,8 @@ pub const SECTIONS: [SectionSpec; 12] = [
                       back, Shift+Cmd+Z does it again. The region column is frozen and \
                       stays put while the months scroll sideways under it. The chart follows \
                       the focused region and every edit; click a month on it to go to its cell. \
-                      On the desktop, Export CSV… saves the grid for a spreadsheet and Import \
-                      CSV… loads one back (a header row is skipped).",
+                      Export CSV… saves the grid for a spreadsheet (a download on the Web) and \
+                      Import CSV… loads a CSV or TSV file back (a header row is skipped).",
         build: data_grid,
     },
     SectionSpec {
@@ -1272,10 +1272,10 @@ struct GridDemo {
     grid: WidgetId,
     chart: WidgetId,
     status: WidgetId,
-    /// Export CSV… and Import CSV… buttons; desktop only, since they open file panels.
-    files: Option<(WidgetId, WidgetId)>,
-    /// A file panel is open: `true` to save the CSV, `false` to open one.
-    #[cfg(feature = "native")]
+    /// Export CSV… and Import CSV… buttons: the OS's file panels on the desktop, a
+    /// download and the browser's file chooser on the Web.
+    files: (WidgetId, WidgetId),
+    /// A transfer is under way: `true` to save the CSV, `false` to open one.
     choosing: Option<bool>,
     /// The grid's data, kept in step with its edits for the chart.
     rows: Vec<Vec<String>>,
@@ -1285,9 +1285,16 @@ struct GridDemo {
 /// The grid's rows from CSV `text` saved by Export CSV… or a spreadsheet. A header row
 /// (Region, then the months) is skipped, short rows are padded with empty cells, and
 /// long ones are cut to the columns. The error says why there is nothing to show.
-#[cfg(feature = "native")]
 fn grid_rows_from_csv(text: &str) -> Result<Vec<Vec<String>>, String> {
-    let mut rows = noa_gpui_core::widgets::TableText::Csv.read(text);
+    grid_rows_from_table_text(text, noa_gpui_core::widgets::TableText::Csv)
+}
+
+/// As [`grid_rows_from_csv`], for text in `format`.
+fn grid_rows_from_table_text(
+    text: &str,
+    format: noa_gpui_core::widgets::TableText,
+) -> Result<Vec<Vec<String>>, String> {
+    let mut rows = format.read(text);
     if rows
         .first()
         .and_then(|r| r.first())
@@ -1325,18 +1332,17 @@ impl GridDemo {
 
 impl Demo for GridDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        if let Some((export, import)) = self.files
-            && (message.source == export || message.source == import)
-        {
-            #[cfg(feature = "native")]
+        let (export, import) = self.files;
+        if message.source == export || message.source == import {
             if message.downcast_ref::<ButtonClicked>().is_some() {
+                use noa_gpui_platform::FileTransfer;
                 let save = message.source == export;
-                let csv = vec![("CSV".to_owned(), vec!["csv".to_owned()])];
-                cx.file_dialogs.push(noa_gpui_platform::FileDialogRequest {
-                    save,
-                    title: if save { "Export CSV" } else { "Import CSV" }.into(),
-                    file_name: if save { "figures.csv" } else { "" }.into(),
-                    filters: csv,
+                cx.file_transfers.push(if save {
+                    let grid = cx.tree.get::<TableView>(self.grid).unwrap();
+                    let csv = grid.export_text(noa_gpui_core::widgets::TableText::Csv) + "\n";
+                    FileTransfer::save("Export CSV", "figures.csv", "CSV", &["csv"], csv)
+                } else {
+                    FileTransfer::open("Import CSV", "CSV", &["csv", "tsv", "txt"])
                 });
                 self.choosing = Some(save);
             }
@@ -1394,30 +1400,32 @@ impl Demo for GridDemo {
         true
     }
 
-    #[cfg(feature = "native")]
-    fn file_dialog_finished(
+    fn file_transfer_finished(
         &mut self,
         cx: &mut DemoCx,
-        result: &noa_gpui_platform::FileDialogResult,
+        result: &noa_gpui_platform::FileTransferResult,
     ) {
-        use noa_gpui_platform::FileDialogResult;
+        use noa_gpui_platform::FileTransferResult;
         let Some(save) = self.choosing.take() else {
             return;
         };
         let text = match result {
-            FileDialogResult::Saved(path) if save => {
-                let grid = cx.tree.get::<TableView>(self.grid).unwrap();
-                let csv = grid.export_text(noa_gpui_core::widgets::TableText::Csv);
-                match std::fs::write(path, csv + "\n") {
-                    Ok(()) => format!("exported {} rows to {}", self.rows.len(), path.display()),
-                    Err(e) => format!("could not export: {e}"),
-                }
+            FileTransferResult::Saved { name, .. } if save => {
+                format!("exported {} rows to {name}", self.rows.len())
             }
-            FileDialogResult::Opened(paths) if !save => {
-                let Some(path) = paths.first() else { return };
-                let rows = std::fs::read_to_string(path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| grid_rows_from_csv(&text));
+            FileTransferResult::Opened(files) if !save => {
+                let Some(file) = files.first() else { return };
+                let rows = file
+                    .text()
+                    .ok_or_else(|| "it is not UTF-8 text".to_owned())
+                    .and_then(|text| {
+                        // A tab-separated file (from Copy in a spreadsheet, saved).
+                        if file.name.to_ascii_lowercase().ends_with(".tsv") {
+                            grid_rows_from_table_text(text, noa_gpui_core::widgets::TableText::Tsv)
+                        } else {
+                            grid_rows_from_csv(text)
+                        }
+                    });
                 match rows {
                     Ok(rows) => {
                         let n = rows.len();
@@ -1427,11 +1435,16 @@ impl Demo for GridDemo {
                             t.set_data(cx, data);
                             t.clear_undo_history();
                         });
+                        self.region = 0;
                         self.show_region(cx, 0);
-                        format!("imported {n} regions from {}", path.display())
+                        format!("imported {n} regions from {}", file.name)
                     }
-                    Err(e) => format!("could not import {}: {e}", path.display()),
+                    Err(e) => format!("could not import {}: {e}", file.name),
                 }
+            }
+            FileTransferResult::Failed(reason) => {
+                let verb = if save { "export" } else { "import" };
+                format!("could not {verb}: {reason}")
             }
             _ => "cancelled".to_owned(),
         };
@@ -1479,20 +1492,15 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree
         .set_accessible_label(chart, "Selected region by month");
-    // Saving and opening files needs the desktop's file panels.
-    let files = cfg!(feature = "native").then(|| {
-        let buttons = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
-        let export = kit.tree.insert(Some(buttons), Button::new("Export CSV…"));
-        let import = kit.tree.insert(Some(buttons), Button::new("Import CSV…"));
-        (export, import)
-    });
+    let buttons = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
+    let export = kit.tree.insert(Some(buttons), Button::new("Export CSV…"));
+    let import = kit.tree.insert(Some(buttons), Button::new("Import CSV…"));
     let status = status_label(kit, card, "Click a cell");
     Box::new(GridDemo {
         grid,
         chart,
         status,
-        files,
-        #[cfg(feature = "native")]
+        files: (export, import),
         choosing: None,
         rows,
         region: 0,

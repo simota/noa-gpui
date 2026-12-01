@@ -41,9 +41,11 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 >
 > On the Web, the accessibility tree is mirrored as ARIA elements inside the canvas (see [docs/architecture.md](docs/architecture.md), "Web Accessibility Support").
 >
+> Opening and saving files works on the desktop and the Web from the same code: a screen asks for a `FileTransfer` (open, by the chosen files' contents; save, from contents it gives) and gets a `FileTransferResult` back. The desktop shows the OS's own panels; the Web shows the browser's file chooser and saves as a download. The demo's data grid exports and imports CSV this way in both (see [docs/architecture.md](docs/architecture.md), "Opening and Saving Files on the Desktop and the Web").
+>
 > On the Web, ⌘/Ctrl+C, X and V exchange text with the OS clipboard, in text fields and in the data grid, so cells copied from a spreadsheet paste into the browser too (see [docs/architecture.md](docs/architecture.md), "Web Clipboard Support").
 >
-> iOS and Android are not supported. File dialogs on the Web are not supported yet. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
+> iOS and Android are not supported. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
 
 ## Who it is for
 

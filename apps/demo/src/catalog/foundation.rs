@@ -1,10 +1,8 @@
 use noa_gpui_core::animation::{Easing, Transition};
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length};
-#[cfg(feature = "native")]
-use noa_gpui_core::widgets::FileDialogRequested;
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDropZone,
-    FilesDropped, Label, TextArea, TextField,
+    Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDialogRequested,
+    FileDropZone, FilesDropped, Label, TextArea, TextField,
 };
 use noa_gpui_core::{
     Appearance, Cursor, Design, DragData, Event, MeasureCx, MeasureInput, Message,
@@ -808,7 +806,7 @@ struct DragDemo {
     rows: Vec<WidgetId>,
     zone: WidgetId,
     dropped: WidgetId,
-    #[cfg(feature = "native")]
+    /// Files are being chosen for the drop zone.
     choosing: bool,
 }
 
@@ -855,36 +853,40 @@ impl Demo for DragDemo {
         if let Some(FilesDropped(files)) = message.downcast_ref() {
             self.show_files(cx, "Dropped", files);
         }
-        #[cfg(feature = "native")]
+        // The OS's open panel on the desktop, the browser's file chooser on the Web.
         if let Some(request) = message.downcast_ref::<FileDialogRequested>() {
-            let filters = if request.extensions.is_empty() {
-                Vec::new()
-            } else {
-                vec![("Images".to_owned(), request.extensions.clone())]
-            };
-            cx.file_dialogs.push(noa_gpui_platform::FileDialogRequest {
-                save: false,
-                title: "Choose Images".into(),
-                file_name: String::new(),
-                filters,
-            });
+            let extensions: Vec<&str> = request.extensions.iter().map(String::as_str).collect();
+            cx.file_transfers.push(
+                noa_gpui_platform::FileTransfer::open("Choose Images", "Images", &extensions)
+                    .multiple(request.multiple),
+            );
             self.choosing = true;
         }
         true
     }
 
-    #[cfg(feature = "native")]
-    fn file_dialog_finished(
+    fn file_transfer_finished(
         &mut self,
         cx: &mut DemoCx,
-        result: &noa_gpui_platform::FileDialogResult,
+        result: &noa_gpui_platform::FileTransferResult,
     ) {
+        use noa_gpui_platform::FileTransferResult;
         if !std::mem::take(&mut self.choosing) {
             return;
         }
-        if let noa_gpui_platform::FileDialogResult::Opened(files) = result {
-            self.show_files(cx, "Chosen", files);
-        }
+        let text = match result {
+            FileTransferResult::Opened(files) => {
+                let names: Vec<String> = files
+                    .iter()
+                    .map(|f| format!("{} ({} bytes)", f.name, f.contents.len()))
+                    .collect();
+                format!("Chosen: {}", names.join(", "))
+            }
+            FileTransferResult::Failed(reason) => format!("Could not read: {reason}"),
+            FileTransferResult::Cancelled | FileTransferResult::Saved { .. } => return,
+        };
+        cx.tree
+            .update::<Label, _>(self.dropped, |l, cx| l.set_text(cx, text));
     }
 }
 
@@ -903,7 +905,8 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
         .map(|name| kit.tree.insert(Some(column), DragRow::new(name)))
         .collect();
 
-    let files = kit.card("FileDropZone::new().extensions([\"png\", \"jpg\"]) (desktop only)");
+    let files =
+        kit.card("FileDropZone::new().extensions([\"png\", \"jpg\"]) (dropping: desktop only)");
     let zone = kit.tree.insert(
         Some(files),
         FileDropZone::new()
@@ -921,7 +924,6 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
         rows,
         zone,
         dropped,
-        #[cfg(feature = "native")]
         choosing: false,
     })
 }
