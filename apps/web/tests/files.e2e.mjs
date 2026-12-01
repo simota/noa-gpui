@@ -47,7 +47,12 @@ before(async () => {
   });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const origin = `http://localhost:${server.address().port}`;
-  browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", ...(backend === "webgpu" ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan"] : [])] });
+  browser = await chromium.launch({ args: backend === "webgpu"
+    // SwiftShader's Vulkan for WebGPU and for the page: under ANGLE's own SwiftShader
+    // (the WebGL2 flags) presenting a WebGPU canvas drops the GPU instance, and the
+    // device with it (docs/plans/webgpu-parity.md).
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--use-vulkan=swiftshader"]
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   app = await context.newPage();
   app.on("pageerror", error => errors.push(error.stack));

@@ -5,7 +5,7 @@
 //
 // Needs Playwright with its Chromium (`npm install playwright && npx playwright install
 // chromium`, or a global install on NODE_PATH). NOA_WEB_BACKEND picks the build
-// (default webgl2, which runs on SwiftShader without a GPU). Keys are pressed as a user
+// (default webgl2; both run on SwiftShader without a GPU, and run.sh runs both). Keys are pressed as a user
 // presses them; the clipboard is read and written from a second page, which stands for
 // another application. Widgets are found and focused through the ARIA mirror
 // (`web_aria`), and their text is read from it. Any error the page throws fails the run.
@@ -57,7 +57,12 @@ before(async () => {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   // localhost is a secure context, where pages may use navigator.clipboard.
   origin = `http://localhost:${server.address().port}`;
-  browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", ...(backend === "webgpu" ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan"] : [])] });
+  browser = await chromium.launch({ args: backend === "webgpu"
+    // SwiftShader's Vulkan for WebGPU and for the page: under ANGLE's own SwiftShader
+    // (the WebGL2 flags) presenting a WebGPU canvas drops the GPU instance, and the
+    // device with it (docs/plans/webgpu-parity.md).
+    ? ["--enable-unsafe-webgpu", "--enable-features=Vulkan", "--use-angle=vulkan", "--use-vulkan=swiftshader"]
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
   outside = await context.newPage();
@@ -164,7 +169,9 @@ async function copies(app) {
   await setClipboard(app, "older");
   await app.keyboard.press(`${command}+C`);
   await eventually(app, clipboard, "copy me", "copy in a text field");
-  assert.equal(await text(app, field), "copy me", "copy leaves the text");
+  // The mirror follows the field a frame or two later (about 90 ms each for the
+  // WebGPU build on SwiftShader).
+  await eventually(app, () => text(app, field), "copy me", "copy leaves the text");
 
   await app.keyboard.press("End");
   await app.keyboard.type(" and cut");
