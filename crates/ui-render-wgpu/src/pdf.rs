@@ -474,6 +474,8 @@ impl PdfDocument {
         // Glyph space: TEXT_SCALE times larger, y down like the page.
         out.op(format_args!("{} 0 0 {} 0 0 cm", num(1.0 / s), num(1.0 / s)));
         let mut ink_now: Option<(u32, u32, u32, u16)> = None;
+        // The text starts opaque; a translucent span's alpha is set back after it.
+        let mut alpha_now = 1000;
         for run in buffer.layout_runs() {
             let line_y = run.line_y * s;
             for glyph in run.glyphs {
@@ -511,7 +513,8 @@ impl PdfDocument {
                 if ink_now != Some(key) {
                     ink_now = Some(key);
                     let alpha = (ink.a.clamp(0.0, 1.0) * 1000.0).round() as u16;
-                    if alpha < 1000 {
+                    if alpha != alpha_now {
+                        alpha_now = alpha;
                         self.alphas.insert(alpha, ());
                         out.op(format_args!("/A{alpha} gs"));
                     }
@@ -1001,6 +1004,38 @@ mod tests {
         let closed = lines.iter().filter(|l| **l == "Q").count();
         assert!(opened > 0);
         assert_eq!(opened, closed, "balanced q / Q");
+    }
+
+    #[test]
+    fn a_translucent_span_leaves_the_glyphs_after_it_opaque() {
+        let mut text = TextStore::new(FontOptions::default());
+        let red = noa_gpui_text::TextSpan::new(0..1).color(Color::rgba(1.0, 0.0, 0.0, 0.5));
+        let layout = text.create_rich("ab", &[red], TextStyle::new(16.0), None);
+        let size = text.layouts().size(layout);
+        let mut list = DisplayList::new();
+        list.text(
+            Rect::new(10.0, 10.0, size.width, size.height),
+            layout,
+            Color::BLACK,
+        );
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains("1 0 0 rg")).unwrap();
+        // The state each fill color is drawn with: the last alpha set before it.
+        let mut alpha = "none";
+        let mut inks = Vec::new();
+        for op in content.lines() {
+            if let Some(key) = op.strip_suffix(" gs") {
+                alpha = key;
+            } else if op.ends_with(" rg") {
+                inks.push((op, alpha));
+            }
+        }
+        assert_eq!(inks.len(), 2, "{content}");
+        assert_eq!(inks[0].0, "1 0 0 rg");
+        assert_ne!(inks[0].1, "none");
+        assert_eq!(inks[1], ("0 0 0 rg", "/A1000"), "{content}");
     }
 
     #[test]
