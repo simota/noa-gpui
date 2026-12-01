@@ -1349,6 +1349,16 @@ fn text_fields_capture_the_reading_of_converted_text() {
         "やまだたろう"
     );
 
+    // Nor of a character typed on another layout, which no key handles.
+    h.compose("かな");
+    h.compose("");
+    h.key(Key::Char('ж'));
+    h.type_text("ж");
+    assert_eq!(
+        h.tree.get::<TextField>(field).unwrap().reading(),
+        "やまだたろう"
+    );
+
     h.command('a');
     h.key(Key::Backspace);
     assert_eq!(h.tree.get::<TextField>(field).unwrap().reading(), "");

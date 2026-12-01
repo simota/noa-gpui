@@ -399,6 +399,12 @@ impl Editable {
                 self.editor.backspace(false)
             }
             Event::KeyDown { key, modifiers } => {
+                // A key pressed after the composition ended (a cancelled one, as a
+                // commit comes without one) starts other input: a character typed
+                // with it is not what the kana were converted to.
+                if let Some(reading) = &mut self.reading {
+                    reading.pending = None;
+                }
                 if self.editor.is_multiline()
                     && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End)
                     && !(modifiers.command && modifiers.meta)
@@ -411,9 +417,6 @@ impl Editable {
                 let outcome = self.editor.handle_key(*key, *modifiers, cx.clipboard());
                 if !outcome.handled {
                     return;
-                }
-                if let Some(reading) = &mut self.reading {
-                    reading.pending = None;
                 }
                 self.goal_x = None;
                 cx.set_handled();
