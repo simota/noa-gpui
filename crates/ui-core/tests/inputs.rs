@@ -1,6 +1,6 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
-    CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
+    Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
     DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
     ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
     SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TextArea, TextChanged, TextField,
@@ -1385,4 +1385,24 @@ fn typing_after_a_replace_or_a_taken_completion_is_its_own_undo_step() {
     h.type_text("s");
     h.key_with(Key::Char('z'), command());
     assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+}
+
+#[test]
+fn shift_tab_leaves_a_recording_shortcut_recorder() {
+    let mut h = Harness::new();
+    let before = h.add(Button::new("Before"));
+    let id = h.add(ShortcutRecorder::new(None));
+    h.focus(Some(id));
+    h.key(Key::Enter);
+    assert!(h.get::<ShortcutRecorder>(id).is_recording());
+    h.key_with(
+        Key::Tab,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert!(!h.get::<ShortcutRecorder>(id).is_recording());
+    assert_eq!(h.tree.focused(), Some(before));
+    assert_eq!(h.get::<ShortcutRecorder>(id).shortcut(), None);
 }
