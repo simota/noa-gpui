@@ -706,6 +706,22 @@ fn token_fields_wrap_and_select_tokens_by_click() {
 }
 
 #[test]
+fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
+    let mut h = Harness::new();
+    // "İ" lowercases to two characters: "İstanbul" does not start with "I", "Izmir" does.
+    let combo = h.add(ComboBox::new(["İstanbul", "Izmir"], 200.0));
+    h.focus(combo);
+    h.type_text("I");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("Izmir", 1..5));
+    let combo = h.add(ComboBox::new(["İstanbul"], 200.0));
+    h.focus(combo);
+    h.type_text("İs");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("İstanbul", 3..9));
+}
+
+#[test]
 fn combo_boxes_complete_typing_and_choose_from_the_list() {
     let mut h = Harness::new();
     let combo = h.add(ComboBox::new(["Apple", "Apricot", "Banana"], 200.0));

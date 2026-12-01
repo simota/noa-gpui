@@ -554,14 +554,12 @@ impl ComboBox {
             return;
         }
         let lower = typed.to_lowercase();
-        let Some(item) = self
-            .items
-            .iter()
-            .find(|i| i.len() > typed.len() && i.to_lowercase().starts_with(&lower))
-        else {
-            return;
-        };
-        let Some(rest) = item.get(typed.len()..) else {
+        // Compare the item's own first bytes: lowercasing can change the length ("İ"
+        // is two characters lowercased), which would cut the rest in the wrong place.
+        let Some(rest) = self.items.iter().find_map(|i| {
+            let rest = i.get(typed.len()..).filter(|rest| !rest.is_empty())?;
+            (i[..typed.len()].to_lowercase() == lower).then_some(rest)
+        }) else {
             return;
         };
         editor.insert(rest);
