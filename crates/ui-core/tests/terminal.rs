@@ -675,3 +675,18 @@ fn a_terminal_disabled_mid_selection_does_not_select_on_a_later_hover() {
     h.prepare();
     assert_eq!(h.term().selected_text(), None);
 }
+
+#[test]
+fn ctrl_with_super_elsewhere_interrupts_rather_than_copies() {
+    let mut h = Harness::new(Terminal::new().rows(4));
+    h.feed(b"hello world");
+    h.drag((0, 0), (4, 0));
+    assert!(h.term().selected_text().is_some());
+    let ctrl_super = Modifiers {
+        meta: true,
+        shift: false,
+        ..CTRL_SHIFT
+    };
+    assert_eq!(h.key_with(Key::Char('c'), ctrl_super), [3]);
+    assert_eq!(h.tree.clipboard().read_text(), None);
+}

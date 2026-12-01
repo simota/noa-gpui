@@ -292,7 +292,8 @@ impl Terminal {
             Key::PageUp => b"\x1b[5~".to_vec(),
             Key::PageDown => b"\x1b[6~".to_vec(),
             Key::Space if m.ctrl => vec![0],
-            Key::Char(c) if m.ctrl && !m.meta => match c {
+            // Not with Cmd on Apple platforms; elsewhere Super held too is still Ctrl.
+            Key::Char(c) if m.ctrl && !(m.meta && m.command_is_meta) => match c {
                 'a'..='z' => vec![c as u8 - b'a' + 1],
                 '[' => vec![0x1b],
                 '\\' => vec![0x1c],
@@ -610,7 +611,7 @@ impl Widget for Terminal {
                 // modifier the clipboard shortcuts take Shift as well.
                 if let Key::Char(c) = key
                     && modifiers.command
-                    && (modifiers.meta || modifiers.shift)
+                    && (modifiers.command_is_meta || modifiers.shift)
                 {
                     match c.to_ascii_lowercase() {
                         'c' => {

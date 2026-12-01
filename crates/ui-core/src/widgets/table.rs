@@ -2658,8 +2658,8 @@ impl TableView {
                 self.history_key(cx, shift);
                 return true;
             }
-            // Ctrl+Y redoes off Apple platforms (on Apple platforms Cmd is Meta).
-            Key::Char('y') if command && !cx.modifiers().meta => {
+            // Ctrl+Y redoes off Apple platforms (Cmd+Y does not on Apple platforms).
+            Key::Char('y') if command && !cx.modifiers().command_is_meta => {
                 self.history_key(cx, true);
                 return true;
             }

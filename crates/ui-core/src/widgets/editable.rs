@@ -368,7 +368,9 @@ impl Editable {
             Event::KeyDown {
                 key: key @ (Key::ArrowLeft | Key::ArrowRight),
                 modifiers,
-            } if self.secure && (modifiers.alt || (modifiers.command && !modifiers.meta)) => {
+            } if self.secure
+                && (modifiers.alt || (modifiers.command && !modifiers.command_is_meta)) =>
+            {
                 // Word movement would reveal where the hidden words break: go to the end.
                 let target = if *key == Key::ArrowLeft {
                     0
@@ -384,7 +386,7 @@ impl Editable {
                 modifiers,
             } if self.secure
                 && !self.editor.has_selection()
-                && (modifiers.alt || (modifiers.command && !modifiers.meta)) =>
+                && (modifiers.alt || (modifiers.command && !modifiers.command_is_meta)) =>
             {
                 // Deleting a word would reveal where the hidden words break: delete to
                 // the end, as the arrows go there.
@@ -407,7 +409,7 @@ impl Editable {
                 }
                 if self.editor.is_multiline()
                     && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End)
-                    && !(modifiers.command && modifiers.meta)
+                    && !(modifiers.command && modifiers.command_is_meta)
                 {
                     self.move_vertically(cx, *key, modifiers.shift);
                     cx.set_handled();

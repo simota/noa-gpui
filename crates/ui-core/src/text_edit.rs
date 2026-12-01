@@ -247,8 +247,8 @@ impl TextEditor {
         modifiers: Modifiers,
         clipboard: &mut dyn Clipboard,
     ) -> KeyOutcome {
-        // On Apple platforms `command` is Cmd (meta); elsewhere it is Ctrl.
-        let apple = modifiers.command && modifiers.meta;
+        // Cmd on Apple platforms; elsewhere `command` is Ctrl, and Ctrl+Super is not Cmd.
+        let apple = modifiers.command && modifiers.command_is_meta;
         let word = modifiers.alt || (modifiers.command && !apple);
         let line = apple;
         let extend = modifiers.shift;
@@ -533,6 +533,31 @@ mod tests {
         command: true,
         command_is_meta: true,
     };
+
+    /// Ctrl+Super off Apple platforms: Ctrl is the command key, Super is held too.
+    const CTRL_SUPER: Modifiers = Modifiers {
+        shift: false,
+        ctrl: true,
+        alt: false,
+        meta: true,
+        command: true,
+        command_is_meta: false,
+    };
+
+    #[test]
+    fn ctrl_with_super_is_not_apple_command_elsewhere() {
+        let mut clipboard = MemoryClipboard::default();
+        let mut e = with("hello world");
+        e.move_to(0, false);
+        e.handle_key(Key::ArrowRight, CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.caret(), 5, "a word, not the line");
+        e.move_to(11, false);
+        e.handle_key(Key::Backspace, CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.text(), "hello ", "a word, not the line");
+        e.handle_key(Key::Char('z'), CTRL_SUPER, &mut clipboard);
+        e.handle_key(Key::Char('y'), CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.text(), "hello ", "Ctrl+Y redoes");
+    }
 
     #[test]
     fn typing_replaces_the_selection_and_undoes_as_one_step() {
