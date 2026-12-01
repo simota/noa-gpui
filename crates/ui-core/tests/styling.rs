@@ -726,6 +726,69 @@ fn positions_and_siblings_follow_structure_and_state() {
     assert_eq!(tree.computed_style(b).unwrap().background_color, None);
 }
 
+/// Without sibling combinators, a row's hover or classes restyle that row and what is
+/// inside it; rows matched by position keep their styles.
+#[test]
+fn positional_selectors_keep_matching_while_one_row_changes_state() {
+    let mut tree = UiTree::new();
+    let root = root(&mut tree);
+    tree.set_stylesheet(
+        StyleSheet::parse(
+            r#"
+            Container > Container:nth-child(odd) { background-color: #101010; }
+            Container > Container:last-child { border-color: blue; }
+            Container > Container:hover { color: #00ff00; }
+            .hot Label { background-color: #ff0000; }
+            "#,
+        )
+        .unwrap(),
+    );
+    let rows: Vec<_> = (0..4)
+        .map(|_| tree.insert(Some(root), sized(100.0, 10.0)))
+        .collect();
+    let inner = tree.insert(Some(rows[1]), Label::new("inner"));
+    let mut text = text_store();
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let background = |tree: &UiTree, id| tree.computed_style(id).unwrap().background_color;
+    let color = |tree: &UiTree, id| tree.computed_style(id).unwrap().color;
+    let dark = Some(Color::hex(0x101010).into());
+    let check_positions = |tree: &UiTree| {
+        assert_eq!(background(tree, rows[0]), dark);
+        assert_eq!(background(tree, rows[1]), None);
+        assert_eq!(background(tree, rows[2]), dark);
+        assert_eq!(background(tree, rows[3]), None);
+        assert!(tree.computed_style(rows[3]).unwrap().border_color.is_some());
+        assert!(tree.computed_style(rows[2]).unwrap().border_color.is_none());
+    };
+    check_positions(&tree);
+
+    tree.dispatch(
+        Event::PointerMove {
+            pos: Point::new(5.0, 12.0),
+        },
+        &mut text,
+    );
+    assert_eq!(color(&tree, rows[1]), Some(Color::hex(0x00ff00).into()));
+    assert_eq!(color(&tree, rows[2]), None);
+    check_positions(&tree);
+
+    tree.set_style_meta(rows[1], StyleMeta::new().class("hot"));
+    assert_eq!(background(&tree, inner), Some(Color::hex(0xff0000).into()));
+    check_positions(&tree);
+
+    tree.dispatch(
+        Event::PointerMove {
+            pos: Point::new(5.0, 32.0),
+        },
+        &mut text,
+    );
+    assert_eq!(color(&tree, rows[1]), None);
+    assert_eq!(color(&tree, rows[3]), Some(Color::hex(0x00ff00).into()));
+    tree.set_style_meta(rows[1], StyleMeta::new());
+    assert_eq!(background(&tree, inner), None);
+    check_positions(&tree);
+}
+
 #[test]
 fn focus_visible_is_for_focus_that_did_not_come_from_a_press() {
     let mut tree = UiTree::new();

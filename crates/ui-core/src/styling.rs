@@ -506,6 +506,7 @@ pub struct StyleSheet {
     viewport: Option<(f32, f32)>,
     needs_ancestors: bool,
     needs_siblings: bool,
+    needs_sibling_combinators: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -715,6 +716,9 @@ impl StyleSheet {
         Ok(Self {
             needs_ancestors: rules.iter().any(|rule| !rule.selector.chain.is_empty()),
             needs_siblings: rules.iter().any(|rule| rule.selector.needs_siblings()),
+            needs_sibling_combinators: rules
+                .iter()
+                .any(|rule| rule.selector.has_sibling_combinator()),
             rules,
             vars,
             viewport: None,
@@ -817,6 +821,13 @@ impl StyleSheet {
         self.needs_siblings
     }
 
+    /// Whether any selector has a sibling combinator (`+`, `~`), so that a change to a
+    /// node's own state or classes can restyle its later siblings. Positional
+    /// pseudo-classes alone (`:nth-child`) do not: they only see where a node is.
+    pub(crate) fn needs_sibling_combinators(&self) -> bool {
+        self.needs_sibling_combinators
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
@@ -912,6 +923,15 @@ impl Selector {
                         Combinator::NextSibling | Combinator::SubsequentSibling
                     )
             })
+    }
+
+    fn has_sibling_combinator(&self) -> bool {
+        self.chain.iter().any(|(combinator, _)| {
+            matches!(
+                combinator,
+                Combinator::NextSibling | Combinator::SubsequentSibling
+            )
+        })
     }
 
     fn specificity(&self) -> (usize, usize, usize) {

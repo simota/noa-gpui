@@ -1614,6 +1614,9 @@ impl UiTree {
         if parent.is_some_and(|parent| self.restyle_children.contains(&parent)) {
             return;
         }
+        // A node's state and classes reach its later siblings only through sibling
+        // combinators; positional pseudo-classes depend on where it is, which is the same.
+        let parent = parent.filter(|_| self.stylesheet.needs_sibling_combinators());
         self.refresh_style_subtree(id);
         if let Some(parent) = parent {
             // Sibling combinators look backwards: only later siblings (and their
