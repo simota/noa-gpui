@@ -30,7 +30,12 @@ unsafe extern "C" {
     fn setsid() -> c_int;
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
 }
+
+const SIGHUP: c_int = 1;
+/// How long a program has to end after the hangup before it is killed.
+const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(target_os = "macos")]
 const TIOCSCTTY: c_ulong = 0x2000_7461;
@@ -242,12 +247,28 @@ impl Pty {
 }
 
 impl Drop for Pty {
-    /// End the program if it is still running.
+    /// End the program if it is still running, as closing a terminal window does: it is
+    /// hung up (`SIGHUP`, which an interactive shell passes on to its jobs), and killed
+    /// if it has not ended shortly after.
     fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        if let Ok(pid) = c_int::try_from(self.child.id()) {
+            // SAFETY: `kill` takes a process id and a signal number.
+            unsafe { kill(pid, SIGHUP) };
+            let deadline = std::time::Instant::now() + HANGUP_GRACE;
+            while matches!(self.child.try_wait(), Ok(None)) {
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         if matches!(self.child.try_wait(), Ok(None)) {
             let _ = self.child.kill();
-            let _ = self.child.wait();
         }
+        let _ = self.child.wait();
     }
 }
 
@@ -372,5 +393,55 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    fn which(program: &str) -> Result<std::path::PathBuf, ()> {
+        std::env::var_os("PATH")
+            .iter()
+            .flat_map(std::env::split_paths)
+            .map(|dir| dir.join(program))
+            .find(|path| path.is_file())
+            .ok_or(())
+    }
+
+    #[test]
+    fn dropping_the_terminal_ends_the_programs_started_from_it() {
+        // A job left running in the background of an interactive shell: job control
+        // puts it in a process group of its own, which the kernel's hangup misses.
+        let Ok(bash) = which("bash") else {
+            return;
+        };
+        let mut command = Command::new(bash);
+        command.args(["--norc", "-i", "-c", "sleep 100 & echo started $!; wait"]);
+        let mut pty = Pty::spawn(command, 80, 24, Waker::default()).expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut out = String::new();
+        let job: i32 = loop {
+            out.push_str(&String::from_utf8_lossy(&pty.read()));
+            if let Some(pid) = out
+                .split_whitespace()
+                .skip_while(|w| *w != "started")
+                .nth(1)
+                .and_then(|p| p.parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "no pid in {out:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let alive = |pid: i32| std::path::Path::new(&format!("/proc/{pid}")).exists();
+        if !std::path::Path::new("/proc/self").exists() {
+            return; // Nothing to look the job up in (macOS).
+        }
+        assert!(alive(job));
+        drop(pty);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(job) {
+            assert!(
+                Instant::now() < deadline,
+                "the background job {job} outlived its terminal"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
