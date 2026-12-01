@@ -13,12 +13,11 @@ mod icons;
 mod images;
 #[cfg(not(target_arch = "wasm32"))]
 mod offscreen;
-#[cfg(not(target_arch = "wasm32"))]
 mod pdf;
 mod pipelines;
-#[cfg(not(target_arch = "wasm32"))]
 mod png;
 mod renderer;
+mod rgba;
 #[cfg(not(target_arch = "wasm32"))]
 mod software;
 
@@ -29,10 +28,10 @@ pub use gpu::{
     AcquireError, GpuContext, GpuOptions, InitError, WindowSurface, limits_with, required_limits,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer, RgbaImage};
-#[cfg(not(target_arch = "wasm32"))]
+pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer};
 pub use pdf::PdfDocument;
 pub use renderer::{FrameStats, RenderError, Renderer, Viewport};
+pub use rgba::RgbaImage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use software::SoftwareRenderer;
 pub use wgpu;

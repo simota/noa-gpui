@@ -15,8 +15,8 @@ use noa_gpui_scene::{
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{SwashCache, SwashContent};
 
-use crate::offscreen::RgbaImage;
 use crate::renderer::Viewport;
+use crate::rgba::RgbaImage;
 
 /// A linear-light color with straight alpha.
 type Linear = [f32; 4];
