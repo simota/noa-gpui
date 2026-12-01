@@ -598,13 +598,15 @@ impl Content {
         self.curve_to(a, b, p);
     }
 
+    /// A rectangle of negative size covers nothing, as on screen (PDF would take a
+    /// negative width as reaching left of `x`).
     fn rect(&mut self, r: Rect) {
         self.op(format_args!(
             "{} {} {} {} re",
             num(r.x),
             num(r.y),
-            num(r.width),
-            num(r.height)
+            num(r.width.max(0.0)),
+            num(r.height.max(0.0))
         ));
     }
 
@@ -1004,6 +1006,29 @@ mod tests {
         let closed = lines.iter().filter(|l| **l == "Q").count();
         assert!(opened > 0);
         assert_eq!(opened, closed, "balanced q / Q");
+    }
+
+    #[test]
+    fn rectangles_and_clips_of_negative_size_cover_nothing() {
+        let mut list = DisplayList::new();
+        list.fill_rect(
+            Rect::new(50.0, 0.0, -10.0, 10.0),
+            Color::rgba(1.0, 0.0, 0.0, 1.0),
+        );
+        list.push_clip(Rect::new(80.0, 0.0, 10.0, -10.0));
+        list.fill_rect(Rect::new(0.0, 0.0, 100.0, 100.0), Color::BLACK);
+        list.pop_clip();
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let objects = objects(&pdf.finish());
+        let content = objects.iter().find(|o| o.contains(" re")).unwrap();
+        // Every rectangle is drawn with a size of zero or more (PDF takes a negative
+        // width as reaching left).
+        for op in content.lines().filter(|l| l.ends_with(" re")) {
+            let numbers: Vec<f32> = op.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+            assert!(numbers[2] >= 0.0 && numbers[3] >= 0.0, "{op}");
+        }
     }
 
     #[test]
