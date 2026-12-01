@@ -598,6 +598,12 @@ impl Widget for InnerWindow {
                 cx.set_handled();
             }
             Event::PointerMove { pos } => {
+                if !cx.has_capture() {
+                    // Hiding (minimizing) or disabling the window took the capture
+                    // without a PointerUp: the press is over.
+                    self.pressed_button = None;
+                    self.gesture = None;
+                }
                 if let Some(button) = self.pressed_button {
                     let over = self.button_at(cx.local(*pos)) == Some(button);
                     if over != self.button_hovered {
@@ -964,7 +970,7 @@ pub struct WindowManager {
     desktop: WidgetId,
     /// Bottom to top.
     windows: Vec<Managed>,
-    start: Option<Rect>,
+    start: Option<(WidgetId, Rect)>,
     snap: Option<WindowPlacement>,
     opened: usize,
 }
@@ -1162,6 +1168,12 @@ impl WindowManager {
         self.index(source)?;
         match *message.downcast_ref::<WindowGesture>()? {
             WindowGesture::Pressed => {
+                // A new press starts over: a gesture cut short (its window closed or
+                // minimized while dragged) left these behind.
+                self.start = None;
+                if self.snap.take().is_some() {
+                    self.set_preview(tree, None);
+                }
                 if self.active() == Some(source) {
                     return None;
                 }
@@ -1289,8 +1301,10 @@ impl WindowManager {
         let Some(index) = self.index(window) else {
             return;
         };
-        let start = match self.start {
-            Some(start) => start,
+        // The frame at the start of this window's drag; one left by a window that was
+        // closed or minimized mid-gesture (it never sent DragEnd) is not this one's.
+        let start = match self.start.filter(|&(id, _)| id == window) {
+            Some((_, start)) => start,
             None => {
                 let current = self.frame(tree, window).unwrap_or_default();
                 // A maximized or half window comes off at its earlier size, under the
@@ -1308,7 +1322,7 @@ impl WindowManager {
                     }
                     None => current,
                 };
-                self.start = Some(start);
+                self.start = Some((window, start));
                 start
             }
         };
@@ -1372,11 +1386,11 @@ impl WindowManager {
         let Some(index) = self.index(window) else {
             return;
         };
-        let start = match self.start {
-            Some(start) => start,
+        let start = match self.start.filter(|&(id, _)| id == window) {
+            Some((_, start)) => start,
             None => {
                 let start = self.frame(tree, window).unwrap_or_default();
-                self.start = Some(start);
+                self.start = Some((window, start));
                 self.windows[index].restore = None;
                 start
             }

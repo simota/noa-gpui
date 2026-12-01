@@ -752,3 +752,54 @@ fn noa_marks_the_front_window_with_her_orange() {
     assert_eq!(shadow.len(), 2);
     assert_eq!(shadow[0].0.to_rgba8()[..3], [0, 0, 0]);
 }
+
+#[test]
+fn a_window_closed_or_minimized_mid_drag_lends_its_frame_to_no_later_drag() {
+    for key in ['w', 'm'] {
+        let mut h = Harness::new();
+        let a = h.open("A", Rect::new(40.0, 40.0, 300.0, 200.0));
+        let b = h.open("B", Rect::new(400.0, 300.0, 200.0, 150.0));
+        h.run(1.0);
+        let from = h.title(a);
+        let moved = Point::new(from.x + 10.0, from.y + 10.0);
+        h.down(from);
+        h.dispatch(Event::PointerMove { pos: moved });
+        h.key_with(Key::Char(key), command());
+        h.up(moved);
+        h.run(1.0);
+        let start = h.rect(b);
+        let from = h.title(b);
+        h.drag(from, Point::new(from.x + 20.0, from.y));
+        let r = h.rect(b);
+        assert_eq!((r.width, r.height), (start.width, start.height), "{key}");
+        assert_eq!((r.x, r.y), (start.x + 20.0, start.y), "{key}");
+    }
+}
+
+#[test]
+fn a_window_minimized_mid_drag_does_not_follow_the_pointer_once_restored() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(40.0, 40.0, 300.0, 200.0));
+    h.run(1.0);
+    let from = h.title(a);
+    h.down(from);
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(from.x + 10.0, from.y),
+    });
+    h.key_with(Key::Char('m'), command());
+    assert!(h.manager.is_minimized(a));
+    h.up(from);
+    h.manager.activate(&mut h.tree, a);
+    h.prepare();
+    h.run(1.0);
+    let before = h.rect(a);
+    let over = h.title(a);
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(over.x + 40.0, over.y + 30.0),
+    });
+    assert_eq!(h.rect(a), before);
+    // A new drag still moves it.
+    let from = h.title(a);
+    h.drag(from, Point::new(from.x + 20.0, from.y));
+    assert_eq!(h.rect(a).x, before.x + 20.0);
+}
