@@ -337,6 +337,7 @@ fn dom_key<'a>(event: &KeyboardEvent, key: &'a str) -> DomKey<'a> {
             ctrl: event.ctrl_key(),
             alt: event.alt_key(),
             meta: event.meta_key(),
+            alt_graph: event.get_modifier_state("AltGraph"),
         },
     }
 }
