@@ -285,6 +285,12 @@ impl Widget for SegmentedControl {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed.is_some() && !cx.has_capture() {
+            self.pressed = None;
+            cx.request_paint();
+        }
         let n = self.labels.len();
         if n == 0 {
             return;

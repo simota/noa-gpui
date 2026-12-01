@@ -2,7 +2,7 @@
 //! subset of CSS is supported, and a missing declaration never overwrites a widget's
 //! native defaults.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use noa_gpui_layout::Style;
@@ -600,6 +600,7 @@ fn collect_blocks<'a>(
     media: Option<Media>,
     blocks: &mut Vec<Block<'a>>,
     vars: &mut Vars,
+    important_vars: &mut HashSet<String>,
 ) -> Result<(), StyleError> {
     let mut remaining = source;
     while !remaining.trim().is_empty() {
@@ -623,7 +624,13 @@ fn collect_blocks<'a>(
                     (level == 0).then_some(i)
                 })
                 .ok_or_else(|| StyleError::new("unclosed @media block"))?;
-            collect_blocks(&after_open[..end], Some(Media::parse(query)?), blocks, vars)?;
+            collect_blocks(
+                &after_open[..end],
+                Some(Media::parse(query)?),
+                blocks,
+                vars,
+                important_vars,
+            )?;
             remaining = &after_open[end + 1..];
             continue;
         }
@@ -652,8 +659,17 @@ fn collect_blocks<'a>(
                     )));
                 }
                 // As in CSS, `!important` ranks the custom property itself; it is not
-                // part of the value that var() copies.
-                let value = value.strip_suffix("!important").unwrap_or(value).trim_end();
+                // part of the value that var() copies. A later declaration without it
+                // does not replace an important one.
+                let (value, important) = match value.strip_suffix("!important") {
+                    Some(value) => (value.trim_end(), true),
+                    None => (value, false),
+                };
+                if important {
+                    important_vars.insert(name.to_owned());
+                } else if important_vars.contains(name) {
+                    continue;
+                }
                 vars.insert(name.to_owned(), value.to_owned());
             }
         }
@@ -692,7 +708,7 @@ impl StyleSheet {
         let clean = without_comments(source)?;
         let mut blocks = Vec::new();
         let mut vars = Vars::new();
-        collect_blocks(&clean, None, &mut blocks, &mut vars)?;
+        collect_blocks(&clean, None, &mut blocks, &mut vars, &mut HashSet::new())?;
         let vars = resolve_vars(&vars)?;
         let mut rules = Vec::new();
         for (selectors, body, media) in blocks {
@@ -2261,6 +2277,37 @@ mod tests {
             &inline,
         );
         assert_eq!(resolved.color, Some(Paint::Fixed(Color::WHITE)));
+    }
+
+    #[test]
+    fn an_important_variable_outranks_a_later_plain_declaration() {
+        let resolve = |source: &str| {
+            StyleSheet::parse(source)
+                .unwrap()
+                .resolve("Label", &StyleMeta::new(), StyleState::default())
+                .color
+        };
+        let red = Some(Paint::Fixed(Color::hex(0xff0000)));
+        let blue = Some(Paint::Fixed(Color::hex(0x0000ff)));
+        let uses = "Label { color: var(--c); }";
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00 !important; }} :root {{ --c: #00f; }} {uses}"
+            )),
+            red
+        );
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00 !important; --c: #00f !important; }} {uses}"
+            )),
+            blue
+        );
+        assert_eq!(
+            resolve(&format!(
+                ":root {{ --c: #f00; }} :root {{ --c: #00f; }} {uses}"
+            )),
+            blue
+        );
     }
 
     #[test]

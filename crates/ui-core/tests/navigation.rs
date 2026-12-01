@@ -926,3 +926,14 @@ fn a_command_chosen_lately_is_told_apart_from_one_with_the_same_title() {
     h.prepare();
     assert_eq!(palette(&h, id).highlighted(), Some(1));
 }
+
+#[test]
+fn an_anchor_nav_without_anchors_lays_out_with_nothing_highlighted() {
+    let mut h = Harness::new();
+    let scroll = h.add(ScrollView::new(Style::default()));
+    let nav = h.add(AnchorNav::new(scroll).heading("GUIDE"));
+    h.prepare();
+    assert_eq!(h.tree.get::<AnchorNav>(nav).unwrap().active(), None);
+    assert!(!AnchorNav::sync(&mut h.tree, nav), "nothing to highlight");
+    h.key(Key::ArrowDown);
+}

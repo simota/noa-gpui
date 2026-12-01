@@ -368,7 +368,9 @@ impl Editable {
             Event::KeyDown {
                 key: key @ (Key::ArrowLeft | Key::ArrowRight),
                 modifiers,
-            } if self.secure && (modifiers.alt || (modifiers.command && !modifiers.meta)) => {
+            } if self.secure
+                && (modifiers.alt || (modifiers.command && !modifiers.command_is_meta)) =>
+            {
                 // Word movement would reveal where the hidden words break: go to the end.
                 let target = if *key == Key::ArrowLeft {
                     0
@@ -379,10 +381,35 @@ impl Editable {
                 cx.set_handled();
                 false
             }
+            Event::KeyDown {
+                key: key @ (Key::Backspace | Key::Delete),
+                modifiers,
+            } if self.secure
+                && !self.editor.has_selection()
+                && (modifiers.alt || (modifiers.command && !modifiers.command_is_meta)) =>
+            {
+                // Deleting a word would reveal where the hidden words break: delete to
+                // the end, as the arrows go there.
+                let caret = self.editor.caret();
+                let range = if *key == Key::Backspace {
+                    0..caret
+                } else {
+                    caret..self.editor.text().len()
+                };
+                self.editor.select(range);
+                cx.set_handled();
+                self.editor.backspace(false)
+            }
             Event::KeyDown { key, modifiers } => {
+                // A key pressed after the composition ended (a cancelled one, as a
+                // commit comes without one) starts other input: a character typed
+                // with it is not what the kana were converted to.
+                if let Some(reading) = &mut self.reading {
+                    reading.pending = None;
+                }
                 if self.editor.is_multiline()
                     && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End)
-                    && !(modifiers.command && modifiers.meta)
+                    && !(modifiers.command && modifiers.command_is_meta)
                 {
                     self.move_vertically(cx, *key, modifiers.shift);
                     cx.set_handled();
@@ -392,9 +419,6 @@ impl Editable {
                 let outcome = self.editor.handle_key(*key, *modifiers, cx.clipboard());
                 if !outcome.handled {
                     return;
-                }
-                if let Some(reading) = &mut self.reading {
-                    reading.pending = None;
                 }
                 self.goal_x = None;
                 cx.set_handled();

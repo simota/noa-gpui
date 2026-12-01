@@ -1331,9 +1331,11 @@ impl TableView {
         if !self.cell_mode {
             return false;
         }
+        // Only cells that are shown: neither rows the filter hides nor hidden columns
+        // can be focused.
         let shown = changes.iter().filter_map(|c| {
             let pos = *self.position.get(c.row)?;
-            (pos != HIDDEN).then_some((pos, c.column))
+            (pos != HIDDEN && self.is_column_visible(c.column)).then_some((pos, c.column))
         });
         let Some((top, bottom, left, right)) = shown.fold(None, |acc, (pos, c)| {
             Some(match acc {
@@ -1377,7 +1379,7 @@ impl TableView {
     }
 
     /// Draw a checkbox before the first column of every row, and one in the header.
-    /// Group rows have none. Each change emits [`RowSelectionChanged`].
+    /// Group rows have none. Each change emits [`super::RowSelectionChanged`].
     ///
     /// The checkboxes are not a column of the data: column numbers, the copied and
     /// exported text, sorting and type to select are as without them. A data grid
@@ -2656,8 +2658,8 @@ impl TableView {
                 self.history_key(cx, shift);
                 return true;
             }
-            // Ctrl+Y redoes off Apple platforms (on Apple platforms Cmd is Meta).
-            Key::Char('y') if command && !cx.modifiers().meta => {
+            // Ctrl+Y redoes off Apple platforms (Cmd+Y does not on Apple platforms).
+            Key::Char('y') if command && !cx.modifiers().command_is_meta => {
                 self.history_key(cx, true);
                 return true;
             }
@@ -4100,6 +4102,12 @@ impl Widget for TableView {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
+        if !cx.has_capture() && (!matches!(self.press, Press::None) || self.autoscroll.is_some()) {
+            // Disabling or hiding the widget took the capture without a PointerUp.
+            self.press = Press::None;
+            self.autoscroll = None;
+            cx.request_paint();
+        }
         if self.edit_event(cx, event) {
             return;
         }

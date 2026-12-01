@@ -692,3 +692,24 @@ fn the_toolbar_search_field_takes_typing_and_reports_it() {
     h.type_text("x");
     assert_eq!(tb(&h, t).search_text(), "owl");
 }
+
+#[test]
+fn arrows_in_an_empty_menu_highlight_nothing() {
+    let mut h = Harness::new();
+    let bar = h.add(MenuBar::new(vec![MenuBarMenu::new("Recent", Vec::new())]));
+    h.click(title(&h, bar, 0));
+    let menus = h.menus();
+    assert_eq!(menus.len(), 1);
+    for key in [
+        Key::ArrowDown,
+        Key::ArrowUp,
+        Key::Home,
+        Key::End,
+        Key::Enter,
+    ] {
+        h.key(key);
+        if let Some(&menu) = h.menus().first() {
+            assert_eq!(h.menu(menu).highlighted(), None, "{key:?}");
+        }
+    }
+}

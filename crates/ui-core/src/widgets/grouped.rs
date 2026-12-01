@@ -65,7 +65,8 @@ impl Aggregate {
 /// Whole numbers without a fraction, others to two places at most, with thousands
 /// separators: `3,400`, `283.33`.
 fn format_number(value: f64) -> String {
-    let rounded = (value * 100.0).round() / 100.0;
+    // `+ 0.0` turns a negative zero (a small negative value rounded away) into zero.
+    let rounded = (value * 100.0).round() / 100.0 + 0.0;
     let text = if rounded.fract() == 0.0 {
         format!("{rounded:.0}")
     } else {
@@ -403,5 +404,10 @@ mod tests {
         assert_eq!(format_number(0.5), "0.5");
         assert_eq!(format_number(-1200.0), "-1,200");
         assert_eq!(format_number(12.0), "12");
+        // Rounded to nothing, a small negative value has no sign left to show.
+        assert_eq!(format_number(-0.1 + -0.2 + 0.3), "0");
+        assert_eq!(format_number(-0.004), "0");
+        assert_eq!(format_number(-0.0), "0");
+        assert_eq!(format_number(-0.5), "-0.5");
     }
 }

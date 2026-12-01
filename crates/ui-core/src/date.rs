@@ -79,10 +79,16 @@ impl DateTime {
         (days_from_civil(self.year, self.month, self.day) + 4).rem_euclid(7) as u32
     }
 
-    /// Negative `days` go back.
+    /// Negative `days` go back. Stops at the first and last days of the years an `i32`
+    /// holds.
     pub fn add_days(self, days: i64) -> Self {
-        let (year, month, day) =
-            civil_from_days(days_from_civil(self.year, self.month, self.day) + days);
+        let first = days_from_civil(i32::MIN, 1, 1);
+        let last = days_from_civil(i32::MAX, 12, 31);
+        let (year, month, day) = civil_from_days(
+            days_from_civil(self.year, self.month, self.day)
+                .saturating_add(days)
+                .clamp(first, last),
+        );
         Self {
             year,
             month,
@@ -92,10 +98,12 @@ impl DateTime {
     }
 
     /// Clamped to the month's length: January 31 plus one month is February 28 or 29.
-    /// Negative `months` go back.
+    /// Negative `months` go back. Stops at the first and last months of the years an
+    /// `i32` holds.
     pub fn add_months(self, months: i32) -> Self {
-        let index = self.year * 12 + self.month as i32 - 1 + months;
-        let year = index.div_euclid(12);
+        let index = (i64::from(self.year) * 12 + i64::from(self.month) - 1 + i64::from(months))
+            .clamp(i64::from(i32::MIN) * 12, i64::from(i32::MAX) * 12 + 11);
+        let year = index.div_euclid(12) as i32;
         let month = index.rem_euclid(12) as u32 + 1;
         Self {
             year,
@@ -135,5 +143,25 @@ mod tests {
         assert_eq!(jan31.add_months(1), DateTime::date(2024, 2, 29).unwrap());
         assert_eq!(jan31.add_months(-2), DateTime::date(2023, 11, 30).unwrap());
         assert_eq!(jan31.add_months(13), DateTime::date(2025, 2, 28).unwrap());
+    }
+
+    #[test]
+    fn dates_stop_at_the_years_an_i32_holds() {
+        let last = DateTime::date(i32::MAX, 12, 31).unwrap();
+        assert_eq!(last.add_months(1), last);
+        assert_eq!(last.add_days(1), last);
+        assert_eq!(last.add_days(i64::MAX), last);
+        let first = DateTime::date(i32::MIN, 1, 1).unwrap();
+        assert_eq!(first.add_months(-1), first);
+        assert_eq!(first.add_days(-1), first);
+        assert_eq!(first.add_days(i64::MIN), first);
+        let late = DateTime::date(200_000_000, 3, 31).unwrap();
+        assert_eq!(
+            late.add_months(-1),
+            DateTime::date(200_000_000, 2, 29).unwrap()
+        );
+        let now = DateTime::date(2026, 1, 31).unwrap();
+        assert_eq!(now.add_months(i32::MAX).year, 2026 + i32::MAX / 12);
+        assert_eq!(now.add_months(i32::MIN).year, 2026 - i32::MAX / 12 - 1);
     }
 }

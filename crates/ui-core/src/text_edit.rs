@@ -223,15 +223,18 @@ impl TextEditor {
 
     pub fn paste(&mut self, clipboard: &mut dyn Clipboard) -> bool {
         match clipboard.read_text() {
-            Some(text) => {
-                // A paste is its own undo step.
-                self.last_edit = None;
-                let changed = self.insert(&text);
-                self.last_edit = None;
-                changed
-            }
+            Some(text) => self.replace_selection(&text),
             None => false,
         }
+    }
+
+    /// Like [`Self::insert`], as an undo step of its own that typing does not join: for
+    /// text put in other than by typing (a paste, a replacement, a chosen completion).
+    pub fn replace_selection(&mut self, text: &str) -> bool {
+        self.last_edit = None;
+        let changed = self.insert(text);
+        self.last_edit = None;
+        changed
     }
 
     /// Keys that need layout (Up / Down in multi-line text) are not handled here.
@@ -244,8 +247,8 @@ impl TextEditor {
         modifiers: Modifiers,
         clipboard: &mut dyn Clipboard,
     ) -> KeyOutcome {
-        // On Apple platforms `command` is Cmd (meta); elsewhere it is Ctrl.
-        let apple = modifiers.command && modifiers.meta;
+        // Cmd on Apple platforms; elsewhere `command` is Ctrl, and Ctrl+Super is not Cmd.
+        let apple = modifiers.command && modifiers.command_is_meta;
         let word = modifiers.alt || (modifiers.command && !apple);
         let line = apple;
         let extend = modifiers.shift;
@@ -483,6 +486,14 @@ impl TextEditor {
     }
 }
 
+/// Whether `at` is between two graphemes of `text` (or at either end).
+pub(crate) fn is_grapheme_boundary(text: &str, at: usize) -> bool {
+    text.is_char_boundary(at)
+        && GraphemeCursor::new(at, text.len(), true)
+            .is_boundary(text, 0)
+            .unwrap_or(true)
+}
+
 pub(crate) fn prev_boundary(text: &str, at: usize) -> Option<usize> {
     GraphemeCursor::new(at, text.len(), true)
         .prev_boundary(text, 0)
@@ -522,6 +533,31 @@ mod tests {
         command: true,
         command_is_meta: true,
     };
+
+    /// Ctrl+Super off Apple platforms: Ctrl is the command key, Super is held too.
+    const CTRL_SUPER: Modifiers = Modifiers {
+        shift: false,
+        ctrl: true,
+        alt: false,
+        meta: true,
+        command: true,
+        command_is_meta: false,
+    };
+
+    #[test]
+    fn ctrl_with_super_is_not_apple_command_elsewhere() {
+        let mut clipboard = MemoryClipboard::default();
+        let mut e = with("hello world");
+        e.move_to(0, false);
+        e.handle_key(Key::ArrowRight, CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.caret(), 5, "a word, not the line");
+        e.move_to(11, false);
+        e.handle_key(Key::Backspace, CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.text(), "hello ", "a word, not the line");
+        e.handle_key(Key::Char('z'), CTRL_SUPER, &mut clipboard);
+        e.handle_key(Key::Char('y'), CTRL_SUPER, &mut clipboard);
+        assert_eq!(e.text(), "hello ", "Ctrl+Y redoes");
+    }
 
     #[test]
     fn typing_replaces_the_selection_and_undoes_as_one_step() {

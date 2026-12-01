@@ -287,3 +287,48 @@ fn a_recording_keeps_the_double_click_interval_it_was_made_with() {
     fresh.tree.prepare(VIEWPORT, &mut fresh.text);
     assert_eq!(selected(&fresh), 0..5, "selected on replay");
 }
+
+#[test]
+fn every_character_key_survives_the_saved_form() {
+    let steps: Vec<Step> = [
+        'a', ' ', '\'', '\\', '"', '\t', '\n', '\r', '\0', '\u{7f}', '\u{e31}', '\u{301}',
+        '\u{200b}', '\u{3000}', '\u{a0}', 'あ', '😀', '}', ')',
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, c)| Step {
+        at: i as f64,
+        event: Event::KeyDown {
+            key: Key::Char(c),
+            modifiers: Modifiers::default(),
+        },
+    })
+    .collect();
+    let recording = Recording {
+        multi_click: None,
+        steps,
+    };
+    let text = recording.to_text();
+    assert_eq!(Recording::parse(&text), Ok(recording), "{text}");
+}
+
+#[test]
+fn saved_times_keep_clicks_apart_that_were_apart() {
+    // 0.5003 s apart at a 0.5 s interval: two single clicks. Rounded to milliseconds
+    // (0.001 and 0.501) they would be exactly 0.5 s apart, a double click.
+    let steps: Vec<Step> = [0.0006, 0.5009, 1.0 / 3.0, 12.25]
+        .into_iter()
+        .map(|at| Step {
+            at,
+            event: Event::PointerLeave,
+        })
+        .collect();
+    let recording = Recording {
+        multi_click: Some((0.5, 4.0)),
+        steps,
+    };
+    let text = recording.to_text();
+    assert_eq!(Recording::parse(&text), Ok(recording), "{text}");
+    // Times that are whole milliseconds keep their short form.
+    assert!(text.contains("\n12.250 leave"), "{text}");
+}

@@ -598,6 +598,9 @@ impl TextStore {
         self.font_system
             .db_mut()
             .load_font_source(fontdb::Source::Binary(std::sync::Arc::new(data)));
+        // Layouts made so far were shaped without the new font: text made from now on
+        // must not copy them (characters they drew as missing may have glyphs now).
+        self.recent.fill(NO_LAYOUT);
     }
 
     /// The operating system's locale with [`FontOptions::default`]. Use it to format dates
@@ -1556,6 +1559,30 @@ mod tests {
         assert_eq!(placed(&store, copy), placed(&fresh, whole));
         let other_reference = fresh.create("other", style, None);
         assert_eq!(placed(&store, other), placed(&fresh, other_reference));
+    }
+
+    #[test]
+    fn a_text_made_after_loading_a_font_is_shaped_with_that_font() {
+        let japanese = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/web/fonts/NotoSansJP-Regular.otf"
+        ))
+        .expect("the Web build's Japanese font");
+        let style = TextStyle::new(14.0);
+        let text = "日本語";
+        let mut store = store();
+        let before = store.create(text, style, None);
+        store.load_font(japanese.clone());
+        let after = store.create(text, style, None);
+        let mut fresh = self::store();
+        fresh.load_font(japanese);
+        let reference = fresh.create(text, style, None);
+        assert_ne!(
+            placed(&store, before),
+            placed(&fresh, reference),
+            "the bundled font has no Japanese glyphs"
+        );
+        assert_eq!(placed(&store, after), placed(&fresh, reference));
     }
 
     #[test]

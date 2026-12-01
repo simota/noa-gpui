@@ -1,6 +1,6 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
-    CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
+    Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
     DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
     ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
     SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TextArea, TextChanged, TextField,
@@ -1271,4 +1271,138 @@ fn a_number_input_survives_bounds_and_values_that_are_not_numbers() {
     h.key(Key::ArrowUp);
     assert_eq!(h.get::<NumberInput>(id).value(), 4.0);
     assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(4.0)]);
+}
+
+#[test]
+fn a_number_input_disabled_mid_scrub_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
+    // Not editing: a press on the text starts a scrub.
+    h.down(h.at(id, 20.0, 12.0));
+    h.tree.set_enabled(id, false);
+    h.prepare();
+    h.up(h.at(id, 20.0, 12.0));
+    h.tree.set_enabled(id, true);
+    h.prepare();
+    h.messages();
+    h.drag_to(h.at(id, 60.0, 12.0));
+    assert_eq!(h.get::<NumberInput>(id).value(), 0.0);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+}
+
+#[test]
+fn stepping_a_huge_number_keeps_it_finite() {
+    let mut h = Harness::new();
+    // No bounds: the arrow keys step 1e300 by one, which leaves it as it is.
+    let id = h.add(NumberInput::new(f64::NAN, f64::NAN, 1e300));
+    h.focus(Some(id));
+    h.key(Key::ArrowUp);
+    assert_eq!(h.get::<NumberInput>(id).value(), 1e300);
+    // A bound past it is not where a step lands.
+    let bounded = h.add(NumberInput::new(0.0, f64::MAX, 1e300));
+    h.focus(Some(bounded));
+    h.key(Key::ArrowDown);
+    assert_eq!(h.get::<NumberInput>(bounded).value(), 1e300);
+}
+
+#[test]
+fn replace_moves_on_past_text_that_only_matches_part_of_a_character() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(100.0).width(300.0));
+    h.tree
+        .update::<TextView, _>(view, |v, cx| v.set_text(cx, "cafe\u{301} cafe"));
+    let find = |h: &mut Harness, action: FindAction| {
+        h.tree
+            .update::<TextView, _>(view, |v, cx| v.find(cx, &action));
+        h.prepare();
+    };
+    find(
+        &mut h,
+        FindAction::Search {
+            query: "cafe".into(),
+            options: Default::default(),
+        },
+    );
+    for _ in 0..3 {
+        find(&mut h, FindAction::Replace("tea".into()));
+    }
+    assert_eq!(h.get::<TextView>(view).text(), "cafe\u{301} tea");
+}
+
+#[test]
+fn an_accepted_completion_stays_closed_while_the_field_is_submitted_or_the_caret_moves() {
+    for key in [Key::Enter, Key::ArrowLeft, Key::End] {
+        let mut h = Harness::new();
+        let combo = h.add(ComboBox::new(FRUITS, 220.0).completion_list(true));
+        h.focus(Some(combo));
+        h.type_text("gr");
+        assert!(h.get::<ComboBox>(combo).completions_open());
+        h.key(Key::Enter);
+        assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+        assert!(!h.get::<ComboBox>(combo).completions_open());
+        h.key(key);
+        assert!(!h.get::<ComboBox>(combo).completions_open(), "{key:?}");
+        // Typing opens it again.
+        h.type_text("s");
+        h.key(Key::Backspace);
+        assert!(h.get::<ComboBox>(combo).completions_open(), "{key:?}");
+    }
+}
+
+#[test]
+fn typing_after_a_replace_or_a_taken_completion_is_its_own_undo_step() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(100.0).width(300.0));
+    h.tree
+        .update::<TextView, _>(view, |v, cx| v.set_text(cx, "foo"));
+    let find = |h: &mut Harness, action: FindAction| {
+        h.tree
+            .update::<TextView, _>(view, |v, cx| v.find(cx, &action));
+        h.prepare();
+    };
+    find(
+        &mut h,
+        FindAction::Search {
+            query: "foo".into(),
+            options: Default::default(),
+        },
+    );
+    find(&mut h, FindAction::Replace("bar".into()));
+    find(&mut h, FindAction::Replace("bar".into()));
+    assert_eq!(h.get::<TextView>(view).text(), "bar");
+    h.focus(Some(view));
+    h.type_text("x");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<TextView>(view).text(), "bar");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<TextView>(view).text(), "foo");
+
+    let combo = h.add(ComboBox::new(FRUITS, 220.0).completion_list(true));
+    h.focus(Some(combo));
+    h.type_text("gr");
+    h.key(Key::Enter);
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+    h.type_text("s");
+    h.key_with(Key::Char('z'), command());
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Grape");
+}
+
+#[test]
+fn shift_tab_leaves_a_recording_shortcut_recorder() {
+    let mut h = Harness::new();
+    let before = h.add(Button::new("Before"));
+    let id = h.add(ShortcutRecorder::new(None));
+    h.focus(Some(id));
+    h.key(Key::Enter);
+    assert!(h.get::<ShortcutRecorder>(id).is_recording());
+    h.key_with(
+        Key::Tab,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert!(!h.get::<ShortcutRecorder>(id).is_recording());
+    assert_eq!(h.tree.focused(), Some(before));
+    assert_eq!(h.get::<ShortcutRecorder>(id).shortcut(), None);
 }

@@ -371,15 +371,20 @@ impl App {
     /// maximized state between runs, in the file at `path`.
     /// The file is read now and written when the application ends. A saved position
     /// that is on no monitor any more is not used. A file that cannot be read or written
-    /// is reported in the log; the application runs as without it.
+    /// is reported in the log; the application runs as without it, and a file it could
+    /// not read is left as it is.
     #[cfg(feature = "native")]
     pub fn autosave_view_state(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         let file = crate::ViewStateFile::new(path);
-        let state = file.load().unwrap_or_else(|e| {
-            log::warn!("view state not read from {}: {e}", file.path().display());
-            noa_gpui_core::ViewState::new()
-        });
-        self.view_state = Some((file, state));
+        match file.load() {
+            Ok(state) => self.view_state = Some((file, state)),
+            // Not written either: saving the live widgets alone would replace what the
+            // file holds for the others.
+            Err(e) => log::warn!(
+                "view state not read from {}, nor saved: {e}",
+                file.path().display()
+            ),
+        }
         self
     }
 
@@ -468,7 +473,7 @@ impl App {
 
     /// Add a font (TrueType or OpenType data) for characters the other fonts lack, such
     /// as Japanese on the Web, where no system fonts are loaded. Call it before
-    /// [`App::run`] / [`App::spawn`], so that all text is laid out with it.
+    /// [`App::run`] (`App::spawn` on the Web), so that all text is laid out with it.
     pub fn with_font(mut self, data: Vec<u8>) -> Self {
         self.text.load_font(data);
         self

@@ -30,7 +30,12 @@ unsafe extern "C" {
     fn setsid() -> c_int;
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    fn kill(pid: c_int, signal: c_int) -> c_int;
 }
+
+const SIGHUP: c_int = 1;
+/// How long a program has to end after the hangup before it is killed.
+const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(target_os = "macos")]
 const TIOCSCTTY: c_ulong = 0x2000_7461;
@@ -78,6 +83,9 @@ fn check(result: c_int) -> io::Result<c_int> {
 /// ```
 pub struct Pty {
     master: File,
+    /// Input for the program, written on a thread of its own: a program that does not
+    /// read it would otherwise stop the event loop once the terminal's buffer is full.
+    input: mpsc::Sender<Vec<u8>>,
     child: Child,
     output: Receiver<Vec<u8>>,
     waker: Waker,
@@ -127,6 +135,8 @@ impl Pty {
         }
         let master = File::from(master);
         let mut reader = master.try_clone()?;
+        // Before the program starts: past that point an error must reap it.
+        let mut writer = master.try_clone()?;
         let (send, output) = mpsc::channel();
         let mut child = command.spawn()?;
         drop(command);
@@ -151,6 +161,20 @@ impl Pty {
                 drop(send);
                 reader_waker.wake();
             });
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        let spawned = spawned.and_then(|_| {
+            std::thread::Builder::new()
+                .name("pty writer".into())
+                .spawn(move || {
+                    // Ends when the Pty is dropped, or the program can no longer be
+                    // written to (it exited): then `write` reports a broken pipe.
+                    for bytes in typed {
+                        if writer.write_all(&bytes).is_err() {
+                            break;
+                        }
+                    }
+                })
+        });
         if let Err(error) = spawned {
             // A failed spawn returns no Pty whose Drop could reap the child.
             let _ = child.kill();
@@ -159,6 +183,7 @@ impl Pty {
         }
         Ok(Self {
             master,
+            input,
             child,
             output,
             waker,
@@ -192,9 +217,16 @@ impl Pty {
         self.closed
     }
 
-    /// Send `bytes` to the program as typed input.
+    /// Send `bytes` to the program as typed input. Never waits for the program to read
+    /// it: the bytes are queued, in order, and written on a background thread. An
+    /// error means the program can no longer take input (it exited).
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.master.write_all(bytes)
+        self.input.send(bytes.to_vec()).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "the program no longer reads its terminal",
+            )
+        })
     }
 
     /// Tell the program the terminal is now `cols` × `rows` (it gets `SIGWINCH`).
@@ -216,12 +248,28 @@ impl Pty {
 }
 
 impl Drop for Pty {
-    /// End the program if it is still running.
+    /// End the program if it is still running, as closing a terminal window does: it is
+    /// hung up (`SIGHUP`, which an interactive shell passes on to its jobs), and killed
+    /// if it has not ended shortly after.
     fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return;
+        }
+        if let Ok(pid) = c_int::try_from(self.child.id()) {
+            // SAFETY: `kill` takes a process id and a signal number.
+            unsafe { kill(pid, SIGHUP) };
+            let deadline = std::time::Instant::now() + HANGUP_GRACE;
+            while matches!(self.child.try_wait(), Ok(None)) {
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         if matches!(self.child.try_wait(), Ok(None)) {
             let _ = self.child.kill();
-            let _ = self.child.wait();
         }
+        let _ = self.child.wait();
     }
 }
 
@@ -330,5 +378,71 @@ mod tests {
         done.recv_timeout(Duration::from_secs(5))
             .expect("dropping the terminal must not require a consumer");
         dropper.join().unwrap();
+    }
+
+    #[test]
+    fn writing_to_a_program_that_reads_nothing_does_not_wait() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 3"]);
+        let mut pty = Pty::spawn(command, 80, 24, Waker::default()).expect("spawn");
+        // Far more than the terminal's input buffer holds.
+        let started = Instant::now();
+        let written = pty.write(&b"a\n".repeat(512 * 1024));
+        assert!(written.is_ok(), "{written:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    fn which(program: &str) -> Result<std::path::PathBuf, ()> {
+        std::env::var_os("PATH")
+            .iter()
+            .flat_map(std::env::split_paths)
+            .map(|dir| dir.join(program))
+            .find(|path| path.is_file())
+            .ok_or(())
+    }
+
+    #[test]
+    fn dropping_the_terminal_ends_the_programs_started_from_it() {
+        // A job left running in the background of an interactive shell: job control
+        // puts it in a process group of its own, which the kernel's hangup misses.
+        let Ok(bash) = which("bash") else {
+            return;
+        };
+        let mut command = Command::new(bash);
+        command.args(["--norc", "-i", "-c", "sleep 100 & echo started $!; wait"]);
+        let mut pty = Pty::spawn(command, 80, 24, Waker::default()).expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut out = String::new();
+        let job: i32 = loop {
+            out.push_str(&String::from_utf8_lossy(&pty.read()));
+            if let Some(pid) = out
+                .split_whitespace()
+                .skip_while(|w| *w != "started")
+                .nth(1)
+                .and_then(|p| p.parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "no pid in {out:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let alive = |pid: i32| std::path::Path::new(&format!("/proc/{pid}")).exists();
+        if !std::path::Path::new("/proc/self").exists() {
+            return; // Nothing to look the job up in (macOS).
+        }
+        assert!(alive(job));
+        drop(pty);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive(job) {
+            assert!(
+                Instant::now() < deadline,
+                "the background job {job} outlived its terminal"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

@@ -29,11 +29,14 @@ pub struct Stepper {
 }
 
 impl Stepper {
+    /// Bounds given the wrong way around are swapped; one that is not a number is the
+    /// other.
     pub fn new(min: f64, max: f64, value: f64) -> Self {
+        let (min, max, value) = super::ordered_range(min, max, value);
         Self {
             min,
             max,
-            value: value.clamp(min, max),
+            value,
             increment: 1.0,
             wraps: false,
             autorepeat: true,
@@ -84,8 +87,7 @@ impl Stepper {
                 value = self.max;
             }
         }
-        // Drop float noise such as 0.1 + 0.2 = 0.30000000000000004.
-        let value = ((value * 1e9).round() / 1e9).clamp(self.min, self.max);
+        let value = without_float_noise(value).clamp(self.min, self.max);
         if value != self.value {
             self.value = value;
             cx.emit(ValueChanged(value));
@@ -248,4 +250,11 @@ impl Widget for Stepper {
         node.add_action(accesskit::Action::Increment);
         node.add_action(accesskit::Action::Decrement);
     }
+}
+
+/// `value` without float noise such as 0.1 + 0.2 = 0.30000000000000004 (rounded to
+/// nine decimals). Values too large to scale by 10⁹ have no such noise to drop.
+pub(crate) fn without_float_noise(value: f64) -> f64 {
+    let rounded = (value * 1e9).round() / 1e9;
+    if rounded.is_finite() { rounded } else { value }
 }

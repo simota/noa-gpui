@@ -17,7 +17,8 @@ const REACH: usize = 2000;
 /// puts them in the window's.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImeContext {
-    /// The paragraph holding the caret (or as much of it as [`REACH`] allows).
+    /// The paragraph holding the caret (or, of a long one, up to 2000 bytes on either
+    /// side of the caret).
     pub text: String,
     /// Where [`ImeContext::text`] starts in the text shown, in bytes. An
     /// [`crate::Event::ImeSelect`] range is relative to it too.

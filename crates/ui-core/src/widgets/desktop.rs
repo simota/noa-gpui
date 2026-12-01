@@ -598,6 +598,12 @@ impl Widget for InnerWindow {
                 cx.set_handled();
             }
             Event::PointerMove { pos } => {
+                if !cx.has_capture() {
+                    // Hiding (minimizing) or disabling the window took the capture
+                    // without a PointerUp: the press is over.
+                    self.pressed_button = None;
+                    self.gesture = None;
+                }
                 if let Some(button) = self.pressed_button {
                     let over = self.button_at(cx.local(*pos)) == Some(button);
                     if over != self.button_hovered {
@@ -964,7 +970,7 @@ pub struct WindowManager {
     desktop: WidgetId,
     /// Bottom to top.
     windows: Vec<Managed>,
-    start: Option<Rect>,
+    start: Option<(WidgetId, Rect)>,
     snap: Option<WindowPlacement>,
     opened: usize,
 }
@@ -1043,6 +1049,7 @@ impl WindowManager {
 
     pub fn close(&mut self, tree: &mut UiTree, text: &mut TextStore, window: WidgetId) {
         if let Some(index) = self.index(window) {
+            self.end_gesture(tree, window);
             self.windows.remove(index);
             tree.remove(window, text);
             self.focus_active(tree);
@@ -1053,6 +1060,7 @@ impl WindowManager {
         if let Some(index) = self.index(window)
             && !self.windows[index].minimized
         {
+            self.end_gesture(tree, window);
             // Minimized windows keep their dock order: the latest goes last.
             let mut managed = self.windows.remove(index);
             managed.minimized = true;
@@ -1253,6 +1261,17 @@ impl WindowManager {
         tree.update::<InnerWindow, _>(window, |w, cx| w.set_placement(cx, placement));
     }
 
+    /// Forget the drag or resize of `window`, which is closed or minimized while it
+    /// goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
+    fn end_gesture(&mut self, tree: &mut UiTree, window: WidgetId) {
+        if self.start.is_some_and(|(id, _)| id == window) {
+            self.start = None;
+            if self.snap.take().is_some() {
+                self.set_preview(tree, None);
+            }
+        }
+    }
+
     fn set_preview(&mut self, tree: &mut UiTree, preview: Option<Rect>) {
         tree.update::<Desktop, _>(self.desktop, |d, cx| d.set_preview(cx, preview));
     }
@@ -1289,8 +1308,10 @@ impl WindowManager {
         let Some(index) = self.index(window) else {
             return;
         };
-        let start = match self.start {
-            Some(start) => start,
+        // The frame at the start of this window's drag; one left by a window that was
+        // closed or minimized mid-gesture (it never sent DragEnd) is not this one's.
+        let start = match self.start.filter(|&(id, _)| id == window) {
+            Some((_, start)) => start,
             None => {
                 let current = self.frame(tree, window).unwrap_or_default();
                 // A maximized or half window comes off at its earlier size, under the
@@ -1308,7 +1329,7 @@ impl WindowManager {
                     }
                     None => current,
                 };
-                self.start = Some(start);
+                self.start = Some((window, start));
                 start
             }
         };
@@ -1372,11 +1393,11 @@ impl WindowManager {
         let Some(index) = self.index(window) else {
             return;
         };
-        let start = match self.start {
-            Some(start) => start,
+        let start = match self.start.filter(|&(id, _)| id == window) {
+            Some((_, start)) => start,
             None => {
                 let start = self.frame(tree, window).unwrap_or_default();
-                self.start = Some(start);
+                self.start = Some((window, start));
                 self.windows[index].restore = None;
                 start
             }

@@ -1733,6 +1733,12 @@ impl Widget for OutlineView {
                 }
             }
             Event::PointerMove { pos } => {
+                if self.drag.is_some() && !cx.has_capture() {
+                    // Disabling or hiding the widget took the capture without a PointerUp.
+                    self.drag = None;
+                    self.autoscroll.stop();
+                    cx.request_paint();
+                }
                 let p = cx.local(*pos);
                 let Some(drag) = self.drag else { return };
                 let moved = (p.y - drag.at.y).abs().max((p.x - drag.at.x).abs()) >= DRAG_START;

@@ -377,3 +377,43 @@ fn images_fit_fill_or_keep_their_size() {
         .frame(ImageFrame::Bezel);
     assert_eq!(framed.picture_rect(), Rect::new(4.0, 4.0, 92.0, 92.0));
 }
+
+#[test]
+fn a_rating_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let rating = h.add(LevelIndicator::new(LevelStyle::Rating, 0.0, 5.0, 2.0).editable(true));
+    let button = PointerButton::Primary;
+    let pos = h.at(rating, 19.0 + 8.0, 9.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    h.tree.set_enabled(rating, false);
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    h.tree.set_enabled(rating, true);
+    h.prepare();
+    h.messages();
+    let later = h.at(rating, 4.0 * 19.0 + 8.0, 9.0);
+    h.tree
+        .dispatch(Event::PointerMove { pos: later }, &mut h.text);
+    assert!(values(&h.messages()).is_empty());
+}
+
+#[test]
+fn a_level_with_bounds_the_wrong_way_around_or_not_a_number_does_not_panic() {
+    let mut h = Harness::new();
+    for (min, max) in [(5.0, 0.0), (f64::NAN, 5.0), (1.0, f64::NAN)] {
+        let id = h
+            .add(LevelIndicator::new(LevelStyle::ContinuousCapacity, min, max, 3.0).editable(true));
+        h.prepare();
+        h.tree.set_focus(Some(id));
+        h.key(Key::ArrowRight);
+        assert!(
+            h.tree
+                .get::<LevelIndicator>(id)
+                .unwrap()
+                .value()
+                .is_finite()
+        );
+    }
+}
