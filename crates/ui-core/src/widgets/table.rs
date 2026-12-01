@@ -3595,7 +3595,12 @@ fn paint_dot(cx: &mut PaintCx, at: Point, color: Color) {
 /// space ("1,024 KB" → 1024).
 pub(crate) fn leading_number(text: &str) -> Option<f64> {
     let word = text.split_whitespace().next()?;
-    word.replace(',', "").parse().ok()
+    // Asked for every row when a table sorts: copy the word only to drop separators.
+    if word.contains(',') {
+        word.replace(',', "").parse().ok()
+    } else {
+        word.parse().ok()
+    }
 }
 
 fn directed(order: Ordering, ascending: bool) -> Ordering {
@@ -4506,6 +4511,32 @@ impl Widget for TableView {
         self.cells.release(text);
         for title in &mut self.titles {
             title.release(text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leading_number;
+
+    #[test]
+    fn leading_numbers_drop_thousands_separators_and_stop_at_whitespace() {
+        let cases = [
+            ("12 KB", Some(12.0)),
+            ("1,024", Some(1024.0)),
+            ("1,024 KB", Some(1024.0)),
+            ("  3.5\tGB", Some(3.5)),
+            ("-7", Some(-7.0)),
+            (",5", Some(5.0)),
+            ("1,2,3", Some(123.0)),
+            ("12KB", None),
+            ("Folder", None),
+            ("", None),
+            ("   ", None),
+            (",", None),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(leading_number(text), expected, "{text:?}");
         }
     }
 }
