@@ -381,7 +381,6 @@ fn parse_modifiers(word: &str) -> Result<Modifiers, String> {
     Ok(m)
 }
 
-/// The quoted string at the start of `args` and what follows it.
 /// The character `text` writes as Rust's `char` `Debug` does, between its quotes.
 fn unescape_char(text: &str) -> Option<char> {
     let mut chars = text.chars();
@@ -404,6 +403,7 @@ fn unescape_char(text: &str) -> Option<char> {
     chars.next().is_none().then_some(c)
 }
 
+/// The quoted string at the start of `args` and what follows it.
 fn unquote(args: &str) -> Result<(String, &str), String> {
     let mut chars = args.char_indices();
     if chars.next().map(|(_, c)| c) != Some('"') {

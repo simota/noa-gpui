@@ -1049,6 +1049,7 @@ impl WindowManager {
 
     pub fn close(&mut self, tree: &mut UiTree, text: &mut TextStore, window: WidgetId) {
         if let Some(index) = self.index(window) {
+            self.end_gesture(tree, window);
             self.windows.remove(index);
             tree.remove(window, text);
             self.focus_active(tree);
@@ -1059,6 +1060,7 @@ impl WindowManager {
         if let Some(index) = self.index(window)
             && !self.windows[index].minimized
         {
+            self.end_gesture(tree, window);
             // Minimized windows keep their dock order: the latest goes last.
             let mut managed = self.windows.remove(index);
             managed.minimized = true;
@@ -1168,12 +1170,6 @@ impl WindowManager {
         self.index(source)?;
         match *message.downcast_ref::<WindowGesture>()? {
             WindowGesture::Pressed => {
-                // A new press starts over: a gesture cut short (its window closed or
-                // minimized while dragged) left these behind.
-                self.start = None;
-                if self.snap.take().is_some() {
-                    self.set_preview(tree, None);
-                }
                 if self.active() == Some(source) {
                     return None;
                 }
@@ -1263,6 +1259,17 @@ impl WindowManager {
 
     fn place(&mut self, tree: &mut UiTree, window: WidgetId, placement: WindowPlacement) {
         tree.update::<InnerWindow, _>(window, |w, cx| w.set_placement(cx, placement));
+    }
+
+    /// Forget the drag or resize of `window`, which is closed or minimized while it
+    /// goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
+    fn end_gesture(&mut self, tree: &mut UiTree, window: WidgetId) {
+        if self.start.is_some_and(|(id, _)| id == window) {
+            self.start = None;
+            if self.snap.take().is_some() {
+                self.set_preview(tree, None);
+            }
+        }
     }
 
     fn set_preview(&mut self, tree: &mut UiTree, preview: Option<Rect>) {

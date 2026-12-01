@@ -803,3 +803,26 @@ fn a_window_minimized_mid_drag_does_not_follow_the_pointer_once_restored() {
     h.drag(from, Point::new(from.x + 20.0, from.y));
     assert_eq!(h.rect(a).x, before.x + 20.0);
 }
+
+#[test]
+fn another_button_pressed_mid_drag_does_not_make_the_window_jump() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(40.0, 40.0, 300.0, 200.0));
+    h.run(1.0);
+    let start = h.rect(a);
+    let from = h.title(a);
+    h.down(from);
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(from.x + 30.0, from.y),
+    });
+    let inside = Point::new(from.x + 30.0, from.y + 100.0);
+    // Pressed and held: the window's own press goes on.
+    h.dispatch(Event::PointerDown {
+        pos: inside,
+        button: PointerButton::Middle,
+    });
+    let to = Point::new(from.x + 40.0, from.y);
+    h.dispatch(Event::PointerMove { pos: to });
+    h.up(to);
+    assert_eq!(h.rect(a).x, start.x + 40.0);
+}
