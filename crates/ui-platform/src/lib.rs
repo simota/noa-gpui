@@ -7,6 +7,7 @@ mod accessibility;
 mod app;
 #[cfg(feature = "native")]
 mod clipboard;
+mod files;
 #[cfg(feature = "native")]
 mod headless;
 #[cfg(all(feature = "native", target_os = "macos"))]
@@ -35,21 +36,35 @@ mod web_a11y;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_aria;
 #[cfg(target_arch = "wasm32")]
+mod web_files;
+#[cfg(target_arch = "wasm32")]
 mod web_ime;
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_text;
+#[cfg(target_arch = "wasm32")]
+mod web_view_state;
+mod webview;
+#[cfg(any(
+    all(feature = "native", any(target_os = "macos", target_os = "windows")),
+    all(feature = "webview-linux", target_os = "linux"),
+))]
+mod webview_native;
+#[cfg(target_arch = "wasm32")]
+mod webview_web;
 #[cfg(feature = "native")]
 mod windows;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::WindowBackground;
 pub use app::{App, AppOptions, FrameReport, Setup};
+pub use files::{FileTransfer, FileTransferResult, OpenedFile};
 #[cfg(feature = "native")]
 pub use headless::Headless;
 pub use input::command_is_meta;
-pub use noa_gpui_render_wgpu::{GpuContext, InitError, wgpu};
 #[cfg(not(target_arch = "wasm32"))]
-pub use noa_gpui_render_wgpu::{RenderError, RgbaImage};
+pub use noa_gpui_render_wgpu::RenderError;
+pub use noa_gpui_render_wgpu::{GpuContext, InitError, wgpu};
+pub use noa_gpui_render_wgpu::{PdfDocument, RgbaImage};
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
 pub use pty::Pty;
 #[cfg(feature = "native")]

@@ -79,6 +79,7 @@ pub(crate) fn zlib_stored(data: &[u8]) -> Vec<u8> {
 /// Reads back what [`encode`] writes: 8-bit RGBA, stored deflate blocks, no filtering.
 /// Other PNG files (compressed, filtered, other color types) are refused with the
 /// reason. Returns the width, the height and the RGBA8 rows.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn decode(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let body = png
         .strip_prefix(b"\x89PNG\r\n\x1a\n")
@@ -124,6 +125,7 @@ pub(crate) fn decode(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((width, height, pixels))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn inflate_stored(z: &[u8]) -> Result<Vec<u8>, String> {
     if z.len() < 6 || z[0] & 0x0f != 8 {
         return Err("not a zlib deflate stream".into());

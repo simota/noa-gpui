@@ -30,7 +30,7 @@ use noa_gpui_scene::{
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{Command, SwashCache};
 
-use crate::offscreen::RgbaImage;
+use crate::rgba::RgbaImage;
 
 /// Glyph outlines are taken at this many times the text's size, then scaled down, so
 /// their positions are not rounded to whole points.

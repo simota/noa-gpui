@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::offscreen::RgbaImage;
+use crate::rgba::RgbaImage;
 
 /// How far two images may differ and still match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

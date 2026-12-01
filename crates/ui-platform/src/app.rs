@@ -187,12 +187,22 @@ pub struct App {
     /// The accessibility tree as ARIA elements inside the canvas.
     #[cfg(target_arch = "wasm32")]
     web_a11y: Option<crate::web_a11y::WebA11y>,
+    /// The file chooser and downloads of the main screen's file transfers.
+    #[cfg(target_arch = "wasm32")]
+    web_files: Option<crate::web_files::WebFiles>,
+    /// Where the view state is kept between visits (see
+    /// [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    web_view_state: Option<crate::web_view_state::BrowserViewState>,
     #[cfg(feature = "native")]
     stylesheet: Option<crate::stylesheet::StyleSheetWatcher>,
     #[cfg(feature = "native")]
     view_state: Option<(crate::ViewStateFile, noa_gpui_core::ViewState)>,
     /// Shows what the widget under the pointer is (see [`App::inspector`]).
     inspector: Option<crate::inspector::Inspector>,
+    /// The native views of the main screen's `WebView` widgets, once the window exists
+    /// (`None` where there are none: the widgets show their placeholder).
+    web_views: Option<crate::webview::WebViews>,
     /// Where the main window's input is written (see [`App::record_input`]).
     #[cfg(feature = "native")]
     recorder: Option<InputRecorder>,
@@ -247,6 +257,10 @@ impl App {
             web_ime: crate::web_ime::WebIme::new(&canvas, &waker),
             #[cfg(target_arch = "wasm32")]
             web_a11y: crate::web_a11y::WebA11y::new(&canvas, &waker),
+            #[cfg(target_arch = "wasm32")]
+            web_files: crate::web_files::WebFiles::new(),
+            #[cfg(target_arch = "wasm32")]
+            web_view_state: None,
             #[cfg(all(feature = "native", any(target_os = "macos", target_os = "windows")))]
             system_menus: crate::system_menu::SystemMenus::new(&options),
             #[cfg(all(feature = "native", target_os = "linux"))]
@@ -277,6 +291,7 @@ impl App {
             #[cfg(feature = "native")]
             view_state: None,
             inspector: None,
+            web_views: None,
             #[cfg(feature = "native")]
             recorder: None,
         }
@@ -304,7 +319,14 @@ impl App {
     ) -> Self {
         let waker = Waker::default();
         let gfx = Graphics::new(ctx, Box::new(build), &waker);
-        Self::with_parts(options, Some(instance), Some(gfx), waker, canvas)
+        let mut app = Self::with_parts(options, Some(instance), Some(gfx), waker, canvas);
+        // The OS clipboard, through the clipboard events of the IME text area.
+        if let (Some(web_ime), Some(gfx)) = (&app.web_ime, &mut app.gfx) {
+            gfx.screen
+                .tree_mut()
+                .set_clipboard(Box::new(web_ime.clipboard()));
+        }
+        app
     }
 
     /// Desktop: restyle the main screen from the Noa Style sheet at `path` whenever the
@@ -359,6 +381,30 @@ impl App {
         });
         self.view_state = Some((file, state));
         self
+    }
+
+    /// Web: keep the states of the widgets named with
+    /// [`noa_gpui_core::UiTree::set_autosave_name`] between visits, in the browser's
+    /// `localStorage` under `key` (one key for each app on the same origin). The state
+    /// is read and restored now, and written when the page is hidden or left (a tab
+    /// switched away from, a reload, a navigation). Where the page may not use storage,
+    /// this is logged and the app runs as without it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn autosave_view_state_in_browser(mut self, key: impl Into<String>) -> Self {
+        let (store, state) = crate::web_view_state::BrowserViewState::load(key.into());
+        if let Some(gfx) = &mut self.gfx {
+            gfx.screen.tree_mut().restore_view_state(state);
+        }
+        self.web_view_state = Some(store);
+        self
+    }
+
+    /// Web: write the view state now (see [`App::autosave_view_state_in_browser`]).
+    #[cfg(target_arch = "wasm32")]
+    fn save_view_state_in_browser(&mut self) {
+        if let (Some(store), Some(gfx)) = (&mut self.web_view_state, &self.gfx) {
+            store.save(&gfx.screen.tree().view_state());
+        }
     }
 
     /// The main window's saved geometry, if [`App::autosave_view_state`] read one.
@@ -548,6 +594,10 @@ impl App {
         screen
             .tree_mut()
             .set_now(self.clock.elapsed().as_secs_f64());
+        // Before animations run, so the widgets' messages come out this frame.
+        if let Some(web_views) = &self.web_views {
+            web_views.deliver_reports(screen.tree_mut());
+        }
         screen.before_frame(&mut self.text);
         let now = self.clock.elapsed().as_secs_f64();
         if wants_frame(screen.tree(), now) {
@@ -565,6 +615,9 @@ impl App {
         let changed = screen.prepare(viewport.logical_size(), &mut self.text);
         if changed {
             self.needs_present = true;
+        }
+        if let Some(web_views) = &mut self.web_views {
+            web_views.sync(screen.tree_mut(), window.scale_factor(), changed);
         }
         #[cfg(feature = "native")]
         if let Some(accessibility) = &mut self.accessibility {
@@ -682,17 +735,22 @@ impl App {
             return;
         };
         for request in gfx.screen.take_window_requests() {
-            if let Some(window) =
-                crate::windows::SecondaryWindow::open(event_loop, instance, &gfx.ctx, request)
-            {
+            if let Some(window) = crate::windows::SecondaryWindow::open(
+                event_loop,
+                instance,
+                &gfx.ctx,
+                request,
+                &self.waker,
+            ) {
                 self.windows.push(window);
             }
         }
     }
 
-    fn schedule_timers(&mut self, event_loop: &ActiveEventLoop) {
+    /// `poll`: wake again within a frame's time even without a timer.
+    fn schedule_timers(&mut self, event_loop: &ActiveEventLoop, poll: bool) {
         let now = self.clock.elapsed().as_secs_f64();
-        let mut next: Option<f64> = None;
+        let mut next: Option<f64> = poll.then_some(now + 1.0 / 60.0);
         let mut due = |timer: Option<f64>, window: &Window| {
             let Some(t) = timer else { return };
             if t <= now {
@@ -745,6 +803,59 @@ impl App {
                     .map_or(FileDialogResult::Cancelled, FileDialogResult::Opened)
             };
             gfx.screen.file_dialog_finished(result, &mut self.text);
+            window.request_redraw();
+        }
+    }
+
+    /// Carry out the file transfers the main screen asked for and hand back how each
+    /// ended: with the OS's panels on the desktop, one after the other; on the Web the
+    /// chooser answers later, and its answer is handed back on a later call.
+    fn run_file_transfers(&mut self) {
+        let Some(gfx) = &mut self.gfx else {
+            return;
+        };
+        let transfers = gfx.screen.take_file_transfers();
+        let mut finished: Vec<crate::files::FileTransferResult> = Vec::new();
+        #[cfg(target_arch = "wasm32")]
+        match &mut self.web_files {
+            Some(files) => {
+                for transfer in transfers {
+                    files.start(transfer, &self.waker);
+                }
+                finished = files.take_finished();
+            }
+            None => finished.extend(transfers.iter().map(|_| {
+                crate::files::FileTransferResult::Failed("the page has no document".into())
+            })),
+        }
+        #[cfg(all(
+            feature = "native",
+            any(target_os = "macos", target_os = "windows", target_os = "linux")
+        ))]
+        if let Some(window) = &self.window {
+            finished.extend(
+                transfers
+                    .into_iter()
+                    .map(|transfer| desktop_file_transfer(window, transfer)),
+            );
+        }
+        #[cfg(not(any(
+            target_arch = "wasm32",
+            all(
+                feature = "native",
+                any(target_os = "macos", target_os = "windows", target_os = "linux")
+            )
+        )))]
+        finished.extend(transfers.iter().map(|_| {
+            crate::files::FileTransferResult::Failed("files cannot be opened or saved here".into())
+        }));
+        if finished.is_empty() {
+            return;
+        }
+        for result in finished {
+            gfx.screen.file_transfer_finished(result, &mut self.text);
+        }
+        if let Some(window) = &self.window {
             window.request_redraw();
         }
     }
@@ -965,6 +1076,51 @@ fn cursor_icon(cursor: noa_gpui_core::Cursor) -> winit::window::CursorIcon {
     }
 }
 
+/// Show the OS's open or save panel for `transfer` and read or write the file chosen.
+#[cfg(all(
+    feature = "native",
+    any(target_os = "macos", target_os = "windows", target_os = "linux")
+))]
+fn desktop_file_transfer(
+    window: &Window,
+    transfer: crate::files::FileTransfer,
+) -> crate::files::FileTransferResult {
+    use crate::files::{FileTransfer, FileTransferResult, read_files, write_file};
+    let dialog = |title: &str, filters: &[(String, Vec<String>)]| {
+        let mut dialog = rfd::FileDialog::new().set_title(title).set_parent(window);
+        for (name, extensions) in filters {
+            dialog = dialog.add_filter(name, extensions);
+        }
+        dialog
+    };
+    match transfer {
+        FileTransfer::Open {
+            title,
+            filters,
+            multiple,
+        } => {
+            let dialog = dialog(&title, &filters);
+            let paths = if multiple {
+                dialog.pick_files()
+            } else {
+                dialog.pick_file().map(|p| vec![p])
+            };
+            paths.map_or(FileTransferResult::Cancelled, |paths| read_files(&paths))
+        }
+        FileTransfer::Save {
+            title,
+            file_name,
+            filters,
+            contents,
+        } => dialog(&title, &filters)
+            .set_file_name(&file_name)
+            .save_file()
+            .map_or(FileTransferResult::Cancelled, |path| {
+                write_file(path, &contents)
+            }),
+    }
+}
+
 /// The visibility to switch the main window to, if `request` changes it.
 fn visibility_change(hidden: bool, request: Option<bool>) -> Option<bool> {
     request.filter(|&visible| visible == hidden)
@@ -997,6 +1153,16 @@ impl ApplicationHandler<Wake> for App {
             && let Some(window) = &self.window
         {
             window.request_redraw();
+        }
+        // A web view reported something: its widget gets it on the next frame.
+        if self.web_views.as_ref().is_some_and(|w| w.has_reports())
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
+        #[cfg(feature = "native")]
+        for window in &self.windows {
+            window.redraw_for_web_view_reports();
         }
         if !self.waker.take() {
             return;
@@ -1032,6 +1198,7 @@ impl ApplicationHandler<Wake> for App {
                     event_loop, &window,
                 ));
             }
+            self.web_views = crate::webview::WebViews::new(&window, &self.waker);
             self.window = Some(window);
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1096,6 +1263,10 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            // The page was hidden (another tab, a minimized browser) or is being left:
+            // it may not run again.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::Occluded(true) => self.save_view_state_in_browser(),
             WindowEvent::ThemeChanged(theme) => {
                 self.apply_system_theme(Some(theme));
                 #[cfg(feature = "native")]
@@ -1115,9 +1286,18 @@ impl ApplicationHandler<Wake> for App {
         self.apply_main_window_request();
     }
 
+    /// On the Web, when the page is being unloaded (`pagehide`).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         #[cfg(feature = "native")]
         self.save_view_state();
+        #[cfg(target_arch = "wasm32")]
+        self.save_view_state_in_browser();
+    }
+
+    /// On the Web, when the page goes into the back-forward cache.
+    #[cfg(target_arch = "wasm32")]
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_view_state_in_browser();
     }
 
     /// Items chosen from the system menus arrive between window events; timers are
@@ -1136,12 +1316,20 @@ impl ApplicationHandler<Wake> for App {
             any(target_os = "macos", target_os = "windows", target_os = "linux")
         ))]
         self.run_file_dialogs();
+        self.run_file_transfers();
         #[cfg(all(
             feature = "native",
             any(target_os = "macos", target_os = "windows", target_os = "linux")
         ))]
         self.run_alerts();
         self.apply_main_window_request();
+        // Native web views that need the loop to keep running (GTK's on Linux).
+        let poll = self.web_views.as_mut().is_some_and(|w| w.poll());
+        #[cfg(feature = "native")]
+        let poll = self
+            .windows
+            .iter_mut()
+            .fold(poll, |poll, window| window.poll_web_views() || poll);
         // Async wakes and tray/menu actions can request exit while the main window
         // is hidden, when there may never be another window event or redraw.
         if self
@@ -1152,7 +1340,7 @@ impl ApplicationHandler<Wake> for App {
             event_loop.exit();
             return;
         }
-        self.schedule_timers(event_loop);
+        self.schedule_timers(event_loop, poll);
     }
 }
 

@@ -16,9 +16,11 @@ mod web {
     #[cfg(feature = "webgl2")]
     const BACKENDS: wgpu::Backends = wgpu::Backends::GL;
 
-    /// `query` is `location.search`. `font` is a font for the characters the bundled
-    /// Latin font lacks (Japanese), if the loader could fetch one: the Web has no
-    /// system fonts to fall back to.
+    /// `query` is `location.search`: the demo's options (see `demo::Config::parse`),
+    /// and `view-state=off|NAME` for the view state kept in the browser between
+    /// visits. `font` is a font for the characters the bundled Latin font lacks
+    /// (Japanese), if the loader could fetch one: the Web has no system fonts to fall
+    /// back to.
     #[wasm_bindgen]
     pub async fn start(
         canvas: web_sys::HtmlCanvasElement,
@@ -28,8 +30,21 @@ mod web {
         console_error_panic_hook::set_once();
         let _ = console_log::init_with_level(log::Level::Info);
 
-        let config = Config::parse(query.trim_start_matches('?').split('&'))
-            .map_err(|e| JsValue::from_str(&e))?;
+        let pairs: Vec<&str> = query.trim_start_matches('?').split('&').collect();
+        // `view-state=off` forgets the arrangement; `view-state=NAME` keeps it under
+        // its own name. By default each scene keeps its own.
+        let view_state = pairs.iter().find_map(|p| p.strip_prefix("view-state="));
+        let scene = pairs
+            .iter()
+            .find_map(|p| p.strip_prefix("scene="))
+            .unwrap_or("ui");
+        let config = Config::parse(
+            pairs
+                .iter()
+                .copied()
+                .filter(|p| !p.starts_with("view-state=")),
+        )
+        .map_err(|e| JsValue::from_str(&e))?;
 
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = BACKENDS;
@@ -44,6 +59,10 @@ mod web {
         let mut app = demo::app_with_gpu(config, instance, ctx, canvas);
         if let Some(font) = font {
             app = app.with_font(font);
+        }
+        if view_state != Some("off") {
+            let name = view_state.unwrap_or(scene);
+            app = app.autosave_view_state_in_browser(format!("noa-gpui-demo.{name}"));
         }
         app.spawn().map_err(|e| JsValue::from_str(&e.to_string()))
     }
