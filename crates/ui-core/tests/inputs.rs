@@ -1304,3 +1304,27 @@ fn stepping_a_huge_number_keeps_it_finite() {
     h.key(Key::ArrowDown);
     assert_eq!(h.get::<NumberInput>(bounded).value(), 1e300);
 }
+
+#[test]
+fn replace_moves_on_past_text_that_only_matches_part_of_a_character() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(100.0).width(300.0));
+    h.tree
+        .update::<TextView, _>(view, |v, cx| v.set_text(cx, "cafe\u{301} cafe"));
+    let find = |h: &mut Harness, action: FindAction| {
+        h.tree
+            .update::<TextView, _>(view, |v, cx| v.find(cx, &action));
+        h.prepare();
+    };
+    find(
+        &mut h,
+        FindAction::Search {
+            query: "cafe".into(),
+            options: Default::default(),
+        },
+    );
+    for _ in 0..3 {
+        find(&mut h, FindAction::Replace("tea".into()));
+    }
+    assert_eq!(h.get::<TextView>(view).text(), "cafe\u{301} tea");
+}

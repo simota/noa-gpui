@@ -483,6 +483,14 @@ impl TextEditor {
     }
 }
 
+/// Whether `at` is between two graphemes of `text` (or at either end).
+pub(crate) fn is_grapheme_boundary(text: &str, at: usize) -> bool {
+    text.is_char_boundary(at)
+        && GraphemeCursor::new(at, text.len(), true)
+            .is_boundary(text, 0)
+            .unwrap_or(true)
+}
+
 pub(crate) fn prev_boundary(text: &str, at: usize) -> Option<usize> {
     GraphemeCursor::new(at, text.len(), true)
         .prev_boundary(text, 0)

@@ -10,6 +10,7 @@ use super::editable::{Editable, SingleLine};
 use super::{CachedText, LogView, TextArea, TextView};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
 use crate::shortcut::Shortcut;
+use crate::text_edit::is_grapheme_boundary;
 use crate::theme::{Corner, Role};
 use crate::tree::{UiTree, WidgetId};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -66,10 +67,16 @@ pub fn find_matches(
         return Ok(Vec::new());
     }
     let re = compile(query, options)?;
+    // Whole characters only: "cafe" is not in a "café" written with a combining accent,
+    // and a match that ends inside a character can be neither selected nor replaced.
     Ok(re
         .find_iter(text)
         .map(|m| m.range())
-        .filter(|r| !r.is_empty())
+        .filter(|r| {
+            !r.is_empty()
+                && is_grapheme_boundary(text, r.start)
+                && is_grapheme_boundary(text, r.end)
+        })
         .collect())
 }
 
@@ -1008,6 +1015,21 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn matches_are_whole_characters() {
+        // "cafe" is not in "café" written with a combining accent, nor 👍 in 👍🏽.
+        let text = "cafe\u{301} cafe 👍🏽 👍";
+        let found = find_matches(text, "cafe", FindOptions::default()).unwrap();
+        assert_eq!((found.len(), found[0].clone()), (1, 7..11));
+        let found = find_matches(text, "👍", FindOptions::default()).unwrap();
+        assert_eq!(
+            (found.len(), found[0].clone()),
+            (1, text.len() - 4..text.len())
+        );
+        let (replaced, count) = replace_all(text, "cafe", FindOptions::default(), "tea").unwrap();
+        assert_eq!((replaced.as_str(), count), ("cafe\u{301} tea 👍🏽 👍", 1));
     }
 
     #[test]
