@@ -26,10 +26,17 @@ impl ViewStateFile {
     }
 
     /// The saved state; empty when there is no file yet (the first run). Lines that
-    /// cannot be read are skipped ([`ViewState::parse`]).
+    /// cannot be read are skipped ([`ViewState::parse`]), lines that are not UTF-8
+    /// (an edit in another encoding) among them.
     pub fn load(&self) -> io::Result<ViewState> {
-        match std::fs::read_to_string(&self.path) {
-            Ok(text) => Ok(ViewState::parse(&text)),
+        match std::fs::read(&self.path) {
+            Ok(bytes) => {
+                let lines: Vec<&str> = bytes
+                    .split(|&b| b == b'\n')
+                    .filter_map(|line| std::str::from_utf8(line).ok())
+                    .collect();
+                Ok(ViewState::parse(&lines.join("\n")))
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ViewState::new()),
             Err(e) => Err(e),
         }
@@ -168,6 +175,23 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["state.txt"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_is_skipped_and_the_rest_read() {
+        let dir = temp_dir("lossy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.txt");
+        std::fs::write(
+            &path,
+            b"panel = position:20,40\nnote = caf\xe9\nfiles = columns:3\n",
+        )
+        .unwrap();
+        let state = ViewStateFile::new(&path).load().unwrap();
+        assert_eq!(state.get("panel"), Some("position:20,40"));
+        assert_eq!(state.get("files"), Some("columns:3"));
+        assert_eq!(state.get("note"), None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
