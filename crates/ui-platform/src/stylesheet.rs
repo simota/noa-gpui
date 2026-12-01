@@ -61,14 +61,19 @@ struct Shared {
     stop: AtomicBool,
 }
 
-/// What the file looked like at the last check: its modification time and length, or
-/// `None` when it could not be read.
-type Signature = Option<(Option<SystemTime>, u64)>;
+/// What the file looked like at the last check: its modification time, length and a
+/// hash of its bytes, or `None` when it could not be read. The bytes count because a
+/// file system may keep whole seconds (HFS+, FAT, some network shares): an edit of
+/// the same length saved within the same second has the same time and length.
+type Signature = Option<(Option<SystemTime>, u64, u64)>;
 
 fn signature(path: &Path) -> Signature {
-    std::fs::metadata(path)
-        .ok()
-        .map(|m| (m.modified().ok(), m.len()))
+    use std::hash::{Hash, Hasher};
+    let modified = std::fs::metadata(path).ok()?.modified().ok();
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some((modified, bytes.len() as u64, hasher.finish()))
 }
 
 /// Decides when a changed file is read: once it has looked the same for a whole
@@ -238,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_change_is_read_once_the_file_stays_the_same_for_an_interval() {
-        let look = |len: u64| Some((None, len));
+        let look = |len: u64| Some((None, len, len));
         let mut settle = Settle::new(look(20));
         assert!(!settle.check(look(20)), "unchanged");
         assert!(!settle.check(look(0)), "emptied");
@@ -284,6 +289,26 @@ mod tests {
         ));
         write(&path, "Button { border-radius: 2px; }");
         assert!(next(&watcher).is_ok());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_save_of_the_same_length_in_the_same_tick_of_a_coarse_clock_is_read() {
+        let path = temp_file("coarse");
+        write(&path, ".a { gap: 4px; }");
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let watcher = StyleSheetWatcher::with_interval(&path, Waker::default(), FAST);
+        assert!(next(&watcher).is_ok());
+        // A file system that keeps whole seconds (HFS+, FAT, some network shares) gives
+        // a save within the same second the same time; this one is as long, too.
+        std::fs::write(&path, ".a { gap: 8px; }").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert!(next(&watcher).is_ok(), "the new text is read");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
