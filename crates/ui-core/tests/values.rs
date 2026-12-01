@@ -963,3 +963,25 @@ fn stepping_a_huge_stepper_value_stays_where_it_is() {
     h.key(Key::ArrowUp);
     assert_eq!(h.tree.get::<Stepper>(stepper).unwrap().value(), 1e300);
 }
+
+#[test]
+fn a_clock_disabled_mid_drag_does_not_follow_a_later_hover() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(DateTime::new(2026, 11, 12, 15, 0).unwrap())
+            .style(DatePickerStyle::Graphical)
+            .elements(DateElements::DateAndTime),
+    );
+    let (cx, cy) = (8.0 + 7.0 * 28.0 + 16.0 + 75.0, 8.0 + 75.0);
+    let three = h.at(picker, cx + 70.0, cy);
+    h.down(three);
+    h.tree.set_enabled(picker, false);
+    h.prepare();
+    h.up(three);
+    h.tree.set_enabled(picker, true);
+    h.prepare();
+    let before = h.tree.get::<DatePicker>(picker).unwrap().value();
+    // Over 6 o'clock with no button held.
+    h.drag_to(h.at(picker, cx, cy + 70.0));
+    assert_eq!(h.tree.get::<DatePicker>(picker).unwrap().value(), before);
+}

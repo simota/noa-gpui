@@ -166,6 +166,12 @@ impl Widget for Pressable {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
         match event {
             Event::HoverChanged(hovered) => {
                 let target = if *hovered { 1.0 } else { 0.0 };

@@ -321,6 +321,12 @@ impl Widget for AnchorNav {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed.is_some() && !cx.has_capture() {
+            self.pressed = None;
+            cx.request_paint();
+        }
         match event {
             Event::PointerMove { pos } => {
                 let hovered = self.anchor_at(cx.local(*pos).y);

@@ -258,6 +258,12 @@ impl Widget for FileDropZone {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        // Disabling or hiding the widget took the capture without a PointerUp: the
+        // press is over.
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
         match event {
             Event::DragOver {
                 data: DragData::Files(files),
