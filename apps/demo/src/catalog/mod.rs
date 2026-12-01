@@ -27,7 +27,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{
     Appearance, Event, Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
 };
-use noa_gpui_scene::{Color, Point};
+use noa_gpui_scene::{Color, Point, Size};
 use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
@@ -164,6 +164,8 @@ pub struct Catalog {
     #[cfg(feature = "native")]
     file_dialogs: Vec<FileDialogRequest>,
     file_transfers: Vec<noa_gpui_platform::FileTransfer>,
+    /// File › Export as PDF… was chosen; the PDF is written in the next `prepare`.
+    pdf_requested: bool,
     /// PDFs of the window to save (File › Export as PDF…).
     pdf_exports: Vec<noa_gpui_platform::FileTransfer>,
     /// For each transfer handed out and not yet answered, whether it is a PDF export
@@ -367,6 +369,7 @@ impl Catalog {
             #[cfg(feature = "native")]
             file_dialogs: Vec::new(),
             file_transfers: Vec::new(),
+            pdf_requested: false,
             pdf_exports: Vec::new(),
             awaiting: std::collections::VecDeque::new(),
             images: assets.pixels.clone(),
@@ -453,12 +456,13 @@ impl Catalog {
 
     /// Ask to save what the window shows as a one-page vector PDF, the size of the
     /// window: a file panel on the desktop, a download on the Web.
-    fn export_pdf(&mut self, text: &mut TextStore) {
-        let Some(viewport) = self.tree.viewport() else {
-            return;
-        };
-        // Lay out again, so the menu the command was chosen from is gone.
-        self.tree.prepare(viewport, text);
+    /// Done in the next frame's [`Screen::prepare`], once the menu the command was
+    /// chosen from is gone, so the frame still presents what changed.
+    fn export_pdf(&mut self) {
+        self.pdf_requested = true;
+    }
+
+    fn write_pdf(&mut self, viewport: Size, text: &mut TextStore) {
         let mut pdf = noa_gpui_platform::PdfDocument::new();
         for (id, image) in &self.images {
             pdf.set_image(*id, image.clone());
@@ -531,7 +535,7 @@ impl Catalog {
                     min_size: None,
                 });
             }
-            ("File", "Export as PDF…") => self.export_pdf(text),
+            ("File", "Export as PDF…") => self.export_pdf(),
             ("File", "Go to Top") | ("Help", "About This Catalog") => self.scroll_to(0),
             ("View", "Command Palette…") => self.open_palette(),
             ("Help", "Keyboard Shortcuts") => {
@@ -681,6 +685,14 @@ impl Screen for Catalog {
 
     fn tree_mut(&mut self) -> &mut UiTree {
         &mut self.tree
+    }
+
+    fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
+        let changed = self.tree.prepare(viewport, text).is_some();
+        if std::mem::take(&mut self.pdf_requested) {
+            self.write_pdf(viewport, text);
+        }
+        changed
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
@@ -1408,6 +1420,11 @@ mod tests {
         catalog.tree.close_overlay(palette, &mut text);
 
         catalog.perform("File", "Export as PDF…", &mut text);
+        assert!(
+            catalog.take_file_transfers().is_empty(),
+            "written in the next frame"
+        );
+        assert!(Screen::prepare(&mut catalog, viewport, &mut text));
         let transfers = catalog.take_file_transfers();
         let [
             FileTransfer::Save {
@@ -1455,6 +1472,7 @@ mod tests {
             .file_transfers
             .push(FileTransfer::open("Other", "CSV", &["csv"]));
         catalog.perform("File", "Export as PDF…", &mut text);
+        Screen::prepare(&mut catalog, viewport, &mut text);
         assert_eq!(catalog.take_file_transfers().len(), 2);
         assert_eq!(catalog.awaiting, [false, true]);
         catalog.file_transfer_finished(FileTransferResult::Failed("disk full".into()), &mut text);

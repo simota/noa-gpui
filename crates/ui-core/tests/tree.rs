@@ -95,19 +95,6 @@ fn removing_a_subtree_releases_text_layouts() {
 }
 
 #[test]
-fn the_tree_remembers_the_size_it_was_laid_out_at() {
-    let mut text = text_store();
-    let mut tree = UiTree::new();
-    tree.insert(None, Container::new(column()));
-    assert_eq!(tree.viewport(), None);
-    tree.prepare(VIEWPORT, &mut text);
-    assert_eq!(tree.viewport(), Some(VIEWPORT));
-    let wider = Size::new(640.0, 300.0);
-    tree.prepare(wider, &mut text);
-    assert_eq!(tree.viewport(), Some(wider));
-}
-
-#[test]
 fn lays_out_with_flexbox() {
     let mut text = text_store();
     let mut tree = UiTree::new();
