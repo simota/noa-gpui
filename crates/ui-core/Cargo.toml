@@ -30,3 +30,7 @@ harness = false
 [[bench]]
 name = "styling"
 harness = false
+
+[[bench]]
+name = "text_view"
+harness = false
