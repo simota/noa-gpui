@@ -131,6 +131,16 @@ not stand in for real GPUs, but it catches what an adapter-less sandbox cannot.
   queues the event taken out, 26 tests in 9 binaries fail (every capture-loss
   regression of the sweep, the new tree contract tests and the toolbar and dock tests).
   The toolbar and dock tests failed on the baseline code.
+- Independent review: one regression (a widget disabled or hidden mid-press and then
+  moved with `take_subtree` before any frame lost its `CaptureLost`; fixed in `detach`,
+  with a test that failed first), one ordering gap (an accessibility action now ends
+  interrupted presses first), and the demo's two capture users (`kit.rs`), converted.
+- Open, older than this run: `Editable` and `Renamer` (inline rename) reset their
+  selection drag only on a primary `PointerUp` or focus loss, so the release of another
+  button mid-drag leaves them extending the selection on hover. Fix by handling
+  `CaptureLost` there and having their hosts (text fields, number input, find bar,
+  toolbar search, rule editor, outline and collection rename) forward it; test with a
+  secondary release mid-drag.
 - Not changed: `Editable`'s selection drag (focus loss ends it; recorded as not a bug),
   the rule editor's and command palette's positive capture checks (they route events,
   they hold no press).
