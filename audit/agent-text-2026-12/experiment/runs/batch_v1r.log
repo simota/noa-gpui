@@ -1,0 +1,17 @@
+fatal: bad revision 'start'
+fatal: ambiguous argument 'start': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+done v1r-01
+fatal: bad revision 'start'
+fatal: ambiguous argument 'start': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+done v1r-02
+done v1r-03
+done v1r-04
+done v1r-05
+done v1r-06
+done v1r-07
+done v1r-08
+done v1r-09

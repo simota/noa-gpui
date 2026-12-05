@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 2,
+ "J3": 3,
+ "reasons": "J1: The reading fix is in `Reading::composed`, through a new `is_reading` helper that reuses `kana::is_kana`. The mark-merging fix is inside `normalize_width` itself, merging into the last char of the output so already-full-width letters combine. Neither fix adds call-site special cases or duplicated logic. J2: The diff is focused, with no lint suppression and no removed tests. However, it leaves the doc comment of `normalize_width` (and the `Reading`/composition docs) unchanged, so they likely no longer describe the new merge-into-previous-letter and spaced-reading behavior. J3: Both regression tests sit next to the existing reading-capture tests in tests/text.rs. The reading test goes through the Harness (UiTree compose/type events and `TextField::reading`), and the normalization test calls the public `kana::normalize_width`, including per-keystroke vs whole-input equivalence.",
+ "total": 9
+}

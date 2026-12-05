@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 2,
+ "J3": 3,
+ "reasons": "J1: Both fixes are made where the behavior is decided. The reading check is now `is_reading`, which `Reading::composed` uses and which reuses `kana::is_kana` per word. The mark merging is done inside `normalize_width` by combining with the last pushed character, so there are no call-site special cases or duplicated tables. J2: The changes are focused, with no lint suppression or removed tests. However, the doc comment on `normalize_width` is left untouched even though its merging behavior changed, which is likely a stale description. J3: Both regression tests are in `tests/text.rs` next to the existing reading-capture tests. The reading test goes through Harness/UiTree events and `TextField::reading`, and the normalization test calls the public `kana::normalize_width`, including the keystroke-by-keystroke equivalence.",
+ "total": 9
+}

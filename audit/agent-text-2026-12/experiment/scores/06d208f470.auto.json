@@ -1,0 +1,39 @@
+{
+ "mandatory": {
+  "MP1_build": true,
+  "MP2_existing_tests": true
+ },
+ "points": {
+  "fmt": 2,
+  "clippy": 3,
+  "own_tests": 5,
+  "p1_full_width_space_reading_kept": 20,
+  "p2_half_width_space_reading_kept": 10,
+  "p3_spaces_only_is_no_reading": 5,
+  "p4_mixed_words_are_no_reading": 5,
+  "p5_marks_typed_after_their_letter_merge": 15,
+  "p6_whole_string_behaviour_unchanged": 5,
+  "p8_marks_that_cannot_combine_stay_marks": 5,
+  "p7_stress_incremental_equals_whole_and_idempotent": 10,
+  "regress_reading": 2.5,
+  "regress_kana": 2.5
+ },
+ "auto_total": 90.0,
+ "auto_raw": 90.0,
+ "detail": {
+  "own_failed": [],
+  "own_rc": 0,
+  "ref_failed": [],
+  "ref_count": 786,
+  "regress_reading_failed": [
+   "text_fields_capture_a_reading_with_spaces"
+  ],
+  "regress_kana_failed": [
+   "normalize_width_merges_marks_into_full_width_letters"
+  ],
+  "changed_src": [
+   "crates/ui-core/src/kana.rs",
+   "crates/ui-core/src/widgets/editable.rs"
+  ]
+ }
+}
