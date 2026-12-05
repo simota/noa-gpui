@@ -192,7 +192,7 @@ The Web has no system fonts, so the bundled Inter covers Latin text only. The lo
 
 ```sh
 ./scripts/verify.sh          # fmt, clippy, tests, GPU tests
-./scripts/verify.sh --full   # The above, plus the wasm clippy and benchmarks (same as CI)
+./scripts/verify.sh --full   # The above, plus the wasm clippy, benchmarks and commit subjects (same as CI)
 cargo test --workspace --exclude web --features demo/native,noa-gpui-render-wgpu/native   # Tests only
 ```
 
@@ -202,7 +202,7 @@ cargo test --workspace --exclude web --features demo/native,noa-gpui-render-wgpu
 
 The Web e2e tests drive the real Web build as a user would (keys, the clipboard, the file chooser, downloads, reloads), and `render.e2e.mjs` checks that the WebGPU build draws the same pixels as the WebGL2 build. They are run by hand; they are not part of `scripts/verify.sh` or CI.
 
-The `noa-gpui-render-wgpu` tests actually render offscreen on the GPU and read the pixels back to verify them (a GPU adapter is required). The full output of a failed check goes to `.verify/<check-name>.log`. The command that runs only one feature's tests is in [docs/feature-map.md](docs/feature-map.md).
+The `noa-gpui-render-wgpu` tests actually render offscreen on the GPU and read the pixels back to verify them (a GPU adapter is required; without one, `verify.sh` runs them on SwiftShader when Playwright's Chromium is installed, as `gpu-swiftshader`). The full output of a failed check goes to `.verify/<check-name>.log`. The command that runs only one feature's tests is in [docs/feature-map.md](docs/feature-map.md).
 
 ### Benchmarks (no GPU needed)
 
@@ -244,7 +244,7 @@ cargo bench -p noa-gpui-render-wgpu --features native --bench gpu_frame   # CPU 
 - [Noa Style — CSS-like styling](docs/styling.md)
 - [Feature map — where each feature's code and tests live](docs/feature-map.md)
 - [Design of windows inside a window](docs/plans/inner-windows.md)
-- [AGENTS.md — rules for agents and development](AGENTS.md)
+- [AGENTS.md — what agents ask a person before doing](AGENTS.md)
 
 ## Roadmap
 

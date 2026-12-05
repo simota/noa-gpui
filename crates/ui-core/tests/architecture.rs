@@ -1,4 +1,4 @@
-//! The workspace's layering (AGENTS.md, docs/architecture.md §4), read from each crate's
+//! The workspace's layering (docs/architecture.md §4), read from each crate's
 //! `Cargo.toml`: internal dependencies point one way only, and the crates below
 //! `noa-gpui-render-wgpu` / `noa-gpui-platform` stay free of the GPU and the window system.
 
