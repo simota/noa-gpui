@@ -205,16 +205,16 @@ impl Widget for Stepper {
                 cx.request_paint();
                 cx.set_handled();
             }
+            // The held arrow stops repeating.
+            Event::CaptureLost => {
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
+                }
+            }
             Event::AnimationFrame { now } => {
                 let Some((up, over)) = self.pressed else {
                     return;
                 };
-                // Disabling or hiding the control releases capture without a PointerUp.
-                if !cx.has_capture() {
-                    self.pressed = None;
-                    cx.request_paint();
-                    return;
-                }
                 if over && *now >= self.next_repeat {
                     self.step(cx, up);
                     self.next_repeat = now + REPEAT_INTERVAL;

@@ -4596,3 +4596,48 @@ fn remote_rows_keep_a_bounded_number_of_pages() {
     assert!(!rows.is_loaded(0) && !rows.is_loaded(15));
     assert!(rows.is_loaded(20) && rows.is_loaded(49));
 }
+
+#[test]
+fn an_outline_or_collection_disabled_mid_drag_moves_nothing_on_a_later_release() {
+    // Outline: Cat dragged towards Birds.
+    let mut h = Harness::new();
+    let o = open_outline(&mut h);
+    h.click(outline_row(&h, o, 2, 120.0));
+    let (from, to) = (outline_row(&h, o, 2, 120.0), in_row(&h, o, 4, 11.0));
+    let before = outline_shape(&h, o);
+    h.down(from);
+    h.move_to(Point::new(from.x, from.y + 10.0));
+    h.tree.set_enabled(o, false);
+    h.prepare();
+    h.tree.set_enabled(o, true);
+    h.prepare();
+    h.move_to(to);
+    h.up(to);
+    assert_eq!(outline_shape(&h, o), before);
+    assert!(values::<ItemsMoved>(&h.messages()).is_empty());
+
+    // Collection: item 2 dragged before item 6.
+    let mut h = Harness::new();
+    let items = (0..10)
+        .map(|i| CollectionItem::new(format!("Item {i}")))
+        .collect();
+    let c = h.add(
+        CollectionView::new(items)
+            .reorderable(true)
+            .width(450.0)
+            .height(300.0),
+    );
+    h.click(coll_item(&h, c, 2));
+    let before = coll_titles(&h, c);
+    let (from, to) = (coll_item(&h, c, 2), coll_item(&h, c, 6));
+    h.down(from);
+    h.move_to(Point::new(from.x + 10.0, from.y));
+    h.tree.set_hidden(c, true);
+    h.prepare();
+    h.tree.set_hidden(c, false);
+    h.prepare();
+    h.move_to(to);
+    h.up(to);
+    assert_eq!(coll_titles(&h, c), before);
+    assert!(values::<RowsMoved>(&h.messages()).is_empty());
+}

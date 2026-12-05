@@ -372,10 +372,8 @@ impl Widget for NumberInput {
                     return;
                 }
             }
-            Event::PointerMove { .. }
-                if (self.scrub.is_some() || self.pressed.is_some()) && !cx.has_capture() =>
-            {
-                // Disabling or hiding the widget took the capture without a PointerUp.
+            // The scrub, or the held arrow, is over.
+            Event::CaptureLost if self.scrub.is_some() || self.pressed.is_some() => {
                 self.scrub = None;
                 self.pressed = None;
                 cx.request_layout();
@@ -419,12 +417,6 @@ impl Widget for NumberInput {
             }
             Event::AnimationFrame { now } => {
                 if let Some((up, over)) = self.pressed {
-                    // Disabling or hiding the control releases capture without a PointerUp.
-                    if !cx.has_capture() {
-                        self.pressed = None;
-                        cx.request_paint();
-                        return;
-                    }
                     if over && *now >= self.next_repeat {
                         self.step_by(cx, if up { 1.0 } else { -1.0 });
                         self.next_repeat = now + REPEAT_INTERVAL;

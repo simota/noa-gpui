@@ -144,6 +144,9 @@ pub struct Subtree {
     autosave: Option<Box<str>>,
     enabled: bool,
     hidden: bool,
+    /// The widget held the pointer capture when it was taken out: it gets
+    /// [`Event::CaptureLost`] in the tree it is inserted into.
+    lost_capture: bool,
 }
 
 struct Slot {
@@ -214,6 +217,8 @@ pub struct UiTree {
     timers: Vec<(f64, WidgetId)>,
     /// [`Event::FocusChanged`] not yet delivered, oldest first.
     focus_events: Vec<(WidgetId, bool)>,
+    /// Widgets owed [`Event::CaptureLost`], oldest first.
+    capture_lost: Vec<WidgetId>,
     reveal_focus: bool,
     reduce_motion: bool,
     /// States restored with [`UiTree::restore_view_state`], and those of named widgets
@@ -299,6 +304,7 @@ impl Default for UiTree {
             hover_card: HoverCardState::default(),
             timers: Vec::new(),
             focus_events: Vec::new(),
+            capture_lost: Vec::new(),
             reveal_focus: false,
             reduce_motion: false,
             view_state: ViewState::default(),
@@ -513,6 +519,11 @@ impl UiTree {
     fn detach(&mut self, id: WidgetId) -> Subtree {
         let node = self.take_node(id);
         self.layout.remove(node.layout_id);
+        // Held now, or taken away (disabled or hidden) and not told yet: it is told in
+        // the tree it goes to.
+        let queued = self.capture_lost.len();
+        self.capture_lost.retain(|&lost| lost != id);
+        let lost_capture = self.captured == Some(id) || self.capture_lost.len() != queued;
         for state in [&mut self.focused, &mut self.hovered, &mut self.captured] {
             if *state == Some(id) {
                 *state = None;
@@ -528,6 +539,7 @@ impl UiTree {
             autosave: node.autosave,
             enabled: node.enabled,
             hidden: node.hidden,
+            lost_capture,
         }
     }
 
@@ -544,8 +556,12 @@ impl UiTree {
             autosave,
             enabled,
             hidden,
+            lost_capture,
         } = subtree;
         let id = self.insert_node(parent, widget);
+        if lost_capture {
+            self.capture_lost.push(id);
+        }
         self.node_mut(id).expect("just inserted").access_label = access_label;
         if let Some(name) = autosave {
             self.node_mut(id).expect("just inserted").autosave = Some(name);
@@ -886,6 +902,8 @@ impl UiTree {
         request: &accesskit::ActionRequest,
         text: &mut TextStore,
     ) {
+        // An action is input too: presses interrupted since end first.
+        self.deliver_capture_losses(text);
         let Some(id) = self.widget_for_access_id(request.target_node) else {
             return;
         };
@@ -1162,6 +1180,7 @@ impl UiTree {
     /// passed.
     pub fn animate(&mut self, now: f64, text: &mut TextStore) {
         self.now = now;
+        self.deliver_capture_losses(text);
         if self.tooltip.due.is_some_and(|due| due <= now) {
             self.show_tooltip();
         }
@@ -1709,10 +1728,33 @@ impl UiTree {
         }
     }
 
+    /// Move the pointer capture to `id` (or nowhere). A widget that held it learns
+    /// through [`Event::CaptureLost`]; [`UiTree::release_capture`] is for a widget
+    /// that released it itself.
     fn set_captured(&mut self, id: Option<WidgetId>) {
         if id != self.captured {
             let old = std::mem::replace(&mut self.captured, id);
+            self.capture_lost.extend(old);
             self.refresh_style_transition(old, id, false);
+        }
+    }
+
+    /// End the capture at its holder's own [`crate::EventCx::release_pointer`].
+    fn release_capture(&mut self) {
+        if let Some(old) = self.captured.take() {
+            self.refresh_style_transition(Some(old), None, false);
+        }
+    }
+
+    /// Tell the widgets whose capture was taken away (see [`Event::CaptureLost`]),
+    /// before anything else reaches them.
+    fn deliver_capture_losses(&mut self, text: &mut TextStore) {
+        for id in std::mem::take(&mut self.capture_lost) {
+            // A widget that got the capture back since (pressed again) is not told: its
+            // new press is under way.
+            if self.captured != Some(id) && self.contains(id) {
+                self.deliver(id, &Event::CaptureLost, text);
+            }
         }
     }
 
@@ -1991,12 +2033,16 @@ impl UiTree {
     pub fn needs_update(&self, viewport: Size) -> bool {
         // Focus can be lost while a frame is put together (a hidden page held it); the
         // next `prepare` tells the widgets.
-        !self.pending.is_empty() || self.viewport != Some(viewport) || !self.focus_events.is_empty()
+        !self.pending.is_empty()
+            || self.viewport != Some(viewport)
+            || !self.focus_events.is_empty()
+            || !self.capture_lost.is_empty()
     }
 
     /// `viewport` is in logical pixels. Returns `None` when nothing changed since the last
     /// call.
     pub fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> Option<&DisplayList> {
+        self.deliver_capture_losses(text);
         self.deliver_focus_changes(text);
         self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
@@ -2748,7 +2794,9 @@ impl UiTree {
         {
             steps.push(step);
         }
+        self.deliver_capture_losses(text);
         self.dispatch_event(event, text);
+        self.deliver_capture_losses(text);
         self.deliver_focus_changes(text);
     }
 
@@ -2886,6 +2934,9 @@ impl UiTree {
                 if let Some(target) = self.captured.or_else(|| self.hit_test(*pos)) {
                     self.bubble(target, &event, text);
                 }
+                // A holder that did not release the capture itself (the release of
+                // another button, a handler that leaves it to the tree) is told it is
+                // gone, as when a press ends any other way.
                 self.set_captured(None);
             }
             Event::PointerLeave => {
@@ -2986,6 +3037,7 @@ impl UiTree {
             | Event::FromPopover(_)
             | Event::FromOwner(_)
             | Event::FocusChanged(_)
+            | Event::CaptureLost
             | Event::Increment
             | Event::Decrement => {}
         }
@@ -3292,7 +3344,7 @@ impl UiTree {
         }
         match requests.capture {
             Some(true) => self.set_captured(Some(id)),
-            Some(false) if self.captured == Some(id) => self.set_captured(None),
+            Some(false) if self.captured == Some(id) => self.release_capture(),
             _ => {}
         }
         if requests.animation {

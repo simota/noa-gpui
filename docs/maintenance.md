@@ -38,6 +38,11 @@ trials until a later applicable task supplies evidence for retaining them.
 - Confirm on the next applicable fix by checking whether this sequence finds a missing
   case that the ordinary disable/re-enable tests do not. Keep this rule as a trial
   until then; do not broaden every UI test into a lifecycle matrix.
+- Retired (2026-12-05): widgets no longer guard against capture loss themselves. The
+  tree sends `Event::CaptureLost` before the next input event, animation frame or
+  layout, so a new press cannot overtake the old one's end;
+  `a_lost_capture_is_reported_before_the_next_input_or_animation_frame` in
+  `tests/tree.rs` pins that order once for every widget.
 
 ### Trial: prove each test guard against a constructed failure
 
@@ -104,6 +109,57 @@ Playwright's Chromium ships SwiftShader's Vulkan driver. With
 (the path depends on the installed Chromium) wgpu finds a Vulkan adapter, and
 `./scripts/verify.sh` runs the 19 GPU render tests. It is a software rasterizer: it does
 not stand in for real GPUs, but it catches what an adapter-less sandbox cannot.
+
+## Run: 2026-12-05 (the end of a press has one owner)
+
+- Baseline: `eff72d1` (`main`). `./scripts/verify.sh` with SwiftShader passed all four
+  checks before any change.
+- Wall: the rule "a press or drag ends when the pointer capture is taken away" lived in
+  about 40 `!cx.has_capture()` checks across 33 widget files, each resetting its state
+  on whatever event happened to arrive next. Two fix commits of the 2026-12-01 sweep
+  touched 30 files to add them, a trial rule existed only to catch their ordering race,
+  and the two widgets nobody had added a check to were still broken: a Toolbar button
+  or a Desktop dock item pressed, then hidden or disabled and shown again, stayed drawn
+  pressed, and the later release clicked it.
+- Change: `UiTree` sends `Event::CaptureLost` to a widget whose capture ended without
+  its own `release_pointer` (release, disable, hide, `take_subtree`, another capture, a
+  drag's end), once, before the next input, animation frame or layout. Every widget
+  handles that event instead of checking the capture; `Scroller` is forwarded it like
+  other events, and `EdgeScroll` no longer checks the capture (its hosts stop it).
+  A new widget follows one rule (AGENTS.md); docs/architecture.md, "The end of a press".
+- Evidence that the rule now has one owner: with the single line in `set_captured` that
+  queues the event taken out, 26 tests in 9 binaries fail (every capture-loss
+  regression of the sweep, the new tree contract tests and the toolbar and dock tests).
+  The toolbar and dock tests failed on the baseline code.
+- Independent review: one regression (a widget disabled or hidden mid-press and then
+  moved with `take_subtree` before any frame lost its `CaptureLost`; fixed in `detach`,
+  with a test that failed first), one ordering gap (an accessibility action now ends
+  interrupted presses first), and the demo's two capture users (`kit.rs`), converted.
+- Open, older than this run: `Editable` and `Renamer` (inline rename) reset their
+  selection drag only on a primary `PointerUp` or focus loss, so the release of another
+  button mid-drag leaves them extending the selection on hover. Fix by handling
+  `CaptureLost` there and having their hosts (text fields, number input, find bar,
+  toolbar search, rule editor, outline and collection rename) forward it; test with a
+  secondary release mid-drag.
+- Not changed: `Editable`'s selection drag (focus loss ends it; recorded as not a bug),
+  the rule editor's and command palette's positive capture checks (they route events,
+  they hold no press).
+- First attempt that proved nothing: a test that disabled a pressed Button, Checkbox,
+  Switch, Disclosure, Segmented control or Pressable and compared drawings passed on the
+  baseline, because disabling also ends hover and `HoverChanged` reached the old lazy
+  check. It was replaced by a test that fails when the tree stops sending the event.
+
+### Trial: prove a centralized rule by switching off the center
+
+- Evidence (2026-12-05): taking out the one line that queues `CaptureLost` failed every
+  earlier per-widget regression test, which showed they all go through it now, and
+  showed which converted widgets had no test of their own. Outline and collection
+  drags got one; log view, resizable box, panel, document tabs, banner, toast, alert,
+  menu buttons, file drop zone, find bar, path control, anchor nav and browser still
+  rely on the shared contract tests (each drops one field on the event).
+- Apply when replacing checks spread over many places with one mechanism: disable the
+  mechanism and list which old tests fail and which converted places none covers.
+- Confirm on the next consolidation by whether the list finds an untested place.
 
 ## Run: 2026-12-05 (catalog and mini OS UI)
 

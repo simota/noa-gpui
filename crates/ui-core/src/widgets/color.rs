@@ -275,10 +275,7 @@ impl Widget for ColorPicker {
                 self.drag_to(part, p);
                 self.changed(cx);
             }
-            Event::PointerMove { .. } if self.dragging.is_some() && !cx.has_capture() => {
-                // Disabling or hiding the widget took the capture without a PointerUp.
-                self.dragging = None;
-            }
+            Event::CaptureLost => self.dragging = None,
             Event::PointerMove { pos } => {
                 if let Some(part) = self.dragging {
                     let p = cx.local(*pos);

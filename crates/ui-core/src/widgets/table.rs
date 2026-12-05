@@ -4102,8 +4102,10 @@ impl Widget for TableView {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
-        if !cx.has_capture() && (!matches!(self.press, Press::None) || self.autoscroll.is_some()) {
-            // Disabling or hiding the widget took the capture without a PointerUp.
+        // The press or drag is over; the scroll bars below end theirs too.
+        if matches!(event, Event::CaptureLost)
+            && (!matches!(self.press, Press::None) || self.autoscroll.is_some())
+        {
             self.press = Press::None;
             self.autoscroll = None;
             cx.request_paint();

@@ -761,10 +761,7 @@ impl Widget for CollectionView {
                     }
                 }
             }
-            Event::PointerMove { .. }
-                if (self.drag.is_some() || self.marquee.is_some()) && !cx.has_capture() =>
-            {
-                // Disabling or hiding the widget took the capture without a PointerUp.
+            Event::CaptureLost if self.drag.is_some() || self.marquee.is_some() => {
                 self.drag = None;
                 self.marquee = None;
                 self.autoscroll.stop();

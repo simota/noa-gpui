@@ -404,11 +404,12 @@ impl Widget for Tag {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.pressing && !cx.has_capture() {
-            self.pressing = false;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if std::mem::take(&mut self.pressing) {
+                cx.request_paint();
+            }
+            return;
         }
         if !self.removable {
             return;

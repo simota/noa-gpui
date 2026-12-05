@@ -920,3 +920,49 @@ fn a_button_disabled_mid_press_is_not_drawn_pressed_once_enabled() {
         );
     }
 }
+
+/// Adds a control to the harness.
+type Make = fn(&mut Harness) -> WidgetId;
+
+#[test]
+fn the_release_of_a_press_interrupted_by_disabling_or_hiding_is_no_click() {
+    let controls: [(&str, Make); 6] = [
+        ("button", |h| h.add(Button::new("OK"))),
+        ("pressable", |h| {
+            let id = h.add(noa_gpui_core::widgets::Pressable::new(Style::default()));
+            h.tree
+                .insert(Some(id), noa_gpui_core::widgets::Label::new("Box"));
+            id
+        }),
+        ("checkbox", |h| h.add(Checkbox::new("Wrap"))),
+        ("switch", |h| h.add(Switch::new(false))),
+        ("disclosure", |h| h.add(Disclosure::triangle("More"))),
+        ("segmented", |h| {
+            h.add(SegmentedControl::new(
+                ["One", "Two"],
+                SegmentMode::SelectOne,
+            ))
+        }),
+    ];
+    for (name, make) in controls {
+        for hide in [false, true] {
+            let mut h = Harness::new();
+            let id = make(&mut h);
+            h.prepare();
+            let (pos, button) = (h.center(id), PointerButton::Primary);
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            for gone in [true, false] {
+                if hide {
+                    h.tree.set_hidden(id, gone);
+                } else {
+                    h.tree.set_enabled(id, !gone);
+                }
+                h.prepare();
+            }
+            h.tree
+                .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+            assert_eq!(h.messages().len(), 0, "{name}, hide: {hide}");
+        }
+    }
+}

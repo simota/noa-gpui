@@ -269,6 +269,15 @@ pub enum Event {
     /// The widget gained (`true`) or lost the keyboard focus (sent only to it, after the
     /// event that moved the focus has been handled).
     FocusChanged(bool),
+    /// The pointer capture this widget held (see [`crate::EventCx::capture_pointer`])
+    /// ended without the widget releasing it with [`crate::EventCx::release_pointer`]:
+    /// the button was released (the tree ends the capture after delivering any
+    /// `PointerUp`), it or an ancestor was disabled or hidden, it was moved to another
+    /// tree, another widget captured the pointer, or a drag it started ended. Sent only
+    /// to it, once, before the next input event, animation frame or layout. Whatever
+    /// the press or drag was doing is over: drop its state (a widget that already did
+    /// on `PointerUp` has nothing left to do).
+    CaptureLost,
     /// Assistive technology asks to raise the value (sliders, steppers). Sent only to
     /// the widget.
     Increment,

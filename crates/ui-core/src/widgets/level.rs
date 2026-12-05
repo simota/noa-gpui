@@ -294,10 +294,7 @@ impl Widget for LevelIndicator {
                 self.change(cx, value);
                 cx.set_handled();
             }
-            Event::PointerMove { .. } if self.dragging && !cx.has_capture() => {
-                // Disabling or hiding the widget took the capture without a PointerUp.
-                self.dragging = false;
-            }
+            Event::CaptureLost => self.dragging = false,
             Event::PointerMove { pos } if self.dragging => {
                 let value = self.value_at(cx.local(*pos).x, width);
                 self.change(cx, value);

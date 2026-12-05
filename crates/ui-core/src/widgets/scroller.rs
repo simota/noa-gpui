@@ -341,8 +341,9 @@ impl Scroller {
         }
     }
 
-    /// Handle wheel, scroll bar and animation events. Returns whether the event was
-    /// used (a wheel event counts only when it moved the content).
+    /// Handle wheel, scroll bar and animation events, and the end of a thumb drag
+    /// ([`Event::CaptureLost`]). Returns whether the event was used (a wheel event
+    /// counts only when it moved the content).
     pub fn event(&mut self, cx: &mut EventCx, event: &Event) -> bool {
         self.now = cx.now();
         let max = self.max();
@@ -434,11 +435,12 @@ impl Scroller {
                 self.wake(cx);
                 true
             }
+            // A thumb drag is over. Not used up: the host has its own presses to end.
+            Event::CaptureLost => {
+                self.dragging = None;
+                false
+            }
             Event::PointerMove { pos } => {
-                if !cx.has_capture() {
-                    // Disabling or hiding the widget took the capture without a PointerUp.
-                    self.dragging = None;
-                }
                 let Some((axis, grab)) = self.dragging else {
                     return false;
                 };

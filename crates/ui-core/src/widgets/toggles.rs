@@ -184,11 +184,12 @@ impl Widget for Checkbox {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.pressed && !cx.has_capture() {
-            self.pressed = false;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if std::mem::take(&mut self.pressed) {
+                cx.request_paint();
+            }
+            return;
         }
         match event {
             Event::PointerDown {
@@ -576,11 +577,12 @@ impl Widget for Switch {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.pressed && !cx.has_capture() {
-            self.pressed = false;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if std::mem::take(&mut self.pressed) {
+                cx.request_paint();
+            }
+            return;
         }
         match event {
             Event::PointerDown {
@@ -782,11 +784,12 @@ impl Widget for Disclosure {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.pressed && !cx.has_capture() {
-            self.pressed = false;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if std::mem::take(&mut self.pressed) {
+                cx.request_paint();
+            }
+            return;
         }
         match event {
             Event::PointerDown {

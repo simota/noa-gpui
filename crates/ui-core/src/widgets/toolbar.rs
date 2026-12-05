@@ -767,6 +767,12 @@ impl Widget for Toolbar {
                     cx.request_paint();
                 }
             }
+            // The toolbar was disabled or hidden mid-press: its release is no click.
+            Event::CaptureLost => {
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
+                }
+            }
             Event::PointerUp { pos, .. } => {
                 if let Some(i) = self.pressed.take() {
                     cx.release_pointer();
