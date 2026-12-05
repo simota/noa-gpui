@@ -1,0 +1,136 @@
+diff --git a/crates/ui-core/src/kana.rs b/crates/ui-core/src/kana.rs
+index fff4517..99a76d6 100644
+--- a/crates/ui-core/src/kana.rs
++++ b/crates/ui-core/src/kana.rs
+@@ -47,24 +47,29 @@ fn shift(c: char, by: i32) -> char {
+ /// given name.
+ pub fn normalize_width(text: &str) -> String {
+     let mut out = String::with_capacity(text.len());
+-    let mut chars = text.chars().peekable();
+-    while let Some(c) = chars.next() {
++    for c in text.chars() {
+         match c {
+             '\u{FF01}'..='\u{FF5E}' => out.push(shift(c, -0xFEE0)),
+-            '\u{FF61}'..='\u{FF9F}' => {
+-                let base = HALF_WIDTH_KANA[(c as usize) - 0xFF61];
+-                let merged = match chars.peek() {
+-                    Some('\u{FF9E}') => voiced(base),
+-                    Some('\u{FF9F}') => semi_voiced(base),
+-                    _ => None,
+-                };
+-                if let Some(merged) = merged {
+-                    chars.next();
+-                    out.push(merged);
+-                } else {
+-                    out.push(base);
++            // A mark joins the katakana right before it, half-width or already
++            // full-width, so normalizing after every keystroke gives the same text.
++            '\u{FF9E}' | '\u{FF9F}' => {
++                let voiced_mark = c == '\u{FF9E}';
++                let merged = out.chars().next_back().and_then(|prev| {
++                    if voiced_mark {
++                        voiced(prev)
++                    } else {
++                        semi_voiced(prev)
++                    }
++                });
++                match merged {
++                    Some(merged) => {
++                        out.pop();
++                        out.push(merged);
++                    }
++                    None => out.push(if voiced_mark { '゛' } else { '゜' }),
+                 }
+             }
++            '\u{FF61}'..='\u{FF9D}' => out.push(HALF_WIDTH_KANA[(c as usize) - 0xFF61]),
+             _ => out.push(c),
+         }
+     }
+diff --git a/crates/ui-core/src/widgets/editable.rs b/crates/ui-core/src/widgets/editable.rs
+index 775b64d..7046f11 100644
+--- a/crates/ui-core/src/widgets/editable.rs
++++ b/crates/ui-core/src/widgets/editable.rs
+@@ -34,9 +34,19 @@ pub(crate) struct Reading {
+     pending: Option<String>,
+ }
+ 
++/// A composition is a reading when it has a word and every word between spaces
++/// (U+0020 or U+3000) is kana.
++fn is_reading(composition: &str) -> bool {
++    let mut words = composition
++        .split([' ', '\u{3000}'])
++        .filter(|w| !w.is_empty())
++        .peekable();
++    words.peek().is_some() && words.all(crate::kana::is_kana)
++}
++
+ impl Reading {
+     fn composed(&mut self, composition: &str) {
+-        if crate::kana::is_kana(composition) {
++        if is_reading(composition) {
+             self.pending = Some(composition.to_owned());
+         }
+     }
+diff --git a/crates/ui-core/tests/text.rs b/crates/ui-core/tests/text.rs
+index 70ed7eb..0fd4b2f 100644
+--- a/crates/ui-core/tests/text.rs
++++ b/crates/ui-core/tests/text.rs
+@@ -1391,6 +1391,58 @@ fn text_fields_capture_the_reading_of_converted_text() {
+     assert_eq!(h.tree.get::<TextField>(field).unwrap().reading(), "");
+ }
+ 
++#[test]
++fn text_fields_capture_a_reading_with_a_space() {
++    for (kana, kanji, space) in [
++        ("やまだ　たろう", "山田　太郎", "　"),
++        ("すずき はなこ", "鈴木 花子", " "),
++    ] {
++        let mut h = Harness::new();
++        let field = h.add(TextField::new("", 200.0).capture_reading(true));
++        h.focus(field);
++        h.prepare();
++        let family = kana.split(space).next().unwrap();
++        for composition in [family, kana, kanji] {
++            h.compose(composition);
++        }
++        h.type_text(kanji);
++        assert_eq!(h.tree.get::<TextField>(field).unwrap().reading(), kana);
++    }
++    // Spaces alone and a non-kana word are not readings.
++    for composition in ["　 ", "やまだ abc"] {
++        let mut h = Harness::new();
++        let field = h.add(TextField::new("", 200.0).capture_reading(true));
++        h.focus(field);
++        h.prepare();
++        h.compose(composition);
++        h.type_text("山田");
++        assert_eq!(h.tree.get::<TextField>(field).unwrap().reading(), "");
++    }
++}
++
++#[test]
++fn normalize_width_merges_marks_into_full_width_letters() {
++    for (input, want) in [
++        ("カﾞ", "ガ"),
++        ("ﾍﾟ", "ペ"),
++        ("ウﾞ", "ヴ"),
++        ("アﾞ", "ア゛"),
++        ("ガﾞ", "ガ゛"),
++        ("あﾞ", "あ゛"),
++        (" ﾟ", " ゜"),
++        ("ﾞ", "゛"),
++    ] {
++        assert_eq!(kana::normalize_width(input), want, "{input}");
++    }
++    let typed = "ｶﾞｷﾞｳﾞﾊﾟｱﾞ";
++    let mut text = String::new();
++    for c in typed.chars() {
++        text.push(c);
++        text = kana::normalize_width(&text);
++    }
++    assert_eq!(text, kana::normalize_width(typed));
++}
++
+ #[test]
+ fn text_fields_capture_no_reading_unless_asked() {
+     let mut h = Harness::new();

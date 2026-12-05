@@ -1,0 +1,4 @@
+ crates/ui-core/src/kana.rs             | 29 ++++++++--------
+ crates/ui-core/src/widgets/editable.rs | 13 +++++--
+ crates/ui-core/tests/text.rs           | 62 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 88 insertions(+), 16 deletions(-)

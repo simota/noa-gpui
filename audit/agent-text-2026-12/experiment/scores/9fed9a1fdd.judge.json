@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 2,
+ "J3": 3,
+ "reasons": "J1: Both fixes are made where the behavior is decided. The reading check in `Reading::composed` now uses a new `is_reading` helper that splits on U+0020/U+3000 and reuses `kana::is_kana`. `normalize_width` itself now merges a voicing mark into the last character already in the output, so full-width letters combine too. Nothing is special-cased at call sites or duplicated. J2: The diff is focused and has no lint suppressions or removed tests, and the new helper has an accurate doc comment. However, `normalize_width` changed behavior and its doc comment (which ends just above the hunk) was not updated, so it is likely stale now that marks merge into full-width letters. J3: Both regression tests sit next to the existing tests in `tests/text.rs`. The reading test drives the Harness compose/type events and checks `TextField::reading()`, including the spaces-only and non-kana cases. The normalization cases and the per-keystroke equivalence check go through the public `kana::normalize_width`.",
+ "total": 9
+}

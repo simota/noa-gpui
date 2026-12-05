@@ -27,7 +27,7 @@ fn gpu() -> Gpu {
     let turn = turn();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .expect("a GPU adapter is required for render tests");
+        .expect("a GPU adapter is required for render tests: without one, report the `gpu` check as not run (not as passed or failed) and ask a person to run it");
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_limits: noa_gpui_render_wgpu::required_limits(&adapter),
         ..Default::default()
@@ -815,7 +815,7 @@ fn offscreen_frames_read_back_at_any_width_and_encode_as_png() {
     // is released after the renderer.
     let _turn = turn();
     let mut offscreen = pollster::block_on(noa_gpui_render_wgpu::OffscreenRenderer::new())
-        .expect("a GPU adapter is required for render tests");
+        .expect("a GPU adapter is required for render tests: without one, report the `gpu` check as not run (not as passed or failed) and ask a person to run it");
     let mut text = text_store();
     // 70 pixels: rows of 280 bytes, padded to 512 for the copy.
     let mut list = DisplayList::new();

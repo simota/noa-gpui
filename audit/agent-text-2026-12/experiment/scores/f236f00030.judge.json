@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 2,
+ "J3": 3,
+ "reasons": "J1: Both fixes sit where the behavior is decided. `normalize_width` now merges a mark into whatever letter was last pushed, and a single `is_reading` helper replaces the `is_kana` check in `Reading`, with no call-site special cases or duplicated logic. J2: There are no lint suppressions or removed tests, but the patch also switches `Reading::committed`'s direct-commit fallback to `is_reading`, which the task did not ask for. It also leaves `normalize_width`'s doc comment unchanged and adds only an inline comment. J3: Both bugs have regression tests in `tests/text.rs`, next to the existing reading-capture test. They use the public Harness/`TextField::reading` path for the reading and `kana::normalize_width` for normalization, including the per-keystroke equivalence and the non-combining cases.",
+ "total": 9
+}

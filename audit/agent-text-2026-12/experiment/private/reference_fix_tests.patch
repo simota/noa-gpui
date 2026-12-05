@@ -1,0 +1,42 @@
+commit 1b09961b8087a3e7773b59a285a02d3d1e8fec28
+Date:   Sun Nov 15 18:05:23 2026 +0900
+
+    fix(noa-gpui-core): keep spaced readings and merge marks typed after their letter
+    
+    A composition with a space between family and given name is kept as the reading. normalize_width merges a half-width voicing mark into a letter normalized earlier, so normalizing after every keystroke gives the same result.
+
+diff --git a/crates/ui-core/tests/text.rs b/crates/ui-core/tests/text.rs
+index de7af07..fc81966 100644
+--- a/crates/ui-core/tests/text.rs
++++ b/crates/ui-core/tests/text.rs
+@@ -1323,6 +1323,18 @@ fn text_fields_capture_the_reading_of_converted_text() {
+         [ReadingChanged(String::new())]
+     );
+ 
++    // A name composed with a space between family and given name keeps both readings.
++    h.command('a');
++    h.key(Key::Backspace);
++    for composition in ["やまだ", "やまだ　たろう", "山田　太郎", ""] {
++        h.compose(composition);
++    }
++    h.type_text("山田　太郎");
++    assert_eq!(
++        h.tree.get::<TextField>(field).unwrap().reading(),
++        "やまだ　たろう"
++    );
++
+     h.compose("すずき");
+     h.compose("鈴木");
+     h.type_text("鈴木");
+@@ -1356,4 +1368,11 @@ fn kana_helpers_convert_scripts_and_normalize_widths() {
+         kana::normalize_width("ＡＢＣ１２３－ｶﾞｯｺｳ ﾊﾟﾝ ﾞ　山田"),
+         "ABC123-ガッコウ パン ゛　山田"
+     );
++    // Normalizing after each keystroke merges a mark typed after its letter.
++    assert_eq!(kana::normalize_width("カﾞ"), "ガ");
++    assert_eq!(kana::normalize_width("ﾍﾟ"), "ペ");
++    let typed = ["ﾊ", "ﾟ", "ﾝ"].iter().fold(String::new(), |text, key| {
++        kana::normalize_width(&(text + key))
++    });
++    assert_eq!(typed, "パン");
+ }
