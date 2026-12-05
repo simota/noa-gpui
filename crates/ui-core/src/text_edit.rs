@@ -18,8 +18,13 @@ pub struct KeyOutcome {
     pub changed: bool,
 }
 
+/// An undo or redo step: what to put back to return to the text and selection before
+/// it. Bytes `range` of the text as it is now were `text` then; the rest of the text is
+/// the same. (A copy of the whole text per step made each keystroke in a long text cost
+/// as much as the text.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Snapshot {
+    range: Range<usize>,
     text: String,
     anchor: usize,
     caret: usize,
@@ -144,8 +149,7 @@ impl TextEditor {
             && !input.is_empty()
             && self.last_edit == Some((EditKind::Typing, self.caret))
             && !input.contains(char::is_whitespace);
-        self.record(coalesce);
-        self.text.replace_range(range.clone(), &input);
+        self.edit(range.clone(), &input, coalesce);
         self.caret = self.snap_after_edit(range.start + input.len());
         self.anchor = self.caret;
         // Whitespace ends a word, so the next word typed is its own undo step.
@@ -192,9 +196,8 @@ impl TextEditor {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        let current = self.snapshot();
-        self.redo.push(current);
-        self.restore(previous);
+        let back = self.restore(previous);
+        self.redo.push(back);
         true
     }
 
@@ -202,9 +205,8 @@ impl TextEditor {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        let current = self.snapshot();
-        self.undo.push(current);
-        self.restore(next);
+        let back = self.restore(next);
+        self.undo.push(back);
         true
     }
 
@@ -395,8 +397,7 @@ impl TextEditor {
         if range.is_empty() {
             return false;
         }
-        self.record(false);
-        self.text.replace_range(range.clone(), "");
+        self.edit(range.clone(), "", false);
         self.caret = self.snap_after_edit(range.start);
         self.anchor = self.caret;
         self.last_edit = None;
@@ -409,39 +410,62 @@ impl TextEditor {
             return false;
         }
         let coalesce = self.last_edit == Some((EditKind::Deleting, self.caret));
-        self.record(coalesce);
-        self.text.replace_range(range.clone(), "");
+        self.edit(range.clone(), "", coalesce);
         self.caret = self.snap_after_edit(range.start);
         self.anchor = self.caret;
         self.last_edit = Some((EditKind::Deleting, self.caret));
         true
     }
 
-    fn record(&mut self, coalesce: bool) {
+    /// Replace bytes `range` of the text with `input`, as a new undo step, or as part of
+    /// the last one with `coalesce` (typing or deleting on from where it ended).
+    fn edit(&mut self, range: Range<usize>, input: &str, coalesce: bool) {
         self.redo.clear();
-        if coalesce {
-            return;
+        match self.undo.last_mut() {
+            Some(step) if coalesce => {
+                // The step's bytes and those this edit replaces, as one range of the
+                // text now: before the edit, it held the step's text with the unchanged
+                // bytes around it.
+                let start = step.range.start.min(range.start);
+                let end = step.range.end.max(range.end);
+                let mut before = String::with_capacity(end - start + step.text.len());
+                before.push_str(&self.text[start..step.range.start]);
+                before.push_str(&step.text);
+                before.push_str(&self.text[step.range.end..end]);
+                step.text = before;
+                step.range = start..end + input.len() - range.len();
+            }
+            // Typing on, with no step to add to (none was kept): nothing to undo.
+            Some(_) | None if coalesce => {}
+            _ => {
+                self.undo.push(Snapshot {
+                    range: range.start..range.start + input.len(),
+                    text: self.text[range.clone()].to_owned(),
+                    anchor: self.anchor,
+                    caret: self.caret,
+                });
+                if self.undo.len() > MAX_UNDO {
+                    self.undo.remove(0);
+                }
+            }
         }
-        let snapshot = self.snapshot();
-        self.undo.push(snapshot);
-        if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
-        }
+        self.text.replace_range(range, input);
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            text: self.text.clone(),
+    /// Go back to the text and selection `step` holds, and return the step that comes
+    /// back here.
+    fn restore(&mut self, step: Snapshot) -> Snapshot {
+        let back = Snapshot {
+            range: step.range.start..step.range.start + step.text.len(),
+            text: self.text[step.range.clone()].to_owned(),
             anchor: self.anchor,
             caret: self.caret,
-        }
-    }
-
-    fn restore(&mut self, snapshot: Snapshot) {
-        self.text = snapshot.text;
-        self.anchor = snapshot.anchor;
-        self.caret = snapshot.caret;
+        };
+        self.text.replace_range(step.range, &step.text);
+        self.anchor = step.anchor;
+        self.caret = step.caret;
         self.last_edit = None;
+        back
     }
 
     /// Strips control characters, turns `\r\n` into `\n`, and in single-line mode turns
@@ -543,6 +567,96 @@ mod tests {
         command: true,
         command_is_meta: false,
     };
+
+    /// Undo steps keep only the bytes an edit replaced. Whatever the edits, each undo
+    /// must land on a text and selection the editor had before (the start of a step,
+    /// so never a state it was not in), in the reverse order it had them, back to the
+    /// first; redoing everything must come back to where it was, and undoing again
+    /// must visit the same states. Random edits of every kind, coalesced or not, with
+    /// undos and redos among them; seeds are printed on failure.
+    #[test]
+    fn undo_and_redo_visit_earlier_states_in_order() {
+        let mut clipboard = MemoryClipboard::default();
+        for seed in 1..=400u64 {
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut next = |n: usize| {
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                (x.wrapping_mul(0x2545_f491_4f6c_dd1d) % n as u64) as usize
+            };
+            let mut e = TextEditor::multi_line();
+            e.set_text(["", "hello world", "a\nb\nc", "日本語 e\u{301} 👍🏽"][next(4)]);
+            let state = |e: &TextEditor| (e.text().to_owned(), e.anchor(), e.caret());
+            let mut history = vec![state(&e)];
+            for _ in 0..40 {
+                let len = e.text().len();
+                match next(12) {
+                    0..=3 => {
+                        e.insert(["a", "b", " ", "\n", "日", "xy", ""][next(7)]);
+                    }
+                    4 => {
+                        e.backspace(next(3) == 0);
+                    }
+                    5 => {
+                        e.delete_forward(next(3) == 0);
+                    }
+                    6 => e.move_to(next(len + 1), next(2) == 0),
+                    7 => e.select(next(len + 1)..next(len + 1)),
+                    8 => {
+                        e.replace_selection(["pasted", "p\nq", ""][next(3)]);
+                    }
+                    9 => {
+                        e.undo();
+                    }
+                    10 => {
+                        e.redo();
+                    }
+                    _ => {
+                        e.cut(&mut clipboard);
+                    }
+                }
+                history.push(state(&e));
+            }
+            // Start from the newest state undo can come back to.
+            while e.redo() {
+                history.push(state(&e));
+            }
+            let end = state(&e);
+            let mut undone = Vec::new();
+            while e.undo() {
+                undone.push(state(&e));
+            }
+            // Each state undo reaches was had before, and further back each time (a
+            // state can recur, so search back from the last one matched).
+            let mut at = history.len();
+            for (i, s) in undone.iter().enumerate() {
+                let Some(found) = history[..at].iter().rposition(|h| h == s) else {
+                    panic!("seed {seed}: undo {i} reached {s:?}, a state never had");
+                };
+                at = found;
+            }
+            let mut redone = Vec::new();
+            while e.redo() {
+                redone.push(state(&e));
+            }
+            assert_eq!(state(&e), end, "seed {seed}: redoing everything comes back");
+            // Redo visits the undone states in reverse, then the end.
+            let mut expected: Vec<_> = undone.iter().rev().skip(1).cloned().collect();
+            if !undone.is_empty() {
+                expected.push(end.clone());
+            }
+            assert_eq!(redone, expected, "seed {seed}: redo retraces undo");
+            let mut again = Vec::new();
+            while e.undo() {
+                again.push(state(&e));
+            }
+            assert_eq!(
+                again, undone,
+                "seed {seed}: undoing again visits the same states"
+            );
+        }
+    }
 
     #[test]
     fn ctrl_with_super_is_not_apple_command_elsewhere() {
