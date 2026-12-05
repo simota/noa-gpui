@@ -781,6 +781,86 @@ fn text_views_follow_the_caret_and_scroll_with_the_wheel() {
     assert_eq!(scroll(&h), 0.0);
 }
 
+/// A text view edits its laid-out text in place (only the paragraphs an edit touched are
+/// shaped again). After every kind of edit, what it draws must be what laying out its
+/// text from scratch gives, line for line, and the caret must be where that layout
+/// puts it, also far down a long text.
+#[test]
+fn an_edited_text_view_draws_its_text_as_laid_out_from_scratch() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(200.0).width(300.0));
+    let body: String = (0..80)
+        .map(|i| match i % 9 {
+            8 => format!("{i}: a line long enough to wrap at the width of this view\n"),
+            _ => format!("line {i}\n"),
+        })
+        .collect();
+    h.tree
+        .update::<TextView, _>(view, |t, cx| t.set_text(cx, body.clone()));
+    h.prepare();
+    h.focus(view);
+    let check = |h: &Harness, step: &str| {
+        let shown = h.tree.get::<TextView>(view).unwrap().text().to_owned();
+        let layout = h
+            .tree
+            .display_list()
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                DrawCommand::Text { layout, .. } => Some(*layout),
+                _ => None,
+            })
+            .unwrap();
+        let lines = |store: &TextStore, id| {
+            store
+                .layouts()
+                .buffer(id)
+                .layout_runs()
+                .map(|run| (run.line_i, run.text.to_owned(), run.line_top, run.line_w))
+                .collect::<Vec<_>>()
+        };
+        let mut fresh = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        // The view's width and font size, as the layout it drew was made with.
+        let buffer = h.text.layouts().buffer(layout);
+        let style = noa_gpui_text::TextStyle::new(buffer.metrics().font_size);
+        let made = fresh.create(&shown, style, buffer.size().0);
+        assert_eq!(h.text.size(layout), fresh.size(made), "{step}: size");
+        assert_eq!(lines(&h.text, layout), lines(&fresh, made), "{step}: lines");
+        let caret = h.tree.get::<TextView>(view).unwrap().caret();
+        assert_eq!(
+            h.text.caret(layout, caret),
+            fresh.caret(made, caret),
+            "{step}: caret"
+        );
+    };
+    check(&h, "set");
+    let near_end = body.len() - 30;
+    h.tree
+        .update::<TextView, _>(view, |t, cx| t.select(cx, near_end..near_end));
+    h.prepare();
+    h.type_text("typed");
+    check(&h, "typing near the end");
+    h.key(Key::Enter);
+    check(&h, "a line break");
+    h.key(Key::Backspace);
+    h.key(Key::Backspace);
+    check(&h, "joining lines");
+    h.type_text("one\ntwo\nthree");
+    check(&h, "pasting lines");
+    h.tree
+        .update::<TextView, _>(view, |t, cx| t.select(cx, 10..200));
+    h.type_text("x");
+    check(&h, "replacing a selection over many lines");
+    h.command('z');
+    check(&h, "undo");
+    h.command('z');
+    h.command('z');
+    check(&h, "more undo");
+}
+
 #[test]
 fn cancelling_composition_preserves_the_selected_text_and_selection() {
     for reverse in [false, true] {
