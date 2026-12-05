@@ -31,7 +31,10 @@ struct Entry {
 
 /// Links to the sections of a [`ScrollView`] that highlight the section being read (a
 /// scroll spy). The nav cannot see the scroll view, so the application calls
-/// [`AnchorNav::sync`] after input and [`AnchorNav::scroll_to`] on [`AnchorSelected`].
+/// [`AnchorNav::sync`] after input and after each frame's layout (momentum scrolling
+/// moves the page without input), and [`AnchorNav::scroll_to`] on [`AnchorSelected`].
+/// When the nav sits in a scroll view of its own, the highlighted anchor is kept in
+/// view there.
 #[derive(Debug)]
 pub struct AnchorNav {
     scroll: WidgetId,
@@ -164,7 +167,36 @@ impl AnchorNav {
             n.set_active(cx, Some(active));
             n.active
         });
-        after.is_some_and(|after| after != before)
+        let changed = after.is_some_and(|after| after != before);
+        if changed {
+            Self::reveal_highlighted(tree, nav);
+        }
+        changed
+    }
+
+    /// Scrolls whatever holds the nav (a sidebar) so the highlighted anchor is in
+    /// view: in a long nav, the section being read would otherwise be highlighted out
+    /// of sight. [`AnchorNav::sync`] and [`AnchorNav::scroll_to`] do this; call it
+    /// after highlighting with [`AnchorNav::set_active`] once the nav is laid out.
+    pub fn reveal_highlighted(tree: &mut UiTree, nav: WidgetId) {
+        let Some(this) = tree.get::<AnchorNav>(nav) else {
+            return;
+        };
+        let Some(entry) = this.active.and_then(|i| this.anchors.get(i)) else {
+            return;
+        };
+        let row = this.entries[*entry].rect;
+        // With the heading above it when it is the first of its group, and a row of
+        // room below, so the reader sees where it sits.
+        let heading_above = *entry > 0 && this.entries[*entry - 1].target.is_none();
+        let top = if heading_above {
+            this.entries[*entry - 1].rect.y
+        } else {
+            row.y
+        };
+        let width = tree.layout(nav).map_or(0.0, |l| l.rect.width);
+        let rect = Rect::new(0.0, top, width, row.bottom() - top + row.height);
+        tree.reveal(nav, rect);
     }
 
     /// Scrolls to the top of the scroll view, less the [`AnchorNav::scroll_margin`].
@@ -190,6 +222,7 @@ impl AnchorNav {
             n.synced = Some(to);
             n.set_active(cx, Some(index));
         });
+        Self::reveal_highlighted(tree, nav);
     }
 
     fn text_style(active: bool) -> TextStyle {

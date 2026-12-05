@@ -21,15 +21,20 @@ pub struct Kit<'a> {
     /// Wakes the event loop, for sections that load in the background (`None` when
     /// drawing without a window).
     pub waker: Option<noa_gpui_platform::Waker>,
+    /// The cards' captions, which name the API they show: the command palette finds
+    /// the section by them.
+    pub captions: Vec<String>,
 }
 
 impl Kit<'_> {
     /// Returns the content box.
     pub fn card(&mut self, caption: &str) -> WidgetId {
+        self.captions.push(caption.to_owned());
         card(self.tree, self.grid, caption)
     }
 
     pub fn wide_card(&mut self, caption: &str, width: f32) -> WidgetId {
+        self.captions.push(caption.to_owned());
         card_sized(self.tree, self.grid, caption, width)
     }
 }
@@ -264,5 +269,342 @@ impl Widget for NavItem {
         if let Some(id) = self.layout.take() {
             text.remove(id);
         }
+    }
+}
+
+/// Emitted by a [`HeaderButton`] when it is clicked or activated from the keyboard.
+pub struct HeaderButtonClicked;
+
+/// What a [`HeaderButton`] looks like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderButtonKind {
+    /// A square button with only its icon.
+    Icon,
+    /// A search box that opens a search when clicked: icon, placeholder and the
+    /// shortcut as a keycap. It narrows with the window, down to its icon.
+    Search,
+}
+
+// Fixed colors: the catalog's header is dark in either appearance.
+const ON_HEADER: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xd5dbea);
+const ON_HEADER_MUTED: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xb8c0d8);
+const HEADER_FOCUS: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0x9db8ff);
+const HEADER_BUTTON: f32 = 32.0;
+const HEADER_PAD: f32 = 10.0;
+const HEADER_ICON: f32 = 16.0;
+
+/// A button for the catalog's dark header: an icon button or a search box that opens
+/// the command palette. Defined here, as [`NavItem`] is, because the standard controls
+/// are drawn for the theme's surfaces, not for a fixed dark bar.
+pub struct HeaderButton {
+    kind: HeaderButtonKind,
+    icon: noa_gpui_scene::VectorIcon,
+    label: String,
+    /// Shown instead of `label` when that does not fit.
+    short_label: String,
+    hint: String,
+    name: String,
+    tooltip: String,
+    /// For a toggle, whether it is on.
+    toggled: Option<bool>,
+    pressed: bool,
+    label_layout: Option<(TextLayoutId, Size)>,
+    short_layout: Option<(TextLayoutId, Size)>,
+    hint_layout: Option<(TextLayoutId, Size)>,
+}
+
+impl HeaderButton {
+    /// `name` is what assistive technology reads.
+    pub fn new(kind: HeaderButtonKind, icon: noa_gpui_scene::VectorIcon, name: &str) -> Self {
+        Self {
+            kind,
+            icon,
+            label: String::new(),
+            short_label: String::new(),
+            hint: String::new(),
+            name: name.to_owned(),
+            tooltip: name.to_owned(),
+            toggled: None,
+            pressed: false,
+            label_layout: None,
+            short_layout: None,
+            hint_layout: None,
+        }
+    }
+
+    /// The placeholder of a search box.
+    pub fn label(mut self, label: &str) -> Self {
+        self.label = label.to_owned();
+        self
+    }
+
+    /// A shorter placeholder for when the window leaves no room for the full one.
+    pub fn short_label(mut self, label: &str) -> Self {
+        self.short_label = label.to_owned();
+        self
+    }
+
+    /// The shortcut shown as a keycap in a search box, and named in the tooltip.
+    pub fn hint(mut self, hint: &str) -> Self {
+        self.hint = hint.to_owned();
+        if !hint.is_empty() {
+            self.tooltip = format!("{} ({hint})", self.name);
+        }
+        self
+    }
+
+    pub fn set_toggled(&mut self, cx: &mut noa_gpui_core::UpdateCx, toggled: Option<bool>) {
+        if self.toggled != toggled {
+            self.toggled = toggled;
+            cx.request_paint();
+        }
+    }
+
+    /// Change the name, and the tooltip, which says what a click will do (assistive
+    /// technology reads it as the description). A toggle keeps one name and tells its
+    /// state with [`HeaderButton::set_toggled`].
+    pub fn set_name(&mut self, cx: &mut noa_gpui_core::UpdateCx, name: &str, tooltip: &str) {
+        self.name = name.to_owned();
+        self.tooltip = tooltip.to_owned();
+        cx.request_paint();
+    }
+
+    fn release(&mut self, text: &mut TextStore) {
+        for (id, _) in [
+            self.label_layout.take(),
+            self.short_layout.take(),
+            self.hint_layout.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            text.remove(id);
+        }
+    }
+}
+
+impl Widget for HeaderButton {
+    fn style(&self) -> Style {
+        match self.kind {
+            HeaderButtonKind::Icon => Style {
+                size: LayoutSize {
+                    width: length(HEADER_BUTTON),
+                    height: length(HEADER_BUTTON),
+                },
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+            HeaderButtonKind::Search => Style {
+                size: LayoutSize {
+                    width: length(320.0),
+                    height: length(HEADER_BUTTON),
+                },
+                min_size: LayoutSize {
+                    width: length(HEADER_BUTTON + 4.0),
+                    height: auto(),
+                },
+                flex_shrink: 1.0,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn measures(&self) -> bool {
+        self.kind == HeaderButtonKind::Search
+    }
+
+    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
+        self.release(cx.text);
+        let mut shape = |text: &str, size: f32| {
+            (!text.is_empty()).then(|| {
+                let id = cx.text.create(text, TextStyle::new(size), None);
+                (id, cx.text.size(id))
+            })
+        };
+        self.label_layout = shape(&self.label, 14.0);
+        self.short_layout = shape(&self.short_label, 14.0);
+        self.hint_layout = shape(&self.hint, 12.0);
+        Size::new(320.0, HEADER_BUTTON)
+    }
+
+    fn paint(&mut self, cx: &mut PaintCx) {
+        let bounds = cx.bounds();
+        let white = noa_gpui_scene::Color::WHITE;
+        let on = self.toggled == Some(true);
+        let fill = if self.pressed {
+            0.22
+        } else if cx.is_hovered() {
+            0.15
+        } else if on || self.kind == HeaderButtonKind::Search {
+            0.09
+        } else {
+            0.0
+        };
+        let radius = 8.0;
+        cx.rounded_rect(
+            bounds,
+            radius,
+            white.with_alpha(fill),
+            Border {
+                width: if self.kind == HeaderButtonKind::Search {
+                    1.0
+                } else {
+                    0.0
+                },
+                color: white.with_alpha(0.18),
+            },
+        );
+        let icon_x = match self.kind {
+            HeaderButtonKind::Icon => (bounds.width - HEADER_ICON) / 2.0,
+            HeaderButtonKind::Search => {
+                if bounds.width < HEADER_BUTTON + 24.0 {
+                    (bounds.width - HEADER_ICON) / 2.0
+                } else {
+                    HEADER_PAD
+                }
+            }
+        };
+        let icon_y = (bounds.height - HEADER_ICON) / 2.0;
+        cx.icon(
+            Rect::new(icon_x, icon_y, HEADER_ICON, HEADER_ICON),
+            &self.icon,
+            ON_HEADER,
+        );
+        if self.kind == HeaderButtonKind::Search {
+            let x = icon_x + HEADER_ICON + 8.0;
+            let end = bounds.width - HEADER_PAD;
+            let hint_width = self.hint_layout.map_or(0.0, |(_, s)| s.width + 12.0);
+            // The full placeholder with its keycap, the full one alone, or the short
+            // one alone.
+            let fits = |layout: Option<(TextLayoutId, Size)>, extra: f32| {
+                layout.filter(|(_, size)| x + size.width + extra <= end)
+            };
+            let full = fits(self.label_layout, 8.0 + hint_width);
+            let label = full
+                .or_else(|| fits(self.label_layout, 0.0))
+                .or_else(|| fits(self.short_layout, 0.0));
+            if let Some((id, size)) = label {
+                cx.text(
+                    Rect::new(
+                        x,
+                        (bounds.height - size.height) / 2.0,
+                        size.width,
+                        size.height,
+                    ),
+                    id,
+                    ON_HEADER_MUTED,
+                );
+                if let Some((id, size)) = self.hint_layout
+                    && full.is_some()
+                {
+                    let cap = Rect::new(end - hint_width, 6.0, hint_width, bounds.height - 12.0);
+                    cx.rounded_rect(
+                        cap,
+                        4.0,
+                        noa_gpui_scene::Color::TRANSPARENT,
+                        Border {
+                            width: 1.0,
+                            color: white.with_alpha(0.3),
+                        },
+                    );
+                    cx.text(
+                        Rect::new(
+                            cap.x + 6.0,
+                            cap.y + (cap.height - size.height) / 2.0,
+                            size.width,
+                            size.height,
+                        ),
+                        id,
+                        ON_HEADER_MUTED,
+                    );
+                }
+            }
+        }
+        if cx.is_focused() {
+            cx.rounded_rect(
+                Rect::new(-3.0, -3.0, bounds.width + 6.0, bounds.height + 6.0),
+                radius + 3.0,
+                noa_gpui_scene::Color::TRANSPARENT,
+                Border {
+                    width: 2.0,
+                    color: HEADER_FOCUS,
+                },
+            );
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        if self.pressed && !cx.has_capture() {
+            self.pressed = false;
+            cx.request_paint();
+        }
+        match event {
+            Event::HoverChanged(_) => cx.request_paint(),
+            Event::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                self.pressed = true;
+                cx.capture_pointer();
+                cx.request_paint();
+                cx.set_handled();
+            }
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed => {
+                self.pressed = false;
+                cx.release_pointer();
+                cx.request_paint();
+                if cx.contains(*pos) {
+                    cx.emit(HeaderButtonClicked);
+                }
+                cx.set_handled();
+            }
+            Event::KeyDown {
+                key: noa_gpui_core::Key::Space | noa_gpui_core::Key::Enter,
+                ..
+            }
+            | Event::Activate => {
+                cx.emit(HeaderButtonClicked);
+                cx.set_handled();
+            }
+            _ => {}
+        }
+    }
+
+    fn cursor(&self, _local: noa_gpui_scene::Point, _size: Size) -> Option<noa_gpui_core::Cursor> {
+        Some(noa_gpui_core::Cursor::Pointer)
+    }
+
+    fn tooltip(&self, _local: noa_gpui_scene::Point) -> Option<String> {
+        Some(self.tooltip.clone())
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn accessibility_role(&self) -> Option<noa_gpui_core::accesskit::Role> {
+        Some(noa_gpui_core::accesskit::Role::Button)
+    }
+
+    fn accessibility(&self, node: &mut noa_gpui_core::accesskit::Node) {
+        node.set_label(self.name.clone());
+        if !self.hint.is_empty() {
+            node.set_keyboard_shortcut(self.hint.clone());
+        }
+        if let Some(on) = self.toggled {
+            node.set_toggled(if on {
+                noa_gpui_core::accesskit::Toggled::True
+            } else {
+                noa_gpui_core::accesskit::Toggled::False
+            });
+        }
+        node.add_action(noa_gpui_core::accesskit::Action::Click);
+    }
+
+    fn removed(&mut self, text: &mut TextStore) {
+        self.release(text);
     }
 }

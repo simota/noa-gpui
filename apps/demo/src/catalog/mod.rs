@@ -16,23 +16,23 @@ mod text;
 mod values;
 
 use noa_gpui_core::style::{
-    AlignItems, Dimension, FlexDirection, JustifyContent, Rect as LayoutRect, Size as LayoutSize,
-    auto, length, percent,
+    AlignItems, Dimension, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length,
+    percent,
 };
 use noa_gpui_core::widgets::{
-    AnchorNav, AnchorSelected, COMMAND_PALETTE_SHORTCUTS, CommandChosen, CommandPalette, Container,
-    Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem, PaletteCommand, RecentCommands,
-    ScrollView, menu_commands, menu_item,
+    AnchorNav, AnchorSelected, Button, ButtonClicked, COMMAND_PALETTE_SHORTCUTS, CommandChosen,
+    CommandPalette, Container, Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem,
+    PaletteCommand, RecentCommands, ScrollView, Sheet, SheetClosed, menu_commands, menu_item,
 };
 use noa_gpui_core::{
-    Appearance, Event, Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
+    Appearance, Edge, Event, Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
 };
 use noa_gpui_scene::{Color, Point, Size};
 use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
 use crate::bench::{Meter, center_of};
-use kit::{DIVIDER, Kit, gap, zero};
+use kit::{DIVIDER, HeaderButton, HeaderButtonClicked, HeaderButtonKind, Kit, gap, zero};
 #[cfg(feature = "native")]
 use noa_gpui_platform::{
     AlertRequest, AlertResult, FileDialogRequest, FileDialogResult, WindowRequest,
@@ -42,6 +42,13 @@ use noa_gpui_platform::{FrameReport, Screen};
 const HEADER_BG: Color = Color::hex(0x1e2230);
 const SECTION_GAP: f32 = 40.0;
 const CONTENT_PAD: f32 = 32.0;
+/// Below this window width the sidebar gives its room to the content and the sections
+/// open in a drawer instead: a 300 px card needs the rest.
+const NARROW: f32 = 720.0;
+/// Below this width the header leaves out the renderer's status, to keep the title
+/// and the search box.
+const COMPACT: f32 = 560.0;
+const SIDEBAR_SHORTCUT: Shortcut = Shortcut::command('s').with_alt();
 
 pub struct SectionSpec {
     pub title: &'static str,
@@ -142,9 +149,27 @@ pub struct Catalog {
     menu_bar: WidgetId,
     menus: Vec<MenuBarMenu>,
     /// The state `menus` was built from, so rebuilding is skipped when it is unchanged.
-    menu_key: Option<(bool, bool, Appearance)>,
+    menu_key: Option<(bool, bool, bool, Appearance)>,
     sidebar: WidgetId,
+    /// Whether the sidebar is wanted (View › Show Sidebar); a narrow window leaves it
+    /// out all the same and offers the sections in a drawer.
     sidebar_visible: bool,
+    /// The header's sidebar button and search box.
+    sidebar_button: WidgetId,
+    search_button: WidgetId,
+    /// The window is narrower than [`NARROW`] / [`COMPACT`] (as of the last frame).
+    narrow: bool,
+    compact: bool,
+    /// The sections in a drawer, open in a narrow window: the sheet, its nav and its
+    /// Close button.
+    nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
+    /// The drawer's nav has yet to scroll to its highlighted section.
+    reveal_in_drawer: bool,
+    /// The sidebar has just been shown again: after the next layout, scroll it to the
+    /// section being read, which it could not do while it was hidden.
+    reveal_in_sidebar: bool,
+    /// For each section, what the command palette also finds it by.
+    keywords: Vec<String>,
     system_menus_changed: bool,
     status_item: StatusItem,
     #[cfg(feature = "native")]
@@ -212,9 +237,9 @@ impl Catalog {
             Container::new(Style {
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::CENTER,
-                justify_content: JustifyContent::SPACE_BETWEEN,
+                gap: gap(12.0, 0.0),
                 padding: LayoutRect {
-                    left: length(16.0),
+                    left: length(8.0),
                     right: length(16.0),
                     top: zero(),
                     bottom: zero(),
@@ -228,12 +253,39 @@ impl Catalog {
             })
             .background(HEADER_BG),
         );
+        let icons = icons::Icons::load();
+        let glyphs = tree.shortcut_glyphs();
+        let sidebar_button = tree.insert(
+            Some(header),
+            HeaderButton::new(HeaderButtonKind::Icon, icons.sidebar, "Hide sidebar")
+                .hint(&SIDEBAR_SHORTCUT.label(glyphs)),
+        );
         tree.insert(
             Some(header),
             Label::new("noa-gpui · UI catalog")
                 .font_size(17.0)
                 .weight(700)
                 .color(Color::WHITE),
+        );
+        let search_button = tree.insert(
+            Some(header),
+            HeaderButton::new(
+                HeaderButtonKind::Search,
+                icons.search,
+                "Search sections and commands",
+            )
+            .label("Search sections and commands")
+            .short_label("Search")
+            .hint(&COMMAND_PALETTE_SHORTCUTS[0].label(glyphs)),
+        );
+        // Pushes the status to the right end. The search box stays beside the title, so
+        // the status's length (it names the renderer) does not move it.
+        tree.insert(
+            Some(header),
+            Container::new(Style {
+                flex_grow: 1.0,
+                ..Default::default()
+            }),
         );
         let status = tree.insert(
             Some(header),
@@ -307,17 +359,21 @@ impl Catalog {
         tree.set_autosave_name(scroll, "catalog.content");
         let mut nav = AnchorNav::new(scroll).scroll_margin(CONTENT_PAD);
         let mut demos = Vec::new();
+        let mut keywords = Vec::new();
         for (group, specs) in GROUPS {
             nav = nav.heading(group);
             for spec in specs {
                 let (section, grid) = kit::section(&mut tree, scroll, spec.title, spec.description);
                 nav = nav.anchor(spec.title, section);
-                demos.push((spec.build)(&mut Kit {
+                let mut kit = Kit {
                     tree: &mut tree,
                     assets,
                     grid,
                     waker: waker.clone(),
-                }));
+                    captions: Vec::new(),
+                };
+                demos.push((spec.build)(&mut kit));
+                keywords.push(section_keywords(group, spec.description, &kit.captions));
             }
         }
         let nav = tree.insert(Some(nav_list), nav);
@@ -347,6 +403,14 @@ impl Catalog {
             menu_key: None,
             sidebar,
             sidebar_visible: true,
+            sidebar_button,
+            search_button,
+            narrow: false,
+            compact: false,
+            nav_drawer: None,
+            reveal_in_drawer: false,
+            reveal_in_sidebar: false,
+            keywords,
             system_menus_changed: false,
             status_item: StatusItem {
                 visible: true,
@@ -380,6 +444,7 @@ impl Catalog {
         catalog
             .tree
             .add_shortcut(COMMAND_PALETTE_SHORTCUTS[1], catalog.scroll);
+        catalog.apply_width();
         catalog.refresh_menus();
         catalog
     }
@@ -404,7 +469,7 @@ impl Catalog {
             MenuItem::new("Command Palette…").key(COMMAND_PALETTE_SHORTCUTS[0]),
             MenuItem::separator(),
             MenuItem::new("Show Sidebar")
-                .checked(self.sidebar_visible)
+                .checked(self.sidebar_visible && !self.narrow)
                 .key(Shortcut::command('s').with_alt()),
             MenuItem::separator(),
             MenuItem::new("Appearance").submenu(
@@ -438,6 +503,7 @@ impl Catalog {
         // Everything `build_menus` reads that can change.
         let key = Some((
             self.sidebar_visible,
+            self.narrow,
             self.follow_system,
             self.tree.theme().appearance,
         ));
@@ -543,10 +609,7 @@ impl Catalog {
                     self.scroll_to(i);
                 }
             }
-            ("View", "Show Sidebar") => {
-                self.sidebar_visible = !self.sidebar_visible;
-                self.tree.set_hidden(self.sidebar, !self.sidebar_visible);
-            }
+            ("View", "Show Sidebar") => self.toggle_sidebar(),
             ("View", choice @ ("System" | "Light" | "Dark")) => self.set_appearance(choice),
             ("Go", section) => {
                 if let Some(i) = self.section_index(section) {
@@ -590,9 +653,11 @@ impl Catalog {
             .flat_map(|(group, specs)| specs.iter().map(move |s| (*group, s.title)));
         for (index, (group, title)) in sections.enumerate() {
             commands.push(
-                PaletteCommand::new(format!("Go to {title}"))
-                    .detail(group.to_lowercase())
-                    .keywords(group),
+                // The bare title: a prefix such as "Go to" would let every query with
+                // a "g", "o" or "t" in it match every section.
+                PaletteCommand::new(title)
+                    .detail(format!("{} section", title_case(group)))
+                    .keywords(self.keywords[index].clone()),
             );
             actions.push(PaletteAction::Section(index));
         }
@@ -601,6 +666,7 @@ impl Catalog {
         let id = CommandPalette::new(commands)
             .recent(&self.recent)
             .placeholder("Go to a section or run a command…")
+            .empty_text("No section or command matches. Try a component name, such as Table.")
             .top(top)
             .open(&mut self.tree);
         self.palette = Some((id, actions));
@@ -639,9 +705,127 @@ impl Catalog {
             MenuItem::new("Count Up"),
             MenuItem::new("Reset").enabled(self.status_item.count > 0),
             MenuItem::separator(),
-            MenuItem::new("Show Catalog Sidebar").checked(self.sidebar_visible),
+            MenuItem::new("Show Catalog Sidebar").checked(self.sidebar_visible && !self.narrow),
             MenuItem::new("Hide Menu Bar Extra"),
         ]
+    }
+
+    /// The header's sidebar button and View › Show Sidebar: hide or show the sidebar,
+    /// or in a narrow window, where there is no room for it, open the sections in a
+    /// drawer.
+    fn toggle_sidebar(&mut self) {
+        if self.narrow {
+            self.open_nav_drawer();
+            return;
+        }
+        self.sidebar_visible = !self.sidebar_visible;
+        self.apply_width();
+    }
+
+    /// Fit the sidebar and the header to the window's width, from [`Catalog::prepare`].
+    fn fit_to(&mut self, width: f32) {
+        let (narrow, compact) = (width < NARROW, width < COMPACT);
+        if (narrow, compact) != (self.narrow, self.compact) {
+            self.narrow = narrow;
+            self.compact = compact;
+            self.apply_width();
+            // View › Show Sidebar is checked only while the sidebar shows.
+            self.refresh_menus();
+        }
+    }
+
+    fn apply_width(&mut self) {
+        let shown = self.sidebar_visible && !self.narrow;
+        if shown && self.tree.is_hidden(self.sidebar) {
+            self.reveal_in_sidebar = true;
+        }
+        self.tree.set_hidden(self.sidebar, !shown);
+        self.tree.set_hidden(self.status, self.compact);
+        let hint = SIDEBAR_SHORTCUT.label(self.tree.shortcut_glyphs());
+        // A toggle in a wide window, a button that opens the drawer in a narrow one.
+        let (name, action, toggled) = match (self.narrow, shown) {
+            (true, _) => ("Show sections", "Show sections", None),
+            (false, true) => ("Sidebar", "Hide sidebar", Some(true)),
+            (false, false) => ("Sidebar", "Show sidebar", Some(false)),
+        };
+        let tooltip = format!("{action} ({hint})");
+        self.tree
+            .update::<HeaderButton, _>(self.sidebar_button, |b, cx| {
+                b.set_name(cx, name, &tooltip);
+                b.set_toggled(cx, toggled);
+            });
+        if !self.narrow
+            && let Some((sheet, _, _)) = self.nav_drawer
+        {
+            Sheet::close(&mut self.tree, sheet);
+        }
+    }
+
+    /// The sidebar's sections in a drawer from the left, for a narrow window. Choosing
+    /// one goes there and closes the drawer; so do Close and Escape.
+    fn open_nav_drawer(&mut self) {
+        if self.nav_drawer.is_some() {
+            return;
+        }
+        let top = self.content_top();
+        let tree = &mut self.tree;
+        let sheet = Sheet::drawer(Edge::Left, 264.0).open(tree, top);
+        let bar = tree.insert(
+            Some(sheet),
+            Container::new(Style {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::CENTER,
+                gap: gap(8.0, 0.0),
+                flex_shrink: 0.0,
+                ..Default::default()
+            }),
+        );
+        tree.insert(
+            Some(bar),
+            Label::new("Sections").font_size(15.0).weight(700),
+        );
+        tree.insert(
+            Some(bar),
+            Container::new(Style {
+                flex_grow: 1.0,
+                ..Default::default()
+            }),
+        );
+        // Escape answers it too.
+        let close = tree.insert(Some(bar), Button::new("Close").cancel_button(true));
+        let list = tree.insert(
+            Some(sheet),
+            ScrollView::new(Style {
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.0,
+                flex_basis: length(0.0),
+                min_size: LayoutSize {
+                    width: auto(),
+                    height: length(0.0),
+                },
+                ..Default::default()
+            }),
+        );
+        let main = tree.get::<AnchorNav>(self.nav).expect("the sidebar's nav");
+        let mut nav = AnchorNav::new(self.scroll).scroll_margin(CONTENT_PAD);
+        let mut index = 0;
+        for (group, specs) in GROUPS {
+            nav = nav.heading(group);
+            for spec in specs {
+                if let Some(target) = main.target(index) {
+                    nav = nav.anchor(spec.title, target);
+                }
+                index += 1;
+            }
+        }
+        let active = main.active();
+        let nav = tree.insert(Some(list), nav);
+        tree.set_accessible_label(nav, "Sections");
+        tree.update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, active));
+        tree.set_focus(Some(nav));
+        self.nav_drawer = Some((sheet, nav, close));
+        // Shown at the section being read, once the drawer is laid out.
+        self.reveal_in_drawer = true;
     }
 
     fn scroll_to(&mut self, index: usize) {
@@ -652,6 +836,52 @@ impl Catalog {
     fn content_top(&self) -> f32 {
         self.tree.window_rect(self.scroll).map_or(0.0, |r| r.y)
     }
+}
+
+/// "DATA" → "Data".
+fn title_case(group: &str) -> String {
+    let lower = group.to_lowercase();
+    let mut chars = lower.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// What the command palette also finds a section by: its group and the API it shows,
+/// so "table" finds the data grid and "kbd" the keycaps. The type and event names in
+/// its description (`TableView`, `ValueChanged`) and the types its cards' captions
+/// call (`Slider::new(…)`), without plain words, which would match almost any query.
+fn section_keywords(group: &str, description: &str, captions: &[String]) -> String {
+    let mut words: Vec<String> = vec![group.to_owned()];
+    let mut add = |word: &str| {
+        if !word.is_empty() && !words.iter().any(|w| w == word) {
+            words.push(word.to_owned());
+        }
+    };
+    let split = |text: &str| -> Vec<String> {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+            .map(str::to_owned)
+            .collect()
+    };
+    let camel = |word: &str| word.chars().skip(1).any(char::is_uppercase);
+    for word in split(description) {
+        let word = word.trim_matches(':');
+        if camel(word) && word.chars().next().is_some_and(char::is_uppercase) {
+            add(word);
+        }
+    }
+    for caption in captions {
+        for word in split(caption) {
+            // `Sheet::drawer` names the type `Sheet`.
+            if let Some((ty, _)) = word.split_once("::") {
+                add(ty);
+            } else if camel(&word) && word.chars().next().is_some_and(char::is_uppercase) {
+                add(&word);
+            }
+        }
+    }
+    words.join(" ")
 }
 
 #[derive(Debug, Clone)]
@@ -688,7 +918,25 @@ impl Screen for Catalog {
     }
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
-        let changed = self.tree.prepare(viewport, text).is_some();
+        self.fit_to(viewport.width);
+        let mut changed = self.tree.prepare(viewport, text).is_some();
+        // Momentum and scroll animations move the page between inputs: the sidebar
+        // follows them too, in the same frame.
+        let mut again = AnchorNav::sync(&mut self.tree, self.nav);
+        if std::mem::take(&mut self.reveal_in_sidebar) {
+            AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
+            again = true;
+        }
+        if std::mem::take(&mut self.reveal_in_drawer)
+            && let Some((_, nav, _)) = self.nav_drawer
+        {
+            AnchorNav::reveal_highlighted(&mut self.tree, nav);
+            again = true;
+        }
+        if again {
+            self.tree.prepare(viewport, text);
+            changed = true;
+        }
         if std::mem::take(&mut self.pdf_requested) {
             self.write_pdf(viewport, text);
         }
@@ -735,6 +983,34 @@ impl Screen for Catalog {
         {
             self.scroll_to(index);
             return;
+        }
+        if message.downcast_ref::<HeaderButtonClicked>().is_some() {
+            if message.source == self.search_button {
+                self.open_palette();
+            } else if message.source == self.sidebar_button {
+                self.toggle_sidebar();
+                self.refresh_menus();
+            }
+            return;
+        }
+        if let Some((sheet, nav, close)) = self.nav_drawer {
+            if message.source == nav
+                && let Some(&AnchorSelected(index)) = message.downcast_ref()
+            {
+                self.scroll_to(index);
+                Sheet::close(&mut self.tree, sheet);
+                return;
+            }
+            if message.source == close && message.downcast_ref::<ButtonClicked>().is_some() {
+                Sheet::close(&mut self.tree, sheet);
+                return;
+            }
+            if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
+                self.nav_drawer = None;
+                // Back where the drawer was opened from.
+                self.tree.set_focus(Some(self.sidebar_button));
+                return;
+            }
         }
         if message.source == self.scroll && message.downcast_ref::<ShortcutPressed>().is_some() {
             self.open_palette();
@@ -828,10 +1104,7 @@ impl Screen for Catalog {
         match label.as_str() {
             "Count Up" => self.status_item.count += 1,
             "Reset" => self.status_item.count = 0,
-            "Show Catalog Sidebar" => {
-                self.sidebar_visible = !self.sidebar_visible;
-                self.tree.set_hidden(self.sidebar, !self.sidebar_visible);
-            }
+            "Show Catalog Sidebar" => self.toggle_sidebar(),
             "Hide Menu Bar Extra" => self.status_item.visible = false,
             _ => return,
         }
@@ -1488,6 +1761,302 @@ mod tests {
                 .any(|t| t == "Could not save the PDF: disk full")
         );
         assert!(catalog.awaiting.is_empty());
+    }
+
+    fn catalog_at(width: f32) -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(width, 800.0);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn click(catalog: &mut Catalog, text: &mut TextStore, id: WidgetId, viewport: Size) {
+        let pos = crate::bench::center_of(&catalog.tree, id);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        Screen::prepare(catalog, viewport, text);
+    }
+
+    /// A second of frames, so what slides in or out has finished.
+    fn settle(catalog: &mut Catalog, text: &mut TextStore, viewport: Size) {
+        let mut now = catalog.tree.now();
+        for _ in 0..60 {
+            now += 1.0 / 60.0;
+            catalog.tree.animate(now, text);
+            Screen::prepare(catalog, viewport, text);
+            for message in catalog.tree.take_messages() {
+                Screen::handle(catalog, message, text);
+            }
+        }
+    }
+
+    fn found(catalog: &Catalog) -> Vec<String> {
+        let (id, _) = catalog.palette.clone().unwrap();
+        let palette = catalog.tree.get::<CommandPalette>(id).unwrap();
+        palette
+            .matches()
+            .into_iter()
+            .map(|i| palette.commands()[i].title().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn the_header_search_box_finds_sections_by_the_api_they_show() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let button = catalog.search_button;
+        click(&mut catalog, &mut text, button, viewport);
+        assert!(
+            catalog.palette.is_some(),
+            "the search box opened no palette"
+        );
+        catalog.dispatch(Event::Text("table".into()), &mut text);
+        let titles = found(&catalog);
+        assert_eq!(titles[0], "Table view");
+        // Sections that show a table without saying so in their title.
+        for section in ["Data grid", "Grouping", "Remote rows"] {
+            assert!(
+                titles.iter().any(|t| t == section),
+                "{section} in {titles:?}"
+            );
+        }
+        // Nothing found only by letters scattered across its words.
+        for noise in ["Button", "Label"] {
+            assert!(!titles.iter().any(|t| t == noise), "{titles:?}");
+        }
+
+        catalog.dispatch(
+            Event::KeyDown {
+                key: noa_gpui_core::Key::Escape,
+                modifiers: Default::default(),
+            },
+            &mut text,
+        );
+        settle(&mut catalog, &mut text, viewport);
+        assert!(!catalog.tree.contains(catalog.palette.clone().unwrap().0));
+        let button = catalog.search_button;
+        click(&mut catalog, &mut text, button, viewport);
+        catalog.dispatch(Event::Text("kbd".into()), &mut text);
+        // The widget is `Kbd`; the section is called Keycaps.
+        let titles = found(&catalog);
+        assert!(titles.iter().take(3).any(|t| t == "Keycaps"), "{titles:?}");
+    }
+
+    #[test]
+    fn the_sidebar_button_hides_and_shows_the_sidebar_as_the_view_menu_does() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        assert!(!catalog.tree.is_hidden(catalog.sidebar));
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        assert!(catalog.tree.is_hidden(catalog.sidebar));
+        let view = catalog.menus.iter().find(|m| m.title == "View").unwrap();
+        let item = view
+            .items
+            .iter()
+            .find(|i| i.label() == "Show Sidebar")
+            .unwrap();
+        assert!(
+            !item.is_checked(),
+            "the View menu still checks Show Sidebar"
+        );
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        assert!(!catalog.tree.is_hidden(catalog.sidebar));
+    }
+
+    #[test]
+    fn a_narrow_window_offers_the_sections_in_a_drawer() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        assert!(
+            catalog.tree.is_hidden(catalog.sidebar),
+            "no room for the sidebar"
+        );
+        // The cards fit beside nothing.
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        assert!(view.width >= 300.0 + 2.0 * CONTENT_PAD, "{view:?}");
+
+        // The View menu does not claim a sidebar that is not there.
+        let checked = |catalog: &Catalog| {
+            let view = catalog.menus.iter().find(|m| m.title == "View").unwrap();
+            let item = view.items.iter().find(|i| i.label() == "Show Sidebar");
+            item.unwrap().is_checked()
+        };
+        assert!(!checked(&catalog));
+
+        // Reading far down the page, then opening the drawer: it shows that section.
+        let index = catalog.section_index("Slider").unwrap();
+        catalog.scroll_to(index);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        let (sheet, nav, _) = catalog.nav_drawer.expect("a drawer of sections");
+        assert_eq!(catalog.tree.focused(), Some(nav));
+        settle(&mut catalog, &mut text, viewport);
+        let accessibility = catalog.tree.accessibility_update(1.0);
+        let list = catalog.tree.parent(nav).unwrap();
+        let list = catalog.tree.window_rect(list).unwrap();
+        let row = accessibility
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == noa_gpui_core::accesskit::Role::Link)
+            .filter(|(_, n)| n.is_selected() == Some(true) && n.label() == Some("Slider"))
+            .find_map(|(_, n)| n.bounds())
+            .unwrap();
+        assert!(
+            row.y0 as f32 >= list.y && row.y1 as f32 <= list.bottom(),
+            "the drawer opened with its highlighted section out of view"
+        );
+
+        // With the keyboard: from the section being read down one, then Return.
+        let key = |key| Event::KeyDown {
+            key,
+            modifiers: Default::default(),
+        };
+        catalog.dispatch(key(noa_gpui_core::Key::ArrowDown), &mut text);
+        catalog.dispatch(key(noa_gpui_core::Key::Enter), &mut text);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        // It scrolls the page there and slides away.
+        assert_eq!(
+            catalog.tree.get::<AnchorNav>(catalog.nav).unwrap().active(),
+            Some(index + 1)
+        );
+        settle(&mut catalog, &mut text, viewport);
+        assert!(!catalog.tree.contains(sheet));
+        assert!(catalog.nav_drawer.is_none());
+        assert_eq!(catalog.tree.focused(), Some(catalog.sidebar_button));
+
+        // Widening the window brings the sidebar back, and the menu's check.
+        Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
+        assert!(!catalog.tree.is_hidden(catalog.sidebar));
+        assert!(checked(&catalog));
+    }
+
+    #[test]
+    fn the_sidebar_follows_a_page_that_coasts_and_shows_where_it_is() {
+        use noa_gpui_core::widgets::ScrollView;
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        // A flick: the page keeps moving after the last wheel event, with no input.
+        let pos = Point::new(view.x + 40.0, view.y + 40.0);
+        let mut now = 0.0;
+        for _ in 0..6 {
+            catalog.tree.set_now(now);
+            catalog.dispatch(
+                Event::Wheel {
+                    pos,
+                    delta: Point::new(0.0, -400.0),
+                },
+                &mut text,
+            );
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            now += 1.0 / 60.0;
+        }
+        let after_input = catalog
+            .tree
+            .get::<ScrollView>(catalog.scroll)
+            .unwrap()
+            .offset();
+        for _ in 0..600 {
+            now += 1.0 / 60.0;
+            catalog.tree.animate(now, &mut text);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+        }
+        let offset = catalog
+            .tree
+            .get::<ScrollView>(catalog.scroll)
+            .unwrap()
+            .offset();
+        assert!(
+            offset > after_input,
+            "the page did not coast ({after_input} → {offset})"
+        );
+
+        let shown = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap().active();
+        // The section being read: the last whose top is above a third of the view.
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let line = view.y + CONTENT_PAD + view.height / 3.0;
+        let nav = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap();
+        let reading = (0..nav.anchor_count())
+            .rposition(|i| {
+                let section = nav.target(i).unwrap();
+                catalog.tree.window_rect(section).unwrap().y <= line
+            })
+            .unwrap();
+        assert_eq!(
+            shown,
+            Some(reading),
+            "the sidebar kept an old section highlighted"
+        );
+        assert!(shown.unwrap() > 3);
+
+        // And the highlighted section is in view in the sidebar.
+        let accessibility = catalog.tree.accessibility_update(1.0);
+        let row = accessibility
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == noa_gpui_core::accesskit::Role::Link && n.is_selected() == Some(true)
+            })
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        let sidebar = catalog.tree.window_rect(catalog.sidebar).unwrap();
+        assert!(
+            row.y0 as f32 >= sidebar.y && row.y1 as f32 <= sidebar.bottom(),
+            "the highlighted section is out of the sidebar's view"
+        );
+    }
+
+    #[test]
+    fn a_sidebar_shown_again_opens_at_the_section_being_read() {
+        // Read far down the page in a narrow window, where the sidebar is hidden…
+        let (mut catalog, mut text, narrow) = catalog_at(600.0);
+        let nav = catalog.nav;
+        let last = catalog.tree.get::<AnchorNav>(nav).unwrap().anchor_count() - 1;
+        AnchorNav::scroll_to(&mut catalog.tree, nav, last / 2);
+        settle(&mut catalog, &mut text, narrow);
+        let reading = catalog.tree.get::<AnchorNav>(nav).unwrap().active();
+        assert!(
+            reading.unwrap() > 20,
+            "the page did not go down: {reading:?}"
+        );
+
+        // …then widen it: the sidebar comes back showing where the reader is.
+        let wide = Size::new(1280.0, 800.0);
+        Screen::prepare(&mut catalog, wide, &mut text);
+        let accessibility = catalog.tree.accessibility_update(1.0);
+        let row = accessibility
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == noa_gpui_core::accesskit::Role::Link && n.is_selected() == Some(true)
+            })
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        let sidebar = catalog.tree.window_rect(catalog.sidebar).unwrap();
+        assert!(
+            row.y0 as f32 >= sidebar.y && row.y1 as f32 <= sidebar.bottom(),
+            "the highlighted section is out of the sidebar's view"
+        );
     }
 
     #[test]

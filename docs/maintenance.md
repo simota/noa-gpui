@@ -105,6 +105,54 @@ Playwright's Chromium ships SwiftShader's Vulkan driver. With
 `./scripts/verify.sh` runs the 19 GPU render tests. It is a software rasterizer: it does
 not stand in for real GPUs, but it catches what an adapter-less sandbox cannot.
 
+## Run: 2026-12-05 (catalog and mini OS UI)
+
+- Baseline: `b602731` (`main`). Screens checked before any change: the desktop
+  `--snapshot` (CPU) with `--replay` recordings, and the WebGL2 Web build in headless
+  Chromium driven by Playwright (mouse, wheel, keyboard) at 1280, 721, 719, 700, 390 and
+  360 px wide.
+- Walls found and what changed:
+  - Finding one of the catalog's 93 sections needed scrolling the sidebar or knowing ⌘K
+    (only in View). The header now has a search box (`HeaderButton`) that opens the
+    palette and shows its shortcut. Sections are listed by their bare title ("Go to …"
+    let any query with g, o or t match every section) and found by the types and
+    events their description and card captions name ("table" finds Data grid, Grouping,
+    Remote rows). `CommandPalette` keywords now match one word at a time, and
+    `empty_text` says what to try.
+  - The sidebar lost the reader: past its first screen the highlighted section was out
+    of sight, and after a flick the highlight stayed on an old section until the pointer
+    moved (momentum scrolls without input). `AnchorNav` keeps the highlight in view
+    (`UiTree::reveal`), and the catalog syncs it in `prepare`.
+  - Below about 600 px the 200 px sidebar left the content too narrow for a 300 px
+    card. Below 720 px the sidebar gives way to a header button that opens the sections
+    in a drawer, scrolled to the section being read. The palette narrows to the window.
+  - The mini OS dock did not show which apps were open, and the unread badge floated
+    beside its button. Each app's button now has a dot while it has a window open (also
+    said in its accessible name), and the badge sits on the Notifications button.
+- Checks: `./scripts/verify.sh --full` with SwiftShader (all nine);
+  `NOA_WEB_DIST=apps/web/dist ./apps/web/tests/run.sh` (parity 4/4, and 13/13 on each
+  backend). Each new test failed with only its fix taken out.
+- Not verified: a real GPU window, macOS and Windows, a screen reader, touch input,
+  the MSRV toolchain. A palette left open while the window is resized keeps the width it
+  opened with.
+
+### Trial: run the Web parity test after any change to a header or status line
+
+- Evidence (2026-12-05): the catalog's new header put the search box at the right end,
+  beside the renderer's name. "BrowserWebGpu" is longer than "Gl", so the box moved and
+  `render.e2e.mjs` failed on 3,691 pixels outside the strip it leaves out. The box now
+  sits next to the title.
+- Apply when a change touches a screen's header or anything laid out beside text that
+  differs between builds; keep such text at an end with nothing after it.
+
+### Trial: look at every overlay at the narrowest width the demo is checked at
+
+- Evidence (2026-12-05): the catalog at 390 px looked right until the palette opened;
+  its fixed 560 px ran off the screen. Screens were checked closed, not with their
+  overlays open.
+- Apply when changing layout for narrow windows: open each overlay the screen opens
+  (palette, drawer, menus) at that width before calling it done.
+
 ## Run: 2026-12-01 (bug sweep)
 
 - Baseline: `d7d4c5d` (`main`). `./scripts/verify.sh` before any change: fmt and Clippy

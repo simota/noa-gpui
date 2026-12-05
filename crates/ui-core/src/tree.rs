@@ -1081,6 +1081,11 @@ impl UiTree {
         self.shortcut_glyphs = glyphs;
     }
 
+    /// The window's size in the last [`UiTree::prepare`], if it has been laid out.
+    pub fn viewport(&self) -> Option<Size> {
+        self.viewport
+    }
+
     pub fn shortcut_glyphs(&self) -> bool {
         self.shortcut_glyphs
     }
@@ -2477,14 +2482,30 @@ impl UiTree {
         let Some(focused) = self.focused else {
             return;
         };
-        let ancestors: Vec<WidgetId> = self.ancestors(focused).skip(1).collect();
+        let Some(size) = self.layout(focused).map(|l| l.rect) else {
+            return;
+        };
+        self.reveal(focused, Rect::new(0.0, 0.0, size.width, size.height));
+    }
+
+    /// Scroll every ancestor of `id` that scrolls (innermost first) the least that
+    /// brings `rect`, in `id`'s own coordinates, into view. For a part of a widget that
+    /// the widget itself cannot scroll to, such as the highlighted entry of a long
+    /// list in a sidebar. Takes effect in the next frame.
+    pub fn reveal(&mut self, id: WidgetId, rect: Rect) {
+        let ancestors: Vec<WidgetId> = self.ancestors(id).skip(1).collect();
         for ancestor in ancestors {
             // Window coordinates, read again after each inner scroll.
-            let (Some(target), Some(origin)) =
-                (self.window_rect(focused), self.window_origin(ancestor))
+            let (Some(widget), Some(origin)) = (self.window_rect(id), self.window_origin(ancestor))
             else {
                 return;
             };
+            let target = Rect::new(
+                widget.x + rect.x,
+                widget.y + rect.y,
+                rect.width,
+                rect.height,
+            );
             let (now, reduce_motion) = (self.now, self.reduce_motion);
             let node = self.node_mut(ancestor).expect("ancestors are alive");
             let offset = node.widget.child_offset();
