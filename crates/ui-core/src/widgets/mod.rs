@@ -323,6 +323,18 @@ impl CachedText {
             self.size = store.size(id);
             return;
         }
+        // The text of several paragraphs changed, as with each edit of a text view:
+        // shape again only the paragraphs that differ. (A text of one paragraph is
+        // shaped whole either way, and `create` may copy another layout of it.)
+        if let (Some(id), Some((shaped, shaped_wrap))) = (self.layout, &mut self.key)
+            && store.layouts().buffer(id).lines.len() > 1
+            && store.retext(id, text, style, wrap)
+        {
+            text.clone_into(shaped);
+            *shaped_wrap = wrap_bits;
+            self.size = store.size(id);
+            return;
+        }
         self.release(store);
         let id = store.create(text, style, wrap);
         self.size = store.size(id);

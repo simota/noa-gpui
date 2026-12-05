@@ -9,8 +9,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cosmic_text::{
-    Align, Attrs, Buffer, Cursor, Family, FontSystem, Metrics, Shaping, Style, TextDecoration,
-    UnderlineStyle, Weight, fontdb,
+    Align, Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LineEnding, LineIter,
+    Metrics, Shaping, Style, TextDecoration, UnderlineStyle, Weight, fontdb,
 };
 use noa_gpui_scene::{Color, Rect, Size, TextLayoutId};
 
@@ -183,6 +183,8 @@ struct Layout {
     rich: bool,
     /// The backgrounds of a rich text's spans, by bytes.
     backgrounds: Vec<(Range<usize>, Color)>,
+    /// [`TextStore::fonts`] when it was shaped.
+    fonts: u32,
 }
 
 /// A glyph cluster: the bytes it shows and its box, a line high.
@@ -523,6 +525,9 @@ pub struct TextStore {
     /// checks that the layout really holds that text in that style and width. Small, as
     /// no layout keeps a key: see `recent_place`.
     recent: Vec<u32>,
+    /// How many fonts [`TextStore::load_font`] added: a layout shaped with fewer keeps
+    /// no paragraphs in [`TextStore::retext`].
+    fonts: u32,
 }
 
 const NO_LAYOUT: u32 = u32::MAX;
@@ -586,6 +591,7 @@ impl TextStore {
             family_names: Vec::new(),
             locale: options.locale,
             recent: Vec::new(),
+            fonts: 0,
         }
     }
 
@@ -601,6 +607,7 @@ impl TextStore {
         // Layouts made so far were shaped without the new font: text made from now on
         // must not copy them (characters they drew as missing may have glyphs now).
         self.recent.fill(NO_LAYOUT);
+        self.fonts += 1;
     }
 
     /// The operating system's locale with [`FontOptions::default`]. Use it to format dates
@@ -681,6 +688,7 @@ impl TextStore {
                 size: layout.size,
                 rich: false,
                 backgrounds: Vec::new(),
+                fonts: layout.fonts,
             };
             return self.layouts.insert(copy);
         }
@@ -694,6 +702,7 @@ impl TextStore {
             size,
             rich: false,
             backgrounds: Vec::new(),
+            fonts: self.fonts,
         });
         if let Some(place) = place {
             self.recent[place] = id.0;
@@ -778,6 +787,7 @@ impl TextStore {
             size,
             rich: true,
             backgrounds,
+            fonts: self.fonts,
         })
     }
 
@@ -845,6 +855,70 @@ impl TextStore {
             && made_with_style(buffer, attrs, style)
             && holds_text(buffer, text))
         .then_some(layout)
+    }
+
+    /// Give layout `id` the text `text`, shaping again only the paragraphs that differ
+    /// from those it holds (an edit in a long text changes one or a few). Afterwards the
+    /// layout is the one [`TextStore::create`] makes for `text` and `style` at
+    /// `max_width`: cosmic-text shapes and lays out each paragraph on its own, from its
+    /// text, its attributes and the buffer's width, metrics and alignment, and those of
+    /// the paragraphs kept are unchanged.
+    ///
+    /// Returns `false`, changing nothing, when `id` was made in another style, by
+    /// [`TextStore::create_rich`], or before a [`TextStore::load_font`] (its glyphs may
+    /// lack the new font): then the text has to be shaped anew.
+    pub fn retext(
+        &mut self,
+        id: TextLayoutId,
+        text: &str,
+        style: TextStyle,
+        max_width: Option<f32>,
+    ) -> bool {
+        let attrs = attrs_of(&self.family_names, style);
+        let layout = self.layouts.slots[id.0 as usize]
+            .as_mut()
+            .expect("text layout was removed");
+        if layout.rich
+            || layout.fonts != self.fonts
+            || !made_with_style(&layout.buffer, &attrs, style)
+        {
+            return false;
+        }
+        let lines = &mut layout.buffer.lines;
+        let (head, start, tail, paragraphs) = changed_paragraphs(lines, text);
+        let fresh = paragraphs.iter().map(|(range, ending)| {
+            BufferLine::new(
+                &text[range.clone()],
+                *ending,
+                AttrsList::new(&attrs),
+                Shaping::Advanced,
+            )
+        });
+        debug_assert!(paragraphs.first().is_none_or(|(r, _)| r.start == start));
+        let end = lines.len() - tail;
+        lines.splice(head..end, fresh);
+        let fresh = head..lines.len() - tail;
+        if line_align(style.align).is_some() {
+            // `lay_out` aligns the lines inside the widest one, which may have changed:
+            // start from unaligned lines, as `create` does.
+            for line in lines.iter_mut() {
+                line.set_align(None);
+            }
+        }
+        // `shape_until_scroll` only redoes lines it was told about (or invalidated
+        // ones) and stops reading layouts at the first line without one: lay the new
+        // lines out here. A change of width below lays every line out again.
+        for line in fresh {
+            layout.buffer.line_layout(&mut self.font_system, line);
+        }
+        layout.size = lay_out(
+            &mut layout.buffer,
+            &mut self.font_system,
+            style.align,
+            max_width,
+        );
+        self.layouts.modified();
+        true
     }
 
     /// Lay the text of `id` out again for another `max_width`, keeping its shaped glyphs
@@ -1054,6 +1128,116 @@ fn holds_text(buffer: &Buffer, text: &str) -> bool {
     rest.is_empty()
 }
 
+/// Which paragraphs of `lines` (a buffer's, made by `Buffer::set_text`) to keep for the
+/// text `text`, and the new paragraphs between them, as `set_text` would split `text`:
+/// `(head, start, tail, middle)` keeps the first `head` and the last `tail` lines, and
+/// puts the paragraphs `middle` (byte ranges of `text` and their endings, the first at
+/// byte `start`) between them. Only the bytes around the edit are split: a text of many
+/// paragraphs edited in one is compared, not split again.
+fn changed_paragraphs(
+    lines: &[BufferLine],
+    text: &str,
+) -> (usize, usize, usize, Vec<(Range<usize>, LineEnding)>) {
+    let bytes = text.as_bytes();
+    let old_len: usize = lines
+        .iter()
+        .map(|l| l.text().len() + l.ending().as_str().len())
+        .sum();
+    // The bytes the old text and `text` start with in common.
+    let mut same = 0;
+    for line in lines {
+        let mut whole = true;
+        for part in [line.text().as_bytes(), line.ending().as_str().as_bytes()] {
+            let theirs = &bytes[same.min(bytes.len())..(same + part.len()).min(bytes.len())];
+            let n = common_prefix(part, theirs);
+            same += n;
+            if n < part.len() {
+                whole = false;
+                break;
+            }
+        }
+        if !whole {
+            break;
+        }
+    }
+    // `set_text` splits a line where its ending starts, looking at the two bytes there
+    // (`\r\n` and `\n\r` are one ending each). A line is the same in `text` when those
+    // bytes are the same too; the last line (no ending) may go on in `text`.
+    let mut head = 0;
+    let mut start = 0;
+    for line in lines {
+        if line.ending() == LineEnding::None || start + line.text().len() + 2 > same {
+            break;
+        }
+        start += line.text().len() + line.ending().as_str().len();
+        head += 1;
+    }
+    // The bytes both end with, after the kept head.
+    let room = old_len.min(text.len()) - start;
+    let mut suffix = 0;
+    'lines: for line in lines[head..].iter().rev() {
+        for part in [line.ending().as_str().as_bytes(), line.text().as_bytes()] {
+            let end = text.len() - suffix;
+            let theirs = &bytes[end - part.len().min(end)..end];
+            let n = common_suffix(part, theirs);
+            suffix += n;
+            if n < part.len() {
+                break 'lines;
+            }
+        }
+    }
+    let suffix = suffix.min(room);
+    // Split `text` from the head on, until a paragraph starts in the common end where an
+    // old line starts: from there on the split is the old one, shifted.
+    let shift = text.len() as isize - old_len as isize;
+    let synced_from = text.len() - suffix;
+    let mut old_start = start;
+    let mut old_line = head;
+    let mut middle = Vec::new();
+    for (range, ending) in LineIter::new(&text[start..]) {
+        let at = start + range.start;
+        if at >= synced_from && at > start {
+            let wanted = (at as isize - shift) as usize;
+            while old_line < lines.len() && old_start < wanted {
+                old_start += lines[old_line].text().len() + lines[old_line].ending().as_str().len();
+                old_line += 1;
+            }
+            if old_start == wanted && old_line < lines.len() {
+                return (head, start, lines.len() - old_line, middle);
+            }
+        }
+        middle.push((at..start + range.end, ending));
+    }
+    if middle
+        .last()
+        .map_or(LineEnding::default(), |(_, ending)| *ending)
+        != LineEnding::None
+    {
+        middle.push((text.len()..text.len(), LineEnding::None));
+    }
+    (head, start, 0, middle)
+}
+
+fn common_prefix(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    if a[..n] == b[..n] {
+        return n;
+    }
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+fn common_suffix(a: &[u8], b: &[u8]) -> usize {
+    let n = a.len().min(b.len());
+    if a[a.len() - n..] == b[b.len() - n..] {
+        return n;
+    }
+    a.iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
 /// How cosmic-text lines up the lines of a text aligned as `align`: on its own for
 /// [`TextAlign::Start`].
 fn line_align(align: TextAlign) -> Option<Align> {
@@ -1099,6 +1283,87 @@ fn measure(buffer: &Buffer) -> Size {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `changed_paragraphs` keeps lines and splits only the middle: the lines it gives
+    /// must be those `Buffer::set_text` makes of the new text, text and ending, for
+    /// texts made mostly of line endings (where `\r\n` and `\n\r` join or split with an
+    /// edit next to them), every pair of such texts up to four bytes, and random edits.
+    #[test]
+    fn edited_paragraphs_are_split_as_set_text_splits_them() {
+        let split = |text: &str| {
+            let mut buffer = Buffer::new_empty(Metrics::new(10.0, 12.0));
+            buffer.set_text(text, &Attrs::new(), Shaping::Basic, None);
+            buffer
+                .lines
+                .iter()
+                .map(|l| (l.text().to_owned(), l.ending()))
+                .collect::<Vec<_>>()
+        };
+        let check = |old: &str, new: &str| {
+            let mut buffer = Buffer::new_empty(Metrics::new(10.0, 12.0));
+            buffer.set_text(old, &Attrs::new(), Shaping::Basic, None);
+            let lines = &buffer.lines;
+            let (head, start, tail, middle) = changed_paragraphs(lines, new);
+            let mut got: Vec<(String, LineEnding)> = lines[..head]
+                .iter()
+                .map(|l| (l.text().to_owned(), l.ending()))
+                .collect();
+            if let Some((range, _)) = middle.first() {
+                assert_eq!(range.start, start, "{old:?} -> {new:?}");
+            }
+            got.extend(middle.iter().map(|(r, e)| (new[r.clone()].to_owned(), *e)));
+            got.extend(
+                lines[lines.len() - tail..]
+                    .iter()
+                    .map(|l| (l.text().to_owned(), l.ending())),
+            );
+            assert_eq!(
+                got,
+                split(new),
+                "{old:?} -> {new:?} (head {head}, tail {tail})"
+            );
+        };
+        let alphabet = ["a", "\r", "\n", "é"];
+        let mut all = vec![String::new()];
+        for _ in 0..4 {
+            let longer: Vec<String> = all
+                .iter()
+                .filter(|t| t.chars().count() == all.last().unwrap().chars().count())
+                .flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}")))
+                .collect();
+            all.extend(longer);
+        }
+        for old in &all {
+            for new in &all {
+                check(old, new);
+            }
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = |n: usize| {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            (x.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 16) as usize % n
+        };
+        let pieces = ["ab", "\r", "\n", "\r\n", "\n\r", "x", "日本", ""];
+        for _ in 0..20_000 {
+            let old: String = (0..next(30)).map(|_| pieces[next(pieces.len())]).collect();
+            let mut new = old.clone();
+            for _ in 0..1 + next(2) {
+                let mut at = next(new.len() + 1);
+                while !new.is_char_boundary(at) {
+                    at -= 1;
+                }
+                let mut to = (at + next(4)).min(new.len());
+                while !new.is_char_boundary(to) {
+                    to += 1;
+                }
+                let inserted: String = (0..next(3)).map(|_| pieces[next(pieces.len())]).collect();
+                new.replace_range(at..to, &inserted);
+            }
+            check(&old, &new);
+        }
+    }
 
     #[test]
     fn layout_key_hashes_preserve_full_words_and_partial_tails() {
