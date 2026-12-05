@@ -125,6 +125,41 @@ fn core_crates_stay_free_of_gpu_and_window() {
     }
 }
 
+/// The GPU stays inside the renderer and the window system inside the platform crate.
+const ONLY_IN: [(&str, &str); 5] = [
+    ("wgpu", "noa-gpui-render-wgpu"),
+    ("glyphon", "noa-gpui-render-wgpu"),
+    ("winit", "noa-gpui-platform"),
+    ("accesskit_winit", "noa-gpui-platform"),
+    ("raw-window-handle", "noa-gpui-platform"),
+];
+
+fn misplaced(manifests: &[(&str, String)]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (krate, manifest) in manifests {
+        let deps = dependencies(manifest);
+        for (dep, home) in ONLY_IN {
+            if deps.contains(dep) && krate != &home {
+                found.push(format!("{krate} depends on {dep}, which belongs in {home}"));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn gpu_and_window_stay_in_their_crates() {
+    let manifests: Vec<_> = WORKSPACE.iter().map(|k| (*k, manifest(k))).collect();
+    let found = misplaced(&manifests);
+    assert!(found.is_empty(), "{found:?}");
+    let demo_with_wgpu = [("demo", "[dependencies]\nwgpu.workspace = true\n".to_owned())];
+    assert_eq!(
+        misplaced(&demo_with_wgpu).len(),
+        1,
+        "the check must catch a misplaced dependency"
+    );
+}
+
 #[test]
 fn reads_every_dependency_form() {
     let deps = dependencies(
