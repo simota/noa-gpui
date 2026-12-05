@@ -54,7 +54,8 @@ impl PaletteCommand {
         self
     }
 
-    /// Searched but not shown.
+    /// Searched but not shown. Separate words with spaces: a query matches one keyword
+    /// at a time, so a long list does not match letters scattered across its words.
     pub fn keywords(mut self, keywords: impl Into<String>) -> Self {
         self.keywords = keywords.into();
         self
@@ -241,6 +242,8 @@ fn is_subsequence(pattern: &[char], text: &[char]) -> bool {
 }
 
 const WIDTH: f32 = 560.0;
+/// Space kept on either side in a window narrower than the palette.
+const SIDE: f32 = 8.0;
 const FIELD_H: f32 = 52.0;
 const FIELD_LEFT: f32 = 44.0;
 const FIELD_RIGHT: f32 = 16.0;
@@ -364,6 +367,10 @@ pub struct CommandPalette {
     details: Vec<CachedText>,
     keycaps: Vec<Vec<CachedText>>,
     empty_text: CachedText,
+    /// [`WIDTH`], or less in a narrow window (see [`CommandPalette::open`]).
+    width: f32,
+    /// What the list says when nothing matches.
+    empty: String,
     query: String,
     /// For each command, how recently it was chosen (0: last), if it was.
     recency: Vec<Option<usize>>,
@@ -390,6 +397,8 @@ impl CommandPalette {
             details: (0..n).map(|_| CachedText::default()).collect(),
             keycaps: (0..n).map(|_| Vec::new()).collect(),
             empty_text: CachedText::default(),
+            width: WIDTH,
+            empty: EMPTY.to_owned(),
             query: String::new(),
             recency: vec![None; n],
         };
@@ -421,6 +430,13 @@ impl CommandPalette {
         self
     }
 
+    /// What the list says when nothing matches the query: "No matching commands" by
+    /// default. Say what can be searched for, so the person can try again.
+    pub fn empty_text(mut self, text: impl Into<String>) -> Self {
+        self.empty = text.into();
+        self
+    }
+
     pub fn query(mut self, query: impl Into<String>) -> Self {
         self.line.edit.editor.set_text(&query.into());
         self.filter();
@@ -435,8 +451,14 @@ impl CommandPalette {
 
     /// Opens with keyboard focus. Shortcuts are written as [`UiTree::shortcut_glyphs`]
     /// writes them.
+    /// In a window narrower than the palette, it narrows to leave a margin on either
+    /// side.
     pub fn open(mut self, tree: &mut UiTree) -> WidgetId {
         self.set_glyphs(tree.shortcut_glyphs());
+        if let Some(viewport) = tree.viewport() {
+            self.width = WIDTH.min(viewport.width - 2.0 * SIDE).max(FIELD_LEFT * 4.0);
+            self.line.width = self.width;
+        }
         let placement = Placement::Sheet { top: self.top };
         // Dismissed by a click outside, which is consumed, as a menu is.
         let id = tree.open_overlay(self, placement, OverlayOptions::MENU);
@@ -489,9 +511,14 @@ impl CommandPalette {
                     ));
                 }
                 // Keywords find a command too, ranked below title matches.
-                let m = fuzzy_match(&query, &c.keywords)?;
+                let score = c
+                    .keywords
+                    .split_whitespace()
+                    .filter_map(|k| fuzzy_match(&query, k))
+                    .map(|m| m.score)
+                    .max()?;
                 Some((
-                    m.score - 100,
+                    score - 100,
                     Found {
                         command,
                         ranges: Vec::new(),
@@ -535,7 +562,7 @@ impl CommandPalette {
     /// `p` is in widget coordinates; returns an index into `found`.
     fn row_at(&self, p: Point) -> Option<usize> {
         let y = p.y - self.list_top();
-        if y < 0.0 || p.x < LIST_PAD || p.x > WIDTH - LIST_PAD {
+        if y < 0.0 || p.x < LIST_PAD || p.x > self.width - LIST_PAD {
             return None;
         }
         let row = (y / ROW_H) as usize;
@@ -706,9 +733,13 @@ impl Widget for CommandPalette {
             shape_keycaps(cx.text, &self.keys[i], &mut self.keycaps[i]);
             self.keycaps[i].truncate(self.keys[i].len());
         }
-        self.empty_text
-            .shape(cx.text, EMPTY, TextStyle::new(14.0), None);
-        Size::new(WIDTH, self.height())
+        self.empty_text.shape(
+            cx.text,
+            &self.empty,
+            TextStyle::new(14.0).align(noa_gpui_text::TextAlign::Center),
+            Some(self.width - 2.0 * (LIST_PAD + ROW_INSET)),
+        );
+        Size::new(self.width, self.height())
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
@@ -727,21 +758,21 @@ impl Widget for CommandPalette {
         cx.push_clip(Rect::new(
             FIELD_LEFT - 2.0,
             0.0,
-            WIDTH - FIELD_LEFT - FIELD_RIGHT + 4.0,
+            self.width - FIELD_LEFT - FIELD_RIGHT + 4.0,
             FIELD_H,
         ));
         let focused = cx.is_focused();
         self.line.edit.paint(cx, self.text_origin(), focused);
         cx.pop_clip();
         let line = cx.color(Role::Separator);
-        cx.fill_rect(Rect::new(0.0, FIELD_H, WIDTH, 1.0), line);
+        cx.fill_rect(Rect::new(0.0, FIELD_H, self.width, 1.0), line);
 
         let top = self.list_top();
         if self.found.is_empty() {
             if let Some(layout) = self.empty_text.layout() {
                 let size = self.empty_text.size();
                 let at = Point::new(
-                    (WIDTH - size.width) / 2.0,
+                    (self.width - size.width) / 2.0,
                     top + (ROW_H - size.height) / 2.0,
                 );
                 cx.text(
@@ -757,7 +788,7 @@ impl Widget for CommandPalette {
             let rect = Rect::new(
                 LIST_PAD,
                 top + row as f32 * ROW_H,
-                WIDTH - 2.0 * LIST_PAD,
+                self.width - 2.0 * LIST_PAD,
                 ROW_H,
             );
             self.paint_row(cx, rect, &self.found[index], index == self.highlight);
@@ -767,7 +798,7 @@ impl Widget for CommandPalette {
             let length = (track * rows as f32 / self.found.len() as f32).max(16.0);
             let max_first = (self.found.len() - rows) as f32;
             let y = top + (track - length) * self.first as f32 / max_first;
-            let thumb = Rect::new(WIDTH - 5.0, y, 3.0, length);
+            let thumb = Rect::new(self.width - 5.0, y, 3.0, length);
             cx.rounded_rect(thumb, 1.5, muted.with_alpha(0.5), Border::default());
         }
     }
@@ -893,7 +924,7 @@ impl Widget for CommandPalette {
                 node.set_bounds(accesskit::Rect {
                     x0: f64::from(LIST_PAD),
                     y0: f64::from(y),
-                    x1: f64::from(WIDTH - LIST_PAD),
+                    x1: f64::from(self.width - LIST_PAD),
                     y1: f64::from(y + ROW_H),
                 });
                 node.add_action(accesskit::Action::Click);

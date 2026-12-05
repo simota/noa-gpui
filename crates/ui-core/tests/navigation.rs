@@ -264,6 +264,61 @@ fn a_checked_command_shows_a_checkmark_and_reads_as_checked() {
     assert_eq!((toggled(0), toggled(1)), (None, Some(Toggled::True)));
 }
 
+#[test]
+fn keywords_match_one_at_a_time_and_say_what_to_try_when_nothing_matches() {
+    let mut h = Harness::new();
+    let commands = vec![
+        PaletteCommand::new("Data grid").keywords("TableView TableData"),
+        // Holds t, a, b, l, e in order, but across its words.
+        PaletteCommand::new("Buttons").keywords("Tab Label Toggle"),
+    ];
+    let id = CommandPalette::new(commands)
+        .empty_text("Try a component name, such as Table.")
+        .open(&mut h.tree);
+    h.prepare();
+    h.type_text("table");
+    assert_eq!(palette(&h, id).matches(), [0]);
+
+    h.type_text("zzz");
+    assert!(palette(&h, id).matches().is_empty());
+    let says = h.tree.display_list().commands().iter().any(|c| match c {
+        DrawCommand::Text { layout, .. } => {
+            h.text.layouts().buffer(*layout).lines[0].text()
+                == "Try a component name, such as Table."
+        }
+        _ => false,
+    });
+    assert!(says, "the empty list does not say what to try");
+}
+
+#[test]
+fn the_palette_fits_a_narrow_window() {
+    let mut h = Harness::new();
+    let narrow = Size::new(390.0, 600.0);
+    h.tree.prepare(narrow, &mut h.text);
+    let id = CommandPalette::new(commands()).open(&mut h.tree);
+    h.tree.prepare(narrow, &mut h.text);
+    let rect = h.rect(id);
+    assert_eq!((rect.x, rect.right()), (8.0, 382.0), "{rect:?}");
+    // Its rows still take clicks across the narrower width.
+    let row = Point::new(rect.x + 30.0, rect.y + 52.0 + 1.0 + 8.0 + 20.0);
+    h.tree.dispatch(
+        Event::PointerDown {
+            pos: row,
+            button: PointerButton::Primary,
+        },
+        &mut h.text,
+    );
+    h.tree.dispatch(
+        Event::PointerUp {
+            pos: row,
+            button: PointerButton::Primary,
+        },
+        &mut h.text,
+    );
+    assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(0)]);
+}
+
 fn palette(h: &Harness, id: WidgetId) -> &CommandPalette {
     h.tree.get::<CommandPalette>(id).unwrap()
 }
@@ -635,6 +690,83 @@ fn the_anchor_nav_follows_the_scroll_position() {
     AnchorNav::sync(&mut h.tree, nav);
     assert_eq!(active(&h, nav), Some(3));
     assert!(!AnchorNav::sync(&mut h.tree, nav));
+}
+
+#[test]
+fn a_long_anchor_nav_keeps_the_highlighted_anchor_in_its_sidebar_view() {
+    let mut h = Harness::new();
+    let row = h.add(Container::new(Style {
+        flex_direction: FlexDirection::Row,
+        ..Default::default()
+    }));
+    let sidebar = h.add_to(
+        row,
+        ScrollView::new(Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: length(160.0),
+                height: length(120.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        }),
+    );
+    let scroll = h.add_to(
+        row,
+        ScrollView::new(Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: length(400.0),
+                height: length(300.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        }),
+    );
+    let sections: Vec<WidgetId> = (0..12)
+        .map(|_| h.add_to(scroll, Harness::sized(400.0, 300.0)))
+        .collect();
+    let mut nav = AnchorNav::new(scroll);
+    for (i, &s) in sections.iter().enumerate() {
+        if i % 4 == 0 {
+            nav = nav.heading(format!("GROUP {}", i / 4));
+        }
+        nav = nav.anchor(format!("Section {i}"), s);
+    }
+    let nav = h.add_to(sidebar, nav);
+    let sidebar_offset = |h: &Harness| h.tree.get::<ScrollView>(sidebar).unwrap().offset();
+    let highlighted_row = |h: &Harness| {
+        let accessibility = h.tree.accessibility_update(1.0);
+        let bounds = accessibility
+            .nodes
+            .iter()
+            .find(|(_, n)| n.is_selected() == Some(true))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        (bounds.y0 as f32, bounds.y1 as f32)
+    };
+    assert_eq!(sidebar_offset(&h), 0.0);
+
+    // Reading far down the page: the sidebar scrolls to show the highlighted anchor.
+    scroll_by(&mut h, scroll, 2950.0);
+    assert!(AnchorNav::sync(&mut h.tree, nav));
+    h.prepare();
+    assert_eq!(active(&h, nav), Some(10));
+    let offset = sidebar_offset(&h);
+    assert!(offset > 0.0, "the sidebar did not follow");
+    // In window coordinates.
+    let (top, bottom) = highlighted_row(&h);
+    let view = h.rect(sidebar);
+    assert!(
+        top >= view.y && bottom <= view.bottom(),
+        "the highlighted row ({top}..{bottom}) is outside the sidebar ({view:?})"
+    );
+
+    // Choosing an anchor (from a menu or a palette) reveals it the same way.
+    AnchorNav::scroll_to(&mut h.tree, nav, 0);
+    h.prepare();
+    assert_eq!(active(&h, nav), Some(0));
+    assert_eq!(sidebar_offset(&h), 0.0, "back at the top, with its heading");
 }
 
 #[test]
