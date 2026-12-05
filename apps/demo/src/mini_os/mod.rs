@@ -207,12 +207,29 @@ enum App {
     },
 }
 
+impl App {
+    /// As in [`APPS`].
+    fn name(&self) -> &'static str {
+        match self {
+            App::Finder { .. } => "Finder",
+            App::Notes { .. } => "Notes",
+            App::Calculator { .. } => "Calculator",
+            App::Settings { .. } => "Settings",
+        }
+    }
+}
+
+/// The diameter of the dot below a running app's button.
+const RUNNING_DOT: f32 = 5.0;
+
 pub struct MiniOs {
     tree: UiTree,
     manager: WindowManager,
     menu_bar: WidgetId,
     menus: Vec<MenuBarMenu>,
     launcher: Vec<WidgetId>,
+    /// The dot below each app's button, shown while it has a window open.
+    running: Vec<WidgetId>,
     status: WidgetId,
     apps: Vec<(WidgetId, App)>,
     about: Option<WidgetId>,
@@ -364,25 +381,65 @@ impl MiniOs {
             })
             .background(Role::Surface),
         );
-        let launcher = APPS
+        // Each app's button with a dot below it while the app has a window open, as a
+        // dock marks the apps that are running.
+        let (launcher, running) = APPS
             .iter()
             .map(|app| {
-                tree.insert(
+                let slot = tree.insert(
                     Some(bar),
+                    Container::new(Style {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::CENTER,
+                        gap: LayoutSize {
+                            width: length(0.0),
+                            height: length(3.0),
+                        },
+                        ..Default::default()
+                    }),
+                );
+                let button = tree.insert(
+                    Some(slot),
                     Button::new(*app)
                         .style(ButtonStyle::Textured)
                         .tooltip(format!("Open {app}")),
-                )
+                );
+                let dot = tree.insert(
+                    Some(slot),
+                    Container::new(Style {
+                        size: LayoutSize {
+                            width: length(RUNNING_DOT),
+                            height: length(RUNNING_DOT),
+                        },
+                        ..Default::default()
+                    })
+                    .radius(RUNNING_DOT / 2.0),
+                );
+                (button, dot)
             })
-            .collect();
+            .unzip();
         let status = tree.insert(Some(bar), Label::new("").font_size(11.0).color(Role::Muted));
-        let bell = tree.insert(
+        // The unread count sits on the button's corner, as on an app icon.
+        let bell_slot = tree.insert(
             Some(bar),
+            Container::new(Style {
+                // The dots' row below the app buttons, so all the buttons line up.
+                padding: LayoutRect {
+                    left: length(0.0),
+                    right: length(0.0),
+                    top: length(0.0),
+                    bottom: length(RUNNING_DOT + 3.0),
+                },
+                ..Default::default()
+            }),
+        );
+        let bell = tree.insert(
+            Some(bell_slot),
             Button::new("Notifications")
                 .style(ButtonStyle::Textured)
                 .tooltip("Notification Center"),
         );
-        let badge = tree.insert(Some(bar), Badge::count(0));
+        let badge = tree.insert(Some(bell_slot), Badge::count(0).attached());
         let mut os = Self {
             meter: Meter::default(),
             tree,
@@ -390,6 +447,7 @@ impl MiniOs {
             menu_bar,
             menus,
             launcher,
+            running,
             status,
             apps: Vec::new(),
             about: None,
@@ -691,9 +749,25 @@ impl MiniOs {
     }
 
     fn update_status(&mut self) {
-        let text = format!("{} windows", self.apps.len());
+        let text = match self.apps.len() {
+            1 => "1 window open".to_owned(),
+            n => format!("{n} windows open"),
+        };
         self.tree
             .update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
+        for (i, app) in APPS.iter().enumerate() {
+            let open = self.apps.iter().filter(|(_, a)| a.name() == *app).count();
+            let fill = (open > 0).then(|| Role::Text.into());
+            self.tree
+                .update::<Container, _>(self.running[i], |c, cx| c.set_background(cx, fill));
+            // Said, not only shown.
+            let label = match open {
+                0 => (*app).to_owned(),
+                1 => format!("{app}, 1 window open"),
+                n => format!("{app}, {n} windows open"),
+            };
+            self.tree.set_accessible_label(self.launcher[i], label);
+        }
     }
 
     fn about(&mut self) {
@@ -1402,6 +1476,48 @@ mod tests {
             calc.press(key);
         }
         calc.display()
+    }
+
+    #[test]
+    fn the_dock_marks_the_apps_with_a_window_open_and_says_so() {
+        let (mut os, mut text) = setup();
+        let dot_drawn = |os: &MiniOs, app: usize| {
+            let dot = os.tree.window_rect(os.running[app]).unwrap();
+            os.tree.display_list().commands().iter().any(|c| {
+                matches!(c, noa_gpui_scene::DrawCommand::Quad { rect, .. }
+                    if (rect.x - dot.x).abs() < 0.5 && (rect.y - dot.y).abs() < 0.5
+                        && (rect.width - dot.width).abs() < 0.5)
+            })
+        };
+        let label = |os: &MiniOs, app: usize| {
+            os.tree
+                .accessible_label(os.launcher[app])
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // Finder and Notes are open at start; Calculator is not.
+        assert!(dot_drawn(&os, 0) && dot_drawn(&os, 1));
+        assert!(!dot_drawn(&os, 2));
+        assert_eq!(label(&os, 1), "Notes, 1 window open");
+        assert_eq!(label(&os, 2), "Calculator");
+
+        let calculator = os.launcher[2];
+        click(&mut os, &mut text, calculator);
+        assert!(dot_drawn(&os, 2));
+        assert_eq!(label(&os, 2), "Calculator, 1 window open");
+        os.launch("Notes");
+        assert_eq!(label(&os, 1), "Notes, 2 windows open");
+
+        let window = os
+            .apps
+            .iter()
+            .find(|(_, a)| a.name() == "Calculator")
+            .unwrap()
+            .0;
+        os.closed(window);
+        os.prepare(VIEWPORT, &mut text);
+        assert!(!dot_drawn(&os, 2));
+        assert_eq!(label(&os, 2), "Calculator");
     }
 
     #[test]
