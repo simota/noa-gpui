@@ -2581,3 +2581,23 @@ fn a_drag_ended_by_the_tree_ends_its_sources_capture() {
         );
     }
 }
+
+#[test]
+fn a_widget_disabled_mid_press_and_moved_before_a_frame_is_told_in_its_new_tree() {
+    for hide in [false, true] {
+        let (mut tree, mut text, id, log, pos) = grip(true);
+        let button = PointerButton::Primary;
+        tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+        if hide {
+            tree.set_hidden(id, true);
+        } else {
+            tree.set_enabled(id, false);
+        }
+        let subtree = tree.take_subtree(id).unwrap();
+        tree.prepare(VIEWPORT, &mut text);
+        let mut other = UiTree::new();
+        other.insert_subtree(None, subtree);
+        other.prepare(VIEWPORT, &mut text);
+        assert_eq!(take(&log), ["down", "lost"], "hide: {hide}");
+    }
+}

@@ -233,6 +233,8 @@ impl Widget for NavItem {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         match event {
+            // Hidden or disabled mid-press: its release is no click.
+            Event::CaptureLost => self.pressed = false,
             Event::PointerDown {
                 button: PointerButton::Primary,
                 ..
@@ -534,11 +536,12 @@ impl Widget for HeaderButton {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if self.pressed && !cx.has_capture() {
-            self.pressed = false;
-            cx.request_paint();
-        }
         match event {
+            Event::CaptureLost => {
+                if std::mem::take(&mut self.pressed) {
+                    cx.request_paint();
+                }
+            }
             Event::HoverChanged(_) => cx.request_paint(),
             Event::PointerDown {
                 button: PointerButton::Primary,

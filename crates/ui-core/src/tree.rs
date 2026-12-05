@@ -519,7 +519,11 @@ impl UiTree {
     fn detach(&mut self, id: WidgetId) -> Subtree {
         let node = self.take_node(id);
         self.layout.remove(node.layout_id);
-        let lost_capture = self.captured == Some(id);
+        // Held now, or taken away (disabled or hidden) and not told yet: it is told in
+        // the tree it goes to.
+        let queued = self.capture_lost.len();
+        self.capture_lost.retain(|&lost| lost != id);
+        let lost_capture = self.captured == Some(id) || self.capture_lost.len() != queued;
         for state in [&mut self.focused, &mut self.hovered, &mut self.captured] {
             if *state == Some(id) {
                 *state = None;
@@ -898,6 +902,8 @@ impl UiTree {
         request: &accesskit::ActionRequest,
         text: &mut TextStore,
     ) {
+        // An action is input too: presses interrupted since end first.
+        self.deliver_capture_losses(text);
         let Some(id) = self.widget_for_access_id(request.target_node) else {
             return;
         };
