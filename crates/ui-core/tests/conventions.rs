@@ -33,7 +33,9 @@ fn files(dir: &str, extensions: &[&str]) -> Vec<(String, String)> {
                     .strip_prefix(root())
                     .unwrap_or(&path)
                     .display()
-                    .to_string();
+                    .to_string()
+                    // Compared with `/`-separated constants on every platform.
+                    .replace('\\', "/");
                 out.push((name, text));
             }
         }
