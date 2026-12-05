@@ -557,11 +557,8 @@ impl Widget for Terminal {
                 }
                 cx.set_handled();
             }
+            Event::CaptureLost => self.drag = None,
             Event::PointerMove { pos } => {
-                if !cx.has_capture() {
-                    // Disabling or hiding the widget took the capture without a PointerUp.
-                    self.drag = None;
-                }
                 let Some(anchor) = self.drag else {
                     return;
                 };

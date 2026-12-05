@@ -597,13 +597,15 @@ impl Widget for InnerWindow {
                 cx.request_focus();
                 cx.set_handled();
             }
-            Event::PointerMove { pos } => {
-                if !cx.has_capture() {
-                    // Hiding (minimizing) or disabling the window took the capture
-                    // without a PointerUp: the press is over.
-                    self.pressed_button = None;
-                    self.gesture = None;
+            // Hiding (minimizing) or disabling the window, among others: the press is
+            // over.
+            Event::CaptureLost => {
+                if self.pressed_button.take().is_some() {
+                    cx.request_paint();
                 }
+                self.gesture = None;
+            }
+            Event::PointerMove { pos } => {
                 if let Some(button) = self.pressed_button {
                     let over = self.button_at(cx.local(*pos)) == Some(button);
                     if over != self.button_hovered {
@@ -882,6 +884,12 @@ impl Widget for Desktop {
                     if self.dock_item_at(cx.local(*pos)) == Some(pressed) {
                         cx.emit(DockClicked(pressed));
                     }
+                }
+            }
+            // The desktop was disabled or hidden mid-press: its release is no click.
+            Event::CaptureLost => {
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
                 }
             }
             Event::ActivateItem(i) if *i < self.dock.len() => cx.emit(DockClicked(*i)),

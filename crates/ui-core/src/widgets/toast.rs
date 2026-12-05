@@ -266,11 +266,12 @@ impl Widget for Toast {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.pressed.is_some() && !cx.has_capture() {
-            self.pressed = None;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if self.pressed.take().is_some() {
+                cx.request_paint();
+            }
+            return;
         }
         match event {
             Event::AnimationFrame { now } => {

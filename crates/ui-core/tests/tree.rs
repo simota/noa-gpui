@@ -2402,3 +2402,182 @@ fn a_box_shadow_is_one_shape_in_window_coordinates() {
         )]
     );
 }
+
+/// Captures the pointer on a primary press, releases it on a primary release only if
+/// told to, starts a drag on a move with Alt held, and notes the events that matter.
+struct Grip {
+    log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+    releases: bool,
+}
+
+impl noa_gpui_core::Widget for Grip {
+    fn style(&self) -> Style {
+        fixed(80.0, 40.0)
+    }
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+    fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+        let name = match event {
+            Event::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                cx.capture_pointer();
+                "down"
+            }
+            Event::PointerDown { .. } => "other down",
+            Event::PointerUp {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                if self.releases {
+                    cx.release_pointer();
+                }
+                "up"
+            }
+            Event::PointerUp { .. } => "other up",
+            Event::PointerMove { .. } if cx.modifiers().alt && cx.has_capture() => {
+                cx.start_drag(DragData::Text("grip".into()));
+                "drag"
+            }
+            Event::DragEnd { .. } => "drag end",
+            Event::CaptureLost => {
+                assert!(!cx.has_capture(), "the capture is gone when it is reported");
+                "lost"
+            }
+            _ => return,
+        };
+        self.log.borrow_mut().push(name);
+    }
+}
+
+type Log = std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>;
+
+fn grip(releases: bool) -> (UiTree, TextStore, WidgetId, Log, Point) {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let log = Log::default();
+    let id = tree.insert(
+        Some(root),
+        Grip {
+            log: log.clone(),
+            releases,
+        },
+    );
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = center(&tree, id);
+    (tree, text, id, log, pos)
+}
+
+fn take(log: &Log) -> Vec<&'static str> {
+    std::mem::take(&mut *log.borrow_mut())
+}
+
+#[test]
+fn a_widget_that_releases_its_capture_is_not_told_it_lost_it() {
+    let (mut tree, mut text, _, log, pos) = grip(true);
+    click(&mut tree, &mut text, pos);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["down", "up"]);
+}
+
+#[test]
+fn a_capture_the_tree_ends_is_reported_right_after_the_release() {
+    let (mut tree, mut text, _, log, pos) = grip(false);
+    click(&mut tree, &mut text, pos);
+    assert_eq!(take(&log), ["down", "up", "lost"]);
+    // The release of another button also ends the capture.
+    let button = PointerButton::Primary;
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    let button = PointerButton::Secondary;
+    tree.dispatch(Event::PointerUp { pos, button }, &mut text);
+    assert_eq!(take(&log), ["down", "other up", "lost"]);
+}
+
+#[test]
+fn disabling_or_hiding_a_pressed_widget_tells_it_before_the_next_frame() {
+    for hide in [false, true] {
+        let (mut tree, mut text, id, log, pos) = grip(true);
+        let root = tree.root().unwrap();
+        let button = PointerButton::Primary;
+        tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+        // Through an ancestor: what changes is whether the widget can still be pressed.
+        if hide {
+            tree.set_hidden(id, true);
+        } else {
+            tree.set_enabled(root, false);
+        }
+        assert!(
+            tree.needs_update(VIEWPORT),
+            "hide: {hide}: the loss needs a frame"
+        );
+        tree.prepare(VIEWPORT, &mut text);
+        assert_eq!(take(&log), ["down", "lost"], "hide: {hide}");
+        tree.prepare(VIEWPORT, &mut text);
+        assert_eq!(take(&log), Vec::<&str>::new(), "hide: {hide}: only once");
+    }
+}
+
+#[test]
+fn a_lost_capture_is_reported_before_the_next_input_or_animation_frame() {
+    let (mut tree, mut text, id, log, pos) = grip(true);
+    let button = PointerButton::Primary;
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    tree.set_enabled(id, false);
+    tree.set_enabled(id, true);
+    // Pressed again before any frame: the old press ends before the new one starts,
+    // and the new one keeps its capture.
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    assert_eq!(take(&log), ["down", "lost", "down"]);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), Vec::<&str>::new());
+    tree.set_hidden(id, true);
+    tree.set_hidden(id, false);
+    tree.animate(1.0, &mut text);
+    assert_eq!(take(&log), ["lost"]);
+}
+
+#[test]
+fn a_widget_moved_to_another_tree_mid_press_is_told_there() {
+    let (mut tree, mut text, id, log, pos) = grip(true);
+    let button = PointerButton::Primary;
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    let subtree = tree.take_subtree(id).unwrap();
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["down"]);
+    let mut other = UiTree::new();
+    other.insert_subtree(None, subtree);
+    other.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["lost"]);
+}
+
+#[test]
+fn a_drag_ended_by_the_tree_ends_its_sources_capture() {
+    for escape in [false, true] {
+        let (mut tree, mut text, _, log, pos) = grip(true);
+        let button = PointerButton::Primary;
+        tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+        tree.dispatch(
+            Event::ModifiersChanged(Modifiers {
+                alt: true,
+                ..Default::default()
+            }),
+            &mut text,
+        );
+        let away = Point::new(pos.x + 100.0, pos.y + 100.0);
+        tree.dispatch(Event::PointerMove { pos: away }, &mut text);
+        tree.dispatch(Event::PointerMove { pos: away }, &mut text);
+        if escape {
+            key(&mut tree, &mut text, Key::Escape, false);
+        } else {
+            tree.dispatch(Event::PointerUp { pos: away, button }, &mut text);
+        }
+        let log = take(&log);
+        assert_eq!(log.first(), Some(&"down"), "escape: {escape}");
+        assert_eq!(
+            &log[log.len() - 2..],
+            ["drag end", "lost"],
+            "escape: {escape}: {log:?}"
+        );
+    }
+}

@@ -402,11 +402,6 @@ impl DatePicker {
                 cx.capture_pointer();
                 true
             }
-            Event::PointerMove { .. } if self.range_dragging && !cx.has_capture() => {
-                // Disabling or hiding the widget took the capture without a PointerUp.
-                self.range_dragging = false;
-                true
-            }
             Event::PointerMove { pos } if self.range_dragging => {
                 if let Some(day) = self.day_at(calendar, cx.local(*pos)) {
                     let date = day_date(self, day);
@@ -774,11 +769,13 @@ impl DatePicker {
     }
 
     fn graphical_event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.dragging.is_some() && !cx.has_capture() {
-            self.dragging = None;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press, or the drag across days, is over.
+            self.range_dragging = false;
+            if self.dragging.take().is_some() {
+                cx.request_paint();
+            }
+            return;
         }
         if self.days_range.is_some() && self.range_event(cx, event) {
             return;
@@ -890,11 +887,12 @@ impl DatePicker {
     }
 
     fn text_event(&mut self, cx: &mut EventCx, event: &Event) {
-        // Disabling or hiding the widget took the capture without a PointerUp: the
-        // press is over.
-        if self.stepper_pressed.is_some() && !cx.has_capture() {
-            self.stepper_pressed = None;
-            cx.request_paint();
+        if let Event::CaptureLost = event {
+            // The press is over.
+            if self.stepper_pressed.take().is_some() {
+                cx.request_paint();
+            }
+            return;
         }
         match event {
             Event::PointerDown {

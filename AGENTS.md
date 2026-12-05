@@ -8,6 +8,7 @@ These are the rules for agents working in this repository. For the structure and
 - `noa-gpui-core` and below (`noa-gpui-scene` / `noa-gpui-text` / `noa-gpui-layout` / `noa-gpui-core`) do not depend on the GPU or windows. Keep wgpu inside `noa-gpui-render-wgpu`, and winit and OS integration inside `noa-gpui-platform`
 - On the Web, WebGL2 is the lowest common denominator. Do not make Compute Shaders or Storage Buffers mandatory in the rendering pipeline (docs/architecture.md §2)
 - Put new Widgets in `crates/ui-core/src/widgets/`, add tests to the matching group in `crates/ui-core/tests/`, and add a catalog example to the matching group in `apps/demo/src/catalog/`
+- A Widget that captures the pointer ends its press or drag on `Event::CaptureLost` (sent whenever the capture ends without the Widget's own `release_pointer`), not by checking `cx.has_capture()` on later events. Test it by disabling or hiding the Widget mid-press (docs/architecture.md, "The end of a press")
 - Change only what the task needs. Put unrelated fixes in a separate pull request
 
 ## Coding

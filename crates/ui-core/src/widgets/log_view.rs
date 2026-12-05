@@ -717,10 +717,7 @@ impl Widget for LogView {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerMove { .. } if self.dragging && !cx.has_capture() => {
-                // Disabling or hiding the widget took the capture without a PointerUp.
-                self.dragging = false;
-            }
+            Event::CaptureLost => self.dragging = false,
             Event::PointerMove { pos } if self.dragging => {
                 let p = cx.local(*pos);
                 let v = self.viewport();

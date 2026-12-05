@@ -462,10 +462,10 @@ impl Widget for SplitView {
                 self.dragging = Some((a, b, p - at));
                 cx.capture_pointer();
             }
-            Event::PointerMove { .. } if self.dragging.is_some() && !cx.has_capture() => {
-                // Disabling or hiding the widget took the capture without a PointerUp.
-                self.dragging = None;
-                cx.request_paint();
+            Event::CaptureLost => {
+                if self.dragging.take().is_some() {
+                    cx.request_paint();
+                }
             }
             Event::PointerMove { pos } => {
                 if let Some((a, b, grab)) = self.dragging {
@@ -1021,6 +1021,11 @@ impl TabView {
     fn document_event(&mut self, cx: &mut EventCx, event: &Event) {
         let n = self.titles.len();
         match event {
+            Event::CaptureLost => {
+                if std::mem::replace(&mut self.press, TabPress::None) != TabPress::None {
+                    cx.request_paint();
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -1051,11 +1056,6 @@ impl TabView {
                 }
             }
             Event::PointerMove { pos } => {
-                if !cx.has_capture() && self.press != TabPress::None {
-                    // Disabling or hiding the widget took the capture without a PointerUp.
-                    self.press = TabPress::None;
-                    cx.request_paint();
-                }
                 let p = cx.local(*pos);
                 if self.hover != Some(p) {
                     self.hover = Some(p);

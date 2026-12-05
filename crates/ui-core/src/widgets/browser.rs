@@ -338,7 +338,7 @@ impl Widget for BrowserView {
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
         match event {
-            Event::AnimationFrame { .. } => {
+            Event::AnimationFrame { .. } | Event::CaptureLost => {
                 self.sideways.event(cx, event);
                 for column in &mut self.columns {
                     column.event(cx, event);

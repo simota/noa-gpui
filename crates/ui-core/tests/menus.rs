@@ -713,3 +713,32 @@ fn arrows_in_an_empty_menu_highlight_nothing() {
         }
     }
 }
+
+#[test]
+fn a_toolbar_button_pressed_before_the_toolbar_was_hidden_is_not_clicked_by_a_later_release() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let back = center(tb(&h, t).item_rect(0).unwrap());
+    let pos = Point::new(origin.x + back.x, origin.y + back.y);
+    h.press(pos, PointerButton::Primary);
+    h.tree.set_hidden(t, true);
+    h.prepare();
+    h.tree.set_hidden(t, false);
+    h.prepare();
+    let before = format!("{:?}", h.tree.display_list().commands());
+    // Pressing and releasing elsewhere draws the toolbar as it was never pressed.
+    let mut fresh = Harness::new();
+    let u = toolbar(&mut fresh, 800.0);
+    fresh.tree.set_hidden(u, true);
+    fresh.prepare();
+    fresh.tree.set_hidden(u, false);
+    fresh.prepare();
+    assert_eq!(
+        before,
+        format!("{:?}", fresh.tree.display_list().commands()),
+        "drawn unpressed"
+    );
+    h.release(pos, PointerButton::Primary);
+    assert!(values::<ToolbarItemClicked>(&h.messages()).is_empty());
+}

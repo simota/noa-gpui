@@ -381,11 +381,6 @@ impl EdgeScroll {
         now: f64,
     ) -> Option<Point> {
         let (p, last) = self.at?;
-        if !cx.has_capture() {
-            // The drag ended without a PointerUp (the list was disabled or hidden).
-            self.at = None;
-            return None;
-        }
         let rate = Self::rate(viewport, scroller, p);
         // Long frames (or the first one) move at most a 30th of a second's worth.
         let dt = (now - last).clamp(0.0, 1.0 / 30.0) as f32;

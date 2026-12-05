@@ -826,3 +826,28 @@ fn another_button_pressed_mid_drag_does_not_make_the_window_jump() {
     h.up(to);
     assert_eq!(h.rect(a).x, start.x + 40.0);
 }
+
+#[test]
+fn a_dock_item_pressed_before_the_desktop_was_disabled_is_not_clicked_by_a_later_release() {
+    let mut h = Harness::new();
+    let b = h.open("Beta", Rect::new(200.0, 120.0, 300.0, 200.0));
+    h.manager.minimize(&mut h.tree, b);
+    h.pump();
+    let desktop = h.manager.desktop();
+    let item = h
+        .tree
+        .get::<Desktop>(desktop)
+        .unwrap()
+        .dock_item_rect(0)
+        .unwrap();
+    let pos = Point::new(item.x + item.width / 2.0, item.y + item.height / 2.0);
+    h.down(pos);
+    h.tree.set_enabled(desktop, false);
+    h.prepare();
+    h.tree.set_enabled(desktop, true);
+    h.prepare();
+    // The release of that press, after the desktop came back: no click.
+    h.up(pos);
+    h.pump();
+    assert!(h.manager.is_minimized(b), "the press ended when disabled");
+}
