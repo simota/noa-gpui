@@ -235,6 +235,13 @@ BENCH_ROWS=10000 cargo bench -p noa-gpui-core --bench styling
 For a stylesheet (type, class, ID, state, descendant and child selectors, `:nth-child`, `:not()`, `!important`), prints the time of `UiTree::set_stylesheet`, which re-resolves every Widget, and the time of one frame when the pointer moves to a different row every frame.
 
 ```sh
+cargo bench -p noa-gpui-core --bench text_view                   # Editing a 10,000-line text
+BENCH_LINES=100000 cargo bench -p noa-gpui-core --bench text_view
+```
+
+Prints the time of one frame per keystroke in a text view, from input handling to `UiTree::prepare`: typing at the start, middle and end, Backspace, Enter, pasting lines, IME composition and undo. Fails if any frame exceeds 16ms.
+
+```sh
 cargo bench -p noa-gpui-render-wgpu --features native --bench gpu_frame   # CPU / GPU time of a full repaint (GPU required)
 ```
 
