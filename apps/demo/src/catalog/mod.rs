@@ -165,6 +165,9 @@ pub struct Catalog {
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
+    /// The sidebar has just been shown again: after the next layout, scroll it to the
+    /// section being read, which it could not do while it was hidden.
+    reveal_in_sidebar: bool,
     /// For each section, what the command palette also finds it by.
     keywords: Vec<String>,
     system_menus_changed: bool,
@@ -406,6 +409,7 @@ impl Catalog {
             compact: false,
             nav_drawer: None,
             reveal_in_drawer: false,
+            reveal_in_sidebar: false,
             keywords,
             system_menus_changed: false,
             status_item: StatusItem {
@@ -732,6 +736,9 @@ impl Catalog {
 
     fn apply_width(&mut self) {
         let shown = self.sidebar_visible && !self.narrow;
+        if shown && self.tree.is_hidden(self.sidebar) {
+            self.reveal_in_sidebar = true;
+        }
         self.tree.set_hidden(self.sidebar, !shown);
         self.tree.set_hidden(self.status, self.compact);
         let hint = SIDEBAR_SHORTCUT.label(self.tree.shortcut_glyphs());
@@ -916,6 +923,10 @@ impl Screen for Catalog {
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
+        if std::mem::take(&mut self.reveal_in_sidebar) {
+            AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
+            again = true;
+        }
         if std::mem::take(&mut self.reveal_in_drawer)
             && let Some((_, nav, _)) = self.nav_drawer
         {
@@ -1999,6 +2010,39 @@ mod tests {
         assert!(shown.unwrap() > 3);
 
         // And the highlighted section is in view in the sidebar.
+        let accessibility = catalog.tree.accessibility_update(1.0);
+        let row = accessibility
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == noa_gpui_core::accesskit::Role::Link && n.is_selected() == Some(true)
+            })
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        let sidebar = catalog.tree.window_rect(catalog.sidebar).unwrap();
+        assert!(
+            row.y0 as f32 >= sidebar.y && row.y1 as f32 <= sidebar.bottom(),
+            "the highlighted section is out of the sidebar's view"
+        );
+    }
+
+    #[test]
+    fn a_sidebar_shown_again_opens_at_the_section_being_read() {
+        // Read far down the page in a narrow window, where the sidebar is hidden…
+        let (mut catalog, mut text, narrow) = catalog_at(600.0);
+        let nav = catalog.nav;
+        let last = catalog.tree.get::<AnchorNav>(nav).unwrap().anchor_count() - 1;
+        AnchorNav::scroll_to(&mut catalog.tree, nav, last / 2);
+        settle(&mut catalog, &mut text, narrow);
+        let reading = catalog.tree.get::<AnchorNav>(nav).unwrap().active();
+        assert!(
+            reading.unwrap() > 20,
+            "the page did not go down: {reading:?}"
+        );
+
+        // …then widen it: the sidebar comes back showing where the reader is.
+        let wide = Size::new(1280.0, 800.0);
+        Screen::prepare(&mut catalog, wide, &mut text);
         let accessibility = catalog.tree.accessibility_update(1.0);
         let row = accessibility
             .nodes
