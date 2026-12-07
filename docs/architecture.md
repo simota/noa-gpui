@@ -25,7 +25,7 @@ Current architecture, enforced invariants, and cross-platform bridges of `noa-gp
 
 ## 1. Technology Stack
 
-Only 2D GPU/CPU rendering, the widget tree, and small OS bridges are built in-house. Versions below match root `Cargo.toml` (workspace `0.2.1`, MSRV Rust `1.90`):
+Only 2D GPU/CPU rendering, the widget tree, and small OS bridges are built in-house. Versions below match root `Cargo.toml` (workspace `0.3.0`, MSRV Rust `1.90`):
 
 | Layer | Technology | Role |
 | --- | --- | --- |
@@ -175,7 +175,7 @@ A widget that calls `EventCx::capture_pointer()` and does not release it itself 
 
 ## 7. Cargo Features and Web Build Strategy
 
-External apps depend only on `noa-gpui-platform` (`version = "0.2.1"`), enabling exactly one backend feature per build:
+External apps depend only on `noa-gpui-platform` (`version = "0.3.0"`), enabling exactly one backend feature per build:
 
 - **Desktop:** `features = ["native"]` (on Linux X11 with native WebKitGTK `WebView`, use `features = ["webview-linux"]`, which implies `native`).
 - **Web (`wasm32-unknown-unknown`):** Two separate Wasm builds (`webgpu` and `webgl2`, built by `./apps/web/build.sh`).
