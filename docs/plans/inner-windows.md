@@ -1,6 +1,6 @@
 # Design: multiple windows inside a window (desktop-like container)
 
-A container that lays out child windows inside an OS window, behaving like OS windows. Status: implemented ([#16](https://github.com/simota/noa-gpui/issues/16)). Decisions made during implementation, and the points changed from this design, are in the appendix of `docs/architecture.md`.
+A container that lays out child windows inside an OS window, behaving like OS windows. Status: implemented ([#16](https://github.com/simota/noa-gpui/issues/16)). Later additions (pointer shapes via `Widget::cursor` and saving/restoring `InnerWindow` position, size, and maximization via `ViewState`) are noted inline below; see [docs/architecture.md](../architecture.md) and [docs/decisions-archive.md](../decisions-archive.md) for implementation decisions.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ pub enum WindowEvent { Activated(WidgetId), Closed(WidgetId), TornOff { window: 
 ```
 
 - `InnerWindow` emits interactions as `WindowGesture` (title bar drag amount, edge and corner drag amount, buttons, being pressed). `InnerWindow` holds its position and size and reflects them in the style's absolute positioning (`position: absolute` and `inset`). The controller decides the position with `tree.update::<InnerWindow>` (snapping, confinement to the area, minimum size).
-- Stacking order moves the child to the end with `UiTree::move_child` (`crates/ui-core/src/tree.rs:581`). Minimizing uses `UiTree::set_hidden`; `Desktop` draws the dock items and takes the pointer with `Widget::claims_pointer`. The snap preview is drawn above the children with `Widget::paint_over`.
+- Stacking order moves the child to the end with `UiTree::move_child` (later `UiTree::bring_to_front` in `crates/ui-core/src/tree.rs`). Minimizing uses `UiTree::set_hidden`; `Desktop` draws the dock items and takes the pointer with `Widget::claims_pointer`. The snap preview is drawn above the children with `Widget::paint_over`.
 
 ## Additions to the tree (`UiTree`)
 
@@ -49,7 +49,7 @@ pub enum WindowEvent { Activated(WidgetId), Closed(WidgetId), TornOff { window: 
 ## Behavior
 
 - Move: drag the title bar. Constrained so that the title bar always stays inside the container. Double-click toggles between maximized and restored.
-- Resize: 4 edges and 4 corners (grab width 6px). Respects the minimum size. The pointer shape is not changed this time because there is no Cursor API.
+- Resize: 4 edges and 4 corners (grab width 6px). Respects the minimum size. *(Initial scope did not change the pointer shape; later `Widget::cursor` added edge/corner resize cursors.)*
 - Activation: bring to front with a click or the window-switching key. Inactive windows draw their title bar faded.
 - Maximize: the whole container excluding the dock. Remembers the original position and size.
 - Minimize: hide the window and add an item (the title) to the dock. Clicking the item restores the window and activates it.
@@ -76,4 +76,4 @@ pub enum WindowEvent { Activated(WidgetId), Closed(WidgetId), TornOff { window: 
 
 ## Not included
 
-Window open/close animations (genie effect, etc.), saving and restoring placement, windows grouped into tabs, virtual desktops, tiling finer than halves, touch input, changing the pointer shape, dragging between multiple `Desktop`s.
+Window open/close animations (genie effect, etc.), windows grouped into tabs, virtual desktops, tiling finer than halves, touch input, dragging between multiple `Desktop`s. *(Two items originally excluded here were implemented later: saving and restoring `InnerWindow` position, size, and maximization via `ViewState` / `Widget::save_state`, and edge/corner resize pointer shapes via `Widget::cursor`.)*

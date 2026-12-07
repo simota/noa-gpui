@@ -54,6 +54,6 @@ Design: [docs/architecture.md, "Web Clipboard Support"](../architecture.md#appen
 
 Not verified:
 
-- The WebGPU build in a browser: in headless Chromium (SwiftShader) it panics in the renderer (`createBuffer ... mappedAtCreation` from glyphon) before and after this change alike, so the clipboard test cannot run there. The clipboard code has no backend-specific parts, and the WebGPU build passes clippy.
+- The WebGPU build in a browser: at the time of this plan, headless Chromium (SwiftShader) panicked before reaching clipboard tests. *(Resolved later in [webgpu-parity.md](webgpu-parity.md); `apps/web/tests/run.sh` now runs `clipboard.e2e.mjs` and all other Web e2e suites on both WebGPU and WebGL2.)*
 - Firefox and Safari: not run. Safari's rules for clipboard events on a hidden text area and for `navigator.clipboard` are stricter; the `copy` event path is the one meant for it.
 - Real OS clipboard managers: headless Chromium keeps its own clipboard; the test uses a second page as the other application.

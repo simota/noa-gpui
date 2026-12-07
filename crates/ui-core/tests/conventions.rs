@@ -334,6 +334,263 @@ fn the_feature_map_names_paths_and_tests_that_exist() {
     );
 }
 
+/// The `cargo bench -p <crate> --bench <name>` targets named in docs/feature-map.md.
+fn feature_map_bench_targets(map: &str) -> Vec<(String, String)> {
+    let mut targets = Vec::new();
+    for command in map.split('`').filter(|t| t.starts_with("cargo bench -p ")) {
+        let words: Vec<_> = command.split_whitespace().collect();
+        if words.len() < 4 {
+            continue;
+        }
+        let krate = words[3];
+        for pair in words.windows(2) {
+            if pair[0] == "--bench" {
+                targets.push((krate.to_owned(), pair[1].to_owned()));
+            }
+        }
+    }
+    targets
+}
+
+/// Every integration test and benchmark in `crates/` is listed in docs/feature-map.md,
+/// and every `--bench` target named there exists.
+#[test]
+fn every_integration_test_and_bench_is_in_the_feature_map() {
+    let map = fs::read_to_string(root().join("docs/feature-map.md")).unwrap();
+    let listed: BTreeSet<String> = feature_map_paths(&map).into_iter().collect();
+    let missing_paths: Vec<_> = files("crates", &["rs"])
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| name.contains("/tests/") || name.contains("/benches/"))
+        .filter(|name| !listed.contains(name))
+        .collect();
+    assert!(
+        missing_paths.is_empty(),
+        "integration tests or benches missing from docs/feature-map.md: {missing_paths:?}"
+    );
+    let bench_targets = feature_map_bench_targets(&map);
+    assert!(!bench_targets.is_empty());
+    let missing_benches: Vec<_> = bench_targets
+        .iter()
+        .filter(|(krate, bench)| {
+            !crate_dir(krate)
+                .join("benches")
+                .join(format!("{bench}.rs"))
+                .exists()
+        })
+        .collect();
+    assert!(
+        missing_benches.is_empty(),
+        "docs/feature-map.md runs bench targets that do not exist: {missing_benches:?}"
+    );
+}
+
+fn heading_slug(heading: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in heading.trim().chars() {
+        let ch = ch.to_ascii_lowercase();
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            slug.push(ch);
+            prev_dash = false;
+        } else if (ch == '-' || ch.is_whitespace()) && !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    slug.trim_end_matches('-').to_owned()
+}
+
+fn markdown_headings(md: &str) -> BTreeSet<String> {
+    let mut slugs = BTreeSet::new();
+    let mut in_fence = false;
+    for line in md.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence && trimmed.starts_with('#') {
+            let text = trimmed.trim_start_matches('#');
+            if text.starts_with(' ') {
+                slugs.insert(heading_slug(text));
+            }
+        }
+    }
+    slugs
+}
+
+fn relative_markdown_links(md: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    let mut in_fence = false;
+    for line in md.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(open) = rest.find("](") {
+            let after = &rest[open + 2..];
+            let Some(close) = after.find(')') else {
+                break;
+            };
+            let target = after[..close].trim();
+            if !target.is_empty()
+                && !target.starts_with("http://")
+                && !target.starts_with("https://")
+                && !target.starts_with("mailto:")
+            {
+                links.push(target.to_owned());
+            }
+            rest = &after[close + 1..];
+        }
+    }
+    links
+}
+
+fn broken_links_in_doc(doc_rel: &str, text: &str, base_dir: &Path) -> Vec<String> {
+    let mut broken = Vec::new();
+    let doc_dir = base_dir
+        .join(doc_rel)
+        .parent()
+        .unwrap_or(base_dir)
+        .to_path_buf();
+    for link in relative_markdown_links(text) {
+        let (path_part, anchor) = match link.split_once('#') {
+            Some((p, a)) => (p, Some(a)),
+            None => (link.as_str(), None),
+        };
+        let target_path = if path_part.is_empty() {
+            base_dir.join(doc_rel)
+        } else {
+            doc_dir.join(path_part)
+        };
+        if !target_path.exists() {
+            broken.push(format!("{doc_rel}: missing link target `{link}`"));
+            continue;
+        }
+        if let Some(anchor) = anchor
+            && let Ok(target_md) = fs::read_to_string(&target_path)
+            && !markdown_headings(&target_md).contains(anchor)
+        {
+            broken.push(format!("{doc_rel}: missing anchor `#{anchor}` in `{link}`"));
+        }
+    }
+    broken
+}
+
+/// Relative links and `#anchor` references in repository docs resolve to existing files
+/// and headings, and `docs/architecture.md` keeps `#phase-4-measurements` for `site/index.html`.
+#[test]
+fn docs_markdown_links_and_anchors_exist() {
+    let base = root();
+    let mut docs = vec![
+        (
+            "README.md".to_owned(),
+            fs::read_to_string(base.join("README.md")).unwrap(),
+        ),
+        (
+            "AGENTS.md".to_owned(),
+            fs::read_to_string(base.join("AGENTS.md")).unwrap(),
+        ),
+    ];
+    docs.extend(files("docs", &["md"]));
+    let broken: Vec<_> = docs
+        .iter()
+        .flat_map(|(rel, text)| broken_links_in_doc(rel, text, &base))
+        .collect();
+    assert!(
+        broken.is_empty(),
+        "broken doc links:\n{}",
+        broken.join("\n")
+    );
+    let arch = fs::read_to_string(base.join("docs/architecture.md")).unwrap();
+    assert!(
+        markdown_headings(&arch).contains("phase-4-measurements"),
+        "docs/architecture.md must keep #phase-4-measurements (linked by site/index.html)"
+    );
+}
+
+fn workspace_version(cargo_toml: &str) -> Option<String> {
+    let mut in_pkg = false;
+    for line in cargo_toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_pkg = line == "[workspace.package]";
+            continue;
+        }
+        if in_pkg
+            && let Some(rest) = line.strip_prefix("version")
+            && let Some((_, rhs)) = rest.split_once('=')
+        {
+            return Some(rhs.trim().trim_matches('"').to_owned());
+        }
+    }
+    None
+}
+
+fn readme_platform_version(readme: &str) -> Option<String> {
+    for line in readme.lines().map(str::trim) {
+        if line.starts_with("noa-gpui-platform")
+            && let Some((_, rest)) = line.split_once("version")
+            && let Some((_, rhs)) = rest.split_once('"')
+            && let Some((ver, _)) = rhs.split_once('"')
+        {
+            return Some(ver.to_owned());
+        }
+    }
+    None
+}
+
+/// The `noa-gpui-platform` version shown in README.md matches `[workspace.package].version`.
+#[test]
+fn readme_uses_current_workspace_version() {
+    let cargo = fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let readme = fs::read_to_string(root().join("README.md")).unwrap();
+    let expected = workspace_version(&cargo).expect("workspace.package version");
+    let shown = readme_platform_version(&readme).expect("README noa-gpui-platform version");
+    assert_eq!(
+        shown, expected,
+        "README.md shows noa-gpui-platform {shown}, but Cargo.toml is {expected}"
+    );
+}
+
+fn styling_theme_roles(styling_rs: &str) -> BTreeSet<String> {
+    let mut roles = BTreeSet::new();
+    for line in styling_rs.lines().map(str::trim) {
+        if line.contains("=> Role::")
+            && let Some(rest) = line.strip_prefix('"')
+            && let Some((name, _)) = rest.split_once('"')
+        {
+            roles.insert(name.to_owned());
+        }
+    }
+    roles
+}
+
+fn missing_theme_roles(styling_rs: &str, styling_md: &str) -> Vec<String> {
+    styling_theme_roles(styling_rs)
+        .into_iter()
+        .filter(|role| !styling_md.contains(&format!("`{role}`")))
+        .collect()
+}
+
+/// Every `theme(role)` name accepted by `crates/ui-core/src/styling.rs` is listed in `docs/styling.md`.
+#[test]
+fn styling_doc_lists_every_theme_role() {
+    let rs = fs::read_to_string(root().join("crates/ui-core/src/styling.rs")).unwrap();
+    let md = fs::read_to_string(root().join("docs/styling.md")).unwrap();
+    let roles = styling_theme_roles(&rs);
+    assert!(roles.len() >= 10, "found only {roles:?}");
+    let missing = missing_theme_roles(&rs, &md);
+    assert!(
+        missing.is_empty(),
+        "docs/styling.md omits theme(role) names: {missing:?}"
+    );
+}
+
 // The checks above must fail on the violations they are for.
 
 #[test]
@@ -402,5 +659,31 @@ fn the_checks_catch_what_they_are_for() {
             ("noa-gpui-core".to_owned(), "layout".to_owned()),
             ("noa-gpui-core".to_owned(), "containers".to_owned())
         ]
+    );
+    assert_eq!(
+        feature_map_bench_targets("`cargo bench -p noa-gpui-core --bench text_view`"),
+        [("noa-gpui-core".to_owned(), "text_view".to_owned())]
+    );
+    assert_eq!(
+        broken_links_in_doc(
+            "README.md",
+            "See [missing](docs/does-not-exist.md) and [bad](docs/styling.md#no-such-heading).",
+            &root()
+        )
+        .len(),
+        2
+    );
+    assert_eq!(
+        readme_platform_version(
+            r#"noa-gpui-platform = { version = "0.1", features = ["native"] }"#
+        ),
+        Some("0.1".to_owned())
+    );
+    assert_eq!(
+        missing_theme_roles(
+            "\"accent\" => Role::Accent,\n\"muted\" => Role::Muted,\n",
+            "Use `accent`."
+        ),
+        ["muted"]
     );
 }

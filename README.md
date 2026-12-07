@@ -4,49 +4,26 @@ A cross-platform UI framework written in Rust, with its own 2D renderer on top o
 
 > **Status:** Phases 1, 2, and 4 (rendering, UI Core, optimization) and the macOS standard UI components ([#15](https://github.com/simota/noa-gpui/issues/15)) are implemented. On Desktop and the Web (WebGPU / WebGL2), the following work.
 >
-> - Widget Tree, layout with Taffy, incremental updates, Hit Testing, Focus management
-> - Component foundations: pointer shapes (an I-beam over text; resize cursors for dividers, column borders, and window edges and corners; a grabbing hand while dragging), themes (designs Flat + Vibrancy / Big Sur / Liquid Glass / Aero / Metro / Fluent 2 / Noa, light / dark, accent color, an increase-contrast setting), disabled state, overlays (menus, popovers, modals), animation (a reduce-motion setting), focus groups and shortcuts, text selection, undo, and clipboard, drag and drop, tooltips
-> - Layout containers: Container, StackView, GridView, GroupBox, SplitView, TabView (`documents` gives editor- or browser-style document tabs: close buttons, a + button, reordering by drag and keyboard, an unsaved marker; `TabView::add_tab` / `close_tab` open and close a tab together with its page), DisclosureGroup, ScrollView, VisualEffectView
-> - Text: Label (multi-line center and end alignment), TextField, SecureTextField, SearchField, TokenField, ComboBox, TextView, LogView (an ever-growing monospaced log, with per-line colors, search, and copy), Terminal (a VT100 / xterm screen; on desktop macOS and Linux, `noa_gpui_platform::Pty` connects it to a program in a pseudo-terminal)
-> - Buttons: Button (the various macOS styles, default / cancel), Checkbox, RadioGroup, Switch, Disclosure, PopUpButton, PullDownButton, ComboButton, SegmentedControl
-> - Value input and status display: Slider, Stepper, ColorWell, DatePicker (`DateFormat` picks the order of the date fields, the separators, and the 12-hour clock from the locale), PathControl, ProgressBar, Spinner, LevelIndicator, Image, SvgIcon (vector icons drawn from SVG paths or small SVG files; [#18](https://github.com/simota/noa-gpui/issues/18))
-> - Additional input components: NumberInput (number parsing, clamping to a range, scrubbing, a built-in Stepper), ShortcutRecorder, FormField (label, required marker, help text, error message), InlineEditableLabel (also supports in-place renaming in OutlineView and CollectionView), FindBar (find and replace in TextView / TextArea, with case sensitivity, whole words, and regular expressions), range selection for Slider, period selection for DatePicker, leading and trailing accessories for TextField, completion lists for TokenField / ComboBox (dynamically fetched candidates, highlighting of the matched part, multiple selection) ([#19](https://github.com/simota/noa-gpui/issues/19))
-> - Data display: TableView (showing and hiding columns from the header's right-click menu, `column_chooser` / `set_column_visible`; hidden columns are not drawn, are excluded from focus, copy, export, and filtering, and are included in the saved view state), OutlineView (sidebar; adding, removing, and moving items, reordering selected items by drag and moving them to another folder `ItemsMoved`, exporting the hierarchy with `items`), CollectionView (reordering selected items by drag), BrowserView, RuleEditor
-> - Menus and things shown above windows: context menus, MenuBar, Toolbar, Alert, Sheet, Popover, Panel, color panel, font panel
-> - Windows inside a window: Desktop, InnerWindow, WindowManager (move, resize, stacking order, snapping, dock, per-window modals) ([#16](https://github.com/simota/noa-gpui/issues/16))
-> - Notifications and status display: Toast, NotificationBanner, Badge, Tag, Kbd, Skeleton, HoverCard, EmptyState, StatusBar ([#20](https://github.com/simota/noa-gpui/issues/20))
-> - Navigation and commands: CommandPalette (⌘K / ⇧⌘P, fuzzy search, keywords matched word by word, an `empty_text` that says what to try, narrowing to fit a narrow window; `RecentCommands` puts recently chosen commands first; `menu_commands` turns menu bar items, including submenus, directly into commands), AnchorNav (navigation linked to the scroll position, keeping the highlighted anchor in view in a scrolling sidebar), PathControl as breadcrumbs (long hierarchies collapse the middle into "…"), a navigation rail for SplitView (collapses the sidebar to icon width) ([#21](https://github.com/simota/noa-gpui/issues/21))
-> - Layout container extensions: cards (a GroupBox style), Accordion (a mode with only one open at a time), Drawer (Sheet) sliding in from the window edge, wrapping and aspect ratio for Container, ResizableBox (shares resize handling with InnerWindow), pinning group rows to the top in TableView / OutlineView ([#22](https://github.com/simota/noa-gpui/issues/22))
-> - Data display extensions: PropertyGrid (an inspector that lays out an editing control per type), DescriptionList (label and value pairs), a data grid for TableView (per-cell focus, range selection, in-place editing, frozen columns), following the end in ScrollView, FileDropZone (dropping files and opening a file dialog) ([#23](https://github.com/simota/noa-gpui/issues/23))
-> - Charts and table data exchange: Chart (line, bar, stacked bar `stacked` (the axis fits the total, and the readout includes the total), sparkline; reading values by hover and arrow keys, choosing an item by click, live display by appending at the end and discarding old values, showing and hiding series by clicking the legend or with number keys), copying from TableView (⌘C copies the selected rows or cells as tab-separated text), exporting the whole displayed table as CSV / TSV (`TableView::export_text`; with a header row, following the current filter and sort) and importing with `TableText::read` (Export CSV… / Import CSV… in the demo's data grid), paste, cut, and clear in the data grid (exchanging cell ranges with spreadsheet software; a single value fills the whole selected range), fill down and right with ⌘D / ⌘R, undo and redo of cell changes (⌘Z / ⇧⌘Z; each edit, paste, cut, clear, and fill is one step), type-to-select (typing the start of a name selects a row), auto-scrolling at the view edge while dragging to reorder rows or select a cell range, truncating cells that do not fit the column width with "…" (end, middle, start; a truncated cell shows its full text in a tooltip)
-> - Grouping table rows: `Grouping::by(column)` wraps any `TableData` in `GroupedData`, with a group row before each group that counts its rows and shows aggregates (`Aggregate::{Count, Sum, Average, Min, Max}`) in their columns (with `TableView::group_row_cells`); groups fold with `Grouping::toggle_at` on `GroupRowClicked`, and the table sorts and filters rows within their groups
-> - Rows loaded a page at a time: `RemoteRows::new(total, page_size)` gives a `TableView` data whose rows are asked for only when drawn (`on_request` wakes the app, `take_requests` hands out the pages, `fulfill` stores them, `TableView::data_changed` redraws); rows on their way show `CellLook::Loading`. `TableView::sorts_rows(false)` leaves sorting to the source, `reset` drops the pages after the source's order changed and refuses pages fetched for the old order
-> - CSS-like styling (Noa Style): selectors on Widget type, ID, class, and state, combinators, cascade and inheritance, `@media`, and variables declaratively override layout and rendering. Background, border, and corner radius work on any Widget (including custom Widgets), and text inputs can also change the border and text color and size. On desktop, the sheet is loaded from a file and reapplied on the spot every time it is saved (`App::watch_stylesheet`, the demo's `--stylesheet`) ([docs/styling.md](docs/styling.md))
-> - Filtering: `set_filter_text` on TableView and OutlineView (shows only the rows and items that contain every word in the search field; case-insensitive, highlights the matched part, and keeps the order, the scroll position, and the selection of displayed rows; OutlineView expands the parents of matching items to show them, and when the filter is cleared it shows the selected item in its place), `set_filter` on TableView (column conditions; `RuleEditor::matcher` passes a rule editor's conditions as is)
-> - Saving and restoring view state: what the user arranged by hand (table column widths, order, and hidden columns, SplitView divider positions and collapsed panes, selected tabs, expanded DisclosureGroups and OutlineView items, ScrollView positions, InnerWindow position, size, and maximization) is written to `ViewState` per name attached to a Widget (`UiTree::set_autosave_name`; corresponds to macOS's autosave name) and restored at the next launch. Windows opened later are also restored when they are given a name. On desktop, `App::autosave_view_state` handles reading and writing the file as well as the main window's size and position (the demo's `--view-state`); on the Web, `App::autosave_view_state_in_browser` keeps it in the browser's `localStorage`, written when the page is hidden or left (the Web demo keeps each scene's; `?view-state=off` starts afresh)
+> - Component foundations: pointer shapes (`Widget::cursor`), themes (Flat + Vibrancy / Big Sur / Liquid Glass / Aero / Metro / Fluent 2 / Noa, light/dark, accent, increase-contrast), soft Gaussian box shadows (`PaintCx::box_shadow`), disabled state, overlays (menus, popovers, modals), animation (`reduce-motion`), focus groups & shortcuts, text selection, undo, clipboard, drag and drop, tooltips
+> - Layout containers: `Container`, `StackView`, `GridView`, `GroupBox` (incl. cards), `SplitView` (incl. navigation rail), `TabView` (incl. document tabs `documents` / `add_tab` / `close_tab`), `DisclosureGroup`, `Accordion`, `Drawer` (`Sheet`), `ResizableBox`, `ScrollView`, `VisualEffectView`
+> - Text & embedded views: `Label` (multi-line alignment, truncation, selection), rich text spans (`TextStore::create_rich` / `PaintCx::rich_text`), `TextField`, `SecureTextField`, `SearchField`, `TokenField`, `ComboBox`, `TextView`, `LogView`, `Terminal` (VT100/xterm; `Pty` on macOS/Linux), `WebView` (`wry` on desktop — `webview-linux` feature on Linux — or `<iframe>` on Web)
+> - Buttons & values: `Button`, `Checkbox`, `RadioGroup`, `Switch`, `Disclosure`, `PopUpButton`, `PullDownButton`, `ComboButton`, `SegmentedControl`, `Slider` (incl. ranges), `Stepper`, `ColorWell`, `DatePicker` (`DateFormat`, ranges), `PathControl` (incl. breadcrumbs), `ProgressBar`, `Spinner`, `LevelIndicator`, `Image`, `SvgIcon` ([#18](https://github.com/simota/noa-gpui/issues/18))
+> - Inputs, notices & navigation: `NumberInput`, `ShortcutRecorder`, `FormField`, `InlineEditableLabel`, `FindBar`, completions, furigana reading capture (`TextField::capture_reading`, `kana`), `Toast`, `NotificationBanner`, `Badge`, `Tag`, `Kbd`, `Skeleton`, `HoverCard`, `EmptyState`, `StatusBar`, `CommandPalette` (`RecentCommands`, `menu_commands`), `AnchorNav` ([#19](https://github.com/simota/noa-gpui/issues/19)–[#21](https://github.com/simota/noa-gpui/issues/21))
+> - Data display: `TableView` (virtualized 100k+ rows, data grid editing/undo/fill/CSV-TSV `TableText`, column chooser, filtering `set_filter_text` / `set_filter`, grouping `Grouping::by` / `GroupedData` / `Aggregate`, paged `RemoteRows`), `OutlineView` (sidebar, drag reorder), `CollectionView`, `BrowserView`, `RuleEditor`, `PropertyGrid`, `DescriptionList`, `Chart` (line, bar, stacked bar, sparkline), `FileDropZone` ([#22](https://github.com/simota/noa-gpui/issues/22), [#23](https://github.com/simota/noa-gpui/issues/23))
+> - Menus, overlays & inner windows: context menus, `MenuBar`, `Toolbar`, `Alert`, `Sheet`, `Popover`, `Panel`, color/font panels, `Desktop` / `InnerWindow` / `WindowManager` ([#16](https://github.com/simota/noa-gpui/issues/16))
+> - Styling & view state: CSS-like **Noa Style** (`App::watch_stylesheet` / `--stylesheet`, [docs/styling.md](docs/styling.md)) and persistent **`ViewState`** (`UiTree::set_autosave_name`, `Widget::save_state` / `restore_state` — incl. `InnerWindow` position, size, and maximization; desktop `App::autosave_view_state`, Web `App::autosave_view_state_in_browser` in `localStorage`)
 >
-> - Japanese form input: `TextField::capture_reading` collects the reading typed into the IME before each conversion and emits `ReadingChanged`, for filling a furigana field as a name is typed; `kana` converts between hiragana and katakana and normalizes widths (full-width ASCII to half-width, half-width katakana to full-width)
+> On desktop, the following are also supported:
 >
-> On desktop, the following are also supported.
+> - IME (Japanese input, including macOS `NSTextInputClient` reconversion in `ime_macos.rs`), custom title bars (`AppOptions::titlebar` / `titlebar.rs`), OS clipboard, multiple windows, AccessKit accessibility, macOS menu bar & system tray (`tray-icon` / Linux `ksni`), path-based OS file dialogs (`FileDialogRequest`)
+> - Windowless rendering (`Headless` with GPU offscreen and CPU `SoftwareRenderer` fallback), input recording/replay & golden image diff (`App::record_input`, `replay`, `check_golden`), and the live Inspector (`App::inspector(true)`, ⇧⌘I / Ctrl+Shift+I)
 >
-> - IME (Japanese input)
-> - The OS clipboard
-> - Multiple windows (including always-on-top panels)
-> - Accessibility through AccessKit
-> - The OS menu bar (macOS), menu bar extras / the system tray (macOS, Windows, Linux; on Linux, desktops that can show StatusNotifierItem), open / save file dialogs
-> - Windowless rendering (`Headless`): writes the Widget Tree or the screen to PNG. In environments without a GPU adapter, it renders on the CPU
-> - Recording and replaying input: `App::record_input` writes the main window's input to a text file as it happens (one step per line, `noa_gpui_core::recording`), `noa_gpui_platform::replay` plays it back into a screen, and `check_golden` compares the rendered image with a saved one, writing the rendered image and a picture of the differences on a mismatch (`NOA_GPUI_UPDATE_GOLDEN=1` rewrites them). The demo takes `--record=FILE` and `--replay=FILE` (with `--snapshot`)
-> - Inspector: with `App::inspector(true)` (on in the desktop demo), ⇧⌘I / Ctrl+Shift+I outlines the widget under the pointer and shows it as a selector (`Button#save.primary:hover`) with its frame, ancestors and the Noa Style rules that apply, strongest last; a click pins it. `UiTree::inspect`, `UiTree::outline` and `StyleSheet::matching_rules` give the same information to code
+> Cross-platform on Desktop and the Web:
 >
-> On the Web, the accessibility tree is mirrored as ARIA elements inside the canvas (see [docs/architecture.md](docs/architecture.md), "Web Accessibility Support").
->
-> PDF output works on the desktop and the Web: `PdfDocument` writes display lists as vector PDF pages (rounded rectangles, shapes, gradients, icons and images; text as glyph outlines, so no fonts are embedded and the text cannot be selected), with nothing beyond the standard library. In the demo, File › Export as PDF… (⌘/Ctrl+P, also in the command palette) saves what the window shows as a PDF through a `FileTransfer` (a download on the Web), and the desktop's `--snapshot=FILE.pdf` writes the first frame as a PDF.
->
-> Opening and saving files works on the desktop and the Web from the same code: a screen asks for a `FileTransfer` (open, by the chosen files' contents; save, from contents it gives) and gets a `FileTransferResult` back. The desktop shows the OS's own panels; the Web shows the browser's file chooser and saves as a download. The demo's data grid exports and imports CSV this way in both (see [docs/architecture.md](docs/architecture.md), "Opening and Saving Files on the Desktop and the Web").
->
-> On the Web, ⌘/Ctrl+C, X and V exchange text with the OS clipboard, in text fields and in the data grid, so cells copied from a spreadsheet paste into the browser too (see [docs/architecture.md](docs/architecture.md), "Web Clipboard Support").
->
-> iOS and Android are not supported. On the Web, IME input goes through a hidden text area (see [docs/architecture.md](docs/architecture.md), "Web IME Support").
+> - **Web accessibility:** AccessKit tree mirrored as canvas ARIA elements ([docs/architecture.md](docs/architecture.md), "Web Accessibility Support").
+> - **PDF output:** Zero-dependency vector `PdfDocument` (File › Export as PDF… via `FileTransfer`; desktop `--snapshot=FILE.pdf`).
+> - **Opening & saving files:** Content-based `FileTransfer` / `FileTransferResult` (`Screen::take_file_transfers` / `file_transfer_finished`) uses OS panels on desktop and browser file chooser / downloads on the Web ([docs/architecture.md](docs/architecture.md), "Opening and Saving Files on the Desktop and the Web").
+> - **Web clipboard & IME:** ⌘/Ctrl+C/X/V exchange text with the OS clipboard ([docs/architecture.md](docs/architecture.md), "Web Clipboard Support"); Web IME uses a hidden textarea ([docs/architecture.md](docs/architecture.md), "Web IME Support"). iOS and Android are not supported.
 
 ## Who it is for
 
@@ -112,7 +89,7 @@ Add only `noa-gpui-platform` as a dependency. On desktop, enable `native`; on th
 
 ```toml
 [dependencies]
-noa-gpui-platform = { version = "0.1", features = ["native"] }
+noa-gpui-platform = { version = "0.2.1", features = ["native"] }
 ```
 
 A screen is a type that implements the `Screen` trait and holds the Widget Tree and the reactions to messages emitted by Widgets. Pass it to `App::new` and call `run` to open a window and run it. Crates such as `noa-gpui-core` are re-exported, as in `noa_gpui_platform::noa_gpui_core`. The minimal example is in `crates/ui-platform/examples/hello.rs`.
@@ -151,7 +128,7 @@ In the demo you can click buttons, move focus with Tab / Shift+Tab, activate wit
 The UI catalog (`--scene=catalog`) has the following 12 groups.
 
 - **LAYOUT:** Layout containers (Container / Stack view / Grid view / Box & separator / Split view / Tab view / Disclosure group / Resizable box / ScrollView / Visual effect view)
-- **TEXT:** Text display and input (Label / TextField / Secure field / Search field / Token field / Combo box / Text view / Log view / Terminal)
+- **TEXT:** Text display and input (Label / TextField / Secure field / Search field / Token field / Combo box / Text view / Rich text / Log view / Terminal / Web view)
 - **CONTROLS:** Buttons (Button / Checkbox / Radio group / Switch / Disclosure / Pop-up button / Pull-down & combo / Segmented control / Control size)
 - **VALUES:** Value input (Slider / Stepper / Color well / Date picker / Path control)
 - **INPUTS:** Additional input components (Number input / Shortcut recorder / Form field / Inline editing / Find bar / Ranges / Field affixes / Completions / Furigana)
@@ -161,9 +138,9 @@ The UI catalog (`--scene=catalog`) has the following 12 groups.
 - **MENUS:** Menus and toolbars (Context menu / Menu bar / Toolbar / Menu bar extra)
 - **NAVIGATION:** Navigation and commands (Command palette / Breadcrumbs / Anchor navigation / Navigation rail)
 - **PRESENTATION:** Things shown above windows (Alert / Sheet / Drawer / Popover / Tooltip / Panel / Standard panels / Inner windows)
-- **FOUNDATION:** Component foundations (themes, disabled state, overlays, animation, keyboard, text editing, drag and drop, multiple windows)
+- **FOUNDATION:** Component foundations (themes, disabled state, overlays, shadows, animation, keyboard, text editing, drag and drop, multiple windows)
 
-On desktop, the open / save file panels use the OS's standard dialogs (`NSOpenPanel` / `NSSavePanel` on macOS). The Web version does not have them.
+Path-based OS file panels (`FileDialogRequest`: `NSOpenPanel` / `NSSavePanel` on macOS, Common Item Dialog on Windows, XDG Portal on Linux) are desktop-only; for cross-platform open/save on both desktop and Web (used by the data grid's CSV import/export and PDF export), use `FileTransfer` / `FileTransferResult` (`Screen::take_file_transfers` / `file_transfer_finished`).
 
 The catalog app's menus (File / View / Go / Help) appear in the OS menu bar on macOS desktop, and at the top of the window on Windows, Linux, and the Web. The desktop version also shows a menu bar extra (a system tray icon on Windows, a StatusNotifierItem icon on Linux; it does not appear on desktops without a supporting panel).
 
@@ -247,10 +224,11 @@ cargo bench -p noa-gpui-render-wgpu --features native --bench gpu_frame   # CPU 
 
 ## Documentation
 
-- [Architecture design](docs/architecture.md)
+- [Feature map — where each feature's code, tests, and benchmarks live](docs/feature-map.md)
+- [Architecture — current design, invariants, and cross-platform bridges](docs/architecture.md)
 - [Noa Style — CSS-like styling](docs/styling.md)
-- [Feature map — where each feature's code and tests live](docs/feature-map.md)
-- [Design of windows inside a window](docs/plans/inner-windows.md)
+- [Implementation decisions archive (#1–#16)](docs/decisions-archive.md)
+- [Plans & records: inner windows](docs/plans/inner-windows.md) · [Web clipboard](docs/plans/web-clipboard.md) · [WebGPU parity](docs/plans/webgpu-parity.md)
 - [AGENTS.md — what agents ask a person before doing](AGENTS.md)
 
 ## Roadmap

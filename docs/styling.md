@@ -70,7 +70,7 @@ tree.set_stylesheet(StyleSheet::parse(css)?);
 - **Flex:** `flex-direction`, `flex-wrap`, `flex-grow`, `flex-shrink`, `flex-basis`, the `flex` shorthand (`none`, `<grow> [<shrink> [<basis>]]`), `align-items`, `align-self`, `justify-content`, `gap`, `row-gap`, `column-gap` (gaps are non-negative px)
 - **Painting:** `background-color`, `color`, `border`, `border-color`, `border-width`, `border-radius`
 - **Text:** `font-size` (positive px), `font-weight` (`normal`, `bold`, 1–1000), `text-align` (`start` / `left`, `center`, `end` / `right`)
-- **Colors:** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` / `rgba()`, `hsl()` / `hsla()` (either all comma-separated, `rgb(0, 128, 255, 0.5)`, or space-separated with alpha after `/`, `rgb(0 128 255 / 50%)`; mixed syntax and empty arguments are errors; alpha is 0–1 or %), basic color names (17 colors such as `red`, `white`, `gray`), `transparent`, `theme(role)`. Maps to the existing `Role` (e.g. `accent`, `surface-alt`, `focus-ring`)
+- **Colors:** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` / `rgba()`, `hsl()` / `hsla()` (either all comma-separated, `rgb(0, 128, 255, 0.5)`, or space-separated with alpha after `/`, `rgb(0 128 255 / 50%)`; mixed syntax and empty arguments are errors; alpha is 0–1 or %), basic color names (17 colors such as `red`, `white`, `gray`, plus `grey` as an alias for `gray`), `transparent`, `theme(role)`. Valid `theme(role)` names (checked against `Role` in `crates/ui-core/src/styling.rs`): `background`, `surface`, `surface-alt`, `text`, `muted`, `accent`, `accent-hover`, `accent-pressed`, `on-accent`, `outline`, `separator`, `focus-ring`, `selection` (any other role name returns `StyleError`)
 - **Variables:** declare with `--name: value;` inside `:root`, and use with `var(--name)` / `var(--name, fallback)`
 - **`!important`:** takes precedence over specificity and inline styles
 
@@ -229,7 +229,7 @@ Noa Style is not a compatible implementation of browser CSS; it is a DSL that ha
 - **Attribute selectors, pseudo-elements such as `::part`:** nodes have neither attributes nor parts. Use classes to distinguish them
 - **Grid, `transform`:** layout is Flex, block, and absolute positioning. Motion is handled by Widget-side animation
 - **`calc()`, units other than px and %:** lengths are only logical pixels and percentages of the parent
-- **Per-node variables, `@layer`, nested rules, the `inherit` keyword:** variables are a single global set, and precedence has only the three levels in the "Precedence" section
+- **Per-node variables, `@layer`, nested rules, the `inherit` keyword:** variables are a single global set, and precedence has only the five levels (0–4) in the "Precedence" section
 
 ## Verification
 
