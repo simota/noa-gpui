@@ -332,6 +332,25 @@ fn a_top_corner_toast_can_stay_below_the_apps_chrome() {
 }
 
 #[test]
+fn a_corner_placement_is_still_a_corner_and_an_inset() {
+    use noa_gpui_core::overlay::place;
+    use noa_gpui_core::{Placement, WindowCorner};
+    let corner = Placement::Corner {
+        corner: WindowCorner::TopRight,
+        inset: 10.0,
+    };
+    let inset = match corner {
+        Placement::Corner { corner: _, inset } => inset,
+        _ => unreachable!(),
+    };
+    assert_eq!(inset, 10.0);
+    assert_eq!(
+        place(corner, Size::new(100.0, 40.0), VIEWPORT),
+        Point::new(VIEWPORT.width - 110.0, 10.0)
+    );
+}
+
+#[test]
 fn toasts_stack_and_stay_while_the_pointer_rests_on_them() {
     let mut h = Harness::new();
     h.tree.set_now(0.0);

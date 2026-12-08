@@ -121,7 +121,7 @@ impl Toast {
     /// [`super::Sheet::open`] hangs from it. A bottom corner ignores `top`. The whole
     /// stack in that corner moves there.
     pub fn show_below(self, tree: &mut UiTree, corner: WindowCorner, top: f32) -> WidgetId {
-        let placement = Placement::Corner {
+        let placement = Placement::CornerBelow {
             corner,
             inset: INSET,
             top,

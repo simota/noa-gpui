@@ -33,19 +33,21 @@ pub enum Placement {
     /// [`SHEET_MARGIN`] on each side, so a percentage size or maximum is a share of that.
     Sheet { top: f32 },
     /// In a corner of the window, `inset` from its edges (notifications). The overlay
-    /// keeps that corner when it grows or shrinks. A top corner is `inset` below `top`
-    /// instead of the window's top edge: 0, or the bottom of the title bar, toolbar or
-    /// other chrome the overlay must not cover.
-    Corner {
-        corner: WindowCorner,
-        inset: f32,
-        top: f32,
-    },
+    /// keeps that corner when it grows or shrinks.
+    Corner { corner: WindowCorner, inset: f32 },
     /// Against the `edge` side of the window, below `top` (the bottom of the title bar
     /// or toolbar): drawers. Unlike other overlays it is laid out in the window's area
     /// below `top`, so a percentage size (100% of the height for a side drawer) is a
     /// share of that area and follows the window when it is resized.
     Drawer { edge: Edge, top: f32 },
+    /// [`Placement::Corner`], with a top corner `inset` below `top` instead of the
+    /// window's top edge: the bottom of the title bar, toolbar or other chrome the
+    /// overlay must not cover. A bottom corner ignores `top`.
+    CornerBelow {
+        corner: WindowCorner,
+        inset: f32,
+        top: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,23 +184,36 @@ pub fn place(placement: Placement, size: Size, viewport: Size) -> Point {
             Edge::Right => (viewport.width - size.width, top),
             Edge::Bottom => (0.0, viewport.height - size.height),
         },
-        Placement::Corner { corner, inset, top } => {
-            let left = inset;
-            let right = viewport.width - inset - size.width;
-            let top = top + inset;
-            let bottom = viewport.height - inset - size.height;
-            match corner {
-                WindowCorner::TopLeft => (left, top),
-                WindowCorner::TopRight => (right, top),
-                WindowCorner::BottomLeft => (left, bottom),
-                WindowCorner::BottomRight => (right, bottom),
-            }
+        Placement::Corner { corner, inset } => corner_point(corner, inset, 0.0, size, viewport),
+        Placement::CornerBelow { corner, inset, top } => {
+            corner_point(corner, inset, top, size, viewport)
         }
     };
     Point::new(
         x.min(viewport.width - size.width).max(0.0),
         y.min(viewport.height - size.height).max(0.0),
     )
+}
+
+/// Where [`Placement::Corner`] puts an overlay of `size`, with a top corner `top`
+/// further down.
+fn corner_point(
+    corner: WindowCorner,
+    inset: f32,
+    top: f32,
+    size: Size,
+    viewport: Size,
+) -> (f32, f32) {
+    let left = inset;
+    let right = viewport.width - inset - size.width;
+    let top = top + inset;
+    let bottom = viewport.height - inset - size.height;
+    match corner {
+        WindowCorner::TopLeft => (left, top),
+        WindowCorner::TopRight => (right, top),
+        WindowCorner::BottomLeft => (left, bottom),
+        WindowCorner::BottomRight => (right, bottom),
+    }
 }
 
 #[cfg(test)]
@@ -289,7 +304,6 @@ mod tests {
                 Placement::Corner {
                     corner,
                     inset: 10.0,
-                    top: 0.0,
                 },
                 size,
                 VIEW,
