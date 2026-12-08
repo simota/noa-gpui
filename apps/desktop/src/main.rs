@@ -38,13 +38,13 @@ fn main() {
         .find_map(|a| a.strip_prefix("--stylesheet="))
         .map(std::path::PathBuf::from);
     let size = match args.iter().find_map(|a| a.strip_prefix("--size=")) {
-        Some(value) => match value
-            .split_once('x')
-            .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
-        {
+        Some(value) => match parse_size(value) {
             Some(size) => Some(size),
             None => {
-                eprintln!("error: --size expects WIDTHxHEIGHT, got {value:?}\n{USAGE}");
+                eprintln!(
+                    "error: --size expects WIDTHxHEIGHT, each more than 0 and at most \
+                     {MAX_SIZE}, got {value:?}\n{USAGE}"
+                );
                 std::process::exit(2);
             }
         },
@@ -109,4 +109,45 @@ fn main() {
         app = app.record_input(path);
     }
     app.run().expect("run event loop");
+}
+
+/// The largest width or height `--size` takes, in points: a bound on the image drawn.
+const MAX_SIZE: f64 = 16384.0;
+
+/// `WIDTHxHEIGHT` in points, each more than 0 and at most [`MAX_SIZE`].
+fn parse_size(value: &str) -> Option<(f64, f64)> {
+    let (w, h) = value.split_once('x')?;
+    let side = |s: &str| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SIZE)
+    };
+    Some((side(w)?, side(h)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_size;
+
+    #[test]
+    fn a_size_is_two_positive_finite_numbers_of_points() {
+        assert_eq!(parse_size("600x440"), Some((600.0, 440.0)));
+        assert_eq!(parse_size("360.5x480"), Some((360.5, 480.0)));
+        for bad in [
+            "0x0",
+            "0x500",
+            "-100x500",
+            "600x-1",
+            "NaNx500",
+            "600xNaN",
+            "infx500",
+            "600xinf",
+            "100000x500",
+            "600",
+            "x",
+            "ax500",
+        ] {
+            assert_eq!(parse_size(bad), None, "{bad}");
+        }
+    }
 }
