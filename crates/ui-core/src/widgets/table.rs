@@ -2474,12 +2474,15 @@ impl TableView {
     /// of the lead row's first visible column, focusing the first data cell when there
     /// is neither.
     fn open_cell_menu(&mut self, cx: &mut EventCx) {
+        let Some(first_column) = self.visible_from(0, true) else {
+            return;
+        };
         let first = (0..self.order.len()).find(|&pos| !self.is_group_at(pos));
         let (row, column) = if self.cell_mode {
             if self.cell_focus.is_none()
                 && let Some(pos) = first
             {
-                self.focus_cell(cx, pos, self.nearest_visible(0), false);
+                self.focus_cell(cx, pos, first_column, false);
             }
             let Some(cell) = self.cell_focus else { return };
             cell
@@ -2492,7 +2495,7 @@ impl TableView {
             if lead.is_none() && self.selection.click(&self.order, pos, Modifiers::default()) {
                 self.changed(cx);
             }
-            (self.order[pos], self.nearest_visible(0))
+            (self.order[pos], first_column)
         };
         let Some(menu) = &self.cell_menu else { return };
         let items = menu(row, column);

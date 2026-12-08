@@ -1984,6 +1984,50 @@ fn a_mac_ctrl_click_on_a_cell_without_a_menu_keeps_the_selection_it_is_in() {
 }
 
 #[test]
+fn the_context_menu_key_opens_nothing_in_a_table_without_a_shown_column() {
+    for cells in [true, false] {
+        let mut h = Harness::new();
+        let t = h.add(
+            TableView::new(vec![], Generated::new(5))
+                .cell_selection(cells)
+                .cell_menu(|_, _| vec![MenuItem::new("Copy")])
+                .width(400.0)
+                .height(TEN_ROWS),
+        );
+        h.tree.set_focus(Some(t));
+        h.key(Key::ContextMenu);
+        h.key_with(Key::F10, SHIFT);
+        assert!(h.open_menu().is_none(), "no columns, cells: {cells}");
+        assert_eq!(get(&h, t).menu_cell(), None);
+
+        let mut h = Harness::new();
+        let asked = Asked::default();
+        let notes = asked.clone();
+        let t = h.add(
+            TableView::new(
+                columns().into_iter().map(|c| c.hidden(true)).collect(),
+                Generated::new(5),
+            )
+            .cell_selection(cells)
+            .cell_menu(move |row, column| {
+                notes.borrow_mut().push((row, column));
+                vec![MenuItem::new("Copy")]
+            })
+            .width(400.0)
+            .height(TEN_ROWS),
+        );
+        h.tree.set_focus(Some(t));
+        h.key(Key::ContextMenu);
+        assert!(
+            h.open_menu().is_none(),
+            "every column hidden, cells: {cells}"
+        );
+        assert!(asked.borrow().is_empty());
+        assert_eq!(get(&h, t).menu_cell(), None);
+    }
+}
+
+#[test]
 fn a_borderless_outline_draws_no_box_or_ring_and_keeps_its_rows_ordinary() {
     let mut h = Harness::new();
     let o = h.add(OutlineView::new(tree_items()).width(300.0).borderless());
