@@ -471,6 +471,64 @@ fn a_form_field_puts_its_label_above_and_the_error_in_place_of_the_help() {
     assert_eq!(outer.bottom(), inner.bottom());
 }
 
+/// The rings in the critical color drawn around something, in window coordinates.
+fn critical_rings(tree: &UiTree) -> Vec<noa_gpui_scene::Rect> {
+    let critical = tree.theme().critical;
+    tree.display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            noa_gpui_scene::DrawCommand::Quad {
+                rect,
+                color,
+                border,
+                ..
+            } if color.a == 0.0 && border.width > 0.0 && border.color == critical => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_form_field_with_an_error_rings_its_control_in_red_until_the_error_clears() {
+    let mut h = Harness::new();
+    let form = h.add(
+        FormField::new("Email")
+            .fill_width()
+            .help("We never share it."),
+    );
+    let field = h.tree.insert(Some(form), TextField::new("", 200.0));
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), [], "help text alone marks nothing");
+
+    h.tree.update::<FormField, _>(form, |f, cx| {
+        f.set_error(cx, Some("Enter an email address.".into()))
+    });
+    h.prepare();
+    let control = h.tree.window_rect(field).unwrap();
+    let field_box = h.tree.window_rect(form).unwrap();
+    assert!(
+        field_box.width > control.width,
+        "the field is wider than its control"
+    );
+    let rings = critical_rings(&h.tree);
+    assert_eq!(rings.len(), 1, "{rings:?}");
+    let ring = rings[0];
+    assert!(
+        ring.x < control.x
+            && ring.y < control.y
+            && ring.right() > control.right()
+            && ring.bottom() > control.bottom()
+            && ring.width - control.width <= 6.0,
+        "the ring hugs the control, not the whole field: {ring:?} around {control:?}"
+    );
+
+    h.tree
+        .update::<FormField, _>(form, |f, cx| f.set_error(cx, None));
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), [], "cleared with the error");
+}
+
 #[test]
 fn a_leading_label_puts_the_control_beside_it() {
     let mut h = Harness::new();

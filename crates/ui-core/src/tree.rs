@@ -2339,6 +2339,11 @@ impl UiTree {
                 continue;
             }
             let disabled = !self.is_enabled(id);
+            let first_child = self
+                .node(id)
+                .and_then(|n| n.children.first().copied())
+                .and_then(|c| self.node(c))
+                .map(|c| c.layout.rect);
             let Self { slots, theme, .. } = self;
             let Some(node) = slots
                 .get_mut(id.index as usize)
@@ -2364,6 +2369,7 @@ impl UiTree {
                 let mut cx = PaintCx {
                     size: Size::new(layout.rect.width, layout.rect.height),
                     content_size: layout.content_size,
+                    first_child,
                     focused: focused == Some(id),
                     hovered: hovered == Some(id),
                     disabled,

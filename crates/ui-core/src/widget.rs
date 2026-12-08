@@ -236,6 +236,7 @@ impl MeasureCx<'_> {
 pub struct PaintCx<'a> {
     pub(crate) size: Size,
     pub(crate) content_size: Size,
+    pub(crate) first_child: Option<Rect>,
     pub(crate) focused: bool,
     pub(crate) hovered: bool,
     pub(crate) disabled: bool,
@@ -253,6 +254,12 @@ impl PaintCx<'_> {
     /// Size of the laid-out content (larger than `size` when it overflows).
     pub fn content_size(&self) -> Size {
         self.content_size
+    }
+
+    /// Where the first child was laid out, in this widget's coordinates (for marks
+    /// drawn around the control a widget wraps).
+    pub fn first_child(&self) -> Option<Rect> {
+        self.first_child
     }
 
     pub fn bounds(&self) -> Rect {
