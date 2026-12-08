@@ -849,9 +849,13 @@ impl UiTree {
         };
         let mut access = accesskit::Node::new(role);
         let size = node.layout.rect;
-        if let Some(tip) = node
-            .widget
-            .tooltip(Point::new(size.width / 2.0, size.height / 2.0))
+        let items = node.widget.accessibility_items();
+        // A widget made of items has a tooltip per item (a cut-short title), not one of
+        // its own: the item at its center would describe the whole widget.
+        if items.is_empty()
+            && let Some(tip) = node
+                .widget
+                .tooltip(Point::new(size.width / 2.0, size.height / 2.0))
         {
             access.set_description(tip);
         }
@@ -865,7 +869,7 @@ impl UiTree {
             access.set_labelled_by(vec![by]);
         }
         let origin = self.window_origin(id).unwrap_or_default();
-        for (i, mut item) in node.widget.accessibility_items().into_iter().enumerate() {
+        for (i, mut item) in items.into_iter().enumerate() {
             if let Some(b) = item.bounds() {
                 item.set_bounds(accesskit::Rect {
                     x0: b.x0 + origin.x as f64,

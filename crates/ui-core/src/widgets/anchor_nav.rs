@@ -373,7 +373,9 @@ impl Widget for AnchorNav {
             if entry.target.is_none() {
                 if let Some((layout, size)) = self.fitted(cx, e, false, room) {
                     let y = row.bottom() - HEADING_BOTTOM - size.height;
+                    cx.push_clip(Rect::new(PAD_X, row.y, room, row.height));
                     cx.text(Rect::new(PAD_X, y, size.width, size.height), layout, muted);
+                    cx.pop_clip();
                 }
                 continue;
             }

@@ -1097,6 +1097,82 @@ fn a_long_anchor_title_ends_in_an_ellipsis_and_shows_whole_in_a_tooltip() {
 }
 
 #[test]
+fn the_navigation_landmark_does_not_take_one_anchors_title_as_its_description() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(150.0, 100.0));
+    let long = "Empty state and status bar";
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .anchor("Toast", sections[0])
+            .anchor(long, sections[1])
+            .anchor("Badge", sections[2]),
+    );
+    h.prepare();
+    let area = h.tree.window_rect(nav).unwrap();
+    let this = h.tree.get::<AnchorNav>(nav).unwrap();
+    let center = Point::new(area.width / 2.0, area.height / 2.0);
+    assert_eq!(
+        this.tooltip(center).as_deref(),
+        Some(long),
+        "the cut title is in the middle"
+    );
+    let update = h.tree.accessibility_update(1.0);
+    let landmark = update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == noa_gpui_core::access_id(nav))
+        .unwrap();
+    assert_eq!(
+        landmark.1.role(),
+        noa_gpui_core::accesskit::Role::Navigation
+    );
+    assert_eq!(landmark.1.description(), None);
+}
+
+/// The right edge of each text drawn in `area`, cut by the clips around it.
+fn visible_text_rights(h: &Harness, area: Rect) -> Vec<f32> {
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut rights = Vec::new();
+    for c in h.tree.display_list().commands() {
+        match c {
+            DrawCommand::PushClip { rect } => clips.push(*rect),
+            DrawCommand::PopClip => {
+                clips.pop();
+            }
+            DrawCommand::Text { rect, .. } if area.contains(Point::new(rect.x, rect.y)) => {
+                rights.push(clips.iter().fold(rect.right(), |r, c| r.min(c.right())));
+            }
+            _ => {}
+        }
+    }
+    rights
+}
+
+#[test]
+fn headings_too_long_for_a_narrow_nav_stay_inside_it() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(20.0, 200.0));
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .heading("COMPONENTS")
+            .anchor("Toast", sections[0]),
+    );
+    h.prepare();
+    let area = h.tree.window_rect(nav).unwrap();
+    let rights = visible_text_rights(&h, area);
+    assert_eq!(rights.len(), 2, "{rights:?}");
+    assert!(
+        rights.iter().all(|&r| r <= area.right() + 0.5),
+        "{rights:?} past {}",
+        area.right()
+    );
+}
+
+#[test]
 fn choosing_an_anchor_scrolls_its_section_to_the_top() {
     let mut h = Harness::new();
     let (scroll, nav, _) = page(&mut h);
