@@ -22,7 +22,7 @@ pub const SECTIONS: [SectionSpec; 11] = [
         build: label,
     },
     SectionSpec {
-        title: "TextField",
+        title: "Text field",
         description: "Single-line input with IME composition, grapheme-aware editing, \
                       selection, undo and the clipboard; long text scrolls sideways. Can be \
                       read-only or disabled. Emits TextChanged, and TextSubmitted on Return.",

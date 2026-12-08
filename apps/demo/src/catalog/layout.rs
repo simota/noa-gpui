@@ -72,7 +72,7 @@ pub const SECTIONS: [SectionSpec; 10] = [
         build: resizable_boxes,
     },
     SectionSpec {
-        title: "ScrollView",
+        title: "Scroll view",
         description: "A clipping viewport that scrolls vertically, horizontally or both. \
                       Overlay scroll bars appear while scrolling; legacy ones stay in a track. \
                       Drag a thumb or press a track; past an edge the content rubber-bands, \

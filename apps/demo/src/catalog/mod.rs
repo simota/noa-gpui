@@ -400,7 +400,12 @@ impl Catalog {
                     cards: Vec::new(),
                 };
                 demos.push((spec.build)(&mut kit));
-                keywords.push(section_keywords(group, spec.description, &kit.captions));
+                keywords.push(section_keywords(
+                    group,
+                    spec.title,
+                    spec.description,
+                    &kit.captions,
+                ));
                 cards.append(&mut kit.cards);
             }
         }
@@ -662,21 +667,8 @@ impl Catalog {
         }
         let mut commands = Vec::new();
         let mut actions = Vec::new();
-        for (command, chosen) in menu_commands(&self.menus) {
-            let menu = &self.menus[chosen.menu];
-            // The sections are listed below; the palette does not open itself.
-            if menu.title == "Go" || command.title() == "Command Palette…" {
-                continue;
-            }
-            let Some(item) = menu_item(&menu.items, chosen.item) else {
-                continue;
-            };
-            actions.push(PaletteAction::Menu(
-                menu.title.clone(),
-                item.label().to_owned(),
-            ));
-            commands.push(command);
-        }
+        // The sections first: what the palette is mostly for. Among commands that match
+        // equally well, it keeps this order.
         let sections = GROUPS
             .iter()
             .flat_map(|(group, specs)| specs.iter().map(move |s| (*group, s.title)));
@@ -690,10 +682,38 @@ impl Catalog {
             );
             actions.push(PaletteAction::Section(index));
         }
+        for (command, chosen) in menu_commands(&self.menus) {
+            let menu = &self.menus[chosen.menu];
+            let Some(item) = menu_item(&menu.items, chosen.item) else {
+                continue;
+            };
+            // The Go menu's sections are listed above; the palette does not open itself.
+            if (menu.title == "Go" && self.section_index(item.label()).is_some())
+                || command.title() == "Command Palette…"
+            {
+                continue;
+            }
+            actions.push(PaletteAction::Menu(
+                menu.title.clone(),
+                item.label().to_owned(),
+            ));
+            commands.push(command);
+        }
         let top = self.content_top() + 12.0;
         self.palette_commands = commands.clone();
+        // A choice already in effect (the appearance just picked) is not offered first
+        // again: choosing it would change nothing.
+        let mut recent = RecentCommands::default();
+        for title in self.recent.titles().iter().rev() {
+            if let Some(command) = commands
+                .iter()
+                .find(|c| c.title() == title && !c.is_checked())
+            {
+                recent.note_command(command);
+            }
+        }
         let id = CommandPalette::new(commands)
-            .recent(&self.recent)
+            .recent(&recent)
             .placeholder("Go to a section or run a command…")
             .empty_text("No section or command matches. Try a component name, such as Table.")
             .top(top)
@@ -889,17 +909,148 @@ fn title_case(group: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What the command palette also finds a section by: its group and the API it shows,
-/// so "table" finds the data grid and "kbd" the keycaps. The type and event names in
-/// its description (`TableView`, `ValueChanged`) and the types its cards' captions
-/// call (`Slider::new(…)`), without plain words, which would match almost any query.
-fn section_keywords(group: &str, description: &str, captions: &[String]) -> String {
+/// Other names a section's widget goes by, on other platforms and in other toolkits,
+/// so a search with the word someone knows finds it ("modal" finds the alert), and the
+/// Rust type a section's human name stands for ("ScrollView").
+const SYNONYMS: &[(&str, &str)] = &[
+    ("Container", "div box flex flexbox"),
+    ("Stack view", "vstack hstack column row"),
+    ("Grid view", "grid columns rows"),
+    ("Box & separator", "divider rule hr fieldset"),
+    ("Split view", "splitter pane resizable"),
+    ("Tab view", "tabs tabbar"),
+    (
+        "Disclosure group",
+        "accordion collapse collapsible expander",
+    ),
+    ("Resizable box", "resize handle"),
+    ("Scroll view", "ScrollView scroll scrollbar overflow"),
+    ("Visual effect view", "blur vibrancy glass material frosted"),
+    ("Label", "text caption heading"),
+    ("Text field", "TextField input textbox entry"),
+    ("Secure field", "password secret masked"),
+    ("Search field", "search filter"),
+    ("Token field", "tags chips pills multiselect"),
+    ("Combo box", "dropdown select autocomplete"),
+    ("Text view", "textarea editor multiline"),
+    ("Rich text", "styled spans bold attributed"),
+    ("Log view", "console logs output"),
+    ("Terminal", "console shell tty pty"),
+    ("Web view", "browser iframe html"),
+    ("Checkbox", "check tick"),
+    ("Radio group", "radio option choice"),
+    ("Switch", "toggle"),
+    ("Disclosure", "chevron triangle expand"),
+    ("Pop-up button", "dropdown select picker"),
+    ("Pull-down & combo", "dropdown split"),
+    ("Segmented control", "toggle buttongroup"),
+    ("Control size", "small large mini density"),
+    ("Slider", "range scrubber"),
+    ("Stepper", "increment decrement counter"),
+    ("Color well", "colour picker swatch"),
+    ("Date picker", "calendar date time"),
+    ("Path control", "path file"),
+    ("Number input", "numeric integer spinbox"),
+    ("Shortcut recorder", "hotkey keybinding"),
+    ("Form field", "form validation error"),
+    ("Inline editing", "rename inplace"),
+    ("Find bar", "find replace"),
+    ("Field affixes", "prefix suffix unit adornment"),
+    ("Completions", "autocomplete suggestions typeahead"),
+    ("Furigana", "ruby reading kana japanese"),
+    ("Progress bar", "progress loading percent"),
+    ("Spinner", "loading busy activity indeterminate throbber"),
+    ("Level indicator", "rating meter gauge stars"),
+    ("Image view", "image picture photo"),
+    ("Vector icon", "icon svg glyph symbol"),
+    ("Toast", "snackbar notification"),
+    ("Notification banner", "banner infobar callout"),
+    ("Badge and tag", "chip pill count"),
+    ("Keycaps", "kbd shortcut keys"),
+    ("Skeleton", "placeholder shimmer loading"),
+    ("Hover card", "preview hovercard"),
+    (
+        "Empty state and status bar",
+        "placeholder blank statusbar footer",
+    ),
+    ("Table view", "table list rows columns"),
+    ("Data grid", "spreadsheet cells editable"),
+    ("Charts", "chart graph plot"),
+    ("Inspector", "properties attributes"),
+    ("Following the end", "tail autoscroll follow"),
+    ("Outline view", "tree hierarchy treeview nested"),
+    ("Sidebar", "sourcelist navigation"),
+    ("Collection view", "gallery thumbnails"),
+    ("Browser", "columns miller finder"),
+    ("Rule editor", "predicate filter query builder conditions"),
+    ("Grouping", "group aggregate pivot"),
+    ("Remote rows", "lazy paging pagination infinite virtual"),
+    ("Context menu", "rightclick popup"),
+    ("Menu bar", "menubar menus"),
+    ("Menu bar extra", "tray statusitem"),
+    ("Command palette", "cmdk spotlight launcher quickopen"),
+    ("Breadcrumbs", "breadcrumb trail"),
+    ("Anchor navigation", "toc anchors scrollspy"),
+    ("Navigation rail", "rail"),
+    ("Alert", "modal dialog confirm messagebox"),
+    ("Sheet", "modal dialog"),
+    ("Drawer", "offcanvas slideout"),
+    ("Popover", "popup flyout bubble"),
+    ("Tooltip", "hint help"),
+    ("Panel", "floating utility hud"),
+    ("Standard panels", "dialog open save font print"),
+    ("Inner windows", "mdi windows desktop"),
+    ("Theme", "dark light appearance accent design"),
+    ("Disabled state", "disabled inactive greyed"),
+    ("Overlay", "layer portal zindex"),
+    ("Shadows", "shadow elevation"),
+    ("Animation", "motion transition easing"),
+    ("Keyboard", "shortcuts focus hotkeys"),
+    ("Text editing", "ime caret selection undo"),
+    ("Drag and drop", "dnd drag drop reorder"),
+    ("Windows", "window multiwindow"),
+];
+
+/// Types nearly every section's code calls, which say nothing about what it shows:
+/// as keywords they would make a search for "tree" find every section that touches
+/// the `UiTree`.
+const PLUMBING: &[&str] = &[
+    "UiTree",
+    "WidgetId",
+    "Style",
+    "Role",
+    "Color",
+    "Rect",
+    "Point",
+    "Size",
+    "Message",
+    "Event",
+    "EventCx",
+    "PaintCx",
+    "TextStore",
+    "Some",
+    "None",
+    "Vec",
+    "String",
+];
+
+/// What the command palette also finds a section by: its group, other names for what
+/// it shows ([`SYNONYMS`]) and the API it shows, so "table" finds the data grid and
+/// "kbd" the keycaps. The type and event names in its description (`TableView`,
+/// `ValueChanged`) and the types its cards' captions call (`Slider::new(…)`), without
+/// plain words, which would match almost any query, or [`PLUMBING`].
+fn section_keywords(group: &str, title: &str, description: &str, captions: &[String]) -> String {
     let mut words: Vec<String> = vec![group.to_owned()];
     let mut add = |word: &str| {
-        if !word.is_empty() && !words.iter().any(|w| w == word) {
+        if !word.is_empty() && !PLUMBING.contains(&word) && !words.iter().any(|w| w == word) {
             words.push(word.to_owned());
         }
     };
+    for (section, synonyms) in SYNONYMS {
+        if *section == title {
+            synonyms.split_whitespace().for_each(&mut add);
+        }
+    }
     let split = |text: &str| -> Vec<String> {
         text.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
             .map(str::to_owned)
@@ -908,6 +1059,8 @@ fn section_keywords(group: &str, description: &str, captions: &[String]) -> Stri
     let camel = |word: &str| word.chars().skip(1).any(char::is_uppercase);
     for word in split(description) {
         let word = word.trim_matches(':');
+        // `UiTree::set_theme` names the type `UiTree`, as a caption's call does.
+        let word = word.split_once("::").map_or(word, |(ty, _)| ty);
         if camel(word) && word.chars().next().is_some_and(char::is_uppercase) {
             add(word);
         }
@@ -1286,12 +1439,15 @@ mod tests {
         );
         assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
 
-        catalog.tree.prepare(Size::new(1280.0, 800.0), &mut text);
+        // Once the palette has gone, it opens again without offering first the
+        // appearance now in effect, which choosing would not change.
+        let viewport = Size::new(1280.0, 800.0);
+        settle(&mut catalog, &mut text, viewport);
         catalog.open_palette();
         let (id, _) = catalog.palette.clone().unwrap();
         let palette = catalog.tree.get::<CommandPalette>(id).unwrap();
         let first = palette.highlighted().unwrap();
-        assert_eq!(palette.commands()[first].title(), "Appearance: Dark");
+        assert_ne!(palette.commands()[first].title(), "Appearance: Dark");
     }
 
     #[test]
@@ -1979,6 +2135,114 @@ mod tests {
         Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
         assert!(!catalog.tree.is_hidden(catalog.sidebar));
         assert!(checked(&catalog));
+    }
+
+    fn choose_in_palette(catalog: &mut Catalog, text: &mut TextStore, query: &str) {
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.open_palette();
+        catalog.dispatch(Event::Text(query.into()), text);
+        catalog.dispatch(
+            Event::KeyDown {
+                key: noa_gpui_core::Key::Enter,
+                modifiers: Default::default(),
+            },
+            text,
+        );
+        settle(catalog, text, viewport);
+    }
+
+    fn highlighted_title(catalog: &Catalog) -> String {
+        let (id, _) = catalog.palette.clone().unwrap();
+        let palette = catalog.tree.get::<CommandPalette>(id).unwrap();
+        palette.commands()[palette.highlighted().unwrap()]
+            .title()
+            .to_owned()
+    }
+
+    #[test]
+    fn the_palette_lists_sections_first_and_recent_choices_that_would_change_something() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.open_palette();
+        let sections: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|(_, specs)| specs.iter().map(|s| s.title))
+            .collect();
+        let shown = found(&catalog);
+        assert!(
+            shown.iter().take(8).all(|t| sections.contains(&t.as_str())),
+            "the first rows are not sections: {:?}",
+            &shown[..8]
+        );
+        // Every menu command is still there, after the sections.
+        assert!(shown.iter().any(|t| t == "Go to Top"));
+        assert!(shown.iter().any(|t| t == "Appearance: Dark"));
+        settle(&mut catalog, &mut text, viewport);
+
+        choose_in_palette(&mut catalog, &mut text, "Go to Top");
+        choose_in_palette(&mut catalog, &mut text, "Appearance: Dark");
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        catalog.open_palette();
+        // The latest choice is in effect: the one before comes first.
+        assert_eq!(highlighted_title(&catalog), "Go to Top");
+    }
+
+    #[test]
+    fn the_palette_finds_sections_by_the_names_other_toolkits_use() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let search = |catalog: &mut Catalog, text: &mut TextStore, query: &str| {
+            catalog.open_palette();
+            catalog.dispatch(Event::Text(query.into()), text);
+            let titles = found(catalog);
+            catalog.dispatch(
+                Event::KeyDown {
+                    key: noa_gpui_core::Key::Escape,
+                    modifiers: Default::default(),
+                },
+                text,
+            );
+            settle(catalog, text, viewport);
+            titles
+        };
+        for (query, wanted) in [
+            ("modal", &["Alert", "Sheet"][..]),
+            ("dialog", &["Alert", "Sheet", "Standard panels"]),
+            ("dropdown", &["Pop-up button", "Combo box"]),
+            ("password", &["Secure field"]),
+            ("tree", &["Outline view"]),
+            ("accordion", &["Disclosure group"]),
+            ("snackbar", &["Toast"]),
+        ] {
+            let titles = search(&mut catalog, &mut text, query);
+            for section in wanted {
+                assert!(
+                    titles.iter().any(|t| t == section),
+                    "{query}: no {section} in {titles:?}"
+                );
+            }
+        }
+        // The tree every section's code builds on finds none of them.
+        let titles = search(&mut catalog, &mut text, "tree");
+        for plumbing in ["Keyboard", "Overlay", "Drag and drop"] {
+            assert!(!titles.iter().any(|t| t == plumbing), "{titles:?}");
+        }
+        // Human names in the sidebar; the Rust type still finds the section first.
+        for (query, section) in [("ScrollView", "Scroll view"), ("TextField", "Text field")] {
+            let titles = search(&mut catalog, &mut text, query);
+            assert_eq!(titles[0], section, "{query}: {titles:?}");
+        }
+    }
+
+    #[test]
+    fn every_synonym_names_a_section() {
+        for (title, _) in SYNONYMS {
+            assert!(
+                GROUPS
+                    .iter()
+                    .flat_map(|(_, specs)| specs.iter())
+                    .any(|s| s.title == *title),
+                "{title} is not a section"
+            );
+        }
     }
 
     /// The cards of the section titled `title`, in order.
