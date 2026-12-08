@@ -110,12 +110,14 @@ pub fn app(config: Config) -> App {
 #[cfg(feature = "native")]
 ///
 /// With `stylesheet`, the screen is styled with the Noa Style sheet in that file first.
+/// `size` replaces the main window's size (in points), to see a narrow or short window.
 pub fn snapshot(
     config: Config,
     path: &std::path::Path,
     scale: f32,
     stylesheet: Option<&std::path::Path>,
     replay: Option<&std::path::Path>,
+    size: Option<(f64, f64)>,
 ) -> Result<(), String> {
     let sheet = stylesheet.map(load_stylesheet).transpose()?;
     let recording = replay
@@ -130,7 +132,7 @@ pub fn snapshot(
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
     {
-        return snapshot_pdf(config, path, sheet, recording);
+        return snapshot_pdf(config, path, sheet, recording, size);
     }
     let mut headless = noa_gpui_platform::Headless::new_or_software();
     let mut screen = if headless.is_software() {
@@ -146,7 +148,7 @@ pub fn snapshot(
         screen.tree_mut().set_stylesheet(sheet);
     }
     let mut text = noa_gpui_platform::noa_gpui_text::TextStore::new(Default::default());
-    let (width, height) = options().size;
+    let (width, height) = size.unwrap_or(options().size);
     if let Some(recording) = &recording {
         let size = noa_gpui_platform::noa_gpui_scene::Size::new(width as f32, height as f32);
         noa_gpui_platform::replay(screen.as_mut(), recording, &mut text, size);
@@ -172,6 +174,7 @@ fn snapshot_pdf(
     path: &std::path::Path,
     sheet: Option<noa_gpui_platform::noa_gpui_core::StyleSheet>,
     recording: Option<noa_gpui_platform::noa_gpui_core::recording::Recording>,
+    size: Option<(f64, f64)>,
 ) -> Result<(), String> {
     use noa_gpui_platform::noa_gpui_render_wgpu::{PdfDocument, RgbaImage};
     use noa_gpui_platform::noa_gpui_scene::{ImageId, Size};
@@ -198,7 +201,7 @@ fn snapshot_pdf(
         screen.tree_mut().set_stylesheet(sheet);
     }
     let mut text = noa_gpui_platform::noa_gpui_text::TextStore::new(Default::default());
-    let (width, height) = options().size;
+    let (width, height) = size.unwrap_or(options().size);
     let size = Size::new(width as f32, height as f32);
     if let Some(recording) = &recording {
         noa_gpui_platform::replay(screen.as_mut(), recording, &mut text, size);

@@ -271,6 +271,31 @@ fn the_stepper_inside_the_field_steps_up_and_down() {
 }
 
 #[test]
+fn a_number_input_narrowed_by_its_container_keeps_its_stepper_inside_the_field() {
+    let mut h = Harness::new();
+    let column = h.tree.insert(
+        Some(h.root),
+        Container::new(Style {
+            size: LayoutSize {
+                width: noa_gpui_core::style::length(180.0),
+                height: noa_gpui_core::style::auto(),
+            },
+            ..Default::default()
+        }),
+    );
+    let id = h.tree.insert(
+        Some(column),
+        NumberInput::new(0.0, 1000.0, 500.0).width(240.0),
+    );
+    h.prepare();
+    let field = h.tree.window_rect(id).unwrap();
+    assert_eq!(field.width, 180.0);
+    // The up arrow sits at the right edge of the field that is drawn.
+    h.click(h.at(id, field.width - 10.0, 6.0));
+    assert_eq!(h.get::<NumberInput>(id).value(), 501.0);
+}
+
+#[test]
 fn disabling_a_number_input_parent_cancels_its_held_arrow_and_a_new_press_can_repeat() {
     let mut h = Harness::new();
     let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
@@ -469,6 +494,99 @@ fn a_form_field_puts_its_label_above_and_the_error_in_place_of_the_help() {
         h.tree.window_rect(control).unwrap(),
     );
     assert_eq!(outer.bottom(), inner.bottom());
+}
+
+/// The rings in the critical color drawn around something, in window coordinates.
+fn critical_rings(tree: &UiTree) -> Vec<noa_gpui_scene::Rect> {
+    let critical = tree.theme().critical;
+    tree.display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            noa_gpui_scene::DrawCommand::Quad {
+                rect,
+                color,
+                border,
+                ..
+            } if color.a == 0.0 && border.width > 0.0 && border.color == critical => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_form_field_with_an_error_rings_its_control_in_red_until_the_error_clears() {
+    let mut h = Harness::new();
+    let form = h.add(
+        FormField::new("Email")
+            .fill_width()
+            .help("We never share it."),
+    );
+    let field = h.tree.insert(Some(form), TextField::new("", 200.0));
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), [], "help text alone marks nothing");
+
+    h.tree.update::<FormField, _>(form, |f, cx| {
+        f.set_error(cx, Some("Enter an email address.".into()))
+    });
+    h.prepare();
+    let control = h.tree.window_rect(field).unwrap();
+    let field_box = h.tree.window_rect(form).unwrap();
+    assert!(
+        field_box.width > control.width,
+        "the field is wider than its control"
+    );
+    let rings = critical_rings(&h.tree);
+    assert_eq!(rings.len(), 1, "{rings:?}");
+    let ring = rings[0];
+    assert!(
+        ring.x < control.x
+            && ring.y < control.y
+            && ring.right() > control.right()
+            && ring.bottom() > control.bottom()
+            && ring.width - control.width <= 6.0,
+        "the ring hugs the control, not the whole field: {ring:?} around {control:?}"
+    );
+
+    h.tree
+        .update::<FormField, _>(form, |f, cx| f.set_error(cx, None));
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), [], "cleared with the error");
+}
+
+#[test]
+fn a_form_fields_error_ring_follows_its_control_when_only_the_control_changes() {
+    let mut h = Harness::new();
+    let form = h.add(FormField::new("Email").fill_width());
+    let field = h.tree.insert(Some(form), TextField::new("", 200.0));
+    h.tree.update::<FormField, _>(form, |f, cx| {
+        f.set_error(cx, Some("Enter an email address.".into()))
+    });
+    h.prepare();
+    let hugs = |h: &Harness| {
+        let control = h.tree.window_rect(field).unwrap();
+        let rings = critical_rings(&h.tree);
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        let ring = rings[0];
+        ring.x < control.x && ring.right() > control.right() && ring.width - control.width <= 6.0
+    };
+    assert!(hugs(&h));
+    let field_box = h.tree.window_rect(form).unwrap();
+
+    // The control widens; the field's own box does not change.
+    h.tree.set_inline_style(
+        field,
+        noa_gpui_core::StylePatch::parse("width: 300px").unwrap(),
+    );
+    h.prepare();
+    assert_eq!(h.tree.window_rect(form).unwrap(), field_box);
+    assert_eq!(h.tree.window_rect(field).unwrap().width, 300.0);
+    assert!(hugs(&h), "the ring follows the wider control");
+
+    // A hidden control has no ring around where it was.
+    h.tree.set_hidden(field, true);
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), []);
 }
 
 #[test]

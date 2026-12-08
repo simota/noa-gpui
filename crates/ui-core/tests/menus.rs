@@ -20,6 +20,7 @@ struct Harness {
     tree: UiTree,
     text: TextStore,
     root: WidgetId,
+    viewport: Size,
 }
 
 impl Harness {
@@ -45,6 +46,7 @@ impl Harness {
                 load_system_fonts: false,
             }),
             root,
+            viewport: VIEWPORT,
         }
     }
 
@@ -59,7 +61,7 @@ impl Harness {
     }
 
     fn prepare(&mut self) {
-        self.tree.prepare(VIEWPORT, &mut self.text);
+        self.tree.prepare(self.viewport, &mut self.text);
     }
 
     fn rect(&self, id: WidgetId) -> Rect {
@@ -305,6 +307,36 @@ fn hovering_a_submenu_opens_it_beside_and_choosing_inside_closes_every_level() {
     let root = h.menus()[0];
     h.click(h.row(root, 4));
     assert_eq!(h.menus().len(), 2);
+}
+
+#[test]
+fn in_a_narrow_window_a_submenu_drops_below_its_item_instead_of_hiding_it() {
+    let mut h = Harness::new();
+    area(&mut h);
+    h.right_click(Point::new(40.0, 150.0));
+    let root = h.menus()[0];
+    h.hover(h.row(root, 4)); // Share
+    let (width, share_width) = (h.rect(root).width, h.rect(h.menus()[1]).width);
+    h.key(Key::Escape);
+    h.key(Key::Escape);
+    assert!(h.menus().is_empty());
+
+    // Too narrow for the submenu on either side of the menu.
+    h.viewport = Size::new(width + share_width - 20.0, VIEWPORT.height);
+    h.prepare();
+    h.right_click(Point::new((h.viewport.width - width) / 2.0, 100.0));
+    let root = h.menus()[0];
+    let parent = h.rect(root);
+    let item = h.row(root, 4);
+    h.hover(item);
+    let share = h.rect(h.menus()[1]);
+    assert!(share.right() <= h.viewport.width && share.x >= 0.0);
+    assert!(
+        share.y >= item.y + ROW / 2.0 - 1.0,
+        "below the item, which stays in view: {share:?}, item at {item:?}"
+    );
+    // The items above it stay in view too.
+    assert!(share.y > parent.y + PAD + 4.0 * ROW);
 }
 
 #[test]

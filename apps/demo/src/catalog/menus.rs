@@ -105,7 +105,7 @@ impl Demo for ContextDemo {
 }
 
 fn context_menu(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "ContextMenuArea::new(style, items) · MenuItem::new(..).key(..).submenu(..)",
         420.0,
     );
@@ -226,7 +226,7 @@ impl Demo for MenuBarDemo {
 }
 
 fn menu_bar(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "MenuBar::new(menus) · MenuBarMenu::new(title, items)",
         560.0,
     );
@@ -315,7 +315,7 @@ impl Demo for ToolbarDemo {
 }
 
 fn toolbar(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "Toolbar::new(items) · ToolbarItem::button(..).symbol(..) / ::search(..)",
         720.0,
     );

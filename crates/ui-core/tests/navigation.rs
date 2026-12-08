@@ -265,6 +265,77 @@ fn a_checked_command_shows_a_checkmark_and_reads_as_checked() {
 }
 
 #[test]
+fn palette_rows_keep_checkmarks_details_and_keycaps_in_columns() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Toggle Sidebar")
+            .detail("View")
+            .checked(true)
+            .shortcut(Shortcut::command('s').with_alt()),
+        PaletteCommand::new("Dark").detail("View").checked(true),
+        PaletteCommand::new("Light").detail("View"),
+        PaletteCommand::new("Open")
+            .detail("File")
+            .shortcut(Shortcut::command('o')),
+        PaletteCommand::new("About"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    let panel = h.rect(id);
+    let commands = h.tree.display_list().commands();
+    let row_of = |y: f32| ((y - panel.y - 61.0) / 40.0).floor() as i32;
+    let mut titles = Vec::new();
+    let mut details = Vec::new();
+    for c in commands {
+        if let DrawCommand::Text { rect, layout, .. } = c {
+            let text = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+            match text.as_str() {
+                "Toggle Sidebar" | "Dark" | "Light" | "Open" | "About" => titles.push(rect.x),
+                "View" | "File" => details.push(rect.x),
+                _ => {}
+            }
+        }
+    }
+    let checks: Vec<(i32, f32)> = commands
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Shape {
+                shape: noa_gpui_scene::Shape::Line { from, to, .. },
+                ..
+            } => Some((row_of(from.y), from.x.min(to.x))),
+            _ => None,
+        })
+        // Below the search field's magnifier.
+        .filter(|&(row, _)| row >= 0)
+        .collect();
+    let same = |xs: &[f32]| xs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5);
+    assert_eq!(titles.len(), 5);
+    assert!(same(&titles), "titles start in one column: {titles:?}");
+    assert_eq!(details.len(), 4);
+    assert!(same(&details), "details start in one column: {details:?}");
+    let rows: Vec<i32> = checks.iter().map(|c| c.0).collect();
+    assert_eq!(rows, [0, 0, 1, 1], "two strokes on each checked row");
+    let check_x: Vec<f32> = checks.chunks(2).map(|c| c[0].1.min(c[1].1)).collect();
+    assert!(same(&check_x), "{check_x:?}");
+    assert!(check_x[0] < titles[0], "the checkmark leads the title");
+    // Keycaps end at the same right edge, after the details.
+    let keycap_right = |row: i32| {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                DrawCommand::Quad { rect, .. } if rect.width < 60.0 && row_of(rect.y) == row => {
+                    Some(rect.right())
+                }
+                _ => None,
+            })
+            .fold(f32::MIN, f32::max)
+    };
+    let (first, fourth) = (keycap_right(0), keycap_right(3));
+    assert!((first - fourth).abs() < 0.5, "{first} vs {fourth}");
+    assert!(details[0] + 20.0 < first);
+}
+
+#[test]
 fn keywords_match_one_at_a_time_and_say_what_to_try_when_nothing_matches() {
     let mut h = Harness::new();
     let commands = vec![
@@ -289,6 +360,170 @@ fn keywords_match_one_at_a_time_and_say_what_to_try_when_nothing_matches() {
         _ => false,
     });
     assert!(says, "the empty list does not say what to try");
+}
+
+/// Sections as the catalog lists them: a title, the group as the detail, and other
+/// names for what it shows as keywords.
+fn sections() -> Vec<PaletteCommand> {
+    vec![
+        PaletteCommand::new("Keyboard")
+            .detail("Platform section")
+            .keywords("shortcuts focus hotkeys"),
+        PaletteCommand::new("Shortcut recorder")
+            .detail("Input section")
+            .keywords("hotkey keybinding")
+            .shortcut(Shortcut::command('r')),
+        PaletteCommand::new("Keycaps")
+            .detail("Display section")
+            .keywords("kbd shortcut keys"),
+        PaletteCommand::new("Outline view")
+            .detail("Data section")
+            .keywords("tree hierarchy treeview nested"),
+        PaletteCommand::new("Tree map").detail("Data section"),
+        PaletteCommand::new("Alert").keywords("modal dialog confirm"),
+    ]
+}
+
+#[test]
+fn a_keyword_the_query_starts_outranks_letters_scattered_across_a_title() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(sections()).open(&mut h.tree);
+    h.prepare();
+    // "Shortcut recorder" holds t, r, e, e in three runs; "Outline view" has the
+    // keyword "tree". A title the query starts stays first.
+    h.type_text("tree");
+    assert_eq!(palette(&h, id).matches(), [4, 3, 1]);
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    // Letters scattered across a keyword ("keybinding") rank below every title.
+    h.type_text("kbd");
+    assert_eq!(palette(&h, id).matches(), [2, 0, 1]);
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    // A title the query starts outranks the keywords it starts ("shortcuts",
+    // "shortcut"), which keep their order.
+    h.type_text("short");
+    assert_eq!(palette(&h, id).matches(), [1, 0, 2]);
+}
+
+#[test]
+fn a_title_holding_the_query_as_typed_outranks_a_keyword_spelt_without_its_spaces() {
+    let mut h = Harness::new();
+    // The catalog gives many sections the type a card shows as a keyword.
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Inline editing").keywords("OutlineView"),
+        PaletteCommand::new("Sidebar").keywords("OutlineView"),
+        PaletteCommand::new("Outline view").keywords("OutlineView tree"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("outline view");
+    let palette = palette(&h, id);
+    assert_eq!(palette.matches()[0], 2, "the section named so comes first");
+    h.key(Key::Enter);
+    assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(2)]);
+}
+
+#[test]
+fn a_row_listed_for_a_keyword_shows_it_under_the_title_and_tells_screen_readers() {
+    use noa_gpui_core::access_item_id;
+    let mut h = Harness::new();
+    let id = CommandPalette::new(sections()).open(&mut h.tree);
+    h.prepare();
+    h.type_text("tree");
+    let texts: Vec<(String, Rect)> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, layout, .. } => Some((
+                h.text.layouts().buffer(*layout).lines[0].text().to_owned(),
+                *rect,
+            )),
+            _ => None,
+        })
+        .collect();
+    let panel = h.rect(id);
+    let list = panel.y + 52.0;
+    let find = |s: &str| {
+        let mut found = texts.iter().filter(|(t, r)| t == s && r.y > list);
+        let rect = found.next().map(|(_, r)| *r);
+        assert!(found.next().is_none(), "{s} twice in the list");
+        rect
+    };
+    // Only the row the title does not explain shows the keyword it is listed for:
+    // "Tree map" and "Shortcut recorder" match by their titles.
+    let keyword = find("tree").expect("the keyword under Outline view");
+    let title = find("Outline view").unwrap();
+    assert_eq!(keyword.x, title.x, "under the title, in its column");
+    assert!(
+        keyword.y >= title.bottom() - 0.5,
+        "{keyword:?} below {title:?}"
+    );
+    let words = ["hierarchy", "hotkey", "keybinding", "matches"];
+    assert!(
+        texts
+            .iter()
+            .all(|(t, _)| !words.iter().any(|w| t.contains(w)))
+    );
+    // The matched letters are marked on the keyword, as on a title.
+    let marked = h.tree.display_list().commands().iter().any(|c| {
+        matches!(c, DrawCommand::Quad { rect, .. }
+            if rect.x >= keyword.x - 0.5
+                && rect.right() <= keyword.right() + 0.5
+                && rect.y >= keyword.y - 0.5
+                && rect.bottom() <= keyword.bottom() + 0.5)
+    });
+    assert!(marked, "no mark on the keyword");
+    let row = Rect::new(
+        panel.x + 8.0,
+        panel.y + 61.0 + 40.0,
+        panel.width - 16.0,
+        40.0,
+    );
+    assert!(
+        row.y <= title.y && keyword.bottom() <= row.bottom(),
+        "inside its row"
+    );
+    // The details still line up.
+    let details: Vec<f32> = texts
+        .iter()
+        .filter(|(t, _)| t.ends_with(" section"))
+        .map(|(_, r)| r.x)
+        .collect();
+    assert_eq!(details.len(), 3);
+    assert!(
+        details.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5),
+        "{details:?}"
+    );
+
+    let update = h.tree.accessibility_update(1.0);
+    let description = |i| {
+        let node = update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == access_item_id(id, i))
+            .unwrap();
+        node.1.description().map(str::to_owned)
+    };
+    assert_eq!(description(0).as_deref(), Some("Data section"));
+    assert_eq!(
+        description(1).as_deref(),
+        Some(r#"Data section, matches "tree""#)
+    );
 }
 
 #[test]
@@ -317,6 +552,52 @@ fn the_palette_fits_a_narrow_window() {
         &mut h.text,
     );
     assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(0)]);
+}
+
+#[test]
+fn in_a_narrow_window_the_titles_keep_their_room_and_long_details_end_in_an_ellipsis() {
+    let mut h = Harness::new();
+    let narrow = Size::new(360.0, 600.0);
+    h.tree.prepare(narrow, &mut h.text);
+    // Shown first: no shortcuts. Further down: a command with long keycaps, which
+    // must not take room from the rows above it while it is out of sight.
+    let mut commands: Vec<PaletteCommand> = ["Disclosure group", "Visual effect view"]
+        .into_iter()
+        .map(|title| PaletteCommand::new(title).detail("Presentation section"))
+        .collect();
+    commands.extend((0..8).map(|i| PaletteCommand::new(format!("Filler {i}"))));
+    commands.push(
+        PaletteCommand::new("Toggle Sidebar")
+            .detail("View")
+            .shortcut(Shortcut::command('s').with_alt().with_shift()),
+    );
+    let id = CommandPalette::new(commands).open(&mut h.tree);
+    h.tree.prepare(narrow, &mut h.text);
+    let panel = h.rect(id);
+    let mut title_right = f32::MIN;
+    let mut detail_x = f32::MAX;
+    let mut shown_details = Vec::new();
+    for c in h.tree.display_list().commands() {
+        if let DrawCommand::Text { rect, layout, .. } = c {
+            let text = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+            if text == "Disclosure group" || text == "Visual effect view" {
+                title_right = title_right.max(rect.right());
+            } else if text.starts_with("Pres") {
+                detail_x = detail_x.min(rect.x);
+                shown_details.push(text);
+            }
+        }
+    }
+    assert!(title_right > f32::MIN, "the titles are drawn");
+    assert!(
+        title_right <= detail_x,
+        "titles end at {title_right}, before the details at {detail_x}"
+    );
+    assert!(
+        shown_details.iter().all(|d| d.ends_with('…')),
+        "a detail too long for its share is shortened: {shown_details:?}"
+    );
+    assert!(detail_x < panel.right(), "the details are still shown");
 }
 
 fn palette(h: &Harness, id: WidgetId) -> &CommandPalette {
@@ -767,6 +1048,146 @@ fn a_long_anchor_nav_keeps_the_highlighted_anchor_in_its_sidebar_view() {
     h.prepare();
     assert_eq!(active(&h, nav), Some(0));
     assert_eq!(sidebar_offset(&h), 0.0, "back at the top, with its heading");
+}
+
+/// The drawn text runs inside `area`, as (text, x, right edge).
+fn texts_in(h: &Harness, area: Rect) -> Vec<(String, f32, f32)> {
+    h.tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, layout, .. } if area.contains(Point::new(rect.x, rect.y)) => {
+                let line = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+                Some((line, rect.x, rect.right()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_anchor_title_ends_in_an_ellipsis_and_shows_whole_in_a_tooltip() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(150.0, 200.0));
+    let long = "Empty state and status bar";
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .anchor("Toast", sections[0])
+            .anchor(long, sections[1]),
+    );
+    let area = h.tree.window_rect(nav).unwrap();
+    let room = area.right() - 12.0;
+    for active in [0, 1] {
+        h.tree
+            .update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, Some(active)));
+        h.prepare();
+        let texts = texts_in(&h, area);
+        assert!(texts.iter().any(|(t, ..)| t == "Toast"), "{texts:?}");
+        let (cut, _, right) = texts
+            .iter()
+            .find(|(t, ..)| t.starts_with("Empty"))
+            .expect("the long title");
+        assert!(
+            cut.ends_with('\u{2026}') && cut.len() < long.len(),
+            "{cut:?}"
+        );
+        assert!(*right <= room + 0.5, "fits its row: {right} > {room}");
+    }
+    // Over every row: only the cut title has a tooltip, and it is the whole title.
+    let this = h.tree.get::<AnchorNav>(nav).unwrap();
+    let mut tips: Vec<String> = (0..area.height as i32)
+        .filter_map(|y| this.tooltip(Point::new(20.0, y as f32)))
+        .collect();
+    tips.dedup();
+    assert_eq!(tips, [long]);
+    let names: Vec<String> = h
+        .tree
+        .accessibility_update(1.0)
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == noa_gpui_core::accesskit::Role::Link)
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
+    assert!(names.contains(&long.to_owned()), "{names:?}");
+}
+
+#[test]
+fn the_navigation_landmark_does_not_take_one_anchors_title_as_its_description() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(150.0, 100.0));
+    let long = "Empty state and status bar";
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .anchor("Toast", sections[0])
+            .anchor(long, sections[1])
+            .anchor("Badge", sections[2]),
+    );
+    h.prepare();
+    let area = h.tree.window_rect(nav).unwrap();
+    let this = h.tree.get::<AnchorNav>(nav).unwrap();
+    let center = Point::new(area.width / 2.0, area.height / 2.0);
+    assert_eq!(
+        this.tooltip(center).as_deref(),
+        Some(long),
+        "the cut title is in the middle"
+    );
+    let update = h.tree.accessibility_update(1.0);
+    let landmark = update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == noa_gpui_core::access_id(nav))
+        .unwrap();
+    assert_eq!(
+        landmark.1.role(),
+        noa_gpui_core::accesskit::Role::Navigation
+    );
+    assert_eq!(landmark.1.description(), None);
+}
+
+/// The right edge of each text drawn in `area`, cut by the clips around it.
+fn visible_text_rights(h: &Harness, area: Rect) -> Vec<f32> {
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut rights = Vec::new();
+    for c in h.tree.display_list().commands() {
+        match c {
+            DrawCommand::PushClip { rect } => clips.push(*rect),
+            DrawCommand::PopClip => {
+                clips.pop();
+            }
+            DrawCommand::Text { rect, .. } if area.contains(Point::new(rect.x, rect.y)) => {
+                rights.push(clips.iter().fold(rect.right(), |r, c| r.min(c.right())));
+            }
+            _ => {}
+        }
+    }
+    rights
+}
+
+#[test]
+fn headings_too_long_for_a_narrow_nav_stay_inside_it() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(20.0, 200.0));
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .heading("COMPONENTS")
+            .anchor("Toast", sections[0]),
+    );
+    h.prepare();
+    let area = h.tree.window_rect(nav).unwrap();
+    let rights = visible_text_rights(&h, area);
+    assert_eq!(rights.len(), 2, "{rights:?}");
+    assert!(
+        rights.iter().all(|&r| r <= area.right() + 0.5),
+        "{rights:?} past {}",
+        area.right()
+    );
 }
 
 #[test]

@@ -1,5 +1,7 @@
 use noa_gpui_layout::Style;
-use noa_gpui_layout::style::{Dimension, Rect as LayoutRect, Size as LayoutSize, length};
+use noa_gpui_layout::style::{
+    Dimension, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
+};
 use noa_gpui_scene::{Point, Rect, Size};
 use noa_gpui_text::{CaretPosition, TextStore, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
@@ -676,8 +678,8 @@ pub(crate) struct SingleLine {
     /// [`super::TextField`]'s prefix and suffix), set when measuring.
     pub affix_left: f32,
     pub affix_right: f32,
-    /// The border-box width layout gave the field when a stylesheet changed it
-    /// (see [`SingleLine::measure_styled`]); `None` uses [`SingleLine::width`].
+    /// The border-box width layout gave the field when it differs from
+    /// [`SingleLine::width`] (see [`SingleLine::measure_laid`]); `None` uses that width.
     laid_width: Option<f32>,
 }
 
@@ -712,6 +714,12 @@ impl SingleLine {
         known_width: Option<f32>,
     ) -> Size {
         self.edit.restyle(store, patch);
+        self.measure_laid(store, known_width)
+    }
+
+    /// [`SingleLine::measure`] in the border box layout gave the field (narrower than
+    /// [`SingleLine::width`] in a narrow container, or changed by a stylesheet).
+    pub fn measure_laid(&mut self, store: &mut TextStore, known_width: Option<f32>) -> Size {
         // Layout also measures without a known width (for content sizes): keep the
         // width from the last pass that had one.
         if let Some(width) = known_width {
@@ -725,6 +733,12 @@ impl SingleLine {
             size: LayoutSize {
                 width: length(self.width),
                 height: Dimension::auto(),
+            },
+            // The width given is the most it takes: in a narrower container (a sheet in a
+            // narrow window) it narrows to fit instead of being cut off.
+            max_size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
             },
             padding: LayoutRect {
                 left: length(self.pad_left),

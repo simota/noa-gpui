@@ -2,20 +2,20 @@ use std::borrow::Cow;
 
 use noa_gpui_core::style::{AlignItems, FlexDirection, Size as LayoutSize, auto, length, percent};
 use noa_gpui_core::widgets::{
-    Aggregate, BrowserPathChanged, BrowserView, Button, ButtonClicked, CellActionClicked,
-    CellButton, CellButtonClicked, CellEdited, CellLook, CellSelectionChanged, Chart,
-    ChartPointActivated, ChartSeries, CollectionItem, CollectionView, ColumnAlign, ColumnSort,
-    ColumnVisibilityChanged, Container, DescriptionList, DescriptionListParts, GroupActionClicked,
-    GroupRowClicked, Grouping, ItemExpanded, ItemRenamed, ItemsMoved, Label, NumberInput,
-    OutlineItem, OutlineView, PageRequest, PropertyGrid, PropertyValue, RemoteRows, RowActivated,
-    RowSelectionChanged, RowSeparator, RowsMoved, RuleEditor, RuleField, RulesChanged, ScrollView,
-    SearchField, SortChanged, TableColumn, TableData, TableView, TextChanged, Tone, from_hsv,
-    hex_string,
+    Aggregate, Alert, AlertResponse, AlertStyle, BrowserPathChanged, BrowserView, Button,
+    ButtonClicked, CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook,
+    CellSelectionChanged, Chart, ChartPointActivated, ChartSeries, CollectionItem, CollectionView,
+    ColumnAlign, ColumnSort, ColumnVisibilityChanged, Container, DescriptionList,
+    DescriptionListParts, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemRenamed,
+    ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest, PropertyGrid,
+    PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator, RowsMoved,
+    RuleEditor, RuleField, RulesChanged, ScrollView, SearchField, SortChanged, TableColumn,
+    TableData, TableView, TextChanged, Tone, from_hsv, hex_string,
 };
 use noa_gpui_core::{Message, Role, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, fluid_width, gap, row_style};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 12] = [
@@ -616,8 +616,9 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     );
     let search = kit.tree.insert(
         Some(card),
-        SearchField::new("Filter: words in any column, e.g. image 0042", 320.0),
+        SearchField::new("Filter rows, e.g. image 0042", 300.0),
     );
+    fluid_width(kit.tree, 300.0, search);
     kit.tree.set_accessible_label(search, "Filter files");
     let columns = vec![
         TableColumn::new("Name", 200.0)
@@ -627,7 +628,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
             .sort(ColumnSort::Number)
             .align(ColumnAlign::Trailing),
         TableColumn::new("Kind", 140.0).sort(ColumnSort::Text),
-        TableColumn::new("Modified", 160.0),
+        TableColumn::new("Modified", 160.0).flex(1.0),
     ];
     let table = kit.tree.insert(
         Some(card),
@@ -797,6 +798,8 @@ struct OutlineDemo {
     /// The add-folder and delete-selection buttons.
     edit: Option<(WidgetId, WidgetId)>,
     status: WidgetId,
+    /// The alert asking before the selected items are deleted, and those items.
+    confirm: Option<(WidgetId, Vec<usize>)>,
 }
 
 impl OutlineDemo {
@@ -853,19 +856,48 @@ impl Demo for OutlineDemo {
             let text = if message.source == add {
                 self.new_folder(cx)
             } else {
-                let selected = cx
-                    .tree
-                    .get::<OutlineView>(self.view)
-                    .unwrap()
-                    .selected_items();
+                let view = cx.tree.get::<OutlineView>(self.view).unwrap();
+                let selected = view.selected_items();
+                let question = match selected.as_slice() {
+                    [] => None,
+                    [one] => Some(format!("Delete “{}”?", view.title(*one))),
+                    many => Some(format!("Delete {} items?", many.len())),
+                };
+                match question {
+                    None => "select items to delete".to_owned(),
+                    Some(question) => {
+                        // Deleting can't be undone here, so ask first; Cancel is the
+                        // default, so Return keeps the items.
+                        let alert = Alert::new(question)
+                            .informative_text("Folders are deleted with what they hold.")
+                            .style(AlertStyle::Critical)
+                            .button("Cancel")
+                            .button("Delete")
+                            .open(cx.tree);
+                        self.confirm = Some((alert, selected));
+                        "confirm or cancel the delete".to_owned()
+                    }
+                }
+            };
+            set_status(cx, self.status, text);
+            return true;
+        }
+        if let Some((alert, _)) = &self.confirm
+            && message.source == *alert
+            && let Some(response) = message.downcast_ref::<AlertResponse>()
+        {
+            let (_, selected) = self.confirm.take().unwrap();
+            let text = if response.button == 1 {
                 cx.tree
                     .update::<OutlineView, _>(self.view, |v, cx| v.remove_items(cx, &selected));
                 match selected.len() {
-                    0 => "select items to delete".to_owned(),
                     1 => "deleted 1 item".to_owned(),
                     n => format!("deleted {n} items"),
                 }
+            } else {
+                "kept the items".to_owned()
             };
+            cx.tree.set_focus(Some(self.view));
             set_status(cx, self.status, text);
             return true;
         }
@@ -984,12 +1016,13 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
         view,
         search: Some(search),
         edit: Some((add, delete)),
+        confirm: None,
         status,
     })
 }
 
 fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "OutlineView::new(items).sidebar() · OutlineItem::new(..).icon(..).badge(..) · \
          .reorderable(true)",
         420.0,
@@ -1038,6 +1071,7 @@ fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
         view,
         search: None,
         edit: None,
+        confirm: None,
         status,
     })
 }
@@ -1216,7 +1250,7 @@ impl Demo for RuleDemo {
 }
 
 fn rules(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "RuleEditor::new(fields, width) · RuleField::text(..) / ::number(..)",
         720.0,
     );
@@ -1458,9 +1492,9 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
          .export_text(TableText::Csv)",
         520.0,
     );
-    let mut columns = vec![TableColumn::new("Region", 120.0)];
+    let mut columns = vec![TableColumn::new("Region", 104.0)];
     columns.extend(MONTHS.iter().map(|m| {
-        TableColumn::new(*m, 90.0)
+        TableColumn::new(*m, 80.0)
             .align(ColumnAlign::Trailing)
             .editable(true)
     }));
@@ -1481,6 +1515,13 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
             .height(230.0),
     );
     kit.tree.set_accessible_label(grid, "Figures by region");
+    kit.tree.insert(
+        Some(card),
+        Label::new("Months Jan–Jun · scroll grid sideways to see May and Jun")
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
+    );
     let chart = kit.tree.insert(
         Some(card),
         Chart::bar(MONTHS.iter().map(|m| (*m).to_owned()).collect())
@@ -2130,5 +2171,80 @@ mod remote_tests {
         let id: usize = row[0][1..].parse().unwrap();
         assert_eq!(by_id[id], *row);
         assert_eq!(remote_rows(0..1, Some((0, false)))[0][0], "#0999999");
+    }
+
+    #[test]
+    fn table_view_fills_width_without_clipping_filter_and_data_grid_peeks_may() {
+        use crate::assets::Assets;
+        use crate::catalog::Catalog;
+        use noa_gpui_scene::{ImageId, Size};
+        use noa_gpui_text::{FontOptions, TextStore, TextStyle};
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let mut stack = vec![catalog.tree.root().unwrap()];
+        let (mut filter, mut files, mut grid) = (None, None, None);
+        while let Some(id) = stack.pop() {
+            match catalog.tree.accessible_label(id) {
+                Some("Filter files") => filter = Some(id),
+                Some("Files") => files = Some(id),
+                Some("Figures by region") => grid = Some(id),
+                _ => {}
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+
+        let filter = filter.expect("filter files search field");
+        let filter_rect = catalog.tree.window_rect(filter).unwrap();
+        let placeholder_id =
+            text.create("Filter rows, e.g. image 0042", TextStyle::new(14.0), None);
+        let placeholder_width = text.size(placeholder_id).width;
+        assert!(
+            placeholder_width <= filter_rect.width - 58.0,
+            "placeholder {placeholder_width} overflows field inner width {}",
+            filter_rect.width - 58.0
+        );
+
+        let files = files.expect("files table");
+        let files_rect = catalog.tree.window_rect(files).unwrap();
+        let files_table = catalog.tree.get::<TableView>(files).unwrap();
+        assert!(
+            files_table.column_width(3) > 160.0,
+            "Modified column should flex past 160, got {}",
+            files_table.column_width(3)
+        );
+        let total_files_width: f32 = (0..4).map(|c| files_table.column_width(c)).sum();
+        assert!(
+            (total_files_width - (files_rect.width - 2.0)).abs() <= 2.0,
+            "columns sum {total_files_width} vs table inner {}",
+            files_rect.width - 2.0
+        );
+
+        let grid = grid.expect("data grid table");
+        let grid_rect = catalog.tree.window_rect(grid).unwrap();
+        let grid_table = catalog.tree.get::<TableView>(grid).unwrap();
+        let may_start: f32 = (0..5).map(|c| grid_table.column_width(c)).sum();
+        let all_months: f32 = (0..7).map(|c| grid_table.column_width(c)).sum();
+        assert!(
+            may_start < grid_rect.width - 24.0,
+            "May starts at {may_start}, should peek inside {}",
+            grid_rect.width
+        );
+        assert!(
+            all_months > grid_rect.width,
+            "all columns {all_months} should still overflow {} to demonstrate frozen scrolling",
+            grid_rect.width
+        );
     }
 }

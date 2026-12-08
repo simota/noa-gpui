@@ -3,11 +3,11 @@ use noa_gpui_layout::style::{
     AlignItems, Dimension, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length,
     percent,
 };
-use noa_gpui_scene::{Color, Rect};
+use noa_gpui_scene::{Border, Color, Rect};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::{CachedText, Tone};
-use crate::theme::Role;
+use crate::theme::{Corner, Role};
 use crate::widget::{PaintCx, UpdateCx, Widget};
 
 const LABEL_SIZE: f32 = 13.0;
@@ -17,6 +17,8 @@ const LEADING_GAP: f32 = 10.0;
 /// Content up to this tall centers a leading label on it; taller content (a text view)
 /// puts it at the top.
 const CENTER_LIMIT: f32 = 36.0;
+/// Width of the ring around a control whose field has an error.
+const RING: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum LabelPosition {
@@ -98,7 +100,8 @@ impl FormField {
         self.error.as_deref().or(self.help.as_deref())
     }
 
-    /// The error replaces the help text while it is set.
+    /// The error replaces the help text while it is set, in the critical color, and a
+    /// ring of that color goes around the control.
     pub fn set_error(&mut self, cx: &mut UpdateCx, error: Option<String>) {
         if error != self.error {
             self.error = error;
@@ -227,6 +230,29 @@ impl Widget for FormField {
                 self.shaped_message.release(store);
             }
         }
+    }
+
+    /// With an error, a ring in the critical color just outside the control, so the
+    /// field reads as the one to fix; the control's own border and focus stay inside it.
+    fn paint_over(&mut self, cx: &mut PaintCx) {
+        if self.error.is_none() {
+            return;
+        }
+        let Some(control) = cx.first_child() else {
+            return;
+        };
+        let ring = Rect::new(
+            control.x - RING,
+            control.y - RING,
+            control.width + 2.0 * RING,
+            control.height + 2.0 * RING,
+        );
+        let radius = cx.corner(Corner::Control, 6.0, control.height) + RING;
+        let border = Border {
+            width: RING,
+            color: Tone::Critical.color(cx),
+        };
+        cx.rounded_rect(ring, radius, Color::TRANSPARENT, border);
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

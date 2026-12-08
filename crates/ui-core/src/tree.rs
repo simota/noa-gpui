@@ -84,6 +84,9 @@ struct Node {
     /// In the widget's coordinates.
     under: Vec<DrawCommand>,
     over: Vec<DrawCommand>,
+    /// The first visible child's rect as last painted, if the widget drew around it
+    /// ([`PaintCx::first_child`]): a different one after layout repaints the widget.
+    painted_first_child: Option<Rect>,
     /// `LAYOUT`: style must be re-read and the widget re-measured.
     /// `PAINT`: `under`/`over` are stale.
     dirty: Dirty,
@@ -432,6 +435,7 @@ impl UiTree {
             children_sorted_y: false,
             under: Vec::new(),
             over: Vec::new(),
+            painted_first_child: None,
             dirty: Dirty::PAINT,
             layout_touched: true,
             enabled: true,
@@ -845,9 +849,13 @@ impl UiTree {
         };
         let mut access = accesskit::Node::new(role);
         let size = node.layout.rect;
-        if let Some(tip) = node
-            .widget
-            .tooltip(Point::new(size.width / 2.0, size.height / 2.0))
+        let items = node.widget.accessibility_items();
+        // A widget made of items has a tooltip per item (a cut-short title), not one of
+        // its own: the item at its center would describe the whole widget.
+        if items.is_empty()
+            && let Some(tip) = node
+                .widget
+                .tooltip(Point::new(size.width / 2.0, size.height / 2.0))
         {
             access.set_description(tip);
         }
@@ -861,7 +869,7 @@ impl UiTree {
             access.set_labelled_by(vec![by]);
         }
         let origin = self.window_origin(id).unwrap_or_default();
-        for (i, mut item) in node.widget.accessibility_items().into_iter().enumerate() {
+        for (i, mut item) in items.into_iter().enumerate() {
             if let Some(b) = item.bounds() {
                 item.set_bounds(accesskit::Rect {
                     x0: b.x0 + origin.x as f64,
@@ -2166,12 +2174,16 @@ impl UiTree {
         for index in 0..self.overlays.len() {
             let root = self.overlays[index].root;
             let root_layout = self.node(root).expect("overlay root is alive").layout_id;
-            // A drawer is laid out in the window's area below its top; other overlays at
-            // their content size.
+            // A drawer is laid out in the window's area below its top, a sheet in that
+            // area less a margin on each side; other overlays at their content size.
             let area = match (self.overlays[index].placement, self.viewport) {
                 (Placement::Drawer { top, .. }, Some(viewport)) => {
                     Some(Size::new(viewport.width, (viewport.height - top).max(0.0)))
                 }
+                (Placement::Sheet { top }, Some(viewport)) => Some(Size::new(
+                    (viewport.width - 2.0 * crate::overlay::SHEET_MARGIN).max(0.0),
+                    (viewport.height - top).max(0.0),
+                )),
                 _ => None,
             };
             let Self {
@@ -2335,6 +2347,9 @@ impl UiTree {
                 continue;
             }
             let disabled = !self.is_enabled(id);
+            let first_child = self
+                .node(id)
+                .and_then(|n| first_visible_child(&self.slots, n));
             let Self { slots, theme, .. } = self;
             let Some(node) = slots
                 .get_mut(id.index as usize)
@@ -2351,15 +2366,19 @@ impl UiTree {
                 widget,
                 under,
                 over,
+                painted_first_child,
                 layout,
                 resolved_style,
                 ..
             } = node;
+            let mut first_child_read = false;
             for (commands, above) in [(under, false), (over, true)] {
                 commands.clear();
                 let mut cx = PaintCx {
                     size: Size::new(layout.rect.width, layout.rect.height),
                     content_size: layout.content_size,
+                    first_child,
+                    first_child_read: std::cell::Cell::new(false),
                     focused: focused == Some(id),
                     hovered: hovered == Some(id),
                     disabled,
@@ -2376,7 +2395,9 @@ impl UiTree {
                     }
                     widget.paint(&mut cx);
                 }
+                first_child_read |= cx.first_child_read.get();
             }
+            *painted_first_child = first_child.filter(|_| first_child_read);
             self.stats.repainted += 1;
         }
     }
@@ -2393,7 +2414,26 @@ impl UiTree {
             &mut self.list,
             &mut self.stats,
         );
+        let modal = self.modal_overlay();
         for overlay in &self.overlays {
+            if Some(overlay.root) == modal {
+                let node = node_at(&self.slots, overlay.root);
+                let shown = node.widget.appear_progress() * node.style().opacity.unwrap_or(1.0);
+                if !node.is_hidden() && shown > 0.0 {
+                    // Chrome above a sheet or drawer stays live, so it is not shaded.
+                    let top = match overlay.placement {
+                        Placement::Sheet { top } | Placement::Drawer { top, .. } => {
+                            top.clamp(0.0, viewport.height)
+                        }
+                        _ => 0.0,
+                    };
+                    let scrim = modal_scrim(&self.theme);
+                    self.list.fill_rect(
+                        Rect::new(0.0, top, viewport.width, viewport.height - top),
+                        scrim.with_alpha(scrim.a * shown),
+                    );
+                }
+            }
             emit(
                 &self.slots,
                 overlay.root,
@@ -2881,16 +2921,23 @@ impl UiTree {
                 if self.hover_card.panel.is_some() && !self.in_hover_card(hit) {
                     self.hide_hover_card(text);
                 }
+                let open = self.overlays.len();
                 if !self.overlays.is_empty() && self.dismiss_overlays_outside(hit, text) {
                     return;
                 }
+                let dismissed = self.overlays.len() < open;
                 // Dismissing may have removed what was under the pointer.
                 let hit = self.hit_test(*pos);
-                // A press outside a modal overlay does nothing (focus stays inside it).
+                // A press outside a modal overlay goes to its root alone (a drawer closes
+                // on it); focus stays inside it. A press that dismissed an overlay above
+                // it was spent on that.
                 if let Some(modal) = self.modal_overlay()
                     && hit == Some(modal)
                     && !self.window_rect(modal).is_some_and(|r| r.contains(*pos))
                 {
+                    if !dismissed {
+                        self.deliver(modal, &event, text);
+                    }
                     return;
                 }
                 self.update_hover(hit, text);
@@ -3459,6 +3506,16 @@ impl UiTree {
     }
 }
 
+/// Drawn over the window below the topmost modal overlay, so what it blocks reads as
+/// inactive: a light shade, deeper on a dark background where a light one is not seen.
+fn modal_scrim(theme: &Theme) -> noa_gpui_scene::Color {
+    let alpha = match theme.appearance {
+        crate::theme::Appearance::Light => 0.18,
+        crate::theme::Appearance::Dark => 0.4,
+    };
+    noa_gpui_scene::Color::BLACK.with_alpha(alpha)
+}
+
 fn node_at(slots: &[Slot], id: WidgetId) -> &Node {
     slots[id.index as usize].node.as_ref().expect("alive")
 }
@@ -3501,7 +3558,23 @@ fn read_back(
         read_back(slots, layout, child, force, stats, resized);
     }
 
+    let node = node_at(slots, id);
+    if node.painted_first_child.is_some()
+        && first_visible_child(slots, node) != node.painted_first_child
+        && !size_changed
+    {
+        resized.push(id);
+    }
     update_subtree_bounds(slots, id);
+}
+
+/// Where `node`'s first child that is not hidden was laid out.
+fn first_visible_child(slots: &[Slot], node: &Node) -> Option<Rect> {
+    node.children
+        .iter()
+        .map(|&c| node_at(slots, c))
+        .find(|c| !c.is_hidden())
+        .map(|c| c.layout.rect)
 }
 
 fn update_subtree_bounds(slots: &mut [Slot], id: WidgetId) {

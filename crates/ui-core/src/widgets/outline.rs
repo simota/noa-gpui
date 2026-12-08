@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use noa_gpui_layout::Style;
-use noa_gpui_layout::style::{Dimension, Size as LayoutSize, length, percent};
+use noa_gpui_layout::style::{Dimension, Size as LayoutSize, auto, length, percent};
 use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
@@ -256,7 +256,8 @@ pub struct OutlineView {
     row_height: f32,
     alternating: bool,
     width: Dimension,
-    height: f32,
+    /// `None` takes the height of the row it is in.
+    height: Option<f32>,
     titles: TextCache<usize>,
     badges: TextCache<usize>,
     size: Size,
@@ -298,7 +299,7 @@ impl OutlineView {
             row_height: 22.0,
             alternating: false,
             width: percent(1.0),
-            height: 280.0,
+            height: Some(280.0),
             titles: TextCache::default(),
             badges: TextCache::default(),
             size: Size::default(),
@@ -436,7 +437,14 @@ impl OutlineView {
     }
 
     pub fn height(mut self, height: f32) -> Self {
-        self.height = height;
+        self.height = Some(height);
+        self
+    }
+
+    /// Take the height its parent gives it (as a row stretches its items) instead of a
+    /// fixed one, at least one row tall, as a sidebar runs the height of its window.
+    pub fn fill_height(mut self) -> Self {
+        self.height = None;
         self
     }
 
@@ -1584,7 +1592,11 @@ impl Widget for OutlineView {
         Style {
             size: LayoutSize {
                 width: self.width,
-                height: length(self.height),
+                height: self.height.map_or(auto(), length),
+            },
+            min_size: LayoutSize {
+                width: auto(),
+                height: length(self.row_height),
             },
             flex_shrink: 0.0,
             ..Default::default()

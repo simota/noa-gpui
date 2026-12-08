@@ -2,10 +2,10 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, FlexWrap, LengthPercentage, Rect as LayoutRect, Size as LayoutSize,
     auto, length, percent,
 };
-use noa_gpui_core::widgets::{Container, GroupBox, Label, Separator};
+use noa_gpui_core::widgets::{Container, GroupBox, Label, ScrollView, Separator};
 use noa_gpui_core::{
-    Event, EventCx, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Style, UiTree, Widget,
-    WidgetId,
+    Event, EventCx, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Style,
+    StylePatch, UiTree, Widget, WidgetId,
 };
 use noa_gpui_scene::{Border, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
@@ -24,19 +24,97 @@ pub struct Kit<'a> {
     /// The cards' captions, which name the API they show: the command palette finds
     /// the section by them.
     pub captions: Vec<String>,
+    /// The cards made, each with the widest it grows to (see [`fit_card`]).
+    pub cards: Vec<(WidgetId, f32)>,
 }
 
 impl Kit<'_> {
     /// Returns the content box.
     pub fn card(&mut self, caption: &str) -> WidgetId {
-        self.captions.push(caption.to_owned());
-        card(self.tree, self.grid, caption)
+        self.wide_card(caption, CARD_WIDTH)
     }
 
+    /// A card as wide as the row up to `width`, and never narrower than what it holds:
+    /// what is wider than the window scrolls sideways with the page.
     pub fn wide_card(&mut self, caption: &str, width: f32) -> WidgetId {
         self.captions.push(caption.to_owned());
-        card_sized(self.tree, self.grid, caption, width)
+        let content = card_sized(self.tree, self.grid, caption, width);
+        let card = self.tree.parent(content).expect("a card holds its content");
+        self.cards.push((card, width));
+        content
     }
+}
+
+impl Kit<'_> {
+    /// A [`wide_card`](Self::wide_card) whose content is as wide as it is made and no
+    /// less: in a window narrower than that, the content scrolls sideways inside the
+    /// card instead of pushing the card (and the page) wider than the window.
+    pub fn scrolling_card(&mut self, caption: &str, width: f32) -> WidgetId {
+        let card = self.wide_card(caption, width);
+        // A flex basis of nothing, grown to the row, keeps the scrolling content from
+        // setting the card's least width.
+        let row = self.tree.insert(
+            Some(card),
+            Container::new(Style {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::STRETCH,
+                size: LayoutSize {
+                    width: percent(1.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            }),
+        );
+        let scroll = self.tree.insert(
+            Some(row),
+            ScrollView::new(Style {
+                flex_direction: FlexDirection::Column,
+                flex_basis: length(0.0),
+                flex_grow: 1.0,
+                min_size: LayoutSize {
+                    width: length(0.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            })
+            .horizontal(true)
+            .vertical(false),
+        );
+        self.tree.insert(
+            Some(scroll),
+            Container::new(Style {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::START,
+                gap: gap(0.0, 8.0),
+                ..Default::default()
+            }),
+        )
+    }
+}
+
+/// Makes `widget`'s width a maximum of `max` points: it is as wide as its row, up to
+/// that, so a field sized for a wide window shrinks with a narrow card.
+pub fn fluid_width(tree: &mut UiTree, max: f32, widget: WidgetId) {
+    let mut style = StylePatch::EMPTY;
+    style.width = Some(Length::Percent(1.0));
+    style.max_width = Some(Length::Px(max));
+    tree.set_inline_style(widget, style);
+}
+
+/// The width of a card, which a row of cards wraps by.
+pub const CARD_WIDTH: f32 = 300.0;
+/// The space between cards, across and down.
+pub const CARD_GAP: f32 = 16.0;
+
+/// Sizes `card` as wide as its row, up to `max` (`None`: the whole row, as in a window
+/// with room for one column only), and no narrower than what it holds needs: a flex
+/// basis rather than a width, which would let the card shrink past its content.
+pub fn fit_card(tree: &mut UiTree, card: WidgetId, max: Option<f32>) {
+    let mut style = StylePatch::EMPTY;
+    style.width = Some(Length::Auto);
+    style.flex_basis = Some(Length::Percent(1.0));
+    style.max_width = max.map(Length::Px);
+    tree.set_inline_style(card, style);
 }
 
 /// Returns `(section, card row)`.
@@ -76,17 +154,25 @@ pub fn section(
         Some(text_box),
         Label::new(description).color(Role::Muted).wrap(true),
     );
-    let grid = tree.insert(Some(section), Container::wrapping_row(16.0, 16.0));
+    // Each card is as tall as what it holds, its caption right under its example:
+    // stretching the cards of a line to the tallest left short examples in large
+    // empty boxes.
+    let grid = tree.insert(
+        Some(section),
+        Container::new(Style {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::START,
+            gap: gap(CARD_GAP, CARD_GAP),
+            ..Default::default()
+        }),
+    );
     (section, grid)
-}
-
-/// Returns the content box.
-pub fn card(tree: &mut UiTree, grid: WidgetId, caption: &str) -> WidgetId {
-    card_sized(tree, grid, caption, 300.0)
 }
 
 fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> WidgetId {
     let card = tree.insert(Some(grid), GroupBox::card("").width(width));
+    fit_card(tree, card, Some(width));
     let content = tree.insert(
         Some(card),
         Container::new(Style {

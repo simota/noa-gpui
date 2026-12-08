@@ -128,6 +128,13 @@ pub trait Widget: Any {
         1.0
     }
 
+    /// For a modal overlay's root: how far it has come in, 0 to 1, which the shade
+    /// behind it follows. Its [`Widget::opacity`] unless it slides in rather than fades
+    /// (a sheet or drawer). Ask for a composite after changing it.
+    fn appear_progress(&self) -> f32 {
+        self.opacity()
+    }
+
     /// `local` is in widget coordinates. Also given to assistive technology as the widget's
     /// description.
     fn tooltip(&self, _local: Point) -> Option<String> {
@@ -236,6 +243,10 @@ impl MeasureCx<'_> {
 pub struct PaintCx<'a> {
     pub(crate) size: Size,
     pub(crate) content_size: Size,
+    pub(crate) first_child: Option<Rect>,
+    /// Whether the widget asked for [`PaintCx::first_child`], so it is repainted when
+    /// that child moves or resizes on its own.
+    pub(crate) first_child_read: std::cell::Cell<bool>,
     pub(crate) focused: bool,
     pub(crate) hovered: bool,
     pub(crate) disabled: bool,
@@ -253,6 +264,13 @@ impl PaintCx<'_> {
     /// Size of the laid-out content (larger than `size` when it overflows).
     pub fn content_size(&self) -> Size {
         self.content_size
+    }
+
+    /// Where the first child was laid out, in this widget's coordinates (for marks
+    /// drawn around the control a widget wraps).
+    pub fn first_child(&self) -> Option<Rect> {
+        self.first_child_read.set(true);
+        self.first_child
     }
 
     pub fn bounds(&self) -> Rect {

@@ -4,7 +4,7 @@ use noa_gpui_layout::style::{FlexDirection, Size as LayoutSize, auto, length, pe
 use noa_gpui_scene::{Border, Point, Rect};
 
 use super::appear::{Appear, shadow};
-use crate::event::Event;
+use crate::event::{Event, PointerButton};
 use crate::overlay::{Edge, OverlayOptions, Placement};
 use crate::theme::{Corner, Role};
 use crate::tree::{UiTree, WidgetId};
@@ -47,7 +47,8 @@ impl Sheet {
 
     /// A drawer against `edge` of the window: `extent` is its width for a left or right
     /// drawer and its height for a top or bottom one; along the edge it fills the
-    /// window. Open it with [`Sheet::open`] (it is not for inner windows).
+    /// window. Open it with [`Sheet::open`] (it is not for inner windows). A press
+    /// outside it closes it as [`Sheet::close`] does, and [`SheetClosed`] follows.
     pub fn drawer(edge: Edge, extent: f32) -> Self {
         Self {
             drawer: Some(edge),
@@ -146,6 +147,10 @@ impl Widget for Sheet {
                 width: length(self.width),
                 height: auto(),
             },
+            max_size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
+            },
             ..Default::default()
         }
     }
@@ -189,13 +194,29 @@ impl Widget for Sheet {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if let Event::AnimationFrame { now } = event {
-            if self.appear.frame(cx, *now) {
-                cx.emit(SheetClosed);
-                cx.close_overlay();
+        match event {
+            Event::AnimationFrame { now } => {
+                if self.appear.frame(cx, *now) {
+                    cx.emit(SheetClosed);
+                    cx.close_overlay();
+                }
+                cx.request_paint();
             }
-            cx.request_paint();
+            Event::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+            } if self.drawer.is_some() && !cx.contains(*pos) => {
+                if self.appear.close(cx.now()) {
+                    cx.request_animation_frame();
+                }
+                cx.set_handled();
+            }
+            _ => {}
         }
+    }
+
+    fn appear_progress(&self) -> f32 {
+        self.appear.value()
     }
 
     fn clips_children(&self) -> bool {

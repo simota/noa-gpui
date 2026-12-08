@@ -2,9 +2,9 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, Position, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Badge, Button, ButtonClicked, Container, EmptyState, HoverCard, Image, Kbd, Label,
-    NotificationBanner, Skeleton, StatusBar, Switch, Tag, TagRemoved, TagStyle, Toast, ToastAction,
-    Toggled, Tone,
+    Badge, BannerAction, BannerClosed, Button, ButtonClicked, Container, EmptyState, HoverCard,
+    Image, Kbd, Label, NotificationBanner, Skeleton, StatusBar, Switch, Tag, TagRemoved, TagStyle,
+    Toast, ToastAction, Toggled, Tone,
 };
 use noa_gpui_core::{Key, Message, Role, Shortcut, Style, WidgetId, WindowCorner};
 use noa_gpui_scene::Size;
@@ -98,7 +98,8 @@ impl Demo for ToastDemo {
             return false;
         };
         if message.source == self.top {
-            toast.show_at(cx.tree, WindowCorner::TopRight);
+            // Below the menu bar and the header, not over them.
+            toast.show_below(cx.tree, WindowCorner::TopRight, cx.content_top);
         } else {
             toast.show(cx.tree);
         }
@@ -126,10 +127,12 @@ fn toasts(kit: &mut Kit) -> Box<dyn Demo> {
 struct BannerDemo {
     column: WidgetId,
     reset: WidgetId,
+    status: WidgetId,
+    banners: [WidgetId; 4],
 }
 
-fn add_banners(tree: &mut noa_gpui_core::UiTree, column: WidgetId) {
-    let banners = [
+fn add_banners(tree: &mut noa_gpui_core::UiTree, column: WidgetId) -> [WidgetId; 4] {
+    [
         NotificationBanner::new("A new version is ready to install.").action("Restart"),
         NotificationBanner::new("Your changes were saved.").tone(Tone::Success),
         NotificationBanner::new("Your trial ends in 3 days. Upgrade to keep your projects.")
@@ -139,21 +142,45 @@ fn add_banners(tree: &mut noa_gpui_core::UiTree, column: WidgetId) {
         NotificationBanner::new("The connection to the server was lost.")
             .title("Offline")
             .tone(Tone::Critical),
-    ];
-    for banner in banners {
-        tree.insert(Some(column), banner);
-    }
+    ]
+    .map(|banner| tree.insert(Some(column), banner))
 }
 
 impl Demo for BannerDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if message.downcast_ref::<BannerAction>().is_some() {
+            let (status, toast) = if message.source == self.banners[0] {
+                ("BannerAction: Restart", "Restarting to install update…")
+            } else if message.source == self.banners[2] {
+                ("BannerAction: Upgrade", "Upgrade options would open here")
+            } else {
+                return false;
+            };
+            cx.tree
+                .update::<Label, _>(self.status, |l, cx| l.set_text(cx, status));
+            Toast::new(toast).show(cx.tree);
+            return true;
+        }
+        if message.downcast_ref::<BannerClosed>().is_some()
+            && self.banners.contains(&message.source)
+        {
+            cx.tree.set_enabled(self.reset, true);
+            return true;
+        }
         if message.source != self.reset || message.downcast_ref::<ButtonClicked>().is_none() {
             return false;
         }
         for child in cx.tree.children(self.column).to_vec() {
             cx.tree.remove(child, cx.text);
         }
-        add_banners(cx.tree, self.column);
+        self.banners = add_banners(cx.tree, self.column);
+        // Disabling the focused button would drop the focus out of the page.
+        if cx.tree.focused() == Some(self.reset) {
+            cx.tree.set_focus(Some(self.banners[0]));
+        }
+        cx.tree.set_enabled(self.reset, false);
+        cx.tree
+            .update::<Label, _>(self.status, |l, cx| l.set_text(cx, "—"));
         true
     }
 }
@@ -175,9 +202,22 @@ fn banners(kit: &mut Kit) -> Box<dyn Demo> {
             ..Default::default()
         }),
     );
-    add_banners(kit.tree, column);
-    let reset = kit.tree.insert(Some(card), Button::new("Show all again"));
-    Box::new(BannerDemo { column, reset })
+    let banners = add_banners(kit.tree, column);
+    let controls = kit.tree.insert(Some(card), Container::new(row_style(10.0)));
+    let reset = kit
+        .tree
+        .insert(Some(controls), Button::new("Show all again"));
+    kit.tree.set_enabled(reset, false);
+    let status = kit.tree.insert(
+        Some(controls),
+        Label::new("—").font_size(12.0).color(Role::Muted),
+    );
+    Box::new(BannerDemo {
+        column,
+        reset,
+        status,
+        banners,
+    })
 }
 
 struct BadgeDemo {
@@ -528,4 +568,145 @@ fn empty_and_status(kit: &mut Kit) -> Box<dyn Demo> {
     Box::new(EmptyDemo {
         action: parts.action,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::{Event, Modifiers, PointerButton, UiTree};
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::{ImageId, Point};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    fn make_catalog() -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn all_ids(tree: &UiTree) -> Vec<WidgetId> {
+        let mut out = Vec::new();
+        let mut stack = vec![tree.root().unwrap()];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend_from_slice(tree.children(id));
+        }
+        out
+    }
+
+    #[test]
+    fn banner_actions_give_visible_feedback_and_reset_enables_on_dismiss() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Notification banner").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let ids = all_ids(&catalog.tree);
+        let reset = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Show all again")
+            })
+            .expect("show all again button");
+        let restart_banner = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<NotificationBanner>(id)
+                    .is_some_and(|b| b.message().contains("ready to install"))
+            })
+            .expect("restart banner");
+        let controls = catalog.tree.parent(reset).unwrap();
+        let status = catalog.tree.children(controls)[1];
+
+        assert!(!catalog.tree.is_enabled(reset));
+
+        catalog.tree.set_focus(Some(restart_banner));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert_eq!(
+            catalog.tree.get::<Label>(status).unwrap().text(),
+            "BannerAction: Restart"
+        );
+
+        catalog.tree.set_focus(Some(restart_banner));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Escape,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(catalog.tree.is_enabled(reset));
+
+        catalog.tree.prepare(viewport, &mut text);
+        let r = catalog.tree.window_rect(reset).unwrap();
+        let pos = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+        catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+        assert!(!catalog.tree.is_enabled(reset));
+        assert_eq!(catalog.tree.get::<Label>(status).unwrap().text(), "—");
+
+        // From the keyboard, the focus goes on to the first banner shown again rather
+        // than out of the page with the button that disables itself.
+        let first = all_ids(&catalog.tree)
+            .into_iter()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<NotificationBanner>(id)
+                    .is_some_and(|b| b.message().contains("ready to install"))
+            })
+            .expect("shown again");
+        catalog.tree.set_focus(Some(first));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Escape,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        catalog.tree.prepare(viewport, &mut text);
+        catalog.tree.set_focus(Some(reset));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Space,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(!catalog.tree.is_enabled(reset));
+        let focused = catalog.tree.focused().expect("the focus stays on the page");
+        assert!(
+            catalog
+                .tree
+                .get::<NotificationBanner>(focused)
+                .is_some_and(|b| b.message().contains("ready to install")),
+            "on the first banner"
+        );
+    }
 }

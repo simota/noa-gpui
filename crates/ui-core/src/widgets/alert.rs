@@ -23,8 +23,10 @@ const APPEAR: f64 = 0.18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AlertStyle {
+    /// The app's icon.
     #[default]
     Informational,
+    /// The app's icon with a caution triangle as a badge: the user should think first.
     Warning,
     /// A caution triangle with the app's icon as a badge: the action may destroy data.
     Critical,
@@ -259,17 +261,22 @@ impl Alert {
             icon.paint(cx, rect, accent);
             return;
         }
-        if self.style == AlertStyle::Critical {
-            caution(cx, rect);
-            let badge = Rect::new(
-                rect.right() - rect.width * 0.45,
-                rect.bottom() - rect.height * 0.45,
-                rect.width * 0.45,
-                rect.height * 0.45,
-            );
-            app_icon(cx, badge);
-        } else {
-            app_icon(cx, rect);
+        let badge = Rect::new(
+            rect.right() - rect.width * 0.45,
+            rect.bottom() - rect.height * 0.45,
+            rect.width * 0.45,
+            rect.height * 0.45,
+        );
+        match self.style {
+            AlertStyle::Critical => {
+                caution(cx, rect);
+                app_icon(cx, badge);
+            }
+            AlertStyle::Warning => {
+                app_icon(cx, rect);
+                caution(cx, badge);
+            }
+            AlertStyle::Informational => app_icon(cx, rect),
         }
     }
 }
@@ -610,6 +617,10 @@ impl Widget for Alert {
 
     fn opacity(&self) -> f32 {
         if self.sheet { 1.0 } else { self.appear.value() }
+    }
+
+    fn appear_progress(&self) -> f32 {
+        self.appear.value()
     }
 
     fn focusable(&self) -> bool {

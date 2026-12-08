@@ -357,7 +357,7 @@ impl Demo for RailDemo {
 
 fn rail(kit: &mut Kit) -> Box<dyn Demo> {
     let icons = Icons::load();
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "SplitPane::fixed(200.0).rail(OUTLINE_RAIL_WIDTH) + OutlineView::sidebar()",
         560.0,
     );

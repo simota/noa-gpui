@@ -2,8 +2,8 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, Container, Label, ScrollView, Toast, ToastAction,
-    ToastClosed, Truncation,
+    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, MENU_BAR, ScrollView,
+    Toast, ToastAction, ToastClosed, Truncation,
 };
 use noa_gpui_core::{
     Message, OverlayDismissed, OverlayOptions, Placement, Role, Style, UiTree, WidgetId,
@@ -15,6 +15,8 @@ use noa_gpui_text::TextStore;
 pub const PANEL_WIDTH: f32 = 320.0;
 /// Space between the panel and the desktop's edges.
 const INSET: f32 = 8.0;
+/// Toasts shown at once. Older ones go, and wait unread in the panel.
+const MAX_TOASTS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
@@ -56,7 +58,6 @@ impl NotificationCenter {
         self.items.iter().filter(|n| !n.read).count()
     }
 
-    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         self.panel.is_some()
     }
@@ -103,10 +104,16 @@ impl NotificationCenter {
         if let Some(text) = text.filter(|_| open) {
             self.rebuild(tree, text);
         } else {
-            let toast = Toast::new(format!("{title} — {body}"))
+            // The title on its own line above the body, as in the panel.
+            let toast = Toast::new(format!("{title}\n{body}"))
                 .action("Show")
-                .show_at(tree, WindowCorner::TopRight);
+                // Below the menu bar, not over its menus.
+                .show_below(tree, WindowCorner::TopRight, MENU_BAR);
             self.toasts.push((toast, self.items.len() - 1));
+            while self.toasts.len() > MAX_TOASTS {
+                let (oldest, _) = self.toasts.remove(0);
+                tree.update::<Toast, _>(oldest, |t, cx| t.dismiss(cx));
+            }
         }
     }
 
@@ -395,7 +402,7 @@ fn panel_style(desktop: Rect) -> Style {
         padding: LayoutRect::length(12.0),
         size: LayoutSize {
             width: length(PANEL_WIDTH),
-            height: length((desktop.height - 2.0 * INSET).max(0.0)),
+            height: length((desktop.height - DESKTOP_DOCK - 2.0 * INSET).max(0.0)),
         },
         ..Default::default()
     }

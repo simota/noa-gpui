@@ -1,12 +1,13 @@
 //! ```text
 //! noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] [--bench=FRAMES]
-//!          [--snapshot=FILE.png] [--stylesheet=FILE.noa.css] [--view-state=FILE]
+//!          [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] [--view-state=FILE]
 //!          [--record=FILE] [--replay=FILE]
 //! ```
 //!
 //! `--snapshot` writes the first frame as a PNG without a window and exits. Without a
 //! GPU adapter it draws on the CPU. A file name ending in `.pdf` writes a vector PDF of
-//! the frame instead.
+//! the frame instead. `--size` draws it at that window size in points instead of the
+//! default, to see how a narrow or short window lays out.
 //!
 //! `--record` writes the window's input to a file as it happens. `--replay` plays such
 //! a file back before `--snapshot` takes its picture (a second after the last step,
@@ -21,7 +22,7 @@
 use demo::Config;
 
 const USAGE: &str = "usage: noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] \
-                     [--bench=FRAMES] [--snapshot=FILE.png] [--stylesheet=FILE.noa.css] \
+                     [--bench=FRAMES] [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] \
                      [--view-state=FILE] [--record=FILE] [--replay=FILE]";
 
 fn main() {
@@ -36,6 +37,19 @@ fn main() {
         .iter()
         .find_map(|a| a.strip_prefix("--stylesheet="))
         .map(std::path::PathBuf::from);
+    let size = match args.iter().find_map(|a| a.strip_prefix("--size=")) {
+        Some(value) => match parse_size(value) {
+            Some(size) => Some(size),
+            None => {
+                eprintln!(
+                    "error: --size expects WIDTHxHEIGHT, each more than 0 and at most \
+                     {MAX_SIZE}, got {value:?}\n{USAGE}"
+                );
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
     let view_state = args
         .iter()
         .find_map(|a| a.strip_prefix("--view-state="))
@@ -51,10 +65,15 @@ fn main() {
     let options = args.iter().filter(|a| {
         !a.starts_with("--snapshot=")
             && !a.starts_with("--stylesheet=")
+            && !a.starts_with("--size=")
             && !a.starts_with("--view-state=")
             && !a.starts_with("--record=")
             && !a.starts_with("--replay=")
     });
+    if size.is_some() && snapshot.is_none() {
+        eprintln!("error: --size needs --snapshot\n{USAGE}");
+        std::process::exit(2);
+    }
     if replay.is_some() && snapshot.is_none() {
         eprintln!("error: --replay needs --snapshot\n{USAGE}");
         std::process::exit(2);
@@ -65,8 +84,14 @@ fn main() {
     });
 
     if let Some(path) = snapshot {
-        if let Err(e) = demo::snapshot(config, &path, 2.0, stylesheet.as_deref(), replay.as_deref())
-        {
+        if let Err(e) = demo::snapshot(
+            config,
+            &path,
+            2.0,
+            stylesheet.as_deref(),
+            replay.as_deref(),
+            size,
+        ) {
             eprintln!("error: {e}");
             std::process::exit(1);
         }
@@ -84,4 +109,45 @@ fn main() {
         app = app.record_input(path);
     }
     app.run().expect("run event loop");
+}
+
+/// The largest width or height `--size` takes, in points: a bound on the image drawn.
+const MAX_SIZE: f64 = 16384.0;
+
+/// `WIDTHxHEIGHT` in points, each more than 0 and at most [`MAX_SIZE`].
+fn parse_size(value: &str) -> Option<(f64, f64)> {
+    let (w, h) = value.split_once('x')?;
+    let side = |s: &str| {
+        s.parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0 && *v <= MAX_SIZE)
+    };
+    Some((side(w)?, side(h)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_size;
+
+    #[test]
+    fn a_size_is_two_positive_finite_numbers_of_points() {
+        assert_eq!(parse_size("600x440"), Some((600.0, 440.0)));
+        assert_eq!(parse_size("360.5x480"), Some((360.5, 480.0)));
+        for bad in [
+            "0x0",
+            "0x500",
+            "-100x500",
+            "600x-1",
+            "NaNx500",
+            "600xNaN",
+            "infx500",
+            "600xinf",
+            "100000x500",
+            "600",
+            "x",
+            "ax500",
+        ] {
+            assert_eq!(parse_size(bad), None, "{bad}");
+        }
+    }
 }

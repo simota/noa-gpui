@@ -1,8 +1,9 @@
 use noa_gpui_layout::style::{Dimension, Size as LayoutSize, percent};
 use noa_gpui_layout::{MeasureInput, Style};
-use noa_gpui_scene::{Border, Rect, Size};
+use noa_gpui_scene::{Border, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
+use super::label::{CandidateSizes, Truncation, fit_measured_line};
 use super::{CachedText, ScrollView, focus_ring};
 use crate::event::{Event, Key, PointerButton};
 use crate::theme::Role;
@@ -27,6 +28,10 @@ struct Entry {
     target: Option<WidgetId>,
     text: CachedText,
     rect: Rect,
+    /// The title cut short with an ellipsis to fit its row, shaped.
+    short: CachedText,
+    /// The room and highlight `short` was cut for; `None` while the title fits whole.
+    short_for: Option<(f32, bool)>,
 }
 
 /// Links to the sections of a [`ScrollView`] that highlight the section being read (a
@@ -96,6 +101,8 @@ impl AnchorNav {
             target,
             text: CachedText::default(),
             rect: Rect::default(),
+            short: CachedText::default(),
+            short_for: None,
         });
     }
 
@@ -239,6 +246,49 @@ impl AnchorNav {
             .position(|&e| y >= self.entries[e].rect.y && y < self.entries[e].rect.bottom())
     }
 
+    /// Entry `e`'s title as shaped to draw in `room`: whole if it fits, else cut short
+    /// with an ellipsis (shortened again only when the room or the highlight changes).
+    fn fitted(
+        &mut self,
+        cx: &mut PaintCx,
+        e: usize,
+        active: bool,
+        room: f32,
+    ) -> Option<(noa_gpui_scene::TextLayoutId, Size)> {
+        let heading = self.entries[e].target.is_none();
+        let (style, whole) = match (heading, active) {
+            (true, _) => (Self::heading_style(), &self.entries[e].text),
+            (false, true) => (Self::text_style(true), &self.active_text),
+            (false, false) => (Self::text_style(false), &self.entries[e].text),
+        };
+        let full = whole.size();
+        if full.width <= room + 0.5 {
+            let layout = whole.layout();
+            self.entries[e].short_for = None;
+            return layout.map(|layout| (layout, full));
+        }
+        let entry = &mut self.entries[e];
+        if entry.short_for != Some((room, active)) {
+            let store = cx.text_store();
+            let shown = fit_measured_line(
+                store,
+                &entry.title,
+                full.width,
+                style,
+                room,
+                Truncation::Tail,
+                &mut CandidateSizes::default(),
+            )
+            .unwrap_or_else(|| entry.title.clone());
+            entry.short.shape(store, &shown, style, None);
+            entry.short_for = Some((room, active));
+        }
+        entry
+            .short
+            .layout()
+            .map(|layout| (layout, entry.short.size()))
+    }
+
     fn follow(&mut self, cx: &mut EventCx, index: usize) {
         self.cursor = index;
         cx.emit(AnchorSelected(index));
@@ -316,13 +366,16 @@ impl Widget for AnchorNav {
         let active_entry = self.active.map(|i| self.anchors[i]);
         let cursor_entry = self.anchors.get(self.cursor).copied();
         let hovered = self.hovered.map(|i| self.anchors[i]);
-        for (e, entry) in self.entries.iter().enumerate() {
+        let room = (width - 2.0 * PAD_X).max(0.0);
+        for e in 0..self.entries.len() {
+            let entry = &self.entries[e];
             let row = Rect::new(0.0, entry.rect.y, width, entry.rect.height);
             if entry.target.is_none() {
-                if let Some(layout) = entry.text.layout() {
-                    let size = entry.text.size();
+                if let Some((layout, size)) = self.fitted(cx, e, false, room) {
                     let y = row.bottom() - HEADING_BOTTOM - size.height;
+                    cx.push_clip(Rect::new(PAD_X, row.y, room, row.height));
                     cx.text(Rect::new(PAD_X, y, size.width, size.height), layout, muted);
+                    cx.pop_clip();
                 }
                 continue;
             }
@@ -338,15 +391,8 @@ impl Widget for AnchorNav {
             } else if hovered == Some(e) {
                 cx.rounded_rect(row, 6.0, hover_fill, Border::default());
             }
-            let text = if active {
-                &self.active_text
-            } else {
-                &entry.text
-            };
-            if let Some(layout) = text.layout() {
-                let size = text.size();
+            if let Some((layout, size)) = self.fitted(cx, e, active, room) {
                 let y = row.y + (row.height - size.height) / 2.0;
-                let room = (width - 2.0 * PAD_X).max(0.0);
                 cx.push_clip(Rect::new(PAD_X, row.y, room, row.height));
                 let color = if active { accent } else { ink };
                 cx.text(Rect::new(PAD_X, y, size.width, size.height), layout, color);
@@ -422,6 +468,12 @@ impl Widget for AnchorNav {
         true
     }
 
+    /// The whole title of an anchor cut short to fit.
+    fn tooltip(&self, local: Point) -> Option<String> {
+        let entry = &self.entries[self.anchors[self.anchor_at(local.y)?]];
+        entry.short_for.is_some().then(|| entry.title.clone())
+    }
+
     fn accessibility_role(&self) -> Option<accesskit::Role> {
         Some(accesskit::Role::Navigation)
     }
@@ -452,6 +504,7 @@ impl Widget for AnchorNav {
     fn removed(&mut self, text: &mut TextStore) {
         for entry in &mut self.entries {
             entry.text.release(text);
+            entry.short.release(text);
         }
         self.active_text.release(text);
     }

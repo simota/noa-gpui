@@ -1,12 +1,13 @@
-use noa_gpui_core::style::{Size, length};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, ComboBox, Container, FindBar, Label, LogLine, LogView, SearchField,
     SearchSubmitted, SecureTextField, SelectionChanged, Terminal, TerminalInput, TextChanged,
     TextField, TextSubmitted, TextView, TokenField, TokensChanged, Truncation, WebView,
     WebViewEvent, drive_find,
 };
-use noa_gpui_core::{Message, Paint, PaintCx, Role, Style, Widget, WidgetId};
-use noa_gpui_scene::{Color, TextLayoutId};
+use noa_gpui_core::{
+    MeasureCx, MeasureInput, Message, Paint, PaintCx, Role, Style, Widget, WidgetId,
+};
+use noa_gpui_scene::{Color, Size, TextLayoutId};
 use noa_gpui_text::{TextAlign, TextSpan, TextStore, TextStyle};
 
 use super::kit::{Kit, row_style};
@@ -22,7 +23,7 @@ pub const SECTIONS: [SectionSpec; 11] = [
         build: label,
     },
     SectionSpec {
-        title: "TextField",
+        title: "Text field",
         description: "Single-line input with IME composition, grapheme-aware editing, \
                       selection, undo and the clipboard; long text scrolls sideways. Can be \
                       read-only or disabled. Emits TextChanged, and TextSubmitted on Return.",
@@ -321,7 +322,7 @@ fn combo(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("TextView::new(160).width(380)", 420.0);
+    let card = kit.scrolling_card("TextView::new(160).width(380)", 420.0);
     let view = kit
         .tree
         .insert(Some(card), TextView::new(160.0).width(380.0));
@@ -393,7 +394,7 @@ impl Demo for LogDemo {
 }
 
 fn log_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "LogView::new().max_lines(10_000) + FindBar, connected with drive_find",
         560.0,
     );
@@ -500,36 +501,50 @@ fn terminal(kit: &mut Kit) -> Box<dyn Demo> {
 
 /// A line of code highlighted by hand, as a syntax highlighter would.
 struct CodeLine {
-    /// The layout and the theme colors it was made with.
-    shaped: Option<(TextLayoutId, [Color; 2])>,
+    /// The layout with the theme colors and the width it was made with.
+    shaped: Option<(TextLayoutId, [Color; 2], f32)>,
 }
 
 impl CodeLine {
     const TEXT: &str = "fn greet(name: &str) -> String { todo!() }";
+
+    fn text_style(text: &mut TextStore) -> TextStyle {
+        TextStyle::new(14.0).family(text.font_family("monospace"))
+    }
 }
 
 impl Widget for CodeLine {
     fn style(&self) -> Style {
-        Style {
-            size: Size {
-                width: length(380.0),
-                height: length(22.0),
-            },
-            ..Default::default()
-        }
+        Style::default()
+    }
+
+    fn measures(&self) -> bool {
+        true
+    }
+
+    /// The line at its own width, wrapped when its card is narrower.
+    fn measure(&mut self, cx: &mut MeasureCx, input: MeasureInput) -> Size {
+        let style = Self::text_style(cx.text);
+        let layout = cx
+            .text
+            .create_rich(Self::TEXT, &[], style, input.wrap_width());
+        let size = cx.text.size(layout);
+        cx.text.remove(layout);
+        size
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let theme = cx.theme();
         let colors = [theme.color(Role::Accent), theme.color(Role::Muted)];
         let [accent, muted] = colors;
-        if let Some((layout, made_with)) = self.shaped
-            && made_with != colors
+        let width = cx.bounds().width;
+        if let Some((layout, made_with, made_at)) = self.shaped
+            && (made_with != colors || made_at != width)
         {
             cx.text_store().remove(layout);
             self.shaped = None;
         }
-        let (layout, _) = *self.shaped.get_or_insert_with(|| {
+        let (layout, ..) = *self.shaped.get_or_insert_with(|| {
             let string = Color::rgba(0.2, 0.6, 0.3, 1.0);
             let spans = [
                 TextSpan::new(0..2).color(accent).weight(700),
@@ -540,16 +555,18 @@ impl Widget for CodeLine {
                     .color(muted)
                     .background(muted.with_alpha(0.18)),
             ];
-            let style = TextStyle::new(14.0).family(cx.text_store().font_family("monospace"));
-            let layout = cx.text_store().create_rich(Self::TEXT, &spans, style, None);
-            (layout, colors)
+            let style = Self::text_style(cx.text_store());
+            let layout = cx
+                .text_store()
+                .create_rich(Self::TEXT, &spans, style, Some(width));
+            (layout, colors, width)
         });
         let color = cx.theme().color(Role::Text);
         cx.rich_text(cx.bounds(), layout, color);
     }
 
     fn removed(&mut self, text: &mut TextStore) {
-        if let Some((layout, _)) = self.shaped.take() {
+        if let Some((layout, ..)) = self.shaped.take() {
             text.remove(layout);
         }
     }

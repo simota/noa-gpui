@@ -300,6 +300,57 @@ fn a_toast_waits_on_a_timer_then_fades_out_and_removes_itself() {
 }
 
 #[test]
+fn a_top_corner_toast_can_stay_below_the_apps_chrome() {
+    use noa_gpui_core::WindowCorner;
+    let mut h = Harness::new();
+    let chrome = 72.0;
+    let at_top = Toast::new("At the top").show_at(&mut h.tree, WindowCorner::TopLeft);
+    let below =
+        Toast::new("Below the toolbar").show_below(&mut h.tree, WindowCorner::TopRight, chrome);
+    let bottom = Toast::new("Bottom").show_below(&mut h.tree, WindowCorner::BottomRight, chrome);
+    h.prepare();
+    let rect = |h: &Harness, id| h.tree.window_rect(id).unwrap();
+    assert!(
+        rect(&h, at_top).y < chrome,
+        "without a top, against the window's top"
+    );
+    let r = rect(&h, below);
+    assert!(r.y > chrome, "clear of the chrome: {r:?}");
+    assert!(r.y - chrome <= 20.0, "but still at the top: {r:?}");
+    assert!(
+        (VIEWPORT.width - r.right() - (r.y - chrome)).abs() < 0.5,
+        "same inset on both edges"
+    );
+    assert!(
+        (VIEWPORT.height - rect(&h, bottom).bottom() - (r.y - chrome)).abs() < 0.5,
+        "a bottom corner ignores the top"
+    );
+    // A later toast in that corner keeps the stack below the chrome.
+    let next = Toast::new("Next").show_below(&mut h.tree, WindowCorner::TopRight, chrome);
+    h.prepare();
+    assert!(rect(&h, next).y > chrome && rect(&h, below).y > chrome);
+}
+
+#[test]
+fn a_corner_placement_is_still_a_corner_and_an_inset() {
+    use noa_gpui_core::overlay::place;
+    use noa_gpui_core::{Placement, WindowCorner};
+    let corner = Placement::Corner {
+        corner: WindowCorner::TopRight,
+        inset: 10.0,
+    };
+    let inset = match corner {
+        Placement::Corner { corner: _, inset } => inset,
+        _ => unreachable!(),
+    };
+    assert_eq!(inset, 10.0);
+    assert_eq!(
+        place(corner, Size::new(100.0, 40.0), VIEWPORT),
+        Point::new(VIEWPORT.width - 110.0, 10.0)
+    );
+}
+
+#[test]
 fn toasts_stack_and_stay_while_the_pointer_rests_on_them() {
     let mut h = Harness::new();
     h.tree.set_now(0.0);
