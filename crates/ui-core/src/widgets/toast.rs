@@ -110,21 +110,33 @@ impl Toast {
         self.show_at(tree, WindowCorner::BottomRight)
     }
 
+    /// Add the toast to the stack in `corner`, opening the stack if needed, and start
+    /// its timer. Returns the toast's id.
     pub fn show_at(self, tree: &mut UiTree, corner: WindowCorner) -> WidgetId {
+        self.show_below(tree, corner, 0.0)
+    }
+
+    /// [`Toast::show_at`], with a top corner's stack kept below `top` (the bottom of the
+    /// title bar, toolbar or other chrome it must not cover), the way
+    /// [`super::Sheet::open`] hangs from it. A bottom corner ignores `top`. The whole
+    /// stack in that corner moves there.
+    pub fn show_below(self, tree: &mut UiTree, corner: WindowCorner, top: f32) -> WidgetId {
+        let placement = Placement::Corner {
+            corner,
+            inset: INSET,
+            top,
+        };
         let existing = tree.overlays().find(|&id| {
             tree.get::<ToastStack>(id)
                 .is_some_and(|s| s.corner == corner)
         });
-        let stack = existing.unwrap_or_else(|| {
-            tree.open_overlay(
-                ToastStack { corner },
-                Placement::Corner {
-                    corner,
-                    inset: INSET,
-                },
-                OverlayOptions::PASSIVE,
-            )
-        });
+        let stack = match existing {
+            Some(stack) => {
+                tree.set_overlay_placement(stack, placement);
+                stack
+            }
+            None => tree.open_overlay(ToastStack { corner }, placement, OverlayOptions::PASSIVE),
+        };
         let id = tree.insert(Some(stack), self);
         tree.update::<Toast, _>(id, |toast, cx| {
             cx.request_animation_frame();
