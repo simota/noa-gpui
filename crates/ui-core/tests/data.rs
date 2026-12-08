@@ -3,12 +3,13 @@ use std::borrow::Cow;
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Aggregate, BrowserPathChanged, BrowserView, CellActionClicked, CellButton, CellButtonClicked,
-    CellLook, CollectionItem, CollectionView, ColumnResized, ColumnSort, ColumnVisibilityChanged,
-    Container, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemMenuChosen,
-    ItemsMoved, Menu, MenuItem, OutlineItem, OutlineView, RemoteRows, RowActivated,
-    RowSelectionChanged, RowSeparator, RowsMoved, Rule, RuleEditor, RuleField, RuleMatch,
-    RuleOperator, RulesChanged, SelectionMode, SortChanged, TABLE_CHECK_COLUMN, TABLE_HEADER,
-    TABLE_ROW, TableColumn, TableData, TableText, TableView, TextView, Tone, Truncation,
+    CellEdited, CellLook, CellMenuChosen, CellSelectionChanged, CollectionItem, CollectionView,
+    ColumnResized, ColumnSort, ColumnVisibilityChanged, Container, GroupActionClicked,
+    GroupRowClicked, Grouping, ItemExpanded, ItemMenuChosen, ItemsMoved, Menu, MenuItem,
+    OutlineItem, OutlineView, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
+    RowsMoved, Rule, RuleEditor, RuleField, RuleMatch, RuleOperator, RulesChanged, SelectionMode,
+    SortChanged, TABLE_CELL_PADDING, TABLE_CHECK_COLUMN, TABLE_HEADER, TABLE_ROW, TableColumn,
+    TableData, TableText, TableView, TextView, Tone, Truncation,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Role, Style, Theme, UiTree, Widget, WidgetId,
@@ -1613,6 +1614,315 @@ fn an_outline_item_menu_opens_for_the_row_under_the_pointer_and_says_which_row()
         values::<ItemMenuChosen>(&h.messages()),
         [ItemMenuChosen { item: 0, index: 0 }]
     );
+}
+
+type Asked = std::rc::Rc<std::cell::RefCell<Vec<(usize, usize)>>>;
+
+/// A table of `Generated` rows whose cells each have a menu ("Copy", "Open r,c"),
+/// noting every cell it is asked for; the Size column can be edited.
+fn cell_menu_table(h: &mut Harness, cells: bool) -> (WidgetId, Asked) {
+    let asked = Asked::default();
+    let notes = asked.clone();
+    let t = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Size", 100.0).editable(true),
+                TableColumn::new("Kind", 120.0),
+            ],
+            Generated::new(20),
+        )
+        .cell_selection(cells)
+        .column_chooser(true)
+        .cell_menu(move |row, column| {
+            notes.borrow_mut().push((row, column));
+            vec![
+                MenuItem::new("Copy"),
+                MenuItem::new(format!("Open {row},{column}")),
+            ]
+        })
+        .width(400.0)
+        .height(TEN_ROWS),
+    );
+    (t, asked)
+}
+
+/// Window position of the middle of the cell at displayed row `pos` and `column` of a
+/// table with the `columns()` widths (unscrolled).
+fn cell(h: &Harness, table: WidgetId, pos: usize, column: usize) -> Point {
+    let x = [60.0, 200.0, 300.0][column];
+    h.at(
+        table,
+        x,
+        TABLE_HEADER + pos as f32 * TABLE_ROW + TABLE_ROW / 2.0,
+    )
+}
+
+fn dismiss(h: &mut Harness) {
+    h.key(Key::Escape);
+    assert!(h.open_menu().is_none());
+    h.messages();
+}
+
+#[test]
+fn a_right_click_on_a_cell_selects_it_opens_its_menu_and_a_choice_names_the_cell() {
+    let mut h = Harness::new();
+    let (t, asked) = cell_menu_table(&mut h, true);
+    let at = cell(&h, t, 3, 1);
+    right_click(&mut h, at);
+    assert_eq!(*asked.borrow(), [(3, 1)]);
+    assert_eq!(get(&h, t).focused_cell(), Some((3, 1)));
+    assert_eq!(get(&h, t).selected_cells().map(|r| r.len()), Some(1));
+    assert_eq!(get(&h, t).menu_cell(), Some((3, 1)));
+    let messages = h.messages();
+    assert_eq!(
+        values::<CellSelectionChanged>(&messages)
+            .iter()
+            .map(|c| c.focus)
+            .collect::<Vec<_>>(),
+        [(3, 1)],
+        "selected before the menu was asked for"
+    );
+    assert_eq!(
+        h.tree.get::<Menu>(h.open_menu().unwrap()).unwrap().items()[1].label(),
+        "Open 3,1"
+    );
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [CellMenuChosen {
+            row: 3,
+            column: 1,
+            index: 1
+        }]
+    );
+    assert_eq!(get(&h, t).menu_cell(), None);
+    assert_eq!(h.tree.focused(), Some(t), "the press focused the table");
+}
+
+#[test]
+fn a_right_click_inside_selected_cells_keeps_them_and_outside_selects_only_that_cell() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, true);
+    let at = cell(&h, t, 2, 0);
+    h.click(at);
+    let at = cell(&h, t, 4, 1);
+    h.click_with(at, SHIFT);
+    h.messages();
+    let range = get(&h, t).selected_cells();
+    assert_eq!(range.as_ref().map(|r| r.len()), Some(6));
+
+    let at = cell(&h, t, 3, 1);
+
+    right_click(&mut h, at);
+    assert_eq!(get(&h, t).selected_cells(), range, "kept");
+    assert_eq!(get(&h, t).menu_cell(), Some((3, 1)));
+    assert!(values::<CellSelectionChanged>(&h.messages()).is_empty());
+    dismiss(&mut h);
+    assert_eq!(get(&h, t).menu_cell(), None);
+
+    let at = cell(&h, t, 7, 2);
+
+    right_click(&mut h, at);
+    assert_eq!(get(&h, t).focused_cell(), Some((7, 2)));
+    assert_eq!(get(&h, t).selected_cells().map(|r| r.len()), Some(1));
+    assert_eq!(get(&h, t).menu_cell(), Some((7, 2)));
+}
+
+#[test]
+fn a_right_click_inside_selected_rows_keeps_them_and_outside_selects_only_that_row() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, false);
+    let at = cell(&h, t, 2, 0);
+    h.click(at);
+    let at = cell(&h, t, 4, 0);
+    h.click_with(at, SHIFT);
+    h.messages();
+    assert_eq!(get(&h, t).selected_rows(), [2, 3, 4]);
+
+    let at = cell(&h, t, 3, 2);
+
+    right_click(&mut h, at);
+    assert_eq!(get(&h, t).selected_rows(), [2, 3, 4], "kept");
+    assert_eq!(get(&h, t).menu_cell(), Some((3, 2)));
+    assert!(values::<RowSelectionChanged>(&h.messages()).is_empty());
+    dismiss(&mut h);
+
+    let at = cell(&h, t, 7, 1);
+
+    right_click(&mut h, at);
+    assert_eq!(get(&h, t).selected_rows(), [7]);
+    assert_eq!(get(&h, t).menu_cell(), Some((7, 1)));
+    assert_eq!(values::<RowSelectionChanged>(&h.messages()).len(), 1);
+    choose(&mut h, 0);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [CellMenuChosen {
+            row: 7,
+            column: 1,
+            index: 0
+        }]
+    );
+}
+
+#[test]
+fn shift_f10_opens_the_menu_of_the_focused_cell_below_it() {
+    let mut h = Harness::new();
+    let (t, asked) = cell_menu_table(&mut h, true);
+    let at = cell(&h, t, 5, 2);
+    h.click(at);
+    h.messages();
+    h.key_with(Key::F10, SHIFT);
+    assert_eq!(*asked.borrow(), [(5, 2)]);
+    assert_eq!(get(&h, t).menu_cell(), Some((5, 2)));
+    let menu = h.rect(h.open_menu().expect("the cell's menu"));
+    let below = h.at(t, 261.0, TABLE_HEADER + 6.0 * TABLE_ROW);
+    assert!(
+        (menu.x - below.x).abs() < 1.0 && (menu.y - below.y).abs() < 1.0,
+        "{menu:?} at {below:?}"
+    );
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [CellMenuChosen {
+            row: 5,
+            column: 2,
+            index: 1
+        }]
+    );
+}
+
+#[test]
+fn the_context_menu_key_with_nothing_selected_starts_at_the_first_data_cell() {
+    for cells in [true, false] {
+        let mut h = Harness::new();
+        let (t, _) = cell_menu_table(&mut h, cells);
+        h.tree.set_focus(Some(t));
+        h.key(Key::ContextMenu);
+        assert_eq!(get(&h, t).menu_cell(), Some((0, 0)), "cells: {cells}");
+        if cells {
+            assert_eq!(get(&h, t).focused_cell(), Some((0, 0)));
+        } else {
+            assert_eq!(get(&h, t).selected_rows(), [0]);
+        }
+    }
+}
+
+#[test]
+fn the_header_menu_still_chooses_columns_in_a_table_with_cell_menus() {
+    let mut h = Harness::new();
+    let (t, asked) = cell_menu_table(&mut h, false);
+    let at = h.at(t, 200.0, TABLE_HEADER / 2.0);
+    right_click(&mut h, at);
+    assert_eq!(menu_items(&h)[0].0, "Name");
+    assert_eq!(get(&h, t).menu_cell(), None);
+    choose(&mut h, 1);
+    let messages = h.messages();
+    assert_eq!(
+        values::<ColumnVisibilityChanged>(&messages),
+        [ColumnVisibilityChanged {
+            column: 1,
+            visible: false
+        }]
+    );
+    assert!(values::<CellMenuChosen>(&messages).is_empty());
+    assert!(asked.borrow().is_empty());
+}
+
+#[test]
+fn a_right_click_on_a_table_without_cell_menus_leaves_the_selection_alone() {
+    let mut h = Harness::new();
+    let t = chooser_table(&mut h);
+    h.click(row(&h, t, 2));
+    h.messages();
+    let at = row(&h, t, 5);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_none());
+    assert_eq!(get(&h, t).selected_rows(), [2]);
+    assert!(values::<RowSelectionChanged>(&h.messages()).is_empty());
+
+    let at = h.at(t, 200.0, TABLE_HEADER / 2.0);
+
+    right_click(&mut h, at);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(
+        values::<ColumnVisibilityChanged>(&h.messages()),
+        [ColumnVisibilityChanged {
+            column: 1,
+            visible: false
+        }]
+    );
+}
+
+#[test]
+fn a_right_click_on_row_numbers_or_a_group_row_opens_no_cell_menu() {
+    let mut h = Harness::new();
+    let asked = Asked::default();
+    let notes = asked.clone();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(20))
+            .row_numbers(true)
+            .cell_menu(move |row, column| {
+                notes.borrow_mut().push((row, column));
+                vec![MenuItem::new("Copy")]
+            })
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let at = h.at(t, 4.0, TABLE_HEADER + 2.5 * TABLE_ROW);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_none());
+    assert!(get(&h, t).selected_rows().is_empty());
+    assert!(asked.borrow().is_empty());
+
+    let s = stacks(&mut h, |t| t.cell_menu(|_, _| vec![MenuItem::new("Copy")]));
+    let at = row(&h, s, 0);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_none(), "a group row");
+    let at = row(&h, s, 1);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_some(), "a member row");
+}
+
+#[test]
+fn a_right_click_on_another_cell_commits_the_edit_in_progress_first() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, true);
+    h.tree
+        .update::<TableView, _>(t, |v, cx| v.edit_cell(cx, 2, 1))
+        .unwrap();
+    h.prepare();
+    h.tree.set_focus(Some(t));
+    h.key_with(Key::Char('a'), CMD);
+    h.type_text("42");
+    assert_eq!(get(&h, t).editing_cell(), Some((2, 1)));
+    assert_eq!(get(&h, t).edit_text(), Some("42"));
+    let at = h.at(
+        t,
+        161.0 + TABLE_CELL_PADDING + 2.0,
+        TABLE_HEADER + 2.5 * TABLE_ROW,
+    );
+    right_click(&mut h, at);
+    assert!(
+        h.open_menu().is_none(),
+        "a press in the editor is the editor's"
+    );
+    assert_eq!(get(&h, t).editing_cell(), Some((2, 1)));
+
+    let at = cell(&h, t, 6, 0);
+
+    right_click(&mut h, at);
+    assert_eq!(get(&h, t).editing_cell(), None);
+    let messages = h.messages();
+    assert_eq!(
+        values::<CellEdited>(&messages)
+            .iter()
+            .map(|e| (e.row, e.column, e.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(2, 1, "42")]
+    );
+    assert_eq!(get(&h, t).menu_cell(), Some((6, 0)));
 }
 
 #[test]

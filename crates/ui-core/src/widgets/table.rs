@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -19,6 +20,7 @@ use super::toggles::{CheckState, paint_check_box};
 use super::tsv::TableText;
 use super::{CachedText, Icon, MenuItem, Tone, Truncation, focus_ring, view_height};
 use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
+use crate::overlay::Placement;
 use crate::theme::{Corner, Paint, Role, mix};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
@@ -320,6 +322,9 @@ impl TableData for Vec<Vec<String>> {
 }
 
 type RowCondition = Box<dyn Fn(&dyn TableData, usize) -> bool>;
+
+/// Builds a [`TableView::cell_menu`] for (data row, column).
+type CellMenu = Box<dyn Fn(usize, usize) -> Vec<MenuItem>>;
 
 #[derive(Default)]
 struct RowFilter {
@@ -633,6 +638,16 @@ pub struct CellSelectionChanged {
     pub range: CellRange,
 }
 
+/// Emitted when an item of a [`TableView::cell_menu`] is chosen: the data row and
+/// column of the cell, and the chosen item's depth-first index (see
+/// [`MenuItem::submenu`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellMenuChosen {
+    pub row: usize,
+    pub column: usize,
+    pub index: usize,
+}
+
 /// Emitted when a cell was edited in place and its text changed (see
 /// [`TableColumn::editable`]). `stored` tells whether [`TableData::set_cell`] took
 /// the text; if not, the app updates its data and gives it to the table with
@@ -810,6 +825,10 @@ pub struct TableView {
     typed_at: f64,
     history: GridHistory,
     column_chooser: bool,
+    cell_menu: Option<CellMenu>,
+    /// The cell (data row, column) whose [`TableView::cell_menu`] is open (set when it
+    /// is asked for).
+    menu_cell: Cell<Option<(usize, usize)>>,
 }
 
 impl std::fmt::Debug for TableView {
@@ -888,6 +907,8 @@ impl TableView {
             typed_at: f64::NEG_INFINITY,
             history: GridHistory::default(),
             column_chooser: false,
+            cell_menu: None,
+            menu_cell: Cell::new(None),
         };
         table.index_groups();
         table
@@ -1059,6 +1080,23 @@ impl TableView {
     pub fn column_chooser(mut self, chooser: bool) -> Self {
         self.column_chooser = chooser;
         self
+    }
+
+    /// A context menu for each cell: `menu(row, column)` (data row, column index) gives
+    /// its items (none: no menu). A right click on a data cell (not a group row, the
+    /// row numbers or the checkboxes), Ctrl-click on a Mac, or the context menu key
+    /// opens it. A right click first selects the cell (or its row) unless it is part of
+    /// a selection of several; the context menu key opens the focused cell's menu (in
+    /// row selection, the lead row's first visible column), so it no longer reaches
+    /// [`TableView::column_chooser`]. A choice emits [`CellMenuChosen`].
+    pub fn cell_menu(mut self, menu: impl Fn(usize, usize) -> Vec<MenuItem> + 'static) -> Self {
+        self.cell_menu = Some(Box::new(menu));
+        self
+    }
+
+    /// The cell whose menu is open, as (data row, column).
+    pub fn menu_cell(&self) -> Option<(usize, usize)> {
+        self.menu_cell.get()
     }
 
     /// Whether `column` is shown (`false` for a column that does not exist).
@@ -2387,6 +2425,91 @@ impl TableView {
     /// The cell under widget point `p`, as (displayed position, column).
     fn cell_at(&self, p: Point) -> Option<(usize, usize)> {
         Some((self.position_at(p)?, self.column_at(p.x)?))
+    }
+
+    /// The data cell under widget point `p` that can have a [`TableView::cell_menu`],
+    /// as (displayed position, column): not a group row, a row number or a checkbox.
+    fn menu_cell_at(&self, p: Point) -> Option<(usize, usize)> {
+        self.cell_at(p).filter(|&(pos, _)| !self.is_group_at(pos))
+    }
+
+    /// A secondary press on a data cell: end an edit in progress as a press outside
+    /// its editor does (a press in the editor is left to it), then select the cell (or
+    /// its row) unless it is one of several selected.
+    fn context_press(&mut self, cx: &mut EventCx, pos: Point) {
+        let local = cx.local(pos);
+        let Some((at, column)) = self.menu_cell_at(local) else {
+            return;
+        };
+        if let Some((editing, _)) = self.editing_cell() {
+            if self
+                .editor
+                .editor_for(editing)
+                .is_some_and(|editor| editor.rect().contains(local))
+            {
+                return;
+            }
+            let button = PointerButton::Secondary;
+            self.edit_event(cx, &Event::PointerDown { pos, button });
+        }
+        let row = self.order[at];
+        if self.cell_mode {
+            let keep = self
+                .selected_cells()
+                .is_some_and(|range| range.len() > 1 && range.contains(at, column));
+            if !keep {
+                self.focus_cell(cx, at, column, false);
+            }
+        } else {
+            let keep = self.selection.count() > 1 && self.selection.is_selected(row);
+            if !keep && self.selection.click(&self.order, at, Modifiers::default()) {
+                self.drop_group_rows();
+                self.changed(cx);
+            }
+        }
+        cx.set_handled();
+    }
+
+    /// The context menu key: open the [`TableView::cell_menu`] of the focused cell, or
+    /// of the lead row's first visible column, focusing the first data cell when there
+    /// is neither.
+    fn open_cell_menu(&mut self, cx: &mut EventCx) {
+        let first = (0..self.order.len()).find(|&pos| !self.is_group_at(pos));
+        let (row, column) = if self.cell_mode {
+            if self.cell_focus.is_none()
+                && let Some(pos) = first
+            {
+                self.focus_cell(cx, pos, self.nearest_visible(0), false);
+            }
+            let Some(cell) = self.cell_focus else { return };
+            cell
+        } else {
+            let lead = self
+                .selection
+                .lead_position(&self.order)
+                .filter(|&pos| !self.is_group_at(pos));
+            let Some(pos) = lead.or(first) else { return };
+            if lead.is_none() && self.selection.click(&self.order, pos, Modifiers::default()) {
+                self.changed(cx);
+            }
+            (self.order[pos], self.nearest_visible(0))
+        };
+        let Some(menu) = &self.cell_menu else { return };
+        let items = menu(row, column);
+        if self.reveal_cell(row, column) {
+            self.scroller.flash(cx);
+        }
+        if items.is_empty() {
+            return;
+        }
+        let v = self.viewport();
+        let bottom =
+            v.y + (self.position[row] + 1) as f32 * self.row_height - self.scroller.offset.y;
+        let origin = cx.window_rect();
+        let at = Point::new(origin.x + self.column_spans()[column].0, origin.y + bottom);
+        self.menu_cell.set(Some((row, column)));
+        cx.open_menu(items, Placement::At(at), 0.0, None);
+        cx.request_paint();
     }
 
     /// Scroll the cell of data row `id` and `column` into view, clear of a pinned
@@ -3846,7 +3969,24 @@ impl Widget for TableView {
         }
     }
 
+    /// Over a data cell, its [`TableView::cell_menu`] (none while a press in a cell's
+    /// editor keeps it editing), remembered as the [`TableView::menu_cell`] until the
+    /// menu closes; over the header, the [`TableView::column_chooser`].
     fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {
+        self.menu_cell.set(None);
+        if let Some(menu) = &self.cell_menu
+            && let Some((pos, column)) = self.menu_cell_at(local)
+        {
+            if self.editing_cell().is_some() {
+                return None;
+            }
+            let row = self.order[pos];
+            let items = menu(row, column);
+            return (!items.is_empty()).then(|| {
+                self.menu_cell.set(Some((row, column)));
+                items
+            });
+        }
         // From the keyboard the menu is asked for at the table's top left corner.
         (self.column_chooser && local.y < TABLE_HEADER).then(|| self.column_menu())
     }
@@ -4494,6 +4634,17 @@ impl Widget for TableView {
                 cx.release_pointer();
                 cx.set_handled();
             }
+            Event::ContextPress { pos } if self.cell_menu.is_some() => {
+                self.context_press(cx, *pos);
+            }
+            Event::KeyDown { key, modifiers }
+                if cx.is_focused()
+                    && self.cell_menu.is_some()
+                    && (*key == Key::ContextMenu || (*key == Key::F10 && modifiers.shift)) =>
+            {
+                self.open_cell_menu(cx);
+                cx.set_handled();
+            }
             Event::KeyDown { key, modifiers } if cx.is_focused() => {
                 let used = if self.cell_mode {
                     self.cell_key(cx, *key, modifiers.shift, modifiers.command)
@@ -4542,6 +4693,13 @@ impl Widget for TableView {
                     self.selection.set(Some(self.order[pos]));
                     self.changed(cx);
                 }
+            }
+            Event::MenuClosed { chosen } if self.menu_cell.get().is_some() => {
+                if let (Some((row, column)), Some(index)) = (self.menu_cell.take(), *chosen) {
+                    cx.emit(CellMenuChosen { row, column, index });
+                }
+                cx.set_handled();
+                cx.request_paint();
             }
             Event::MenuClosed { chosen: Some(i) } if self.column_chooser => {
                 // The menu lists the hideable columns in order.
