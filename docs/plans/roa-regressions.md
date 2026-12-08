@@ -1,6 +1,6 @@
 # Design: interactions a downstream desktop app lost on 0.3.1
 
-A desktop app ("Roa") moved to noa-gpui 0.3.1 and lost eight interactions. This plan gives each one a public API, the behaviour, the files, the tests and the docs, and splits the work into five units that edit disjoint files so they can be built in parallel worktrees. Status: planned. When the last unit lands, mark it implemented here (as [inner-windows.md](inner-windows.md) does).
+A desktop app ("Roa") moved to noa-gpui 0.3.1 and lost eight interactions. This plan gives each one a public API, the behaviour, the files, the tests and the docs, and splits the work into five units that edit disjoint files so they can be built in parallel worktrees. Status: implemented (all five units).
 
 No dependency changes: every item works with the workspace's `winit` 0.30.13 (checked in its source, below). The repository keeps no CHANGELOG, so there is none to update.
 
