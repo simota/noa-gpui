@@ -536,6 +536,52 @@ fn the_palette_fits_a_narrow_window() {
     assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(0)]);
 }
 
+#[test]
+fn in_a_narrow_window_the_titles_keep_their_room_and_long_details_end_in_an_ellipsis() {
+    let mut h = Harness::new();
+    let narrow = Size::new(360.0, 600.0);
+    h.tree.prepare(narrow, &mut h.text);
+    // Shown first: no shortcuts. Further down: a command with long keycaps, which
+    // must not take room from the rows above it while it is out of sight.
+    let mut commands: Vec<PaletteCommand> = ["Disclosure group", "Visual effect view"]
+        .into_iter()
+        .map(|title| PaletteCommand::new(title).detail("Presentation section"))
+        .collect();
+    commands.extend((0..8).map(|i| PaletteCommand::new(format!("Filler {i}"))));
+    commands.push(
+        PaletteCommand::new("Toggle Sidebar")
+            .detail("View")
+            .shortcut(Shortcut::command('s').with_alt().with_shift()),
+    );
+    let id = CommandPalette::new(commands).open(&mut h.tree);
+    h.tree.prepare(narrow, &mut h.text);
+    let panel = h.rect(id);
+    let mut title_right = f32::MIN;
+    let mut detail_x = f32::MAX;
+    let mut shown_details = Vec::new();
+    for c in h.tree.display_list().commands() {
+        if let DrawCommand::Text { rect, layout, .. } = c {
+            let text = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+            if text == "Disclosure group" || text == "Visual effect view" {
+                title_right = title_right.max(rect.right());
+            } else if text.starts_with("Pres") {
+                detail_x = detail_x.min(rect.x);
+                shown_details.push(text);
+            }
+        }
+    }
+    assert!(title_right > f32::MIN, "the titles are drawn");
+    assert!(
+        title_right <= detail_x,
+        "titles end at {title_right}, before the details at {detail_x}"
+    );
+    assert!(
+        shown_details.iter().all(|d| d.ends_with('…')),
+        "a detail too long for its share is shortened: {shown_details:?}"
+    );
+    assert!(detail_x < panel.right(), "the details are still shown");
+}
+
 fn palette(h: &Harness, id: WidgetId) -> &CommandPalette {
     h.tree.get::<CommandPalette>(id).unwrap()
 }

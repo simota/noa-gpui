@@ -7,6 +7,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::appear::{Appear, shadow};
 use super::editable::SingleLine;
 use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
+use super::label::{CandidateSizes, Truncation, fit_measured_line};
 use super::menu::MenuItem;
 use super::menu_bar::{MenuBarChosen, MenuBarMenu};
 use super::{CachedText, Icon};
@@ -256,6 +257,8 @@ const ROW_INSET: f32 = 12.0;
 const ICON: f32 = 16.0;
 const CHECK: f32 = 10.0;
 const COLUMN_GAP: f32 = 12.0;
+/// The most of a row's text room the detail column takes, so titles keep the rest.
+const DETAIL_SHARE: f32 = 0.4;
 const RADIUS: f32 = 12.0;
 const TOP: f32 = 72.0;
 /// Seconds.
@@ -682,16 +685,23 @@ impl CommandPalette {
         );
     }
 
-    /// The widths of the columns every row lines up on, from all the commands so they
-    /// stay put while typing filters the list.
-    fn columns(&self) -> Columns {
+    /// The widths of the columns every row lines up on. The checkmark and detail
+    /// columns come from all the commands so they stay put while typing filters the
+    /// list; the keycaps, drawn against the row's right edge, reserve room only when
+    /// one of `rows` (indexes into `found`) has some, so rows without shortcuts give
+    /// that room to the text.
+    fn columns(&self, rows: std::ops::Range<usize>) -> Columns {
         let mut columns = Columns::default();
         for (i, command) in self.commands.iter().enumerate() {
             columns.check |= command.checked;
             if command.detail.is_some() {
                 columns.detail = columns.detail.max(self.details[i].size().width);
             }
-            columns.keys = columns.keys.max(keycaps_width(&self.keycaps[i]));
+        }
+        for found in &self.found[rows] {
+            columns.keys = columns
+                .keys
+                .max(keycaps_width(&self.keycaps[found.command]));
         }
         columns
     }
@@ -828,6 +838,35 @@ impl Widget for CommandPalette {
             shape_keycaps(cx.text, &self.keys[i], &mut self.keycaps[i]);
             self.keycaps[i].truncate(self.keys[i].len());
         }
+        // The titles are what people read: in a narrow palette the detail column gets
+        // at most DETAIL_SHARE of the room left for text, its longest entries cut with
+        // an ellipsis, so the titles keep the rest.
+        let columns = self.columns(0..self.found.len());
+        let mut room = self.width - 2.0 * (LIST_PAD + ROW_INSET);
+        if columns.check {
+            room -= CHECK + COLUMN_GAP;
+        }
+        if columns.keys > 0.0 {
+            room -= columns.keys + COLUMN_GAP;
+        }
+        let detail_room = (room * DETAIL_SHARE).max(0.0);
+        for (i, command) in self.commands.iter().enumerate() {
+            let Some(detail) = &command.detail else {
+                continue;
+            };
+            let full = self.details[i].size().width;
+            if let Some(short) = fit_measured_line(
+                cx.text,
+                detail,
+                full,
+                detail_style,
+                detail_room,
+                Truncation::Tail,
+                &mut CandidateSizes::default(),
+            ) {
+                self.details[i].shape(cx.text, &short, detail_style, None);
+            }
+        }
         self.empty_text.shape(
             cx.text,
             &self.empty,
@@ -879,7 +918,8 @@ impl Widget for CommandPalette {
             return;
         }
         let rows = self.rows();
-        let columns = self.columns();
+        let shown = self.first..(self.first + rows).min(self.found.len());
+        let columns = self.columns(shown);
         for (row, index) in (self.first..self.found.len()).take(rows).enumerate() {
             let rect = Rect::new(
                 LIST_PAD,
