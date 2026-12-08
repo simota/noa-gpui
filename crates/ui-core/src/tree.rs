@@ -2963,19 +2963,23 @@ impl UiTree {
                         && self.modifiers.ctrl
                         && !self.modifiers.command);
                 // The widget under the pointer sees the press first, so the menu that
-                // opens can follow what it selected.
-                let hit = match hit {
+                // opens can follow what it selected. A widget that takes that press
+                // has had it, menu or not: it is not also a press of its button.
+                let (hit, context_handled) = match hit {
                     Some(target) if secondary => {
-                        self.bubble(target, &Event::ContextPress { pos: *pos }, text);
-                        self.hit_test(*pos)
+                        let handled = self.bubble(target, &Event::ContextPress { pos: *pos }, text);
+                        (self.hit_test(*pos), handled)
                     }
-                    _ => hit,
+                    _ => (hit, false),
                 };
                 if secondary
                     && let Some(hit) = hit
                     && let Some((owner, items)) = self.context_menu_at(hit, *pos)
                 {
                     self.open_context_menu(owner, items, *pos);
+                    return;
+                }
+                if context_handled {
                     return;
                 }
                 if let Some(target) = hit {

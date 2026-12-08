@@ -1925,6 +1925,64 @@ fn a_right_click_on_another_cell_commits_the_edit_in_progress_first() {
     assert_eq!(get(&h, t).menu_cell(), Some((6, 0)));
 }
 
+/// A table like [`cell_menu_table`] whose row 3 has no menu.
+fn table_without_a_menu_on_row_3(h: &mut Harness, cells: bool) -> WidgetId {
+    h.add(
+        TableView::new(columns(), Generated::new(20))
+            .cell_selection(cells)
+            .cell_menu(|row, _| {
+                if row == 3 {
+                    vec![]
+                } else {
+                    vec![MenuItem::new("Copy")]
+                }
+            })
+            .width(400.0)
+            .height(TEN_ROWS),
+    )
+}
+
+#[test]
+fn a_mac_ctrl_click_on_a_cell_without_a_menu_keeps_the_selection_it_is_in() {
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::on_apple()
+    };
+    let mut h = Harness::new();
+    let t = table_without_a_menu_on_row_3(&mut h, true);
+    h.click(cell(&h, t, 2, 0));
+    h.click_with(cell(&h, t, 4, 1), SHIFT);
+    h.messages();
+    let range = get(&h, t).selected_cells();
+    assert_eq!(range.as_ref().map(|r| r.len()), Some(6));
+    let at = cell(&h, t, 3, 1);
+
+    h.modifiers(ctrl);
+    h.down(at);
+    h.move_to(cell(&h, t, 6, 2));
+    h.up(cell(&h, t, 6, 2));
+    h.modifiers(Modifiers::default());
+
+    assert!(h.open_menu().is_none());
+    assert_eq!(get(&h, t).selected_cells(), range, "kept");
+    assert!(values::<CellSelectionChanged>(&h.messages()).is_empty());
+
+    let mut h = Harness::new();
+    let t = table_without_a_menu_on_row_3(&mut h, false);
+    h.click(cell(&h, t, 2, 0));
+    h.click_with(cell(&h, t, 4, 0), SHIFT);
+    h.messages();
+    let at = cell(&h, t, 3, 1);
+
+    h.modifiers(ctrl);
+    h.click(at);
+    h.modifiers(Modifiers::default());
+
+    assert!(h.open_menu().is_none());
+    assert_eq!(get(&h, t).selected_rows(), [2, 3, 4], "kept");
+    assert!(values::<RowSelectionChanged>(&h.messages()).is_empty());
+}
+
 #[test]
 fn a_borderless_outline_draws_no_box_or_ring_and_keeps_its_rows_ordinary() {
     let mut h = Harness::new();

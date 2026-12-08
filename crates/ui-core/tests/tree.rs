@@ -2805,6 +2805,52 @@ fn a_primary_press_sends_no_context_press() {
 }
 
 #[test]
+fn a_handled_context_press_without_a_menu_is_not_also_a_press() {
+    let notes = Notes::default();
+    let parent = Probe {
+        handles: &["context"],
+        ..Probe::new("parent", &notes, 120.0)
+    };
+    let (mut tree, mut text, pos) = probes(parent, Probe::new("child", &notes, 40.0));
+    let had = [
+        "child context",
+        "parent context",
+        "child menu",
+        "parent menu",
+    ];
+    let button = PointerButton::Secondary;
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    assert_eq!(take_notes(&notes), had, "a right click");
+
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::on_apple()
+    };
+    tree.dispatch(Event::ModifiersChanged(ctrl), &mut text);
+    click(&mut tree, &mut text, pos);
+    assert_eq!(take_notes(&notes), had, "a Ctrl-click on a Mac");
+    assert_eq!(tree.overlays().count(), 0);
+
+    // Nobody takes the context press: the press goes on to the widgets.
+    let (mut tree, mut text, pos) = probes(
+        Probe::new("parent", &notes, 120.0),
+        Probe::new("child", &notes, 40.0),
+    );
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    assert_eq!(
+        take_notes(&notes),
+        [
+            "child context",
+            "parent context",
+            "child menu",
+            "parent menu",
+            "child down",
+            "parent down"
+        ]
+    );
+}
+
+#[test]
 fn a_pinch_bubbles_from_the_widget_under_the_pointer_to_one_that_handles_it() {
     let notes = Notes::default();
     let parent = Probe {
