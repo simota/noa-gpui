@@ -769,6 +769,70 @@ fn a_long_anchor_nav_keeps_the_highlighted_anchor_in_its_sidebar_view() {
     assert_eq!(sidebar_offset(&h), 0.0, "back at the top, with its heading");
 }
 
+/// The drawn text runs inside `area`, as (text, x, right edge).
+fn texts_in(h: &Harness, area: Rect) -> Vec<(String, f32, f32)> {
+    h.tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, layout, .. } if area.contains(Point::new(rect.x, rect.y)) => {
+                let line = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+                Some((line, rect.x, rect.right()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_anchor_title_ends_in_an_ellipsis_and_shows_whole_in_a_tooltip() {
+    let mut h = Harness::new();
+    let (scroll, _, sections) = page(&mut h);
+    let column = h.add(Harness::sized(150.0, 200.0));
+    let long = "Empty state and status bar";
+    let nav = h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .anchor("Toast", sections[0])
+            .anchor(long, sections[1]),
+    );
+    let area = h.tree.window_rect(nav).unwrap();
+    let room = area.right() - 12.0;
+    for active in [0, 1] {
+        h.tree
+            .update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, Some(active)));
+        h.prepare();
+        let texts = texts_in(&h, area);
+        assert!(texts.iter().any(|(t, ..)| t == "Toast"), "{texts:?}");
+        let (cut, _, right) = texts
+            .iter()
+            .find(|(t, ..)| t.starts_with("Empty"))
+            .expect("the long title");
+        assert!(
+            cut.ends_with('\u{2026}') && cut.len() < long.len(),
+            "{cut:?}"
+        );
+        assert!(*right <= room + 0.5, "fits its row: {right} > {room}");
+    }
+    // Over every row: only the cut title has a tooltip, and it is the whole title.
+    let this = h.tree.get::<AnchorNav>(nav).unwrap();
+    let mut tips: Vec<String> = (0..area.height as i32)
+        .filter_map(|y| this.tooltip(Point::new(20.0, y as f32)))
+        .collect();
+    tips.dedup();
+    assert_eq!(tips, [long]);
+    let names: Vec<String> = h
+        .tree
+        .accessibility_update(1.0)
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == noa_gpui_core::accesskit::Role::Link)
+        .filter_map(|(_, n)| n.label().map(str::to_owned))
+        .collect();
+    assert!(names.contains(&long.to_owned()), "{names:?}");
+}
+
 #[test]
 fn choosing_an_anchor_scrolls_its_section_to_the_top() {
     let mut h = Harness::new();
