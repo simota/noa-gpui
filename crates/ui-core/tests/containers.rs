@@ -637,6 +637,37 @@ fn a_sidebar_pins_the_heading_of_the_section_being_scrolled_through() {
 }
 
 #[test]
+fn a_sidebar_that_fills_its_height_follows_the_row_it_is_in() {
+    let mut h = Harness::new();
+    let row = h.add(Container::new(Style {
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::STRETCH,
+        size: LayoutSize {
+            width: length(400.0),
+            height: length(300.0),
+        },
+        ..Default::default()
+    }));
+    let items = || (0..3).map(|i| OutlineItem::new(format!("Item {i}")));
+    let fixed = h.add_to(
+        row,
+        OutlineView::new(items().collect())
+            .width(150.0)
+            .height(120.0),
+    );
+    let filled = h.add_to(
+        row,
+        OutlineView::new(items().collect())
+            .sidebar()
+            .width(150.0)
+            .fill_height(),
+    );
+    assert_eq!(h.rect(fixed).height, 120.0);
+    assert_eq!(h.rect(filled).height, 300.0);
+    assert_eq!(h.rect(filled).width, 150.0);
+}
+
+#[test]
 fn rows_revealed_by_the_keyboard_stay_clear_of_the_pinned_group_row() {
     let mut h = Harness::new();
     let t = grouped_table(&mut h);
