@@ -4,13 +4,13 @@ use noa_gpui_layout::style::{Dimension, Size as LayoutSize, percent};
 use noa_gpui_layout::{MeasureInput, Style};
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
-use regex::{Regex, RegexBuilder};
 
-use super::editable::{Editable, SingleLine};
+use super::editable::SingleLine;
 use super::{CachedText, LogView, TextArea, TextView};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
 use crate::shortcut::Shortcut;
-use crate::text_edit::is_grapheme_boundary;
+pub(crate) use crate::text_edit::compile;
+use crate::text_edit::{expand, is_grapheme_boundary};
 use crate::theme::{Corner, Role};
 use crate::tree::{UiTree, WidgetId};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -34,28 +34,6 @@ pub struct FindOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindError(pub String);
 
-pub(crate) fn compile(query: &str, options: FindOptions) -> Result<Regex, FindError> {
-    let pattern = if options.regex {
-        query.to_owned()
-    } else {
-        regex::escape(query)
-    };
-    // A whole word has no word character right before or after it. The pattern asks
-    // for that itself, rather than matches being checked afterwards: a match that is
-    // not a whole word may hide one that is ("a a" in "ba a a"), and looking again
-    // from inside each rejected match takes quadratic time on a long run of them.
-    let pattern = if options.whole_word {
-        format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}")
-    } else {
-        pattern
-    };
-    RegexBuilder::new(&pattern)
-        .case_insensitive(!options.case_sensitive)
-        .multi_line(true)
-        .build()
-        .map_err(|e| FindError(e.to_string()))
-}
-
 /// The byte ranges of `text` that `query` matches, in order and not overlapping. An
 /// empty query matches nothing, and neither do empty matches of a regular expression.
 pub fn find_matches(
@@ -78,29 +56,6 @@ pub fn find_matches(
                 && is_grapheme_boundary(text, r.end)
         })
         .collect())
-}
-
-fn expand(
-    text: &str,
-    range: &Range<usize>,
-    re: &Regex,
-    options: FindOptions,
-    replacement: &str,
-) -> String {
-    if !options.regex {
-        return replacement.to_owned();
-    }
-    match re
-        .captures_at(text, range.start)
-        .filter(|c| c.get(0).map(|m| m.range()) == Some(range.clone()))
-    {
-        Some(captures) => {
-            let mut out = String::new();
-            captures.expand(replacement, &mut out);
-            out
-        }
-        None => replacement.to_owned(),
-    }
 }
 
 /// Returns the new text and the number of matches.
@@ -155,166 +110,13 @@ pub struct FindStatus {
     pub replaced: Option<usize>,
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Finder {
-    query: String,
-    options: FindOptions,
-    active: bool,
-    /// The text the matches were found in.
-    searched: String,
-    error: Option<String>,
-}
-
-impl Finder {
-    /// Find the matches again if the text changed since.
-    pub fn sync(&mut self, edit: &mut Editable) {
-        if !self.active || self.searched == edit.editor.text() {
-            return;
-        }
-        self.search(edit);
-    }
-
-    fn search(&mut self, edit: &mut Editable) {
-        self.searched = edit.editor.text().to_owned();
-        match find_matches(&self.searched, &self.query, self.options) {
-            Ok(found) => {
-                self.error = None;
-                let current = edit.found_current.and_then(|c| edit.found.get(c)).cloned();
-                edit.found = found;
-                edit.found_current = current.and_then(|c| edit.found.iter().position(|r| *r == c));
-            }
-            Err(FindError(message)) => {
-                self.error = Some(message);
-                edit.found.clear();
-                edit.found_current = None;
-            }
-        }
-    }
-
-    fn status(&self, edit: &Editable) -> FindStatus {
-        FindStatus {
-            total: edit.found.len(),
-            current: edit.found_current,
-            error: self.error.clone(),
-            replaced: None,
-        }
-    }
-
-    /// The match after (or before) the current one, or else the selection, wrapping
-    /// around.
-    fn neighbor(&self, edit: &Editable, forward: bool) -> Option<usize> {
-        let n = edit.found.len();
-        if n == 0 {
-            return None;
-        }
-        if let Some(c) = edit.found_current.filter(|&c| c < n) {
-            return Some(if forward {
-                (c + 1) % n
-            } else {
-                (c + n - 1) % n
-            });
-        }
-        let selection = edit.editor.selection();
-        Some(if forward {
-            edit.found
-                .iter()
-                .position(|r| r.start >= selection.end && *r != selection)
-                .unwrap_or(0)
-        } else {
-            edit.found
-                .iter()
-                .rposition(|r| r.end <= selection.start && *r != selection)
-                .unwrap_or(n - 1)
-        })
-    }
-
-    fn select(edit: &mut Editable, index: Option<usize>) {
-        edit.found_current = index;
-        if let Some(range) = index.and_then(|i| edit.found.get(i)).cloned() {
-            edit.editor.select(range);
-        }
-    }
-
-    pub fn apply(&mut self, edit: &mut Editable, action: &FindAction) -> FindStatus {
-        match action {
-            FindAction::Search { query, options } => {
-                self.query.clone_from(query);
-                self.options = *options;
-                self.active = true;
-                edit.found_current = None;
-                self.search(edit);
-                let start = edit.editor.selection().start;
-                edit.found_current = edit
-                    .found
-                    .iter()
-                    .position(|r| r.start >= start)
-                    .or((!edit.found.is_empty()).then_some(0));
-            }
-            // A read-only text is searched but not changed: replacing only moves on.
-            FindAction::Replace(_) | FindAction::ReplaceAll(_) if edit.read_only => {
-                self.sync(edit);
-                let index = edit.found_current.or_else(|| self.neighbor(edit, true));
-                Self::select(edit, index);
-            }
-            FindAction::Next | FindAction::Previous => {
-                self.sync(edit);
-                let index = self.neighbor(edit, *action == FindAction::Next);
-                Self::select(edit, index);
-            }
-            FindAction::Replace(replacement) => {
-                self.sync(edit);
-                let selected = edit.editor.selection();
-                match edit.found.iter().position(|r| *r == selected) {
-                    Some(_) if self.error.is_none() => {
-                        let text = edit.editor.text().to_owned();
-                        if let Ok(re) = compile(&self.query, self.options) {
-                            let with = expand(&text, &selected, &re, self.options, replacement);
-                            edit.editor.replace_selection(&with);
-                        }
-                        self.search(edit);
-                        // Go on from the caret, after what was put in: the old range
-                        // may match again there, as a part of the new text.
-                        edit.found_current = None;
-                        let index = self.neighbor(edit, true);
-                        Self::select(edit, index);
-                    }
-                    _ => {
-                        let index = edit.found_current.or_else(|| self.neighbor(edit, true));
-                        Self::select(edit, index);
-                    }
-                }
-            }
-            FindAction::ReplaceAll(replacement) => {
-                let text = edit.editor.text().to_owned();
-                let mut status = FindStatus::default();
-                if let Ok((new, count)) = replace_all(&text, &self.query, self.options, replacement)
-                    && count > 0
-                {
-                    edit.editor.select_all();
-                    edit.editor.replace_selection(&new);
-                    status.replaced = Some(count);
-                }
-                edit.found_current = None;
-                self.search(edit);
-                return FindStatus {
-                    replaced: status.replaced,
-                    ..self.status(edit)
-                };
-            }
-            FindAction::Close => {
-                self.active = false;
-                self.searched.clear();
-                edit.found.clear();
-                edit.found_current = None;
-            }
-        }
-        self.status(edit)
-    }
-}
-
 /// Returns whether `message` was a [`FindAction`] from `bar`. `target` is a
 /// [`TextView`], [`TextArea`] or [`LogView`]. On [`FindAction::Close`] the bar is hidden
 /// and the text gets the focus back.
+///
+/// For an editor an app builds on [`crate::text_edit::TextEditor`], keep a
+/// [`TextFinder`](crate::text_edit::TextFinder) beside it and handle the message the
+/// same way (see its example).
 pub fn drive_find(tree: &mut UiTree, bar: WidgetId, target: WidgetId, message: &Message) -> bool {
     if message.source != bar {
         return false;
@@ -342,8 +144,12 @@ const BUTTON: f32 = 26.0;
 const GAP: f32 = 4.0;
 const FIELD_LEFT: f32 = 24.0;
 const FIELD_RIGHT: f32 = 8.0;
+/// The least widths of the Done button and of the Replace and All buttons; a longer
+/// label widens its button.
 const DONE_W: f32 = 52.0;
 const ACTION_W: f32 = 64.0;
+/// Room beside a button's label.
+const LABEL_PAD: f32 = 16.0;
 const TEXT: f32 = 13.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,10 +177,14 @@ const PARTS: [Part; 9] = [
     Part::ReplaceAll,
 ];
 
+/// What [`FindBar::status_text`] gives.
+type StatusText = dyn Fn(&FindStatus) -> String;
+
 /// A find and replace bar for a [`TextView`] or [`TextArea`] (`NSTextFinder`). Emits
-/// [`FindAction`]s; pass them to [`drive_find`]. Show it by un-hiding it and giving it
-/// the focus.
-#[derive(Debug)]
+/// [`FindAction`]s; pass them to [`drive_find`], or for an editor an app builds on
+/// [`crate::text_edit::TextEditor`], to its
+/// [`TextFinder::apply`](crate::text_edit::TextFinder::apply). Show it by un-hiding
+/// it and giving it the focus.
 pub struct FindBar {
     search: SingleLine,
     replace: SingleLine,
@@ -388,6 +198,26 @@ pub struct FindBar {
     count: CachedText,
     labels: Vec<CachedText>,
     searched: Option<(String, FindOptions)>,
+    done_label: String,
+    replace_label: String,
+    replace_all_label: String,
+    status_text: Option<Box<StatusText>>,
+    /// The widths of the Done, Replace and All buttons, from their labels.
+    done_w: f32,
+    replace_w: f32,
+    all_w: f32,
+}
+
+impl std::fmt::Debug for FindBar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FindBar")
+            .field("query", &self.query())
+            .field("replacement", &self.replacement())
+            .field("options", &self.options)
+            .field("replacing", &self.replacing)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for FindBar {
@@ -415,7 +245,53 @@ impl FindBar {
             count: CachedText::default(),
             labels: (0..6).map(|_| CachedText::default()).collect(),
             searched: None,
+            done_label: "Done".into(),
+            replace_label: "Replace".into(),
+            replace_all_label: "All".into(),
+            status_text: None,
+            done_w: DONE_W,
+            replace_w: ACTION_W,
+            all_w: ACTION_W,
         }
+    }
+
+    /// The search field's placeholder, also the bar's accessible name: "Find" by
+    /// default.
+    pub fn find_placeholder(mut self, text: impl Into<String>) -> Self {
+        self.search.edit.placeholder = text.into();
+        self
+    }
+
+    /// The replace field's placeholder: "Replace" by default.
+    pub fn replace_placeholder(mut self, text: impl Into<String>) -> Self {
+        self.replace.edit.placeholder = text.into();
+        self
+    }
+
+    /// The label of the button that closes the bar: "Done" by default.
+    pub fn done_label(mut self, text: impl Into<String>) -> Self {
+        self.done_label = text.into();
+        self
+    }
+
+    /// The label of the button that replaces the current match: "Replace" by default.
+    pub fn replace_label(mut self, text: impl Into<String>) -> Self {
+        self.replace_label = text.into();
+        self
+    }
+
+    /// The label of the button that replaces every match: "All" by default.
+    pub fn replace_all_label(mut self, text: impl Into<String>) -> Self {
+        self.replace_all_label = text.into();
+        self
+    }
+
+    /// The count shown after the query (not asked while the query is empty), also the
+    /// bar's accessible description. Default: "Invalid", "{n} replaced", "No results",
+    /// "{i} of {n}", "{n} found".
+    pub fn status_text(mut self, text: impl Fn(&FindStatus) -> String + 'static) -> Self {
+        self.status_text = Some(Box::new(text));
+        self
     }
 
     pub fn replacing(mut self, replacing: bool) -> Self {
@@ -466,6 +342,9 @@ impl FindBar {
         if self.query().is_empty() {
             return String::new();
         }
+        if let Some(text) = &self.status_text {
+            return text(&self.status);
+        }
         if self.status.error.is_some() {
             return "Invalid".into();
         }
@@ -489,17 +368,22 @@ impl FindBar {
         let w = self.width;
         let top = PAD;
         let second = PAD + ROW + GAP;
-        let right_of = |n: f32| w - PAD - DONE_W - GAP - n * (BUTTON + GAP);
+        let right_of = |n: f32| w - PAD - self.done_w - GAP - n * (BUTTON + GAP);
         match part {
             Part::Disclosure => Rect::new(PAD, top, 18.0, ROW),
-            Part::Done => Rect::new(w - PAD - DONE_W, top, DONE_W, ROW),
+            Part::Done => Rect::new(w - PAD - self.done_w, top, self.done_w, ROW),
             Part::Next => Rect::new(right_of(1.0), top, BUTTON, ROW),
             Part::Previous => Rect::new(right_of(2.0), top, BUTTON, ROW),
             Part::Regex => Rect::new(right_of(3.0) - GAP, top, BUTTON, ROW),
             Part::Word => Rect::new(right_of(4.0) - GAP, top, BUTTON, ROW),
             Part::Case => Rect::new(right_of(5.0) - GAP, top, BUTTON, ROW),
-            Part::ReplaceAll => Rect::new(w - PAD - ACTION_W, second, ACTION_W, ROW),
-            Part::Replace => Rect::new(w - PAD - 2.0 * ACTION_W - GAP, second, ACTION_W, ROW),
+            Part::ReplaceAll => Rect::new(w - PAD - self.all_w, second, self.all_w, ROW),
+            Part::Replace => Rect::new(
+                w - PAD - self.all_w - GAP - self.replace_w,
+                second,
+                self.replace_w,
+                ROW,
+            ),
         }
     }
 
@@ -588,18 +472,6 @@ impl FindBar {
         cx.request_layout();
     }
 
-    fn label(part: Part) -> &'static str {
-        match part {
-            Part::Case => "Aa",
-            Part::Word => "W",
-            Part::Regex => ".*",
-            Part::Done => "Done",
-            Part::Replace => "Replace",
-            Part::ReplaceAll => "All",
-            _ => "",
-        }
-    }
-
     fn toggled(&self, part: Part) -> bool {
         match part {
             Part::Case => self.options.case_sensitive,
@@ -653,6 +525,24 @@ impl Widget for FindBar {
         if let Some(width) = input.known.width.or(input.wrap_width()) {
             self.width = width.max(360.0);
         }
+        let labels = [
+            (Part::Case, "Aa"),
+            (Part::Word, "W"),
+            (Part::Regex, ".*"),
+            (Part::Done, self.done_label.as_str()),
+            (Part::Replace, self.replace_label.as_str()),
+            (Part::ReplaceAll, self.replace_all_label.as_str()),
+        ];
+        for (index, (part, label)) in labels.into_iter().enumerate() {
+            let style = TextStyle::new(12.0).weight(if part == Part::Case { 600 } else { 500 });
+            let width = self.labels[index].shape(cx.text, label, style, None).width + LABEL_PAD;
+            match part {
+                Part::Done => self.done_w = width.max(DONE_W),
+                Part::Replace => self.replace_w = width.max(ACTION_W),
+                Part::ReplaceAll => self.all_w = width.max(ACTION_W),
+                _ => {}
+            }
+        }
         let count = self.count_text();
         let count_w = if count.is_empty() {
             self.count.release(cx.text);
@@ -670,18 +560,6 @@ impl Widget for FindBar {
         self.search.measure(cx.text);
         if self.replacing {
             self.replace.measure(cx.text);
-        }
-        let parts = [
-            Part::Case,
-            Part::Word,
-            Part::Regex,
-            Part::Done,
-            Part::Replace,
-            Part::ReplaceAll,
-        ];
-        for (cached, part) in self.labels.iter_mut().zip(parts) {
-            let style = TextStyle::new(12.0).weight(if part == Part::Case { 600 } else { 500 });
-            cached.shape(cx.text, Self::label(part), style, None);
         }
         Size::new(self.width, self.height())
     }
@@ -973,7 +851,7 @@ impl Widget for FindBar {
     }
 
     fn accessibility(&self, node: &mut accesskit::Node) {
-        node.set_label("Find");
+        node.set_label(self.search.edit.placeholder.clone());
         self.search.edit.accessibility(node);
         let count = self.count_text();
         if !count.is_empty() {

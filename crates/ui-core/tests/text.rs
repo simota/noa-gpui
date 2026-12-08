@@ -1773,3 +1773,110 @@ fn setting_the_text_a_field_has_keeps_its_caret_and_undo() {
     h.command('z');
     assert_eq!(h.tree.get::<TextField>(field).unwrap().text(), "new");
 }
+
+fn apple_command(shift: bool) -> Modifiers {
+    Modifiers {
+        command: true,
+        meta: true,
+        shift,
+        ..Modifiers::on_apple()
+    }
+}
+
+/// Ctrl as a key of its own, on Apple platforms.
+fn apple_ctrl(shift: bool) -> Modifiers {
+    Modifiers {
+        ctrl: true,
+        shift,
+        ..Modifiers::on_apple()
+    }
+}
+
+fn area_with(h: &mut Harness, width: f32, text: &str) -> WidgetId {
+    let area = h.add(TextArea::new("").width(width));
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.set_text(cx, text));
+    h.prepare();
+    h.focus(area);
+    area
+}
+
+#[test]
+fn cmd_down_then_shift_cmd_up_selects_all_of_a_text_area() {
+    let mut h = Harness::new();
+    let text = "first line\nsecond line\nthird line";
+    let area = area_with(&mut h, 300.0, text);
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.select(cx, 13..13));
+    h.prepare();
+    h.key_with(Key::ArrowDown, apple_command(false));
+    assert_eq!(h.tree.get::<TextArea>(area).unwrap().selection(), 33..33);
+    h.key_with(Key::ArrowUp, apple_command(true));
+    assert_eq!(h.tree.get::<TextArea>(area).unwrap().selection(), 0..33);
+}
+
+#[test]
+fn ctrl_n_and_p_move_by_visual_lines_of_wrapped_text() {
+    let mut h = Harness::new();
+    let text = "one two three four five six seven eight nine ten eleven twelve";
+    let area = area_with(&mut h, 120.0, text);
+    let selection = |h: &Harness| h.tree.get::<TextArea>(area).unwrap().selection();
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.select(cx, 0..0));
+    h.prepare();
+    // Where a plain Down goes: the next visual line of the one paragraph.
+    h.key(Key::ArrowDown);
+    let below = selection(&h).end;
+    assert!(0 < below && below < text.len(), "wrapped: {below}");
+    h.key(Key::ArrowUp);
+    assert_eq!(selection(&h), 0..0);
+    h.key_with(Key::Char('n'), apple_ctrl(false));
+    assert_eq!(selection(&h), below..below);
+    h.key_with(Key::Char('p'), apple_ctrl(true));
+    assert_eq!(selection(&h), 0..below, "Shift extends back up");
+}
+
+#[test]
+fn ctrl_end_reaches_the_end_of_a_multi_paragraph_text_off_apple() {
+    let mut h = Harness::new();
+    let text = "one\ntwo\nthree";
+    let area = area_with(&mut h, 300.0, text);
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.select(cx, 1..1));
+    h.prepare();
+    let ctrl = |shift| Modifiers {
+        ctrl: true,
+        command: true,
+        shift,
+        ..Modifiers::elsewhere()
+    };
+    h.key_with(Key::End, ctrl(false));
+    assert_eq!(h.tree.get::<TextArea>(area).unwrap().selection(), 13..13);
+    h.key_with(Key::Home, ctrl(true));
+    assert_eq!(h.tree.get::<TextArea>(area).unwrap().selection(), 0..13);
+    // A plain End stays on the visual line.
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.select(cx, 1..1));
+    h.prepare();
+    h.key(Key::End);
+    assert_eq!(h.tree.get::<TextArea>(area).unwrap().selection(), 3..3);
+}
+
+#[test]
+fn a_read_only_text_view_moves_with_ctrl_f_and_ignores_ctrl_k() {
+    let mut h = Harness::new();
+    let view = h.add(TextView::new(100.0).width(300.0).read_only(true));
+    h.tree.update::<TextView, _>(view, |v, cx| {
+        v.set_text(cx, "one two");
+        v.select(cx, 0..0);
+    });
+    h.prepare();
+    h.focus(view);
+    h.key_with(Key::Char('k'), apple_ctrl(false));
+    h.key_with(Key::Char('d'), apple_ctrl(false));
+    let v = h.tree.get::<TextView>(view).unwrap();
+    assert_eq!((v.text(), v.selection()), ("one two", 0..0));
+    h.key_with(Key::Char('f'), apple_ctrl(false));
+    assert_eq!(h.tree.get::<TextView>(view).unwrap().selection(), 1..1);
+    assert!(values::<TextChanged>(&h.messages()).is_empty());
+}

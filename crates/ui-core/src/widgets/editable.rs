@@ -9,7 +9,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::CachedText;
 use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::styling::StylePatch;
-use crate::text_edit::TextEditor;
+use crate::text_edit::{TextEditor, TextFinder};
 use crate::theme::Role;
 use crate::widget::{EventCx, PaintCx};
 
@@ -80,10 +80,8 @@ pub(crate) struct Editable {
     clause_spans: Vec<Rect>,
     goal_x: Option<f32>,
     dragging: bool,
-    /// Ranges found by a search (see [`super::FindBar`]) and the index of the current
-    /// one, highlighted in the text.
-    pub found: Vec<std::ops::Range<usize>>,
-    pub found_current: Option<usize>,
+    /// The search (see [`super::FindBar`]) whose matches are highlighted in the text.
+    pub finder: TextFinder,
     found_spans: Vec<Rect>,
     current_spans: Vec<Rect>,
     base_style: TextStyle,
@@ -114,8 +112,7 @@ impl Editable {
             clause_spans: Vec::new(),
             goal_x: None,
             dragging: false,
-            found: Vec::new(),
-            found_current: None,
+            finder: TextFinder::new(),
             found_spans: Vec::new(),
             current_spans: Vec::new(),
             base_style: style,
@@ -219,12 +216,13 @@ impl Editable {
         let caret = self.editor.caret();
         if self.preedit.is_empty() && !self.secure {
             let len = self.editor.text().len();
-            for (i, range) in self.found.iter().enumerate() {
+            let current = self.finder.current();
+            for (i, range) in self.finder.matches().iter().enumerate() {
                 if range.end > len {
                     continue;
                 }
                 let rects = store.selection_rects(layout, range.start, range.end);
-                if Some(i) == self.found_current {
+                if Some(i) == current {
                     self.current_spans.extend(rects);
                 } else {
                     self.found_spans.extend(rects);
@@ -409,16 +407,31 @@ impl Editable {
                 if let Some(reading) = &mut self.reading {
                     reading.pending = None;
                 }
-                if self.editor.is_multiline()
-                    && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End)
-                    && !(modifiers.command && modifiers.command_is_meta)
-                {
+                let visual = match key {
+                    Key::ArrowUp | Key::ArrowDown => {
+                        !(modifiers.command && modifiers.command_is_meta)
+                    }
+                    Key::Home | Key::End => !modifiers.command,
+                    _ => false,
+                };
+                if self.editor.is_multiline() && visual {
                     self.move_vertically(cx, *key, modifiers.shift);
                     cx.set_handled();
                     cx.request_layout();
                     return;
                 }
                 let outcome = self.editor.handle_key(*key, *modifiers, cx.clipboard());
+                if let Some(vertical) = outcome.vertical {
+                    let key = if vertical.down {
+                        Key::ArrowDown
+                    } else {
+                        Key::ArrowUp
+                    };
+                    self.move_vertically(cx, key, vertical.extend);
+                    cx.set_handled();
+                    cx.request_layout();
+                    return;
+                }
                 if !outcome.handled {
                     return;
                 }
@@ -450,10 +463,11 @@ impl Editable {
         if !self.read_only {
             return false;
         }
+        let mac_ctrl = modifiers.control() && !modifiers.command && !modifiers.alt;
         let navigation = matches!(
             key,
             Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End
-        );
+        ) || (mac_ctrl && matches!(key, Key::Char('b' | 'f' | 'p' | 'n')));
         !(navigation || command('a') || command('c'))
     }
 

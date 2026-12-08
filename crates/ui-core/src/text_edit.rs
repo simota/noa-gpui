@@ -2,20 +2,33 @@
 //! always on grapheme cluster boundaries, so emoji sequences and combining characters
 //! are never split. Movement that depends on layout (up / down between visual lines,
 //! the ends of a wrapped line) is done by the widget, which then calls
-//! [`TextEditor::move_to`].
+//! [`TextEditor::move_to`]. [`TextFinder`] carries out a find bar's actions on one.
 
 use std::ops::Range;
 
+use regex::{Regex, RegexBuilder};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use crate::clipboard::Clipboard;
 use crate::event::{Key, Modifiers};
+use crate::widgets::{FindAction, FindError, FindOptions, FindStatus, find_matches, replace_all};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct KeyOutcome {
     /// The key should not bubble further.
     pub handled: bool,
     pub changed: bool,
+    /// The key asks for a move by one visual line, which needs layout: the widget does
+    /// it (`handled` is true).
+    pub vertical: Option<VerticalMove>,
+}
+
+/// A move by one visual line up or down, asked for by [`KeyOutcome::vertical`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerticalMove {
+    pub down: bool,
+    /// Shift is held: the selection grows instead of collapsing.
+    pub extend: bool,
 }
 
 /// An undo or redo step: what to put back to return to the text and selection before
@@ -239,10 +252,14 @@ impl TextEditor {
         changed
     }
 
-    /// Keys that need layout (Up / Down in multi-line text) are not handled here.
+    /// Keys that need layout (Up / Down in multi-line text) are not handled here; a key
+    /// that asks for such a move comes back as [`KeyOutcome::vertical`].
     ///
     /// Word movement is Option+Arrow on Apple platforms and Ctrl+Arrow elsewhere; line
-    /// movement is Cmd+Arrow (Apple) or Home / End.
+    /// movement is Cmd+Arrow (Apple) or Home / End. The text's ends are Cmd+Up / Down
+    /// (Apple) or Ctrl+Home / End. On Apple platforms Ctrl+B / F / P / N move, Ctrl+H /
+    /// D delete a character, Ctrl+K deletes to the paragraph's end and Ctrl+U to its
+    /// start, as in Cocoa text.
     pub fn handle_key(
         &mut self,
         key: Key,
@@ -253,14 +270,16 @@ impl TextEditor {
         let apple = modifiers.command && modifiers.command_is_meta;
         let word = modifiers.alt || (modifiers.command && !apple);
         let line = apple;
+        let mac_ctrl = modifiers.control() && !modifiers.command && !modifiers.alt;
         let extend = modifiers.shift;
         let moved = |handled: bool| KeyOutcome {
             handled,
-            changed: false,
+            ..KeyOutcome::default()
         };
         let edited = |changed: bool| KeyOutcome {
             handled: true,
             changed,
+            vertical: None,
         };
         match key {
             Key::ArrowLeft | Key::ArrowRight => {
@@ -277,23 +296,23 @@ impl TextEditor {
                     } else {
                         self.word_start_before(self.caret)
                     }
-                } else if self.has_selection() && !extend {
-                    let r = self.selection();
-                    if forward { r.end } else { r.start }
-                } else if forward {
-                    next_boundary(&self.text, self.caret).unwrap_or(self.caret)
                 } else {
-                    prev_boundary(&self.text, self.caret).unwrap_or(self.caret)
+                    self.step(forward, extend)
                 };
                 self.move_to(target, extend);
                 moved(true)
             }
-            Key::ArrowUp | Key::ArrowDown if !self.multiline => {
+            Key::ArrowUp | Key::ArrowDown if !self.multiline || line => {
                 let target = if key == Key::ArrowUp {
                     0
                 } else {
                     self.text.len()
                 };
+                self.move_to(target, extend);
+                moved(true)
+            }
+            Key::Home | Key::End if modifiers.command && !apple => {
+                let target = if key == Key::Home { 0 } else { self.text.len() };
                 self.move_to(target, extend);
                 moved(true)
             }
@@ -315,6 +334,46 @@ impl TextEditor {
                 self.last_edit = None;
                 edited(self.insert("\n"))
             }
+            Key::Char(c @ ('b' | 'f')) if mac_ctrl => {
+                let target = self.step(c == 'f', extend);
+                self.move_to(target, extend);
+                moved(true)
+            }
+            Key::Char(c @ ('p' | 'n')) if mac_ctrl && self.multiline => KeyOutcome {
+                handled: true,
+                changed: false,
+                vertical: Some(VerticalMove {
+                    down: c == 'n',
+                    extend,
+                }),
+            },
+            Key::Char(c @ ('p' | 'n')) if mac_ctrl => {
+                let target = if c == 'p' { 0 } else { self.text.len() };
+                self.move_to(target, extend);
+                moved(true)
+            }
+            Key::Char('h') if mac_ctrl => edited(self.backspace(false)),
+            Key::Char('d') if mac_ctrl => edited(self.delete_forward(false)),
+            Key::Char('k') if mac_ctrl && self.has_selection() => {
+                edited(self.delete_range(self.selection()))
+            }
+            Key::Char('k') if mac_ctrl => {
+                // Cocoa's deleteToEndOfParagraph: at the paragraph's end, the line break.
+                let end = match self.line_end(self.caret) {
+                    end if end == self.caret => {
+                        next_boundary(&self.text, self.caret).unwrap_or(self.caret)
+                    }
+                    end => end,
+                };
+                edited(self.delete_range(self.caret..end))
+            }
+            Key::Char('u') if mac_ctrl && self.has_selection() => {
+                edited(self.delete_range(self.selection()))
+            }
+            Key::Char('u') if mac_ctrl => {
+                let start = self.line_start(self.caret);
+                edited(self.delete_range(start..self.caret))
+            }
             Key::Char(c) if modifiers.command => match c {
                 'a' => {
                     self.select_all();
@@ -332,6 +391,19 @@ impl TextEditor {
                 _ => moved(false),
             },
             _ => moved(false),
+        }
+    }
+
+    /// Where a plain Left (or Right with `forward`) puts the caret: one grapheme on, or
+    /// to the selection's edge when it collapses (not `extend`).
+    fn step(&self, forward: bool, extend: bool) -> usize {
+        if self.has_selection() && !extend {
+            let r = self.selection();
+            if forward { r.end } else { r.start }
+        } else if forward {
+            next_boundary(&self.text, self.caret).unwrap_or(self.caret)
+        } else {
+            prev_boundary(&self.text, self.caret).unwrap_or(self.caret)
         }
     }
 
@@ -530,6 +602,282 @@ pub(crate) fn next_boundary(text: &str, at: usize) -> Option<usize> {
         .next_boundary(text, 0)
         .ok()
         .flatten()
+}
+
+/// What a [`crate::widgets::FindBar`] asks, carried out on a [`TextEditor`]: the
+/// matches, the current one, and replacing. Keep one next to the editor; draw
+/// [`Self::matches`] and [`Self::current`] yourself.
+///
+/// For an editor widget an app builds, handle the bar's [`FindAction`] as
+/// [`crate::widgets::drive_find`] does for the built-in text widgets:
+///
+/// ```
+/// # use noa_gpui_core::text_edit::{TextEditor, TextFinder};
+/// # use noa_gpui_core::widgets::{FindAction, FindBar};
+/// # use noa_gpui_core::{Message, PaintCx, Style, UiTree, Widget, WidgetId};
+/// # struct MyEditor {
+/// #     editor: TextEditor,
+/// #     finder: TextFinder,
+/// # }
+/// # impl Widget for MyEditor {
+/// #     fn style(&self) -> Style {
+/// #         Style::default()
+/// #     }
+/// #     fn paint(&mut self, _cx: &mut PaintCx) {}
+/// # }
+/// # fn handle(tree: &mut UiTree, bar: WidgetId, editor: WidgetId, message: &Message) {
+/// if message.source == bar && let Some(action) = message.downcast_ref::<FindAction>() {
+///     let status = tree
+///         .update::<MyEditor, _>(editor, |e, cx| {
+///             cx.request_paint();
+///             e.finder.apply(&mut e.editor, false, action)
+///         })
+///         .unwrap_or_default();
+///     if *action == FindAction::Close {
+///         tree.set_hidden(bar, true);
+///         tree.set_focus(Some(editor));
+///     } else {
+///         tree.update::<FindBar, _>(bar, |b, cx| b.set_status(cx, status));
+///     }
+/// }
+/// # }
+/// ```
+///
+/// Call [`Self::sync`] after the text changes (before drawing), so the matches follow
+/// edits.
+#[derive(Debug, Clone, Default)]
+pub struct TextFinder {
+    query: String,
+    options: FindOptions,
+    active: bool,
+    /// The text the matches were found in.
+    searched: String,
+    error: Option<String>,
+    matches: Vec<Range<usize>>,
+    current: Option<usize>,
+}
+
+impl TextFinder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The byte ranges of the text that match, in order (empty when none is shown).
+    pub fn matches(&self) -> &[Range<usize>] {
+        &self.matches
+    }
+
+    /// The current match, an index into [`Self::matches`].
+    pub fn current(&self) -> Option<usize> {
+        self.current
+    }
+
+    /// A search is shown: from [`FindAction::Search`] until [`FindAction::Close`].
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub fn status(&self) -> FindStatus {
+        FindStatus {
+            total: self.matches.len(),
+            current: self.current,
+            error: self.error.clone(),
+            replaced: None,
+        }
+    }
+
+    /// Search again if the editor's text changed since; returns whether the matches
+    /// (or the current one) changed.
+    pub fn sync(&mut self, editor: &TextEditor) -> bool {
+        if !self.active || self.searched == editor.text() {
+            return false;
+        }
+        let before = (self.matches.clone(), self.current);
+        self.search(editor);
+        (&self.matches, self.current) != (&before.0, before.1)
+    }
+
+    fn search(&mut self, editor: &TextEditor) {
+        self.searched = editor.text().to_owned();
+        match find_matches(&self.searched, &self.query, self.options) {
+            Ok(found) => {
+                self.error = None;
+                let current = self.current.and_then(|c| self.matches.get(c)).cloned();
+                self.matches = found;
+                self.current = current.and_then(|c| self.matches.iter().position(|r| *r == c));
+            }
+            Err(FindError(message)) => {
+                self.error = Some(message);
+                self.matches.clear();
+                self.current = None;
+            }
+        }
+    }
+
+    /// The match after (or before) the current one, or else the selection, wrapping
+    /// around.
+    fn neighbor(&self, editor: &TextEditor, forward: bool) -> Option<usize> {
+        let n = self.matches.len();
+        if n == 0 {
+            return None;
+        }
+        if let Some(c) = self.current.filter(|&c| c < n) {
+            return Some(if forward {
+                (c + 1) % n
+            } else {
+                (c + n - 1) % n
+            });
+        }
+        let selection = editor.selection();
+        Some(if forward {
+            self.matches
+                .iter()
+                .position(|r| r.start >= selection.end && *r != selection)
+                .unwrap_or(0)
+        } else {
+            self.matches
+                .iter()
+                .rposition(|r| r.end <= selection.start && *r != selection)
+                .unwrap_or(n - 1)
+        })
+    }
+
+    fn select(&mut self, editor: &mut TextEditor, index: Option<usize>) {
+        self.current = index;
+        if let Some(range) = index.and_then(|i| self.matches.get(i)).cloned() {
+            editor.select(range);
+        }
+    }
+
+    /// Carry out `action` on `editor`, selecting the current match. With `read_only`,
+    /// [`FindAction::Replace`] and [`FindAction::ReplaceAll`] only move to a match.
+    pub fn apply(
+        &mut self,
+        editor: &mut TextEditor,
+        read_only: bool,
+        action: &FindAction,
+    ) -> FindStatus {
+        match action {
+            FindAction::Search { query, options } => {
+                self.query.clone_from(query);
+                self.options = *options;
+                self.active = true;
+                self.current = None;
+                self.search(editor);
+                let start = editor.selection().start;
+                self.current = self
+                    .matches
+                    .iter()
+                    .position(|r| r.start >= start)
+                    .or((!self.matches.is_empty()).then_some(0));
+            }
+            // A read-only text is searched but not changed: replacing only moves on.
+            FindAction::Replace(_) | FindAction::ReplaceAll(_) if read_only => {
+                self.sync(editor);
+                let index = self.current.or_else(|| self.neighbor(editor, true));
+                self.select(editor, index);
+            }
+            FindAction::Next | FindAction::Previous => {
+                self.sync(editor);
+                let index = self.neighbor(editor, *action == FindAction::Next);
+                self.select(editor, index);
+            }
+            FindAction::Replace(replacement) => {
+                self.sync(editor);
+                let selected = editor.selection();
+                match self.matches.iter().position(|r| *r == selected) {
+                    Some(_) if self.error.is_none() => {
+                        if let Ok(re) = compile(&self.query, self.options) {
+                            let with =
+                                expand(editor.text(), &selected, &re, self.options, replacement);
+                            editor.replace_selection(&with);
+                        }
+                        self.search(editor);
+                        // Go on from the caret, after what was put in: the old range
+                        // may match again there, as a part of the new text.
+                        self.current = None;
+                        let index = self.neighbor(editor, true);
+                        self.select(editor, index);
+                    }
+                    _ => {
+                        let index = self.current.or_else(|| self.neighbor(editor, true));
+                        self.select(editor, index);
+                    }
+                }
+            }
+            FindAction::ReplaceAll(replacement) => {
+                let mut replaced = None;
+                if let Ok((new, count)) =
+                    replace_all(editor.text(), &self.query, self.options, replacement)
+                    && count > 0
+                {
+                    editor.select_all();
+                    editor.replace_selection(&new);
+                    replaced = Some(count);
+                }
+                self.current = None;
+                self.search(editor);
+                return FindStatus {
+                    replaced,
+                    ..self.status()
+                };
+            }
+            FindAction::Close => {
+                self.active = false;
+                self.searched.clear();
+                self.matches.clear();
+                self.current = None;
+            }
+        }
+        self.status()
+    }
+}
+
+pub(crate) fn compile(query: &str, options: FindOptions) -> Result<Regex, FindError> {
+    let pattern = if options.regex {
+        query.to_owned()
+    } else {
+        regex::escape(query)
+    };
+    // A whole word has no word character right before or after it. The pattern asks
+    // for that itself, rather than matches being checked afterwards: a match that is
+    // not a whole word may hide one that is ("a a" in "ba a a"), and looking again
+    // from inside each rejected match takes quadratic time on a long run of them.
+    let pattern = if options.whole_word {
+        format!(r"\b{{start-half}}(?:{pattern})\b{{end-half}}")
+    } else {
+        pattern
+    };
+    RegexBuilder::new(&pattern)
+        .case_insensitive(!options.case_sensitive)
+        .multi_line(true)
+        .build()
+        .map_err(|e| FindError(e.to_string()))
+}
+
+/// The replacement for the match `range` of `text`: `replacement` itself, or with a
+/// regular expression its `$1` and `${name}` filled in from the match's groups.
+pub(crate) fn expand(
+    text: &str,
+    range: &Range<usize>,
+    re: &Regex,
+    options: FindOptions,
+    replacement: &str,
+) -> String {
+    if !options.regex {
+        return replacement.to_owned();
+    }
+    match re
+        .captures_at(text, range.start)
+        .filter(|c| c.get(0).map(|m| m.range()) == Some(range.clone()))
+    {
+        Some(captures) => {
+            let mut out = String::new();
+            captures.expand(replacement, &mut out);
+            out
+        }
+        None => replacement.to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -889,5 +1237,330 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Ctrl as a key of its own on Apple platforms, with `shift`.
+    fn mac_ctrl(shift: bool) -> Modifiers {
+        Modifiers {
+            ctrl: true,
+            shift,
+            ..Modifiers::on_apple()
+        }
+    }
+
+    fn apple_command(shift: bool) -> Modifiers {
+        Modifiers {
+            shift,
+            ..APPLE_COMMAND
+        }
+    }
+
+    /// Ctrl off Apple platforms, where it is the command key.
+    fn ctrl_elsewhere(shift: bool) -> Modifiers {
+        Modifiers {
+            ctrl: true,
+            command: true,
+            shift,
+            ..Modifiers::elsewhere()
+        }
+    }
+
+    fn multi(text: &str, caret: usize) -> TextEditor {
+        let mut e = TextEditor::multi_line();
+        e.set_text(text);
+        e.move_to(caret, false);
+        e
+    }
+
+    #[test]
+    fn cmd_up_and_down_go_to_the_ends_of_multi_line_text_on_apple() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = multi("one\ntwo\nthree", 5);
+        let down = e.handle_key(Key::ArrowDown, apple_command(false), &mut clip);
+        assert_eq!((down.handled, down.vertical), (true, None));
+        assert_eq!((e.caret(), e.has_selection()), (13, false));
+        e.handle_key(Key::ArrowUp, apple_command(true), &mut clip);
+        assert_eq!(e.selection(), 0..13, "Shift extends");
+        e.handle_key(Key::ArrowDown, apple_command(false), &mut clip);
+        e.handle_key(Key::ArrowUp, apple_command(false), &mut clip);
+        assert_eq!((e.caret(), e.has_selection()), (0, false));
+        let plain = e.handle_key(Key::ArrowDown, Modifiers::on_apple(), &mut clip);
+        assert!(!plain.handled, "a plain Down needs layout: the widget's");
+    }
+
+    #[test]
+    fn ctrl_home_and_end_go_to_the_ends_of_the_text_elsewhere() {
+        let mut clip = MemoryClipboard::default();
+        for mut e in [multi("one\ntwo\nthree", 5), {
+            let mut e = with("one two");
+            e.move_to(4, false);
+            e
+        }] {
+            let len = e.text().len();
+            e.handle_key(Key::End, ctrl_elsewhere(false), &mut clip);
+            assert_eq!((e.caret(), e.has_selection()), (len, false));
+            e.handle_key(Key::Home, ctrl_elsewhere(true), &mut clip);
+            assert_eq!(e.selection(), 0..len, "Shift extends");
+            e.handle_key(Key::End, ctrl_elsewhere(false), &mut clip);
+            e.handle_key(Key::Home, ctrl_elsewhere(false), &mut clip);
+            assert_eq!((e.caret(), e.has_selection()), (0, false));
+        }
+        // Cmd+Home on Apple stays on the paragraph.
+        let mut e = multi("one\ntwo", 6);
+        e.handle_key(Key::Home, apple_command(false), &mut clip);
+        assert_eq!(e.caret(), 4);
+    }
+
+    #[test]
+    fn ctrl_b_and_f_move_by_a_character_on_apple() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = with("one two");
+        e.move_to(3, false);
+        e.handle_key(Key::Char('f'), mac_ctrl(false), &mut clip);
+        assert_eq!(e.caret(), 4, "a character, not a word");
+        e.handle_key(Key::Char('b'), mac_ctrl(false), &mut clip);
+        e.handle_key(Key::Char('b'), mac_ctrl(false), &mut clip);
+        assert_eq!(e.caret(), 2);
+        e.handle_key(Key::Char('f'), mac_ctrl(true), &mut clip);
+        e.handle_key(Key::Char('f'), mac_ctrl(true), &mut clip);
+        assert_eq!(e.selection(), 2..4, "Shift extends");
+        e.handle_key(Key::Char('b'), mac_ctrl(false), &mut clip);
+        assert_eq!(
+            (e.caret(), e.has_selection()),
+            (2, false),
+            "as Left: collapses"
+        );
+        e.handle_key(Key::Char('b'), mac_ctrl(true), &mut clip);
+        assert_eq!(e.selection(), 1..2);
+        // Over a line break in multi-line text, still one character.
+        let mut e = multi("ab\ncd", 2);
+        e.handle_key(Key::Char('f'), mac_ctrl(false), &mut clip);
+        assert_eq!(e.caret(), 3);
+    }
+
+    #[test]
+    fn ctrl_p_and_n_go_to_the_ends_of_one_line_and_ask_for_a_visual_line_in_many() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = with("one two");
+        e.move_to(3, false);
+        e.handle_key(Key::Char('n'), mac_ctrl(false), &mut clip);
+        assert_eq!(e.caret(), 7);
+        e.handle_key(Key::Char('p'), mac_ctrl(true), &mut clip);
+        assert_eq!(e.selection(), 0..7, "Shift extends");
+        e.handle_key(Key::Char('p'), mac_ctrl(false), &mut clip);
+        assert_eq!((e.caret(), e.has_selection()), (0, false));
+
+        let mut e = multi("one\ntwo", 1);
+        for (c, shift, down) in [('n', false, true), ('p', true, false)] {
+            let outcome = e.handle_key(Key::Char(c), mac_ctrl(shift), &mut clip);
+            assert_eq!(
+                outcome,
+                KeyOutcome {
+                    handled: true,
+                    changed: false,
+                    vertical: Some(VerticalMove {
+                        down,
+                        extend: shift
+                    }),
+                },
+                "Ctrl+{c}"
+            );
+            assert_eq!(e.caret(), 1, "the widget moves, with the layout");
+        }
+    }
+
+    #[test]
+    fn ctrl_h_and_d_delete_a_character_on_apple() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = with("one two");
+        e.move_to(4, false);
+        assert!(
+            e.handle_key(Key::Char('h'), mac_ctrl(false), &mut clip)
+                .changed
+        );
+        assert_eq!(e.text(), "onetwo", "a character, not a word");
+        assert!(
+            e.handle_key(Key::Char('d'), mac_ctrl(false), &mut clip)
+                .changed
+        );
+        assert_eq!((e.text(), e.caret()), ("onewo", 3));
+        e.select(0..3);
+        e.handle_key(Key::Char('d'), mac_ctrl(true), &mut clip);
+        assert_eq!(e.text(), "wo", "the selection goes");
+        e.move_to(0, false);
+        let at_start = e.handle_key(Key::Char('h'), mac_ctrl(false), &mut clip);
+        assert_eq!((at_start.handled, at_start.changed), (true, false));
+    }
+
+    #[test]
+    fn ctrl_k_deletes_to_the_paragraph_end_and_at_the_end_the_line_break() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = multi("one two\nthree", 3);
+        assert!(
+            e.handle_key(Key::Char('k'), mac_ctrl(false), &mut clip)
+                .changed
+        );
+        assert_eq!((e.text(), e.caret()), ("one\nthree", 3));
+        assert!(
+            e.handle_key(Key::Char('k'), mac_ctrl(false), &mut clip)
+                .changed
+        );
+        assert_eq!(e.text(), "onethree", "at the end: the line break");
+        e.select(1..5);
+        e.handle_key(Key::Char('k'), mac_ctrl(true), &mut clip);
+        assert_eq!((e.text(), e.caret()), ("oree", 1), "the selection goes");
+        e.move_to(4, false);
+        let at_end = e.handle_key(Key::Char('k'), mac_ctrl(false), &mut clip);
+        assert_eq!((at_end.handled, at_end.changed), (true, false));
+        assert!(e.undo());
+        assert_eq!(e.text(), "onethree");
+    }
+
+    #[test]
+    fn ctrl_u_deletes_from_the_paragraph_start_on_apple() {
+        let mut clip = MemoryClipboard::default();
+        let mut e = multi("one\ntwo three", 8);
+        assert!(
+            e.handle_key(Key::Char('u'), mac_ctrl(false), &mut clip)
+                .changed
+        );
+        assert_eq!((e.text(), e.caret()), ("one\nthree", 4));
+        e.select(1..6);
+        e.handle_key(Key::Char('u'), mac_ctrl(true), &mut clip);
+        assert_eq!(e.text(), "oree", "the selection goes");
+    }
+
+    #[test]
+    fn emacs_keys_do_nothing_to_the_text_off_apple_or_with_other_modifiers() {
+        let mut clip = MemoryClipboard::default();
+        for c in ['k', 'b', 'f', 'h', 'd', 'u', 'p', 'n'] {
+            let mut e = multi("one two\nthree", 4);
+            let outcome = e.handle_key(Key::Char(c), ctrl_elsewhere(false), &mut clip);
+            assert_eq!(
+                (e.text(), e.caret(), outcome.changed, outcome.vertical),
+                ("one two\nthree", 4, false, None),
+                "Ctrl+{c} elsewhere"
+            );
+            // Cmd+Ctrl and Ctrl+Option on Apple are other shortcuts.
+            let ctrl_cmd = Modifiers {
+                ctrl: true,
+                ..APPLE_COMMAND
+            };
+            let ctrl_alt = Modifiers {
+                alt: true,
+                ..mac_ctrl(false)
+            };
+            for modifiers in [ctrl_cmd, ctrl_alt] {
+                let outcome = e.handle_key(Key::Char(c), modifiers, &mut clip);
+                assert_eq!(
+                    (e.text(), e.caret(), outcome.vertical),
+                    ("one two\nthree", 4, None),
+                    "Ctrl+{c} with {modifiers:?}"
+                );
+            }
+        }
+    }
+
+    fn search(query: &str, options: FindOptions) -> FindAction {
+        FindAction::Search {
+            query: query.into(),
+            options,
+        }
+    }
+
+    #[test]
+    fn a_text_finder_selects_the_first_match_after_the_caret_and_wraps() {
+        let mut e = multi("cat dog cat bird cat", 5);
+        let mut finder = TextFinder::new();
+        assert!(!finder.is_active());
+        let status = finder.apply(&mut e, false, &search("cat", FindOptions::default()));
+        assert!(finder.is_active());
+        assert_eq!(finder.matches(), [0..3, 8..11, 17..20]);
+        assert_eq!((status.total, status.current), (3, Some(1)));
+        assert_eq!(finder.status(), status);
+        // Search only marks the current match; Next and Previous select.
+        let status = finder.apply(&mut e, false, &FindAction::Next);
+        assert_eq!((status.current, e.selection()), (Some(2), 17..20));
+        finder.apply(&mut e, false, &FindAction::Next);
+        assert_eq!((finder.current(), e.selection()), (Some(0), 0..3), "wraps");
+        finder.apply(&mut e, false, &FindAction::Previous);
+        assert_eq!((finder.current(), e.selection()), (Some(2), 17..20), "back");
+        let status = finder.apply(
+            &mut e,
+            false,
+            &search(
+                "(",
+                FindOptions {
+                    regex: true,
+                    ..FindOptions::default()
+                },
+            ),
+        );
+        assert!(status.error.is_some());
+        assert_eq!(status.total, 0);
+    }
+
+    #[test]
+    fn a_text_finder_replaces_with_regex_groups_and_counts_replace_all() {
+        let mut e = multi("a-1 b-2 c-3", 0);
+        let mut finder = TextFinder::new();
+        let regex = FindOptions {
+            regex: true,
+            ..FindOptions::default()
+        };
+        finder.apply(&mut e, false, &search(r"(\w)-(\d)", regex));
+        // Not selected yet: Replace first moves to the match.
+        finder.apply(&mut e, false, &FindAction::Replace("$2:$1".into()));
+        assert_eq!((e.text(), e.selection()), ("a-1 b-2 c-3", 0..3));
+        let status = finder.apply(&mut e, false, &FindAction::Replace("$2:$1".into()));
+        assert_eq!(e.text(), "1:a b-2 c-3");
+        assert_eq!((status.total, e.selection()), (2, 4..7), "on to the next");
+        let status = finder.apply(&mut e, false, &FindAction::ReplaceAll("<$1>".into()));
+        assert_eq!(e.text(), "1:a <b> <c>");
+        assert_eq!((status.replaced, status.total), (Some(2), 0));
+        assert!(e.undo());
+        assert_eq!(e.text(), "1:a b-2 c-3", "replace all is one undo step");
+    }
+
+    #[test]
+    fn a_text_finder_only_moves_in_read_only_text() {
+        let mut e = multi("aa aa", 0);
+        let mut finder = TextFinder::new();
+        finder.apply(&mut e, true, &search("aa", FindOptions::default()));
+        let status = finder.apply(&mut e, true, &FindAction::Replace("b".into()));
+        assert_eq!((e.text(), e.selection()), ("aa aa", 0..2));
+        assert_eq!(status.replaced, None);
+        let status = finder.apply(&mut e, true, &FindAction::ReplaceAll("b".into()));
+        assert_eq!(
+            (e.text(), status.total, status.replaced),
+            ("aa aa", 2, None)
+        );
+    }
+
+    #[test]
+    fn a_text_finder_follows_edits_and_close_clears_it() {
+        let mut e = multi("x y x", 0);
+        let mut finder = TextFinder::new();
+        assert!(!finder.sync(&e), "nothing searched yet");
+        finder.apply(&mut e, false, &search("x", FindOptions::default()));
+        finder.apply(&mut e, false, &FindAction::Next);
+        assert_eq!(finder.current(), Some(1));
+        assert!(!finder.sync(&e), "the text did not change");
+        e.move_to(0, false);
+        e.insert("x ");
+        assert!(finder.sync(&e));
+        assert_eq!(finder.matches(), [0..1, 2..3, 6..7]);
+        assert_eq!(finder.current(), None, "the current range moved");
+        e.select(4..5);
+        e.insert("x");
+        assert!(finder.sync(&e));
+        assert_eq!(finder.matches().len(), 4);
+        let status = finder.apply(&mut e, false, &FindAction::Close);
+        assert_eq!(status, FindStatus::default());
+        assert!(!finder.is_active());
+        assert!(finder.matches().is_empty());
+        e.insert("x");
+        assert!(!finder.sync(&e), "a closed finder does not search");
+        assert!(finder.matches().is_empty());
     }
 }

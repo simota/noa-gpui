@@ -6,7 +6,7 @@ use noa_gpui_scene::{Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::Editable;
-use super::find::{FindAction, FindStatus, Finder};
+use super::find::{FindAction, FindStatus};
 use super::text_field::paint_field_box;
 use super::view_height;
 use crate::event::{Cursor, Event};
@@ -24,7 +24,6 @@ const BAR: f32 = 8.0;
 #[derive(Debug)]
 pub struct TextView {
     edit: Editable,
-    finder: Finder,
     width: Dimension,
     /// `None` fills the parent ([`TextView::fill_height`]).
     height: Option<f32>,
@@ -42,7 +41,6 @@ impl TextView {
                 String::new(),
                 TextStyle::new(14.0),
             ),
-            finder: Finder::default(),
             width: percent(1.0),
             height: Some(height),
             visible: (height - 2.0 * PAD).max(1.0),
@@ -119,7 +117,10 @@ impl TextView {
 
     /// Find or replace text (see [`super::FindBar`] and [`super::drive_find`]).
     pub fn find(&mut self, cx: &mut UpdateCx, action: &FindAction) -> FindStatus {
-        let status = self.finder.apply(&mut self.edit, action);
+        let status = self
+            .edit
+            .finder
+            .apply(&mut self.edit.editor, self.edit.read_only, action);
         cx.request_layout();
         cx.request_paint();
         status
@@ -127,12 +128,12 @@ impl TextView {
 
     /// The byte ranges found by the last search (empty when none is shown).
     pub fn found_ranges(&self) -> &[Range<usize>] {
-        &self.edit.found
+        self.edit.finder.matches()
     }
 
     /// The current match, an index into [`Self::found_ranges`].
     pub fn current_found(&self) -> Option<usize> {
-        self.edit.found_current
+        self.edit.finder.current()
     }
 
     fn visible(&self) -> f32 {
@@ -194,7 +195,7 @@ impl Widget for TextView {
             self.visible = visible.max(1.0);
         }
         // Edits move the matches.
-        self.finder.sync(&mut self.edit);
+        self.edit.finder.sync(&self.edit.editor);
         let size = self.edit.shape(cx.text, wrap);
         self.content_height = size.height;
         // Follow the caret (layout runs after edits and caret moves, not after wheel

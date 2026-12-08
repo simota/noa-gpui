@@ -6,7 +6,7 @@ use noa_gpui_scene::{Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::Editable;
-use super::find::{FindAction, FindStatus, Finder};
+use super::find::{FindAction, FindStatus};
 use super::text_field::paint_field_box;
 use crate::event::{Cursor, Event};
 use crate::text_edit::TextEditor;
@@ -22,7 +22,6 @@ const PAD: f32 = 8.0;
 #[derive(Debug)]
 pub struct TextArea {
     edit: Editable,
-    finder: Finder,
     width: Dimension,
     min_lines: u32,
 }
@@ -35,7 +34,6 @@ impl TextArea {
                 placeholder.into(),
                 TextStyle::new(14.0),
             ),
-            finder: Finder::default(),
             width: percent(1.0),
             min_lines: 3,
         }
@@ -88,7 +86,10 @@ impl TextArea {
 
     /// Find or replace text (see [`super::FindBar`] and [`super::drive_find`]).
     pub fn find(&mut self, cx: &mut UpdateCx, action: &FindAction) -> FindStatus {
-        let status = self.finder.apply(&mut self.edit, action);
+        let status = self
+            .edit
+            .finder
+            .apply(&mut self.edit.editor, self.edit.read_only, action);
         cx.request_layout();
         cx.request_paint();
         status
@@ -96,12 +97,12 @@ impl TextArea {
 
     /// The byte ranges found by the last search (empty when none is shown).
     pub fn found_ranges(&self) -> &[Range<usize>] {
-        &self.edit.found
+        self.edit.finder.matches()
     }
 
     /// The current match, an index into [`Self::found_ranges`].
     pub fn current_found(&self) -> Option<usize> {
-        self.edit.found_current
+        self.edit.finder.current()
     }
 }
 
@@ -140,7 +141,7 @@ impl Widget for TextArea {
         let wrap = input.wrap_width();
         self.edit.restyle(cx.text, cx.style);
         // Edits move the matches.
-        self.finder.sync(&mut self.edit);
+        self.edit.finder.sync(&self.edit.editor);
         let size = self.edit.shape(cx.text, wrap);
         let min_height = self.edit.style.line_height * self.min_lines as f32;
         Size::new(wrap.unwrap_or(size.width), size.height.max(min_height))

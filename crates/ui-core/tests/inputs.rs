@@ -1,4 +1,5 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
+use noa_gpui_core::text_edit::{TextEditor, TextFinder};
 use noa_gpui_core::widgets::{
     Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
     DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
@@ -8,7 +9,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style,
-    UiTree, WidgetId,
+    UiTree, WidgetId, access_id, accesskit,
 };
 use noa_gpui_scene::{Point, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -1015,6 +1016,156 @@ fn matches_follow_edits_to_the_text() {
     assert_eq!(
         h.tree.get::<TextView>(view).unwrap().found_ranges().len(),
         3
+    );
+}
+
+/// An editor an app builds on `TextEditor`, searched with a `TextFinder`.
+struct AppEditor {
+    editor: TextEditor,
+    finder: TextFinder,
+}
+
+impl noa_gpui_core::Widget for AppEditor {
+    fn style(&self) -> Style {
+        Style {
+            size: LayoutSize {
+                width: noa_gpui_core::style::length(300.0),
+                height: noa_gpui_core::style::length(100.0),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+
+    fn focusable(&self) -> bool {
+        true
+    }
+}
+
+/// The handler `TextFinder`'s docs give an app for its own editor.
+fn pump_app_editor(h: &mut Harness, bar: WidgetId, editor: WidgetId) -> Vec<FindAction> {
+    let messages = h.messages();
+    for message in &messages {
+        if message.source == bar
+            && let Some(action) = message.downcast_ref::<FindAction>()
+        {
+            let status = h
+                .tree
+                .update::<AppEditor, _>(editor, |e, cx| {
+                    cx.request_paint();
+                    e.finder.apply(&mut e.editor, false, action)
+                })
+                .unwrap_or_default();
+            if *action == FindAction::Close {
+                h.tree.set_hidden(bar, true);
+                h.tree.set_focus(Some(editor));
+            } else {
+                h.tree
+                    .update::<FindBar, _>(bar, |b, cx| b.set_status(cx, status));
+            }
+        }
+    }
+    h.prepare();
+    values::<FindAction>(&messages)
+}
+
+#[test]
+fn a_find_bar_drives_an_editor_an_app_builds_on_text_editor() {
+    let mut h = Harness::new();
+    let bar = h.add(FindBar::new().replacing(true));
+    let mut editor = TextEditor::multi_line();
+    editor.set_text("cat dog cat bird cat");
+    editor.move_to(0, false);
+    let app = h.add(AppEditor {
+        editor,
+        finder: TextFinder::new(),
+    });
+    h.focus(Some(bar));
+    h.type_text("cat");
+    pump_app_editor(&mut h, bar, app);
+    let e = h.get::<AppEditor>(app);
+    assert_eq!(e.finder.matches(), [0..3, 8..11, 17..20]);
+    let status = h.get::<FindBar>(bar).status().clone();
+    assert_eq!((status.total, status.current), (3, Some(0)));
+    h.key(Key::Enter);
+    pump_app_editor(&mut h, bar, app);
+    assert_eq!(h.get::<AppEditor>(app).editor.selection(), 8..11);
+    assert_eq!(h.get::<FindBar>(bar).status().current, Some(1));
+    h.key(Key::Tab);
+    h.type_text("cow");
+    h.key(Key::Enter);
+    pump_app_editor(&mut h, bar, app);
+    let e = h.get::<AppEditor>(app);
+    assert_eq!(e.editor.text(), "cat dog cow bird cat");
+    assert_eq!(e.editor.selection(), 17..20, "on to the next match");
+    assert_eq!(h.get::<FindBar>(bar).status().total, 2);
+    h.key(Key::Escape);
+    assert_eq!(pump_app_editor(&mut h, bar, app), [FindAction::Close]);
+    assert!(h.tree.is_hidden(bar));
+    assert_eq!(h.tree.focused(), Some(app));
+    assert!(h.get::<AppEditor>(app).finder.matches().is_empty());
+}
+
+fn access_node(h: &Harness, id: WidgetId) -> accesskit::Node {
+    let update = h.tree.accessibility_update(1.0);
+    let (_, node) = update
+        .nodes
+        .into_iter()
+        .find(|(n, _)| *n == access_id(id))
+        .expect("an accessibility node");
+    node
+}
+
+#[test]
+fn a_find_bars_accessible_name_and_count_follow_its_strings() {
+    let mut h = Harness::new();
+    let bar = h.add(
+        FindBar::new()
+            .find_placeholder("検索")
+            .replace_placeholder("置換")
+            .status_text(|status| format!("{}件", status.total)),
+    );
+    let view = h.add(TextView::new(100.0).width(300.0));
+    h.tree
+        .update::<TextView, _>(view, |v, cx| v.set_text(cx, "ab ab"));
+    h.focus(Some(bar));
+    let node = access_node(&h, bar);
+    assert_eq!(node.label(), Some("検索"));
+    assert_eq!(node.placeholder(), Some("検索"));
+    assert_eq!(
+        node.description(),
+        None,
+        "not asked while the query is empty"
+    );
+    h.type_text("ab");
+    pump(&mut h, bar, view);
+    assert_eq!(access_node(&h, bar).description(), Some("2件"));
+
+    let english = h.add(FindBar::new());
+    h.focus(Some(english));
+    h.type_text("ab");
+    pump(&mut h, english, view);
+    let node = access_node(&h, english);
+    assert_eq!(node.label(), Some("Find"));
+    assert_eq!(node.description(), Some("1 of 2"));
+}
+
+#[test]
+fn a_long_done_label_widens_the_done_button() {
+    // Left of where the 52-wide Done button starts: the Next button's place.
+    let press_left = |bar: FindBar| {
+        let mut h = Harness::new();
+        let bar = h.add(bar);
+        h.focus(Some(bar));
+        let width = h.tree.window_rect(bar).unwrap().width;
+        h.click(h.at(bar, width - 6.0 - 52.0 - 20.0, 19.0));
+        values::<FindAction>(&h.messages())
+    };
+    assert_eq!(press_left(FindBar::new()), [FindAction::Next]);
+    assert_eq!(
+        press_left(FindBar::new().done_label("Fertig und schließen")),
+        [FindAction::Close]
     );
 }
 

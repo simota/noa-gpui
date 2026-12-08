@@ -590,6 +590,30 @@ pub struct TabView {
     tab_menu: Option<Box<dyn Fn(usize) -> Vec<MenuItem>>>,
     /// The tab whose [`TabView::tab_menu`] is open (set when it is asked for).
     menu_tab: std::cell::Cell<Option<usize>>,
+    strings: TabStrings,
+}
+
+/// The words a [`TabView`] shows or reads out, replaceable for another language.
+#[derive(Debug)]
+struct TabStrings {
+    close_tooltip: String,
+    new_tooltip: String,
+    /// `{title}` is the tab's title.
+    close_label: String,
+    new_label: String,
+    unsaved: String,
+}
+
+impl Default for TabStrings {
+    fn default() -> Self {
+        Self {
+            close_tooltip: "Close Tab".into(),
+            new_tooltip: "New Tab (Cmd/Ctrl+T on the tab bar)".into(),
+            close_label: "Close {title}".into(),
+            new_label: "New Tab".into(),
+            unsaved: "Unsaved changes".into(),
+        }
+    }
 }
 
 impl std::fmt::Debug for TabView {
@@ -624,7 +648,41 @@ impl TabView {
             sizing: TabSizing::Fill,
             tab_menu: None,
             menu_tab: std::cell::Cell::new(None),
+            strings: TabStrings::default(),
         }
+    }
+
+    /// The tooltip of a document tab's close button: "Close Tab" by default.
+    pub fn close_tab_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.strings.close_tooltip = text.into();
+        self
+    }
+
+    /// The tooltip of the new tab button: "New Tab (Cmd/Ctrl+T on the tab bar)" by
+    /// default.
+    pub fn new_tab_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.strings.new_tooltip = text.into();
+        self
+    }
+
+    /// The accessible name of each close button; `{title}` is replaced by the tab's
+    /// title. "Close {title}" by default.
+    pub fn close_tab_label(mut self, template: impl Into<String>) -> Self {
+        self.strings.close_label = template.into();
+        self
+    }
+
+    /// The accessible name of the new tab button: "New Tab" by default.
+    pub fn new_tab_label(mut self, text: impl Into<String>) -> Self {
+        self.strings.new_label = text.into();
+        self
+    }
+
+    /// The accessible description of a modified document tab: "Unsaved changes" by
+    /// default.
+    pub fn unsaved_changes_label(mut self, text: impl Into<String>) -> Self {
+        self.strings.unsaved = text.into();
+        self
     }
 
     pub fn width(mut self, width: f32) -> Self {
@@ -1449,8 +1507,8 @@ impl Widget for TabView {
         }
         match self.document_hit(local) {
             TabPress::Tab { at, .. } => Some(self.titles[at].clone()),
-            TabPress::Close(_) => Some("Close Tab".into()),
-            TabPress::New => Some("New Tab (Cmd/Ctrl+T on the tab bar)".into()),
+            TabPress::Close(_) => Some(self.strings.close_tooltip.clone()),
+            TabPress::New => Some(self.strings.new_tooltip.clone()),
             _ => None,
         }
     }
@@ -1555,7 +1613,7 @@ impl Widget for TabView {
                 node.set_label(title.clone());
                 node.set_selected(i == self.selected);
                 if self.documents && self.modified[i] {
-                    node.set_description("Unsaved changes");
+                    node.set_description(self.strings.unsaved.clone());
                 }
                 if let Some(&r) = doc_tabs.get(i) {
                     node.set_bounds(bounds(r));
@@ -1567,7 +1625,7 @@ impl Widget for TabView {
         if self.documents {
             for (i, title) in self.titles.iter().enumerate() {
                 let mut node = accesskit::Node::new(accesskit::Role::Button);
-                node.set_label(format!("Close {title}"));
+                node.set_label(self.strings.close_label.replace("{title}", title));
                 if let Some(&r) = doc_tabs.get(i) {
                     node.set_bounds(bounds(Self::close_rect(r)));
                 }
@@ -1576,7 +1634,7 @@ impl Widget for TabView {
             }
             if let Some(r) = new {
                 let mut node = accesskit::Node::new(accesskit::Role::Button);
-                node.set_label("New Tab");
+                node.set_label(self.strings.new_label.clone());
                 node.set_bounds(bounds(r));
                 node.add_action(accesskit::Action::Click);
                 items.push(node);
