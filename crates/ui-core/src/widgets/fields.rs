@@ -61,6 +61,7 @@ impl Widget for SecureTextField {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
+        self.line.fit_height(cx.size().height);
         paint_field_box(cx, Corner::Control, 6.0);
         self.line.edit.text_color = cx.styling().color;
         let focused = cx.is_focused();
@@ -240,6 +241,7 @@ impl Widget for SearchField {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let height = cx.size().height;
+        self.line.fit_height(height);
         let radius = if self.capsule { height / 2.0 } else { 6.0 };
         paint_field_box(cx, Corner::Control, radius);
         let muted = cx.color(Role::Muted);
@@ -593,6 +595,7 @@ impl Widget for ComboBox {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
+        self.line.fit_height(cx.size().height);
         paint_field_box(cx, Corner::Control, 6.0);
         let height = cx.size().height;
         let arrow = self.arrow_rect(height);

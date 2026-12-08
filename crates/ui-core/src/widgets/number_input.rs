@@ -323,6 +323,7 @@ impl Widget for NumberInput {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
+        self.line.fit_height(cx.size().height);
         paint_field_box(cx, Corner::Control, 6.0);
         let focused = cx.is_focused() && self.editing;
         let shown = self.line.edit.shaped.size().width.min(
@@ -332,7 +333,8 @@ impl Widget for NumberInput {
                 - self.line.affix_right,
         );
         if !self.unit.text.is_empty() {
-            self.unit.paint(cx, self.line.pad_left + shown + 3.0);
+            self.unit
+                .paint(cx, self.line.pad_left + shown + 3.0, self.line.text_y());
         }
         self.line.paint_text(cx, focused);
         if self.stepper {

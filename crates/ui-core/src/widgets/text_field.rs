@@ -5,7 +5,7 @@ use noa_gpui_scene::{Border, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
-use super::editable::{FIELD_PAD_Y, SingleLine};
+use super::editable::SingleLine;
 use crate::event::{Cursor, Event};
 use crate::theme::{Corner, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -44,19 +44,15 @@ impl Affix {
         self.shaped.shape(store, &self.text, style, None).width + AFFIX_GAP
     }
 
-    /// Draw the text with its left edge at `x`, on the field's text line.
-    pub fn paint(&self, cx: &mut PaintCx, x: f32) {
+    /// Draw the text with its left edge at `x` and its top at `y`, the field's text line.
+    pub fn paint(&self, cx: &mut PaintCx, x: f32, y: f32) {
         if self.text.is_empty() {
             return;
         }
         if let Some(layout) = self.shaped.layout() {
             let size = self.shaped.size();
             let ink = cx.color(Role::Muted);
-            cx.text(
-                Rect::new(x, FIELD_PAD_Y, size.width, size.height),
-                layout,
-                ink,
-            );
+            cx.text(Rect::new(x, y, size.width, size.height), layout, ink);
         }
     }
 }
@@ -242,13 +238,15 @@ impl Widget for TextField {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
+        self.line.fit_height(cx.size().height);
         paint_field_box(cx, Corner::Control, 6.0);
         self.line.edit.text_color = cx.styling().color;
         let focused = cx.is_focused();
-        self.prefix.paint(cx, self.line.pad_left);
+        let y = self.line.text_y();
+        self.prefix.paint(cx, self.line.pad_left, y);
         let suffix_x =
             self.line.box_width() - self.line.pad_right - self.line.affix_right + AFFIX_GAP;
-        self.suffix.paint(cx, suffix_x);
+        self.suffix.paint(cx, suffix_x, y);
         self.line.paint_text(cx, focused);
     }
 

@@ -681,6 +681,9 @@ pub(crate) struct SingleLine {
     /// The border-box width layout gave the field when it differs from
     /// [`SingleLine::width`] (see [`SingleLine::measure_laid`]); `None` uses that width.
     laid_width: Option<f32>,
+    /// The border-box height of the last paint: the text line is centred in it, so a
+    /// stylesheet `height` or `min-height` keeps the text in the middle of the box.
+    laid_height: Option<f32>,
 }
 
 impl SingleLine {
@@ -698,6 +701,7 @@ impl SingleLine {
             affix_left: 0.0,
             affix_right: 0.0,
             laid_width: None,
+            laid_height: None,
         }
     }
 
@@ -772,8 +776,23 @@ impl SingleLine {
         Size::new(size.width.min(visible), self.edit.style.line_height)
     }
 
+    /// The top of the text line: centred in the box as last painted.
+    pub fn text_y(&self) -> f32 {
+        self.laid_height.map_or(FIELD_PAD_Y, |height| {
+            ((height - self.edit.style.line_height) / 2.0).max(0.0)
+        })
+    }
+
     pub fn origin(&self) -> Point {
-        Point::new(self.pad_left + self.affix_left - self.scroll_x, FIELD_PAD_Y)
+        Point::new(
+            self.pad_left + self.affix_left - self.scroll_x,
+            self.text_y(),
+        )
+    }
+
+    /// Take the box's height for [`SingleLine::text_y`]; called first in `paint`.
+    pub fn fit_height(&mut self, height: f32) {
+        self.laid_height = Some(height);
     }
 
     pub fn paint_text(&self, cx: &mut PaintCx, focused: bool) {

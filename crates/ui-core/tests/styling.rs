@@ -1,5 +1,7 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
-use noa_gpui_core::widgets::{Button, Checkbox, Container, Label, TextArea, TextField, TextView};
+use noa_gpui_core::widgets::{
+    Button, Checkbox, Container, Label, SearchField, TextArea, TextField, TextView,
+};
 use noa_gpui_core::{Event, Role, Style, StyleMeta, StylePatch, StyleSheet, TextProperty, UiTree};
 use noa_gpui_scene::{Color, DrawCommand, Point, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -1085,6 +1087,44 @@ fn text_fields_take_the_box_and_text_properties() {
     tree.prepare(VIEWPORT, &mut text).unwrap();
     assert_eq!(tree.layout(field).unwrap().rect.height, base_height);
     assert!(quad_with(&tree, surface).is_some());
+}
+
+#[test]
+fn a_field_given_a_height_and_radius_centres_its_text_in_that_box() {
+    let mut tree = UiTree::new();
+    let root = root(&mut tree);
+    let field = tree.insert(Some(root), TextField::new("Name", 160.0));
+    let search = tree.insert(Some(root), SearchField::new("Search", 160.0));
+    tree.update::<TextField, _>(field, |f, cx| f.set_text(cx, "Ada"));
+    tree.update::<SearchField, _>(search, |f, cx| f.set_text(cx, "Ada"));
+    tree.set_stylesheet(
+        StyleSheet::parse(
+            "TextField { height: 26px; border-radius: 6px; background-color: #fafad2; color: #000001; } \
+             SearchField { height: 26px; border-radius: 6px; background-color: #fafad3; color: #000002; }",
+        )
+        .unwrap(),
+    );
+    let mut text = text_store();
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    for (id, fill, ink) in [(field, 0xfafad2, 0x000001), (search, 0xfafad3, 0x000002)] {
+        let rect = tree.window_rect(id).unwrap();
+        assert_eq!(rect.height, 26.0);
+        assert_eq!(quad_with(&tree, Color::hex(fill)).map(|q| q.0), Some(6.0));
+        let line = tree
+            .display_list()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                DrawCommand::Text { rect, color, .. } if *color == Color::hex(ink) => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        let (middle, text_middle) = (rect.y + 13.0, line.y + line.height / 2.0);
+        assert!(
+            (middle - text_middle).abs() <= 0.5,
+            "text centred at {text_middle}, box at {middle}"
+        );
+    }
 }
 
 #[test]
