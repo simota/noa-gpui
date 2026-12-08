@@ -230,7 +230,7 @@ impl NumberInput {
 
     fn stepper_rect(&self, height: f32) -> Rect {
         Rect::new(
-            self.line.width - STEPPER_W - 3.0,
+            self.line.box_width() - STEPPER_W - 3.0,
             3.0,
             STEPPER_W,
             height - 6.0,
@@ -316,17 +316,20 @@ impl Widget for NumberInput {
         true
     }
 
-    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
+    fn measure(&mut self, cx: &mut MeasureCx, input: MeasureInput) -> Size {
         let style = self.line.edit.style;
         self.line.affix_right = self.unit.measure(cx.text, style);
-        self.line.measure(cx.text)
+        self.line.measure_laid(cx.text, input.known.width)
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
         paint_field_box(cx, Corner::Control, 6.0);
         let focused = cx.is_focused() && self.editing;
         let shown = self.line.edit.shaped.size().width.min(
-            self.line.width - self.line.pad_left - self.line.pad_right - self.line.affix_right,
+            self.line.box_width()
+                - self.line.pad_left
+                - self.line.pad_right
+                - self.line.affix_right,
         );
         if !self.unit.text.is_empty() {
             self.unit.paint(cx, self.line.pad_left + shown + 3.0);

@@ -271,6 +271,31 @@ fn the_stepper_inside_the_field_steps_up_and_down() {
 }
 
 #[test]
+fn a_number_input_narrowed_by_its_container_keeps_its_stepper_inside_the_field() {
+    let mut h = Harness::new();
+    let column = h.tree.insert(
+        Some(h.root),
+        Container::new(Style {
+            size: LayoutSize {
+                width: noa_gpui_core::style::length(180.0),
+                height: noa_gpui_core::style::auto(),
+            },
+            ..Default::default()
+        }),
+    );
+    let id = h.tree.insert(
+        Some(column),
+        NumberInput::new(0.0, 1000.0, 500.0).width(240.0),
+    );
+    h.prepare();
+    let field = h.tree.window_rect(id).unwrap();
+    assert_eq!(field.width, 180.0);
+    // The up arrow sits at the right edge of the field that is drawn.
+    h.click(h.at(id, field.width - 10.0, 6.0));
+    assert_eq!(h.get::<NumberInput>(id).value(), 501.0);
+}
+
+#[test]
 fn disabling_a_number_input_parent_cancels_its_held_arrow_and_a_new_press_can_repeat() {
     let mut h = Harness::new();
     let id = h.add(NumberInput::new(0.0, 100.0, 0.0));
