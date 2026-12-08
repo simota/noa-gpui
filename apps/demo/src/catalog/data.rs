@@ -616,7 +616,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     );
     let search = kit.tree.insert(
         Some(card),
-        SearchField::new("Filter: words in any column, e.g. image 0042", 320.0),
+        SearchField::new("Filter rows, e.g. image 0042", 300.0),
     );
     kit.tree.set_accessible_label(search, "Filter files");
     let columns = vec![
@@ -627,7 +627,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
             .sort(ColumnSort::Number)
             .align(ColumnAlign::Trailing),
         TableColumn::new("Kind", 140.0).sort(ColumnSort::Text),
-        TableColumn::new("Modified", 160.0),
+        TableColumn::new("Modified", 160.0).flex(1.0),
     ];
     let table = kit.tree.insert(
         Some(card),
@@ -1458,9 +1458,9 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
          .export_text(TableText::Csv)",
         520.0,
     );
-    let mut columns = vec![TableColumn::new("Region", 120.0)];
+    let mut columns = vec![TableColumn::new("Region", 104.0)];
     columns.extend(MONTHS.iter().map(|m| {
-        TableColumn::new(*m, 90.0)
+        TableColumn::new(*m, 80.0)
             .align(ColumnAlign::Trailing)
             .editable(true)
     }));
@@ -1481,6 +1481,13 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
             .height(230.0),
     );
     kit.tree.set_accessible_label(grid, "Figures by region");
+    kit.tree.insert(
+        Some(card),
+        Label::new("Months Jan–Jun · scroll grid sideways to see May and Jun")
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
+    );
     let chart = kit.tree.insert(
         Some(card),
         Chart::bar(MONTHS.iter().map(|m| (*m).to_owned()).collect())
@@ -2130,5 +2137,80 @@ mod remote_tests {
         let id: usize = row[0][1..].parse().unwrap();
         assert_eq!(by_id[id], *row);
         assert_eq!(remote_rows(0..1, Some((0, false)))[0][0], "#0999999");
+    }
+
+    #[test]
+    fn table_view_fills_width_without_clipping_filter_and_data_grid_peeks_may() {
+        use crate::assets::Assets;
+        use crate::catalog::Catalog;
+        use noa_gpui_scene::{ImageId, Size};
+        use noa_gpui_text::{FontOptions, TextStore, TextStyle};
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let mut stack = vec![catalog.tree.root().unwrap()];
+        let (mut filter, mut files, mut grid) = (None, None, None);
+        while let Some(id) = stack.pop() {
+            match catalog.tree.accessible_label(id) {
+                Some("Filter files") => filter = Some(id),
+                Some("Files") => files = Some(id),
+                Some("Figures by region") => grid = Some(id),
+                _ => {}
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+
+        let filter = filter.expect("filter files search field");
+        let filter_rect = catalog.tree.window_rect(filter).unwrap();
+        let placeholder_id =
+            text.create("Filter rows, e.g. image 0042", TextStyle::new(14.0), None);
+        let placeholder_width = text.size(placeholder_id).width;
+        assert!(
+            placeholder_width <= filter_rect.width - 58.0,
+            "placeholder {placeholder_width} overflows field inner width {}",
+            filter_rect.width - 58.0
+        );
+
+        let files = files.expect("files table");
+        let files_rect = catalog.tree.window_rect(files).unwrap();
+        let files_table = catalog.tree.get::<TableView>(files).unwrap();
+        assert!(
+            files_table.column_width(3) > 160.0,
+            "Modified column should flex past 160, got {}",
+            files_table.column_width(3)
+        );
+        let total_files_width: f32 = (0..4).map(|c| files_table.column_width(c)).sum();
+        assert!(
+            (total_files_width - (files_rect.width - 2.0)).abs() <= 2.0,
+            "columns sum {total_files_width} vs table inner {}",
+            files_rect.width - 2.0
+        );
+
+        let grid = grid.expect("data grid table");
+        let grid_rect = catalog.tree.window_rect(grid).unwrap();
+        let grid_table = catalog.tree.get::<TableView>(grid).unwrap();
+        let may_start: f32 = (0..5).map(|c| grid_table.column_width(c)).sum();
+        let all_months: f32 = (0..7).map(|c| grid_table.column_width(c)).sum();
+        assert!(
+            may_start < grid_rect.width - 24.0,
+            "May starts at {may_start}, should peek inside {}",
+            grid_rect.width
+        );
+        assert!(
+            all_months > grid_rect.width,
+            "all columns {all_months} should still overflow {} to demonstrate frozen scrolling",
+            grid_rect.width
+        );
     }
 }
