@@ -829,6 +829,9 @@ pub struct TableView {
     /// The cell (data row, column) whose [`TableView::cell_menu`] is open (set when it
     /// is asked for).
     menu_cell: Cell<Option<(usize, usize)>>,
+    /// The cell (data row, column) the [`Event::ContextPress`] being dispatched chose,
+    /// so the menu asked for next is that cell's even if choosing it scrolled.
+    pressed_cell: Cell<Option<(usize, usize)>>,
 }
 
 impl std::fmt::Debug for TableView {
@@ -909,6 +912,7 @@ impl TableView {
             column_chooser: false,
             cell_menu: None,
             menu_cell: Cell::new(None),
+            pressed_cell: Cell::new(None),
         };
         table.index_groups();
         table
@@ -2455,6 +2459,7 @@ impl TableView {
             self.edit_event(cx, &Event::FocusChanged(false));
         }
         let row = self.order[at];
+        self.pressed_cell.set(Some((row, column)));
         if self.cell_mode {
             let keep = self
                 .selected_cells()
@@ -3976,16 +3981,20 @@ impl Widget for TableView {
 
     /// Over a data cell, its [`TableView::cell_menu`] (none while a press in a cell's
     /// editor keeps it editing), remembered as the [`TableView::menu_cell`] until the
-    /// menu closes; over the header, the [`TableView::column_chooser`].
+    /// menu closes; over the header, the [`TableView::column_chooser`]. After a
+    /// context press on a cell, that cell's, even if selecting it scrolled.
     fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {
         self.menu_cell.set(None);
+        let pressed = self.pressed_cell.take();
         if let Some(menu) = &self.cell_menu
-            && let Some((pos, column)) = self.menu_cell_at(local)
+            && let Some((row, column)) = pressed.or_else(|| {
+                self.menu_cell_at(local)
+                    .map(|(pos, column)| (self.order[pos], column))
+            })
         {
             if self.editing_cell().is_some() {
                 return None;
             }
-            let row = self.order[pos];
             let items = menu(row, column);
             return (!items.is_empty()).then(|| {
                 self.menu_cell.set(Some((row, column)));
@@ -4371,6 +4380,7 @@ impl Widget for TableView {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
+        self.pressed_cell.set(None);
         // The press or drag is over; the scroll bars below end theirs too.
         if matches!(event, Event::CaptureLost)
             && (!matches!(self.press, Press::None) || self.autoscroll.is_some())

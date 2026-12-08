@@ -2129,6 +2129,41 @@ fn a_right_click_on_a_neighbour_the_editor_overhangs_commits_the_edit_and_select
 }
 
 #[test]
+fn a_right_click_that_scrolls_its_cell_into_view_opens_the_menu_of_that_cell() {
+    for cells in [true, false] {
+        let mut h = Harness::new();
+        let (t, asked) = cell_menu_table(&mut h, cells);
+        // Pulled down past the top, the rows sit lower than at rest.
+        let top = h.at(t, 200.0, TABLE_HEADER + 1.0);
+        h.wheel(top, Point::new(0.0, 100.0));
+        assert!(get(&h, t).scroll_offset() < 0.0, "cells: {cells}");
+        // Row 8 is under the pointer, partly below the bottom edge.
+        let at = h.at(t, 200.0, TABLE_HEADER + 9.5 * TABLE_ROW);
+
+        right_click(&mut h, at);
+
+        let expect = (8, 1);
+        if cells {
+            assert_eq!(get(&h, t).focused_cell(), Some(expect));
+        } else {
+            assert_eq!(get(&h, t).selected_rows(), [expect.0]);
+        }
+        assert_eq!(*asked.borrow(), [expect], "cells: {cells}");
+        assert_eq!(get(&h, t).menu_cell(), Some(expect), "cells: {cells}");
+        choose(&mut h, 0);
+        assert_eq!(
+            values::<CellMenuChosen>(&h.messages()),
+            [CellMenuChosen {
+                row: expect.0,
+                column: expect.1,
+                index: 0
+            }],
+            "cells: {cells}"
+        );
+    }
+}
+
+#[test]
 fn a_cell_menu_names_the_data_cell_in_a_sorted_filtered_table_with_a_hidden_first_column() {
     for cells in [true, false] {
         let mut h = Harness::new();
