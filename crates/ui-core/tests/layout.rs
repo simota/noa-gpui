@@ -845,6 +845,85 @@ fn document_tabs_expose_their_close_and_new_buttons() {
 }
 
 #[test]
+fn document_tabs_say_what_their_setters_give_and_english_without_them() {
+    use noa_gpui_core::Widget;
+    let strings = |translated: bool| {
+        let tabs = TabView::new(Vec::<String>::new())
+            .documents()
+            .new_tab_button(true)
+            .width(600.0);
+        if translated {
+            tabs.close_tab_tooltip("タブを閉じる")
+                .new_tab_tooltip("新しいタブ (⌘T)")
+                .close_tab_label("{title} を閉じる")
+                .new_tab_label("新規タブ")
+                .unsaved_changes_label("未保存の変更")
+        } else {
+            tabs
+        }
+    };
+    for (translated, expected) in [
+        (
+            true,
+            [
+                "タブを閉じる",
+                "新しいタブ (⌘T)",
+                "Notes.txt を閉じる",
+                "Todo.md を閉じる",
+                "新規タブ",
+                "未保存の変更",
+            ],
+        ),
+        (
+            false,
+            [
+                "Close Tab",
+                "New Tab (Cmd/Ctrl+T on the tab bar)",
+                "Close Notes.txt",
+                "Close Todo.md",
+                "New Tab",
+                "Unsaved changes",
+            ],
+        ),
+    ] {
+        let mut h = Harness::new(700.0, 400.0);
+        let tabs = h.add(strings(translated));
+        for title in ["Notes.txt", "Todo.md"] {
+            TabView::add_tab(&mut h.tree, tabs, title, Label::new(title)).unwrap();
+        }
+        h.prepare();
+        h.tree
+            .update::<TabView, _>(tabs, |t, cx| t.set_modified(cx, 0, true));
+        let update = h.tree.accessibility_update(1.0);
+        let item = |index| {
+            update
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == noa_gpui_core::access_item_id(tabs, index))
+                .map(|(_, node)| node.clone())
+                .unwrap()
+        };
+        let center = |node: &accesskit::Node| {
+            let b = node.bounds().unwrap();
+            Point::new(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)
+        };
+        // Tabs, then their close buttons, then the new tab button.
+        let new_button = item(4);
+        let view = tab_view(&h, tabs);
+        let found = [
+            view.tooltip(center(&item(2))),
+            view.tooltip(center(&new_button)),
+            item(2).label().map(str::to_owned),
+            item(3).label().map(str::to_owned),
+            new_button.label().map(str::to_owned),
+            item(0).description().map(str::to_owned),
+        ];
+        assert_eq!(found, expected.map(|s| Some(s.to_owned())), "{translated}");
+        assert_eq!(item(1).description(), None);
+    }
+}
+
+#[test]
 fn disclosure_groups_show_their_content_when_expanded() {
     let mut h = Harness::new(400.0, 300.0);
     let group = h.add(DisclosureGroup::new("Details"));
