@@ -1,12 +1,16 @@
 use noa_gpui_core::animation::{Easing, Transition};
-use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length};
+use noa_gpui_core::style::{
+    AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, length,
+};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDialogRequested,
-    FileDropZone, FilesDropped, Label, TextArea, TextField,
+    FileDropZone, FilesDropped, Label, Pressable, SegmentMode, SegmentedControl, SelectionChanged,
+    TextArea, TextField,
 };
 use noa_gpui_core::{
     Appearance, Cursor, Design, DragData, Event, MeasureCx, MeasureInput, Message,
-    OverlayDismissed, OverlayOptions, Placement, Role, Shortcut, ShortcutPressed, Style, WidgetId,
+    OverlayDismissed, OverlayOptions, Placement, Role, Shortcut, ShortcutPressed, Style, UiTree,
+    WidgetId,
 };
 use noa_gpui_core::{EventCx, PaintCx, UpdateCx, Widget};
 use noa_gpui_scene::{Border, BoxShadow, Color, Point, Rect, Size, TextLayoutId};
@@ -102,12 +106,52 @@ const ACCENTS: [(&str, Color); 5] = [
 
 struct ThemeDemo {
     designs: [WidgetId; Design::ALL.len()],
-    light: WidgetId,
-    dark: WidgetId,
-    system: WidgetId,
+    appearance: WidgetId,
     accents: Vec<(WidgetId, Color)>,
     contrast: WidgetId,
     motion: WidgetId,
+    follow_system: bool,
+}
+
+impl ThemeDemo {
+    fn sync(&self, tree: &mut UiTree) {
+        let theme = tree.theme().clone();
+        for (i, &id) in self.designs.iter().enumerate() {
+            let selected = Design::ALL[i] == theme.design;
+            tree.update::<Button, _>(id, |b, cx| b.set_selected(cx, selected));
+        }
+        let target = if self.follow_system {
+            2
+        } else {
+            match theme.appearance {
+                Appearance::Light => 0,
+                Appearance::Dark => 1,
+            }
+        };
+        let needs_appearance = tree
+            .get::<SegmentedControl>(self.appearance)
+            .is_some_and(|s| s.selected().get(target) != Some(&true));
+        if needs_appearance {
+            tree.update::<SegmentedControl, _>(self.appearance, |s, cx| {
+                s.set_selected(cx, &[target])
+            });
+        }
+        for &(id, color) in &self.accents {
+            let selected = theme.accent == color;
+            tree.update::<Pressable, _>(id, |p, cx| p.set_selected(cx, selected));
+        }
+        let wanted_contrast = if theme.increased_contrast {
+            CheckState::On
+        } else {
+            CheckState::Off
+        };
+        let needs_contrast = tree
+            .get::<Checkbox>(self.contrast)
+            .is_some_and(|c| c.state() != wanted_contrast);
+        if needs_contrast {
+            tree.update::<Checkbox, _>(self.contrast, |c, cx| c.set_state(cx, wanted_contrast));
+        }
+    }
 }
 
 impl Demo for ThemeDemo {
@@ -122,6 +166,32 @@ impl Demo for ThemeDemo {
             } else {
                 return false;
             }
+            self.sync(cx.tree);
+            return true;
+        }
+        if message.source == self.appearance
+            && let Some(&SelectionChanged(index)) = message.downcast_ref()
+        {
+            let current = cx.tree.theme().clone();
+            let theme = match index {
+                0 => {
+                    *cx.follow_system = false;
+                    self.follow_system = false;
+                    current.with_appearance(Appearance::Light)
+                }
+                1 => {
+                    *cx.follow_system = false;
+                    self.follow_system = false;
+                    current.with_appearance(Appearance::Dark)
+                }
+                _ => {
+                    *cx.follow_system = true;
+                    self.follow_system = true;
+                    current.with_appearance(cx.system_appearance)
+                }
+            };
+            cx.tree.set_theme(theme);
+            self.sync(cx.tree);
             return true;
         }
         if message.downcast_ref::<ButtonClicked>().is_none() {
@@ -131,41 +201,46 @@ impl Demo for ThemeDemo {
         let current = cx.tree.theme().clone();
         let theme = if let Some(i) = self.designs.iter().position(|&b| b == source) {
             current.with_design(Design::ALL[i])
-        } else if source == self.light || source == self.dark {
-            *cx.follow_system = false;
-            let appearance = if source == self.light {
-                Appearance::Light
-            } else {
-                Appearance::Dark
-            };
-            current.with_appearance(appearance)
-        } else if source == self.system {
-            *cx.follow_system = true;
-            current.with_appearance(cx.system_appearance)
         } else if let Some(&(_, accent)) = self.accents.iter().find(|(id, _)| *id == source) {
             current.with_accent(accent)
         } else {
             return false;
         };
         cx.tree.set_theme(theme);
+        self.sync(cx.tree);
         true
+    }
+
+    fn app_menu_chosen(&mut self, cx: &mut DemoCx, _path: &str) {
+        self.follow_system = *cx.follow_system;
+        self.sync(cx.tree);
+    }
+
+    fn after_input(&mut self, tree: &mut UiTree) {
+        self.sync(tree);
     }
 }
 
 fn theme(kit: &mut Kit) -> Box<dyn Demo> {
+    let initial = kit.tree.theme().clone();
     let design = kit.card("Theme::with_design(Design::…)");
     let row = kit
         .tree
         .insert(Some(design), Container::new(row_style(8.0)));
-    let designs = Design::ALL.map(|d| kit.tree.insert(Some(row), Button::new(d.name())));
+    let designs = Design::ALL.map(|d| {
+        kit.tree.insert(
+            Some(row),
+            Button::new(d.name()).selected(d == initial.design),
+        )
+    });
 
-    let appearance = kit.card("Appearance: Light / Dark / System");
-    let row = kit
-        .tree
-        .insert(Some(appearance), Container::new(row_style(8.0)));
-    let light = kit.tree.insert(Some(row), Button::new("Light"));
-    let dark = kit.tree.insert(Some(row), Button::new("Dark"));
-    let system = kit.tree.insert(Some(row), Button::new("System"));
+    let appearance_card = kit.card("Appearance: Light / Dark / System");
+    let appearance = kit.tree.insert(
+        Some(appearance_card),
+        SegmentedControl::new(["Light", "Dark", "System"], SegmentMode::SelectOne)
+            .with_selected(&[2]),
+    );
+    kit.tree.set_accessible_label(appearance, "Appearance");
 
     let accent = kit.card("Theme::with_accent(color)");
     let row = kit
@@ -173,7 +248,34 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         .insert(Some(accent), Container::new(row_style(8.0)));
     let accents = ACCENTS
         .iter()
-        .map(|&(name, color)| (kit.tree.insert(Some(row), Button::new(name)), color))
+        .map(|&(name, color)| {
+            let chip = kit.tree.insert(
+                Some(row),
+                Pressable::new(Style {
+                    gap: gap(6.0, 0.0),
+                    padding: LayoutRect {
+                        left: length(8.0),
+                        right: length(10.0),
+                        top: length(5.0),
+                        bottom: length(5.0),
+                    },
+                    align_items: AlignItems::CENTER,
+                    ..Default::default()
+                })
+                .label(name)
+                .selected(initial.accent == color),
+            );
+            kit.tree.insert(
+                Some(chip),
+                swatch(12.0, 12.0)
+                    .background(color)
+                    .border(1.0, DIVIDER)
+                    .radius(6.0),
+            );
+            kit.tree
+                .insert(Some(chip), Label::new(name).font_size(14.0).weight(500));
+            (chip, color)
+        })
         .collect();
 
     let settings = kit.card("Accessibility: with_increased_contrast / set_reduce_motion");
@@ -185,9 +287,10 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
             ..Default::default()
         }),
     );
-    let contrast = kit
-        .tree
-        .insert(Some(column), Checkbox::new("Increase contrast"));
+    let contrast = kit.tree.insert(
+        Some(column),
+        Checkbox::new("Increase contrast").checked(initial.increased_contrast),
+    );
     let motion = kit
         .tree
         .insert(Some(column), Checkbox::new("Reduce motion"));
@@ -225,12 +328,11 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     }
     Box::new(ThemeDemo {
         designs,
-        light,
-        dark,
-        system,
+        appearance,
         accents,
         contrast,
         motion,
+        follow_system: true,
     })
 }
 
@@ -592,14 +694,14 @@ fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     );
 
     let shortcut = kit.card(
-        "UiTree::add_shortcut(Shortcut::command('k'), id): Cmd+K on Apple platforms, Ctrl+K \
+        "UiTree::add_shortcut(Shortcut::command('j'), id): Cmd+J on Apple platforms, Ctrl+J \
          elsewhere",
     );
     let counter = kit.tree.insert(
         Some(shortcut),
-        Label::new("Press Cmd+K / Ctrl+K").weight(600),
+        Label::new("Press Cmd+J / Ctrl+J").weight(600),
     );
-    kit.tree.add_shortcut(Shortcut::command('k'), counter);
+    kit.tree.add_shortcut(Shortcut::command('j'), counter);
     Box::new(KeyboardDemo {
         counter,
         presses: 0,
@@ -1072,4 +1174,208 @@ fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card("BoxShadow { color, offset, blur, spread }", 460.0);
     kit.tree.insert(Some(card), ShadowSamples);
     Box::new(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::{Key, Modifiers, PointerButton, Theme};
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::ImageId;
+    use noa_gpui_text::FontOptions;
+
+    fn make_catalog() -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn all_ids(tree: &UiTree) -> Vec<WidgetId> {
+        let mut out = Vec::new();
+        let mut stack = vec![tree.root().unwrap()];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend_from_slice(tree.children(id));
+        }
+        out
+    }
+
+    fn click(catalog: &mut Catalog, text: &mut TextStore, id: WidgetId, viewport: Size) {
+        let r = catalog.tree.window_rect(id).unwrap();
+        let pos = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        catalog.tree.prepare(viewport, text);
+    }
+
+    #[test]
+    fn keyboard_demo_shortcut_fires_without_colliding_with_command_palette() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Keyboard").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let counter = all_ids(&catalog.tree)
+            .into_iter()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Label>(id)
+                    .is_some_and(|l| l.text() == "Press Cmd+J / Ctrl+J")
+            })
+            .expect("keyboard shortcut counter label");
+
+        let cmd = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Char('j'),
+                modifiers: cmd,
+            },
+            &mut text,
+        );
+        assert!(catalog.palette.is_none());
+        assert_eq!(
+            catalog.tree.get::<Label>(counter).unwrap().text(),
+            "Shortcut pressed 1 time(s)"
+        );
+
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Char('k'),
+                modifiers: cmd,
+            },
+            &mut text,
+        );
+        assert!(catalog.palette.is_some());
+        assert_eq!(
+            catalog.tree.get::<Label>(counter).unwrap().text(),
+            "Shortcut pressed 1 time(s)"
+        );
+    }
+
+    #[test]
+    fn theme_demo_shows_and_syncs_active_design_appearance_and_accent() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Theme").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let ids = all_ids(&catalog.tree);
+        let design_button = |name: &str| {
+            ids.iter()
+                .copied()
+                .find(|&id| {
+                    catalog
+                        .tree
+                        .get::<Button>(id)
+                        .is_some_and(|b| b.label() == name)
+                })
+                .expect(name)
+        };
+        let accent_chip = |name: &str| {
+            ids.iter()
+                .copied()
+                .find(|&id| {
+                    catalog
+                        .tree
+                        .get::<Pressable>(id)
+                        .is_some_and(|p| p.label_text() == name)
+                })
+                .expect(name)
+        };
+        let appearance = ids
+            .iter()
+            .copied()
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Appearance"))
+            .expect("appearance segmented control");
+
+        let big_sur = design_button("Big Sur");
+        let noa = design_button("Noa");
+        let metro_btn = design_button("Metro");
+        let blue = accent_chip("Blue");
+        let green = accent_chip("Green");
+
+        assert!(catalog.tree.get::<Button>(big_sur).unwrap().is_selected());
+        assert!(!catalog.tree.get::<Button>(noa).unwrap().is_selected());
+        assert_eq!(
+            catalog
+                .tree
+                .get::<SegmentedControl>(appearance)
+                .unwrap()
+                .selected(),
+            &[false, false, true]
+        );
+        assert!(catalog.tree.get::<Pressable>(blue).unwrap().is_selected());
+
+        click(&mut catalog, &mut text, noa, viewport);
+        assert_eq!(catalog.tree.theme().design, Design::Noa);
+        assert!(catalog.tree.get::<Button>(noa).unwrap().is_selected());
+        assert!(!catalog.tree.get::<Button>(big_sur).unwrap().is_selected());
+
+        click(&mut catalog, &mut text, green, viewport);
+        assert_eq!(catalog.tree.theme().accent, Color::hex(0x2f9e5b));
+        assert!(catalog.tree.get::<Pressable>(green).unwrap().is_selected());
+        assert!(!catalog.tree.get::<Pressable>(blue).unwrap().is_selected());
+
+        catalog.perform("View", "Dark", &mut text);
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(
+            catalog
+                .tree
+                .get::<SegmentedControl>(appearance)
+                .unwrap()
+                .selected(),
+            &[false, true, false]
+        );
+
+        let r = catalog.tree.window_rect(appearance).unwrap();
+        let light_pos = Point::new(r.x + r.width / 6.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(
+            Event::PointerDown {
+                pos: light_pos,
+                button,
+            },
+            &mut text,
+        );
+        catalog.dispatch(
+            Event::PointerUp {
+                pos: light_pos,
+                button,
+            },
+            &mut text,
+        );
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Light);
+        assert!(!catalog.follow_system);
+        assert_eq!(
+            catalog
+                .tree
+                .get::<SegmentedControl>(appearance)
+                .unwrap()
+                .selected(),
+            &[true, false, false]
+        );
+
+        let metro = Theme::new(Design::Metro, Appearance::Light);
+        catalog.tree.set_theme(metro);
+        catalog.after_input();
+        assert!(catalog.tree.get::<Button>(metro_btn).unwrap().is_selected());
+        assert!(!catalog.tree.get::<Button>(noa).unwrap().is_selected());
+    }
 }
