@@ -244,6 +244,9 @@ pub struct PaintCx<'a> {
     pub(crate) size: Size,
     pub(crate) content_size: Size,
     pub(crate) first_child: Option<Rect>,
+    /// Whether the widget asked for [`PaintCx::first_child`], so it is repainted when
+    /// that child moves or resizes on its own.
+    pub(crate) first_child_read: std::cell::Cell<bool>,
     pub(crate) focused: bool,
     pub(crate) hovered: bool,
     pub(crate) disabled: bool,
@@ -266,6 +269,7 @@ impl PaintCx<'_> {
     /// Where the first child was laid out, in this widget's coordinates (for marks
     /// drawn around the control a widget wraps).
     pub fn first_child(&self) -> Option<Rect> {
+        self.first_child_read.set(true);
         self.first_child
     }
 

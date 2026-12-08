@@ -555,6 +555,41 @@ fn a_form_field_with_an_error_rings_its_control_in_red_until_the_error_clears() 
 }
 
 #[test]
+fn a_form_fields_error_ring_follows_its_control_when_only_the_control_changes() {
+    let mut h = Harness::new();
+    let form = h.add(FormField::new("Email").fill_width());
+    let field = h.tree.insert(Some(form), TextField::new("", 200.0));
+    h.tree.update::<FormField, _>(form, |f, cx| {
+        f.set_error(cx, Some("Enter an email address.".into()))
+    });
+    h.prepare();
+    let hugs = |h: &Harness| {
+        let control = h.tree.window_rect(field).unwrap();
+        let rings = critical_rings(&h.tree);
+        assert_eq!(rings.len(), 1, "{rings:?}");
+        let ring = rings[0];
+        ring.x < control.x && ring.right() > control.right() && ring.width - control.width <= 6.0
+    };
+    assert!(hugs(&h));
+    let field_box = h.tree.window_rect(form).unwrap();
+
+    // The control widens; the field's own box does not change.
+    h.tree.set_inline_style(
+        field,
+        noa_gpui_core::StylePatch::parse("width: 300px").unwrap(),
+    );
+    h.prepare();
+    assert_eq!(h.tree.window_rect(form).unwrap(), field_box);
+    assert_eq!(h.tree.window_rect(field).unwrap().width, 300.0);
+    assert!(hugs(&h), "the ring follows the wider control");
+
+    // A hidden control has no ring around where it was.
+    h.tree.set_hidden(field, true);
+    h.prepare();
+    assert_eq!(critical_rings(&h.tree), []);
+}
+
+#[test]
 fn a_leading_label_puts_the_control_beside_it() {
     let mut h = Harness::new();
     let form = h.add(

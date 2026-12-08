@@ -84,6 +84,9 @@ struct Node {
     /// In the widget's coordinates.
     under: Vec<DrawCommand>,
     over: Vec<DrawCommand>,
+    /// The first visible child's rect as last painted, if the widget drew around it
+    /// ([`PaintCx::first_child`]): a different one after layout repaints the widget.
+    painted_first_child: Option<Rect>,
     /// `LAYOUT`: style must be re-read and the widget re-measured.
     /// `PAINT`: `under`/`over` are stale.
     dirty: Dirty,
@@ -432,6 +435,7 @@ impl UiTree {
             children_sorted_y: false,
             under: Vec::new(),
             over: Vec::new(),
+            painted_first_child: None,
             dirty: Dirty::PAINT,
             layout_touched: true,
             enabled: true,
@@ -2341,9 +2345,7 @@ impl UiTree {
             let disabled = !self.is_enabled(id);
             let first_child = self
                 .node(id)
-                .and_then(|n| n.children.first().copied())
-                .and_then(|c| self.node(c))
-                .map(|c| c.layout.rect);
+                .and_then(|n| first_visible_child(&self.slots, n));
             let Self { slots, theme, .. } = self;
             let Some(node) = slots
                 .get_mut(id.index as usize)
@@ -2360,16 +2362,19 @@ impl UiTree {
                 widget,
                 under,
                 over,
+                painted_first_child,
                 layout,
                 resolved_style,
                 ..
             } = node;
+            let first_child_read = std::cell::Cell::new(false);
             for (commands, above) in [(under, false), (over, true)] {
                 commands.clear();
                 let mut cx = PaintCx {
                     size: Size::new(layout.rect.width, layout.rect.height),
                     content_size: layout.content_size,
                     first_child,
+                    first_child_read: std::cell::Cell::new(false),
                     focused: focused == Some(id),
                     hovered: hovered == Some(id),
                     disabled,
@@ -2386,7 +2391,9 @@ impl UiTree {
                     }
                     widget.paint(&mut cx);
                 }
+                first_child_read.set(first_child_read.get() || cx.first_child_read.get());
             }
+            *painted_first_child = first_child.filter(|_| first_child_read.get());
             self.stats.repainted += 1;
         }
     }
@@ -3547,7 +3554,23 @@ fn read_back(
         read_back(slots, layout, child, force, stats, resized);
     }
 
+    let node = node_at(slots, id);
+    if node.painted_first_child.is_some()
+        && first_visible_child(slots, node) != node.painted_first_child
+        && !size_changed
+    {
+        resized.push(id);
+    }
     update_subtree_bounds(slots, id);
+}
+
+/// Where `node`'s first child that is not hidden was laid out.
+fn first_visible_child(slots: &[Slot], node: &Node) -> Option<Rect> {
+    node.children
+        .iter()
+        .map(|&c| node_at(slots, c))
+        .find(|c| !c.is_hidden())
+        .map(|c| c.layout.rect)
 }
 
 fn update_subtree_bounds(slots: &mut [Slot], id: WidgetId) {
