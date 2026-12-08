@@ -4,7 +4,7 @@ use noa_gpui_layout::style::{FlexDirection, Size as LayoutSize, auto, length, pe
 use noa_gpui_scene::{Border, Point, Rect};
 
 use super::appear::{Appear, shadow};
-use crate::event::Event;
+use crate::event::{Event, PointerButton};
 use crate::overlay::{Edge, OverlayOptions, Placement};
 use crate::theme::{Corner, Role};
 use crate::tree::{UiTree, WidgetId};
@@ -202,7 +202,10 @@ impl Widget for Sheet {
                 }
                 cx.request_paint();
             }
-            Event::PointerDown { pos, .. } if self.drawer.is_some() && !cx.contains(*pos) => {
+            Event::PointerDown {
+                pos,
+                button: PointerButton::Primary,
+            } if self.drawer.is_some() && !cx.contains(*pos) => {
                 if self.appear.close(cx.now()) {
                     cx.request_animation_frame();
                 }

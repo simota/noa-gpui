@@ -1166,6 +1166,55 @@ fn a_sheet_keeps_off_the_sides_of_a_narrow_window_and_its_field_fits_inside() {
 }
 
 #[test]
+fn a_press_that_dismisses_a_popover_over_a_drawer_leaves_the_drawer_open() {
+    let mut h = Harness::new();
+    let drawer = Sheet::drawer(Edge::Left, 200.0).open(&mut h.tree, 0.0);
+    let more = h.tree.insert(Some(drawer), Button::new("More"));
+    h.prepare();
+    h.run(0.5);
+    let anchor = h.rect(more);
+    let popover = Popover::new().open(&mut h.tree, anchor, Edge::Right);
+    h.tree.insert(Some(popover), Label::new("Details"));
+    h.prepare();
+    h.messages();
+
+    let outside = Point::new(VIEWPORT.width - 20.0, VIEWPORT.height - 20.0);
+    assert!(!h.rect(popover).contains(outside));
+    h.click(outside);
+    assert!(
+        find::<OverlayDismissed>(&h.messages()).is_some(),
+        "the popover went"
+    );
+    assert!(!h.overlays().contains(&popover));
+    assert!(
+        !h.tree.get::<Sheet>(drawer).unwrap().is_closing(),
+        "the same press does not close the drawer too"
+    );
+    h.click(outside);
+    assert!(h.tree.get::<Sheet>(drawer).unwrap().is_closing());
+}
+
+#[test]
+fn only_a_primary_press_outside_a_drawer_closes_it() {
+    let mut h = Harness::new();
+    let drawer = Sheet::drawer(Edge::Left, 200.0).open(&mut h.tree, 0.0);
+    h.tree.insert(Some(drawer), Button::new("Done"));
+    h.prepare();
+    h.run(0.5);
+    let pos = Point::new(VIEWPORT.width - 20.0, VIEWPORT.height / 2.0);
+    for button in [PointerButton::Secondary, PointerButton::Middle] {
+        h.dispatch(Event::PointerDown { pos, button });
+        h.dispatch(Event::PointerUp { pos, button });
+        assert!(
+            !h.tree.get::<Sheet>(drawer).unwrap().is_closing(),
+            "{button:?} left it open"
+        );
+    }
+    h.click(pos);
+    assert!(h.tree.get::<Sheet>(drawer).unwrap().is_closing());
+}
+
+#[test]
 fn a_press_outside_a_drawer_closes_it_but_not_a_sheet() {
     let mut h = Harness::new();
     let bg = background(&mut h);

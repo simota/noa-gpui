@@ -2898,18 +2898,23 @@ impl UiTree {
                 if self.hover_card.panel.is_some() && !self.in_hover_card(hit) {
                     self.hide_hover_card(text);
                 }
+                let open = self.overlays.len();
                 if !self.overlays.is_empty() && self.dismiss_overlays_outside(hit, text) {
                     return;
                 }
+                let dismissed = self.overlays.len() < open;
                 // Dismissing may have removed what was under the pointer.
                 let hit = self.hit_test(*pos);
                 // A press outside a modal overlay goes to its root alone (a drawer closes
-                // on it); focus stays inside it.
+                // on it); focus stays inside it. A press that dismissed an overlay above
+                // it was spent on that.
                 if let Some(modal) = self.modal_overlay()
                     && hit == Some(modal)
                     && !self.window_rect(modal).is_some_and(|r| r.contains(*pos))
                 {
-                    self.deliver(modal, &event, text);
+                    if !dismissed {
+                        self.deliver(modal, &event, text);
+                    }
                     return;
                 }
                 self.update_hover(hit, text);
