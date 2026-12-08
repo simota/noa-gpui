@@ -15,6 +15,8 @@ use noa_gpui_text::TextStore;
 pub const PANEL_WIDTH: f32 = 320.0;
 /// Space between the panel and the desktop's edges.
 const INSET: f32 = 8.0;
+/// Toasts shown at once. Older ones go, and wait unread in the panel.
+const MAX_TOASTS: usize = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
@@ -103,10 +105,15 @@ impl NotificationCenter {
         if let Some(text) = text.filter(|_| open) {
             self.rebuild(tree, text);
         } else {
-            let toast = Toast::new(format!("{title} — {body}"))
+            // The title on its own line above the body, as in the panel.
+            let toast = Toast::new(format!("{title}\n{body}"))
                 .action("Show")
                 .show_at(tree, WindowCorner::TopRight);
             self.toasts.push((toast, self.items.len() - 1));
+            while self.toasts.len() > MAX_TOASTS {
+                let (oldest, _) = self.toasts.remove(0);
+                tree.update::<Toast, _>(oldest, |t, cx| t.dismiss(cx));
+            }
         }
     }
 
