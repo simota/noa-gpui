@@ -2106,6 +2106,64 @@ fn a_right_click_on_a_frozen_cell_over_a_hidden_editor_selects_the_frozen_cell()
 }
 
 #[test]
+fn a_cell_menu_names_the_data_cell_in_a_sorted_filtered_table_with_a_hidden_first_column() {
+    for cells in [true, false] {
+        let mut h = Harness::new();
+        let asked = Asked::default();
+        let notes = asked.clone();
+        let mut columns = columns();
+        columns[0] = TableColumn::new("Name", 160.0).hidden(true);
+        let t = h.add(
+            TableView::new(columns, Generated::new(20))
+                .cell_selection(cells)
+                .cell_menu(move |row, column| {
+                    notes.borrow_mut().push((row, column));
+                    vec![MenuItem::new("Copy")]
+                })
+                .width(400.0)
+                .height(TEN_ROWS),
+        );
+        h.tree
+            .update::<TableView, _>(t, |v, cx| {
+                v.sort_by(cx, 1, true);
+                v.set_filter_text(cx, "red");
+            })
+            .unwrap();
+        h.prepare();
+        assert_eq!(get(&h, t).displayed_rows(), [0, 12, 9, 6, 18, 3, 15]);
+        assert_eq!(get(&h, t).visible_columns(), [1, 2]);
+
+        // Size is drawn from x 0 to 100, Kind from 100 to 220.
+        let at = h.at(t, 160.0, TABLE_HEADER + 2.5 * TABLE_ROW);
+        right_click(&mut h, at);
+        assert_eq!(*asked.borrow(), [(9, 2)], "right click, cells: {cells}");
+        choose(&mut h, 0);
+        assert_eq!(
+            values::<CellMenuChosen>(&h.messages()),
+            [CellMenuChosen {
+                row: 9,
+                column: 2,
+                index: 0
+            }]
+        );
+
+        h.key(Key::ArrowDown);
+        h.key_with(Key::F10, SHIFT);
+        let expect = if cells { (6, 2) } else { (6, 1) };
+        assert_eq!(asked.borrow()[1], expect, "Shift+F10, cells: {cells}");
+        choose(&mut h, 0);
+        assert_eq!(
+            values::<CellMenuChosen>(&h.messages()),
+            [CellMenuChosen {
+                row: expect.0,
+                column: expect.1,
+                index: 0
+            }]
+        );
+    }
+}
+
+#[test]
 fn a_borderless_outline_draws_no_box_or_ring_and_keeps_its_rows_ordinary() {
     let mut h = Harness::new();
     let o = h.add(OutlineView::new(tree_items()).width(300.0).borderless());
