@@ -2,8 +2,8 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, Container, Label, ScrollView, Toast, ToastAction,
-    ToastClosed, Truncation,
+    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, ScrollView, Toast,
+    ToastAction, ToastClosed, Truncation,
 };
 use noa_gpui_core::{
     Message, OverlayDismissed, OverlayOptions, Placement, Role, Style, UiTree, WidgetId,
@@ -395,7 +395,7 @@ fn panel_style(desktop: Rect) -> Style {
         padding: LayoutRect::length(12.0),
         size: LayoutSize {
             width: length(PANEL_WIDTH),
-            height: length((desktop.height - 2.0 * INSET).max(0.0)),
+            height: length((desktop.height - DESKTOP_DOCK - 2.0 * INSET).max(0.0)),
         },
         ..Default::default()
     }

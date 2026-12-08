@@ -1365,7 +1365,10 @@ mod tests {
             .window_rect(os.notifications.panel().unwrap())
             .unwrap();
         assert!((panel.right() - (desktop.right() - 8.0)).abs() < 0.5);
-        assert!((panel.height - (desktop.height - 16.0)).abs() < 0.5);
+        assert!(
+            (panel.height - (desktop.height - noa_gpui_core::widgets::DESKTOP_DOCK - 16.0)).abs()
+                < 0.5
+        );
 
         os.notify(&mut text, "Calculator", "Result", "42");
         os.prepare(VIEWPORT, &mut text);
@@ -1417,7 +1420,10 @@ mod tests {
             .window_rect(os.notifications.panel().unwrap())
             .unwrap();
         assert!((panel.right() - (desktop.right() - 8.0)).abs() < 0.5);
-        assert!((panel.height - (desktop.height - 16.0)).abs() < 0.5);
+        assert!(
+            (panel.height - (desktop.height - noa_gpui_core::widgets::DESKTOP_DOCK - 16.0)).abs()
+                < 0.5
+        );
     }
 
     #[test]
