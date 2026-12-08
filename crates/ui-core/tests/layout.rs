@@ -1,10 +1,10 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
     Container, DIVIDER, DOCUMENT_TAB_BAR, DisclosureGroup, GridCell, GridPlacementMode, GridTrack,
-    GridView, GroupBox, LEGACY_TRACK, Label, Material, NewTabRequested, PanesChanged, PathControl,
-    ScrollView, ScrollerStyle, SelectionChanged, Separator, SplitPane, SplitView,
-    StackDistribution, StackView, TabCloseRequested, TabMoved, TabView, TextField, Toggled,
-    VisualEffectView,
+    GridView, GroupBox, LEGACY_TRACK, Label, Material, Menu, MenuItem, NewTabRequested,
+    PanesChanged, PathControl, ScrollView, ScrollerStyle, SelectionChanged, Separator, SplitPane,
+    SplitView, StackDistribution, StackView, TabCloseRequested, TabMenuChosen, TabMoved, TabSizing,
+    TabView, TextField, Toggled, VisualEffectView,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id,
@@ -451,6 +451,133 @@ fn doc_close(h: &Harness, tabs: WidgetId, i: usize) -> Point {
 
 fn messages(h: &mut Harness) -> Vec<Message> {
     h.tree.take_messages()
+}
+
+const DOT: &str = r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#;
+
+#[test]
+fn fitted_document_tabs_take_the_width_of_their_icon_and_title() {
+    let mut h = Harness::new(700.0, 400.0);
+    let tabs = h.add(
+        TabView::new(Vec::<String>::new())
+            .documents()
+            .tab_sizing(TabSizing::Fit)
+            .width(600.0),
+    );
+    let icon = noa_gpui_scene::VectorIcon::from_svg(DOT).unwrap();
+    TabView::add_tab(&mut h.tree, tabs, "A", Label::new("a")).unwrap();
+    TabView::add_tab_with_icon(
+        &mut h.tree,
+        tabs,
+        "A much longer title",
+        icon,
+        Label::new("b"),
+    )
+    .unwrap();
+    h.prepare();
+    let view = tab_view(&h, tabs);
+    let (short, long) = (view.tab_rect(0).unwrap(), view.tab_rect(1).unwrap());
+    assert!(
+        short.width < 72.0,
+        "a short title makes a narrow tab: {}",
+        short.width
+    );
+    assert!(long.width > short.width + 100.0);
+    assert_eq!(long.x, short.right());
+    assert!(view.icon(1).is_some() && view.icon(0).is_none());
+    let texts: Vec<Rect> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    let r = h.rect(tabs);
+    assert!(
+        texts
+            .iter()
+            .any(|t| (t.x - (r.x + short.x + 10.0)).abs() < 0.5)
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| (t.x - (r.x + long.x + 10.0 + 14.0 + 5.0)).abs() < 0.5),
+        "the title follows the icon"
+    );
+    h.click(Point::new(
+        r.x + long.x + 40.0,
+        r.y + DOCUMENT_TAB_BAR / 2.0,
+    ));
+    assert_eq!(tab_view(&h, tabs).selected(), 1);
+    h.click(Point::new(
+        r.x + short.x + 15.0,
+        r.y + DOCUMENT_TAB_BAR / 2.0,
+    ));
+    assert_eq!(tab_view(&h, tabs).selected(), 0);
+}
+
+#[test]
+fn a_tab_menu_opens_for_the_tab_clicked_and_says_which_tab() {
+    let mut h = Harness::new(700.0, 400.0);
+    let tabs = h.add(
+        TabView::new(Vec::<String>::new())
+            .documents()
+            .new_tab_button(true)
+            .width(600.0)
+            .tab_menu(|tab| {
+                vec![
+                    MenuItem::new("Close"),
+                    MenuItem::new("Close Others"),
+                    MenuItem::new("Close to the Right").enabled(tab < 2),
+                ]
+            }),
+    );
+    for t in ["Notes.txt", "Todo.md", "Plan.md"] {
+        TabView::add_tab(&mut h.tree, tabs, t, Label::new(t)).unwrap();
+    }
+    h.prepare();
+    messages(&mut h);
+    let at = doc_tab(&h, tabs, 0);
+    let button = PointerButton::Secondary;
+    h.tree
+        .dispatch(Event::PointerDown { pos: at, button }, &mut h.text);
+    h.tree
+        .dispatch(Event::PointerUp { pos: at, button }, &mut h.text);
+    h.prepare();
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(0));
+    let menu = h
+        .tree
+        .overlays()
+        .find(|&o| h.tree.get::<Menu>(o).is_some())
+        .expect("the tab's menu");
+    let m = h.rect(menu);
+    h.click(Point::new(m.x + 30.0, m.y + 5.0 + 24.0 + 12.0));
+    let chosen = messages(&mut h);
+    assert_eq!(
+        values::<TabMenuChosen>(&chosen),
+        [TabMenuChosen { tab: 0, index: 1 }]
+    );
+    assert!(values::<SelectionChanged>(&chosen).is_empty());
+    assert_eq!(tab_view(&h, tabs).selected(), 2);
+    assert_eq!(tab_view(&h, tabs).menu_tab(), None);
+    assert_eq!(
+        tab_view(&h, tabs).tab_rect(1),
+        Some(Rect::new(4.0 + 188.0, 0.0, 188.0, DOCUMENT_TAB_BAR))
+    );
+
+    h.tree.set_focus(Some(tabs));
+    h.key(Key::ContextMenu);
+    assert_eq!(
+        tab_view(&h, tabs).menu_tab(),
+        Some(2),
+        "the key opens the selected tab's"
+    );
+    h.key(Key::Escape);
+    assert!(values::<TabMenuChosen>(&messages(&mut h)).is_empty());
+    assert_eq!(tab_view(&h, tabs).menu_tab(), None);
 }
 
 #[test]

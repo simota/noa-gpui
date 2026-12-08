@@ -7,10 +7,12 @@ use noa_gpui_scene::{Border, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::{
-    CachedText, Container, SelectionChanged, Separator, Toggled, focus_ring, pressed_tint,
+    CachedText, Container, Icon, MenuItem, SelectionChanged, Separator, Toggled, focus_ring,
+    pressed_tint,
 };
 use crate::animation::{Easing, Transition};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
+use crate::overlay::Placement;
 use crate::theme::{Corner, Role};
 use crate::tree::{UiTree, WidgetId};
 use crate::view_state;
@@ -500,6 +502,30 @@ const DOC_NEW: f32 = 28.0;
 const DOC_CLOSE: f32 = 16.0;
 const DOC_CLOSE_MARGIN: f32 = 6.0;
 const TAB_DRAG: f32 = 4.0;
+const DOC_TITLE_X: f32 = 10.0;
+const DOC_ICON: f32 = 14.0;
+const DOC_ICON_GAP: f32 = 5.0;
+/// The narrowest a [`TabSizing::Fit`] tab gets: its close button and a little title.
+const DOC_TAB_FIT_MIN: f32 = 48.0;
+
+/// How wide a [`TabView::documents`] tab is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabSizing {
+    /// The tabs share the bar's width equally, each 72 to 200 points wide.
+    #[default]
+    Fill,
+    /// Each tab is as wide as its icon, title and close button (at most 200 points);
+    /// when they do not all fit, they narrow in proportion.
+    Fit,
+}
+
+/// Emitted when an item of a [`TabView::tab_menu`] is chosen: `index` is the chosen
+/// item's depth-first index (see [`MenuItem::submenu`]) in the menu of tab `tab`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabMenuChosen {
+    pub tab: usize,
+    pub index: usize,
+}
 
 /// Emitted by a [`TabView::documents`] tab view when a tab's close button is clicked
 /// (or the tab is middle-clicked, or Delete is pressed on the focused tab bar). The tab
@@ -539,9 +565,9 @@ enum TabPress {
 }
 
 /// Pages switched by tabs (`NSTabView`). Insert one child per tab, in order. Emits
-/// [`SelectionChanged`]. Open and close document tabs with [`TabView::add_tab`] and
-/// [`TabView::close_tab`], which keep the pages and tabs together.
-#[derive(Debug)]
+/// [`SelectionChanged`] and [`TabMenuChosen`]. Open and close document tabs with
+/// [`TabView::add_tab`] and [`TabView::close_tab`], which keep the pages and tabs
+/// together.
 pub struct TabView {
     titles: Vec<String>,
     shaped: Vec<CachedText>,
@@ -550,6 +576,7 @@ pub struct TabView {
     /// The child (page) of each tab, by tab position: tabs move without moving pages.
     pages: Vec<usize>,
     modified: Vec<bool>,
+    icons: Vec<Option<Icon>>,
     selected: usize,
     tabs: Vec<Rect>,
     press: TabPress,
@@ -559,6 +586,20 @@ pub struct TabView {
     /// Where the pointer is over the tab view (widget coordinates), if it is.
     hover: Option<Point>,
     size: Size,
+    sizing: TabSizing,
+    tab_menu: Option<Box<dyn Fn(usize) -> Vec<MenuItem>>>,
+    /// The tab whose [`TabView::tab_menu`] is open (set when it is asked for).
+    menu_tab: std::cell::Cell<Option<usize>>,
+}
+
+impl std::fmt::Debug for TabView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TabView")
+            .field("titles", &self.titles)
+            .field("selected", &self.selected)
+            .field("documents", &self.documents)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TabView {
@@ -570,6 +611,7 @@ impl TabView {
             stale: Vec::new(),
             pages: (0..n).collect(),
             modified: vec![false; n],
+            icons: vec![None; n],
             titles,
             selected: 0,
             tabs: Vec::new(),
@@ -579,6 +621,9 @@ impl TabView {
             new_button: false,
             hover: None,
             size: Size::default(),
+            sizing: TabSizing::Fill,
+            tab_menu: None,
+            menu_tab: std::cell::Cell::new(None),
         }
     }
 
@@ -599,6 +644,46 @@ impl TabView {
     pub fn new_tab_button(mut self, shown: bool) -> Self {
         self.new_button = shown;
         self
+    }
+
+    /// How wide document tabs are: [`TabSizing::Fill`] by default.
+    pub fn tab_sizing(mut self, sizing: TabSizing) -> Self {
+        self.sizing = sizing;
+        self
+    }
+
+    /// A context menu for each tab: `menu(tab)` gives the items for tab `tab` (none: no
+    /// menu). A right click on a tab, or the context menu key on the focused tab bar
+    /// (for the selected tab), opens it; a choice emits [`TabMenuChosen`].
+    pub fn tab_menu(mut self, menu: impl Fn(usize) -> Vec<MenuItem> + 'static) -> Self {
+        self.tab_menu = Some(Box::new(menu));
+        self
+    }
+
+    /// The tab whose [`TabView::tab_menu`] is open.
+    pub fn menu_tab(&self) -> Option<usize> {
+        self.menu_tab.get()
+    }
+
+    /// Where tab `index` is, in the tab view's coordinates, as last laid out.
+    pub fn tab_rect(&self, index: usize) -> Option<Rect> {
+        if self.documents {
+            self.document_layout(self.size.width).0.get(index).copied()
+        } else {
+            self.tabs.get(index).copied()
+        }
+    }
+
+    /// Show `icon` (14 × 14) before the title of tab `index`; `None` removes it.
+    pub fn set_icon(&mut self, cx: &mut UpdateCx, index: usize, icon: Option<Icon>) {
+        if let Some(slot) = self.icons.get_mut(index) {
+            *slot = icon;
+            cx.request_paint();
+        }
+    }
+
+    pub fn icon(&self, index: usize) -> Option<&Icon> {
+        self.icons.get(index)?.as_ref()
     }
 
     pub fn selected(&self) -> usize {
@@ -675,15 +760,36 @@ impl TabView {
         title: impl Into<String>,
         page: impl Widget,
     ) -> Option<WidgetId> {
+        Self::open_tab(tree, tabs, title.into(), None, page)
+    }
+
+    /// [`TabView::add_tab`] with `icon` before the title (see [`TabView::set_icon`]).
+    pub fn add_tab_with_icon(
+        tree: &mut UiTree,
+        tabs: WidgetId,
+        title: impl Into<String>,
+        icon: impl Into<Icon>,
+        page: impl Widget,
+    ) -> Option<WidgetId> {
+        Self::open_tab(tree, tabs, title.into(), Some(icon.into()), page)
+    }
+
+    fn open_tab(
+        tree: &mut UiTree,
+        tabs: WidgetId,
+        title: String,
+        icon: Option<Icon>,
+        page: impl Widget,
+    ) -> Option<WidgetId> {
         tree.get::<TabView>(tabs)?;
         let child = tree.children(tabs).len();
         let page = tree.insert(Some(tabs), page);
-        let title = title.into();
         tree.update::<TabView, _>(tabs, |view, cx| {
             view.titles.push(title);
             view.shaped.push(CachedText::default());
             view.pages.push(child);
             view.modified.push(false);
+            view.icons.push(icon);
             view.selected = view.titles.len() - 1;
             cx.request_layout();
             cx.request_paint();
@@ -713,6 +819,7 @@ impl TabView {
             }
             view.titles.remove(index);
             view.modified.remove(index);
+            view.icons.remove(index);
             view.stale.push(view.shaped.remove(index));
             if index < view.selected || view.selected >= view.titles.len() {
                 view.selected = view.selected.saturating_sub(1);
@@ -750,6 +857,8 @@ impl TabView {
         self.pages.insert(to, page);
         let modified = self.modified.remove(from);
         self.modified.insert(to, modified);
+        let icon = self.icons.remove(from);
+        self.icons.insert(to, icon);
         self.selected = if selected == from {
             to
         } else if from < selected && to >= selected {
@@ -762,25 +871,50 @@ impl TabView {
         true
     }
 
+    /// The width tab `index` asks for under [`TabSizing::Fit`], from its title as last
+    /// shaped.
+    fn fit_width(&self, index: usize) -> f32 {
+        let icon = if self.icons[index].is_some() {
+            DOC_ICON + DOC_ICON_GAP
+        } else {
+            0.0
+        };
+        let title = self.shaped[index].size().width;
+        (DOC_TITLE_X + icon + title + 4.0 + DOC_CLOSE + DOC_CLOSE_MARGIN)
+            .clamp(DOC_TAB_FIT_MIN, DOC_TAB_MAX)
+    }
+
     fn document_layout(&self, width: f32) -> (Vec<Rect>, Option<Rect>) {
         let n = self.titles.len();
         let button = if self.new_button { DOC_NEW } else { 0.0 };
         let room = (width - 2.0 * DOC_INSET - button).max(0.0);
-        let each = if n == 0 {
-            0.0
-        } else {
-            let fit = room / n as f32;
-            if fit >= DOC_TAB_MIN {
-                fit.min(DOC_TAB_MAX)
-            } else {
-                fit
+        let widths: Vec<f32> = match self.sizing {
+            TabSizing::Fill => {
+                let fit = if n == 0 { 0.0 } else { room / n as f32 };
+                let each = if fit >= DOC_TAB_MIN {
+                    fit.min(DOC_TAB_MAX)
+                } else {
+                    fit
+                };
+                vec![each; n]
+            }
+            TabSizing::Fit => {
+                let wanted: Vec<f32> = (0..n).map(|i| self.fit_width(i)).collect();
+                let total: f32 = wanted.iter().sum();
+                let scale = if total > room { room / total } else { 1.0 };
+                wanted.into_iter().map(|w| w * scale).collect()
             }
         };
-        let tabs: Vec<Rect> = (0..n)
-            .map(|i| Rect::new(DOC_INSET + i as f32 * each, 0.0, each, DOCUMENT_TAB_BAR))
+        let mut x = DOC_INSET;
+        let tabs: Vec<Rect> = widths
+            .iter()
+            .map(|&w| {
+                let tab = Rect::new(x, 0.0, w, DOCUMENT_TAB_BAR);
+                x += w;
+                tab
+            })
             .collect();
         let new = self.new_button.then(|| {
-            let x = DOC_INSET + n as f32 * each;
             Rect::new(
                 x + (DOC_NEW - 22.0) / 2.0,
                 (DOCUMENT_TAB_BAR - 22.0) / 2.0,
@@ -830,9 +964,14 @@ impl TabView {
             Rect::new(0.0, DOCUMENT_TAB_BAR - 1.0, bounds.width, 1.0),
             line,
         );
+        let style = TextStyle::new(12.0);
+        for i in 0..self.titles.len() {
+            let text = cx.text_store();
+            self.shaped[i].shape(text, &self.titles[i], style, None);
+        }
         let (tabs, new) = self.document_layout(bounds.width);
         let hover = self.hover;
-        let style = TextStyle::new(12.0);
+        let menu_tab = self.menu_tab.get();
         for (i, tab) in tabs.iter().enumerate() {
             let selected = i == self.selected;
             let hovered = hover.is_some_and(|p| tab.contains(p));
@@ -853,7 +992,10 @@ impl TabView {
                     surface,
                 );
             } else {
-                if hovered || matches!(self.press, TabPress::Tab { at, .. } if at == i) {
+                if hovered
+                    || menu_tab == Some(i)
+                    || matches!(self.press, TabPress::Tab { at, .. } if at == i)
+                {
                     let tint = crate::theme::mix(well, ink, 0.06);
                     let r = Rect::new(tab.x + 1.0, 4.0, tab.width - 2.0, DOCUMENT_TAB_BAR - 8.0);
                     let radius = cx.corner(Corner::Control, 5.0, r.height);
@@ -867,10 +1009,23 @@ impl TabView {
                 }
             }
             let close = Self::close_rect(*tab);
-            let text = cx.text_store();
-            let size = self.shaped[i].shape(text, &self.titles[i], style, None);
+            let size = self.shaped[i].size();
+            let ink_now = if selected { ink } else { muted };
+            let mut left = tab.x + DOC_TITLE_X;
+            if let Some(icon) = self.icons[i].clone() {
+                let room = (close.x - 4.0 - left).max(0.0);
+                if room >= DOC_ICON {
+                    let r = Rect::new(
+                        left,
+                        (DOCUMENT_TAB_BAR - DOC_ICON) / 2.0 + 1.0,
+                        DOC_ICON,
+                        DOC_ICON,
+                    );
+                    icon.paint(cx, r, ink_now);
+                }
+                left += DOC_ICON + DOC_ICON_GAP;
+            }
             if let Some(layout) = self.shaped[i].layout() {
-                let left = tab.x + 10.0;
                 let room = (close.x - 4.0 - left).max(0.0);
                 cx.push_clip(Rect::new(left, 0.0, room, DOCUMENT_TAB_BAR));
                 cx.text(
@@ -881,7 +1036,7 @@ impl TabView {
                         size.height,
                     ),
                     layout,
-                    if selected { ink } else { muted },
+                    ink_now,
                 );
                 cx.pop_clip();
             }
@@ -1016,6 +1171,37 @@ impl TabView {
         if cx.is_focused() {
             focus_ring(cx, strip, radius);
         }
+    }
+
+    fn menu_for(&self, tab: usize) -> Vec<MenuItem> {
+        self.tab_menu
+            .as_ref()
+            .map_or_else(Vec::new, |menu| menu(tab))
+    }
+
+    fn tab_at(&self, p: Point) -> Option<usize> {
+        if self.documents {
+            let (tabs, _) = self.document_layout(self.size.width);
+            tabs.iter().position(|r| r.contains(p))
+        } else {
+            self.tabs.iter().position(|r| r.contains(p))
+        }
+    }
+
+    /// The end of a [`TabView::tab_menu`]: whether `event` was it.
+    fn menu_closed(&mut self, cx: &mut EventCx, event: &Event) -> bool {
+        let Event::MenuClosed { chosen } = event else {
+            return false;
+        };
+        let Some(tab) = self.menu_tab.take() else {
+            return false;
+        };
+        if let Some(index) = *chosen {
+            cx.emit(TabMenuChosen { tab, index });
+        }
+        cx.set_handled();
+        cx.request_paint();
+        true
     }
 
     fn document_event(&mut self, cx: &mut EventCx, event: &Event) {
@@ -1157,6 +1343,26 @@ impl TabView {
                 self.select(cx, if *key == Key::Home { 0 } else { n - 1 });
             }
             Event::KeyDown {
+                key: key @ (Key::ContextMenu | Key::F10),
+                modifiers,
+            } if n > 0
+                && cx.is_focused()
+                && self.tab_menu.is_some()
+                && (*key == Key::ContextMenu || modifiers.shift) =>
+            {
+                let items = self.menu_for(self.selected);
+                if let Some(tab) = self.tab_rect(self.selected)
+                    && !items.is_empty()
+                {
+                    let origin = cx.window_rect();
+                    let at = Point::new(origin.x + tab.x, origin.y + tab.bottom());
+                    self.menu_tab.set(Some(self.selected));
+                    cx.open_menu(items, Placement::At(at), 0.0, None);
+                    cx.request_paint();
+                }
+                cx.set_handled();
+            }
+            Event::KeyDown {
                 key: Key::Delete | Key::Backspace,
                 ..
             } if n > 0 && cx.is_focused() => {
@@ -1261,8 +1467,23 @@ impl Widget for TabView {
         }
     }
 
+    /// The [`TabView::tab_menu`] of the tab under `local`, remembered as the
+    /// [`TabView::menu_tab`] until the menu closes.
+    fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {
+        self.tab_menu.as_ref()?;
+        let tab = self.tab_at(local)?;
+        let items = self.menu_for(tab);
+        (!items.is_empty()).then(|| {
+            self.menu_tab.set(Some(tab));
+            items
+        })
+    }
+
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.size = cx.size();
+        if self.menu_closed(cx, event) {
+            return;
+        }
         if self.documents {
             self.document_event(cx, event);
             return;

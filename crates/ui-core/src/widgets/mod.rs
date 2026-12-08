@@ -127,7 +127,8 @@ pub use outline::{
 pub use panel::{PANEL_TITLE_BAR, Panel, PanelClosed, PanelStyle};
 pub use panes::{
     Accordion, DIVIDER, DOCUMENT_TAB_BAR, DisclosureGroup, NewTabRequested, PanesChanged,
-    RAIL_DURATION, SplitPane, SplitView, TabCloseRequested, TabMoved, TabView,
+    RAIL_DURATION, SplitPane, SplitView, TabCloseRequested, TabMenuChosen, TabMoved, TabSizing,
+    TabView,
 };
 pub use path_control::{PathControl, PathItem, PathItemClicked, PathSeparator, PathStyle};
 pub use popover::{POPOVER_ARROW, Popover};
