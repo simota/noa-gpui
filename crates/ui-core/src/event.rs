@@ -198,11 +198,24 @@ pub enum Event {
         button: PointerButton,
     },
     PointerLeave,
+    /// A secondary press at `pos`: the secondary button, or Ctrl with the primary button on
+    /// Apple platforms. Bubbles from the widget under the pointer after focus moved and
+    /// before the context menu is looked up, so a widget can select what is under the
+    /// pointer first. Not recorded: it follows from the `PointerDown`.
+    ContextPress {
+        pos: Point,
+    },
     /// Scroll by `delta` logical pixels (positive `y` moves content down, like a wheel
     /// turned towards the user).
     Wheel {
         pos: Point,
         delta: Point,
+    },
+    /// A pinch on a trackpad at `pos`: the content under it should scale by `1.0 + delta`
+    /// (positive zooms in). Routed like `Wheel`. Reported on macOS only (winit 0.30).
+    Magnify {
+        pos: Point,
+        delta: f32,
     },
     KeyDown {
         key: Key,
@@ -308,7 +321,9 @@ impl Event {
             Event::PointerMove { pos }
             | Event::PointerDown { pos, .. }
             | Event::PointerUp { pos, .. }
-            | Event::Wheel { pos, .. } => Some(*pos),
+            | Event::ContextPress { pos }
+            | Event::Wheel { pos, .. }
+            | Event::Magnify { pos, .. } => Some(*pos),
             _ => None,
         }
     }

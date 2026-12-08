@@ -1,7 +1,7 @@
 //! Recording input and playing it back, for tests made from a real session.
 //!
 //! [`UiTree::start_recording`] keeps every input event the tree is given (pointer,
-//! wheel, keys, text, IME composition and reconversion, and modifiers) with the
+//! wheel, pinch, keys, text, IME composition and reconversion, and modifiers) with the
 //! tree's clock. A
 //! [`Recording`] is saved as text, one step per line, so it can be read, edited and
 //! checked in next to a test:
@@ -11,6 +11,7 @@
 //! 0.000 move 120 34
 //! 0.016 down primary 120 34
 //! 0.081 up primary 120 34
+//! 0.300 magnify 120 34 0.25
 //! 0.502 key Char('s') cmd
 //! 0.900 text "山田"
 //! 1.000 compose "やまだ" 9 9
@@ -47,6 +48,7 @@ impl Step {
                 | Event::PointerUp { .. }
                 | Event::PointerLeave
                 | Event::Wheel { .. }
+                | Event::Magnify { .. }
                 | Event::KeyDown { .. }
                 | Event::Text(_)
                 | Event::Composition { .. }
@@ -181,6 +183,11 @@ pub fn step_line(step: &Step) -> Option<String> {
             line.push(' ');
             point(&mut line, *delta);
         }
+        Event::Magnify { pos, delta } => {
+            line.push_str("magnify ");
+            point(&mut line, *pos);
+            let _ = write!(line, " {}", number(*delta));
+        }
         Event::KeyDown { key, modifiers } => {
             let _ = write!(line, "key {key:?} {}", modifier_names(*modifiers));
         }
@@ -286,6 +293,10 @@ fn parse_step(line: &str) -> Result<Step, String> {
         "wheel" => Event::Wheel {
             pos: point(0)?,
             delta: point(2)?,
+        },
+        "magnify" => Event::Magnify {
+            pos: point(0)?,
+            delta: float(2)?,
         },
         "key" => {
             // The key comes first and may hold a quoted space (`Char(' ')`).

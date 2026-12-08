@@ -1232,3 +1232,39 @@ fn incomplete_compounds_are_not_accepted_as_a_shorter_selector() {
         assert!(StyleSheet::parse(&source).is_err(), "{selector}");
     }
 }
+
+#[test]
+fn cursor_takes_each_pointer_kind_and_rejects_others() {
+    use noa_gpui_core::Cursor;
+    let sheet = StyleSheet::default();
+    let kinds = [
+        ("default", Cursor::Default),
+        ("pointer", Cursor::Pointer),
+        ("text", Cursor::Text),
+        ("crosshair", Cursor::Crosshair),
+        ("move", Cursor::Move),
+        ("grab", Cursor::Grab),
+        ("grabbing", Cursor::Grabbing),
+        ("not-allowed", Cursor::NotAllowed),
+        ("ew-resize", Cursor::EwResize),
+        ("ns-resize", Cursor::NsResize),
+        ("nwse-resize", Cursor::NwseResize),
+        ("nesw-resize", Cursor::NeswResize),
+        ("col-resize", Cursor::ColResize),
+        ("row-resize", Cursor::RowResize),
+    ];
+    for (name, cursor) in kinds {
+        let patch = sheet.parse_inline(&format!("cursor: {name}")).unwrap();
+        assert_eq!(patch.cursor, Some(cursor), "{name}");
+        assert!(
+            !patch.affects_layout_differently(&StylePatch::EMPTY),
+            "{name} is not layout"
+        );
+    }
+    let error = sheet.parse_inline("cursor: hand").unwrap_err();
+    assert!(
+        error.to_string().contains("invalid cursor: hand"),
+        "{error}"
+    );
+    assert!(StyleSheet::parse("Button { cursor: zoom-in; }").is_err());
+}
