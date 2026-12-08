@@ -58,7 +58,6 @@ impl NotificationCenter {
         self.items.iter().filter(|n| !n.read).count()
     }
 
-    #[cfg(test)]
     pub fn is_open(&self) -> bool {
         self.panel.is_some()
     }

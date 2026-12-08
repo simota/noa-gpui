@@ -1,15 +1,17 @@
 use noa_gpui_core::style::{
-    AlignItems, Display, FlexDirection, GridTemplateComponent, JustifyContent, Rect as LayoutRect,
-    Size as LayoutSize, fr, length, percent,
+    AlignItems, Display, FlexDirection, FlexWrap, GridTemplateComponent, JustifyContent, Position,
+    Rect as LayoutRect, Size as LayoutSize, auto, fr, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Alert, Badge, Button, ButtonClicked, ButtonStyle, Container, Label, MenuBar, MenuBarChosen,
-    MenuBarMenu, MenuItem, OutlineItem, OutlineView, RowSelectionChanged, SearchField,
-    SelectionMode, TableColumn, TableView, TextArea, TextChanged, WindowEvent, WindowManager,
-    menu_item,
+    Alert, Badge, Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Desktop,
+    InnerWindow, Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem, OutlineItem, OutlineView,
+    RowSelectionChanged, ScrollView, SearchField, SelectionMode, TableColumn, TableView, TextArea,
+    TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WindowEvent, WindowManager,
+    WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
-    Appearance, Design, Event, Message, OverlayDismissed, Role, Style, UiTree, WidgetId,
+    Appearance, Design, Event, Key, Message, OverlayDismissed, Role, Shortcut, Style, Theme,
+    UiTree, WidgetId, WindowCorner,
 };
 use noa_gpui_scene::{Color, Rect, Size};
 use noa_gpui_text::TextStore;
@@ -67,10 +69,13 @@ const FOLDERS: [(&str, &[File]); 4] = [
     ),
 ];
 
+/// The folder the Finder opens on: Documents.
+const START_FOLDER: usize = 1;
+
 const NOTES: [(&str, &str); 3] = [
     (
         "Welcome",
-        "This is a tiny desktop running inside one window.\n\nDrag windows by their title bars, resize them from the edges, and send them to the dock with the yellow button.",
+        "This is a tiny desktop running inside one window.\n\nDrag windows by their title bars, resize them from the edges, and minimize them with the yellow button: they wait on the Minimized shelf above the dock.\n\nCtrl+F2 moves the keyboard to the menu bar, Ctrl+F3 to the dock and F6 between them and the front window.",
     ),
     ("Groceries", "Milk\nBread\nCoffee beans\nApples"),
     (
@@ -79,6 +84,7 @@ const NOTES: [(&str, &str); 3] = [
     ),
 ];
 
+/// After "Default", the design's own accent.
 const ACCENTS: [(&str, u32); 5] = [
     ("Blue", 0x2f6fde),
     ("Purple", 0x8e5bd8),
@@ -92,6 +98,23 @@ const KEYS: [&str; 20] = [
     "=",
 ];
 
+const DIVIDE_BY_ZERO: &str = "Cannot divide by zero";
+const TOO_LARGE: &str = "Result too large";
+
+/// Below this width the dock leaves out its window count, which its buttons also say.
+const NARROW: f32 = 600.0;
+/// Space kept between a window fitted to the desktop and the desktop's edges.
+const FIT_MARGIN: f32 = 8.0;
+const FOCUS_MENU_BAR: Shortcut = Shortcut {
+    ctrl: true,
+    ..Shortcut::key(Key::F2)
+};
+const FOCUS_DOCK: Shortcut = Shortcut {
+    ctrl: true,
+    ..Shortcut::key(Key::F3)
+};
+const NEXT_AREA: Shortcut = Shortcut::key(Key::F6);
+
 #[derive(Debug, Default)]
 struct Calculator {
     entry: String,
@@ -99,6 +122,8 @@ struct Calculator {
     op: Option<char>,
     /// The next digit starts a new number (after an operator or `=`).
     fresh: bool,
+    /// Shown instead of the number until a digit or C starts again.
+    error: Option<&'static str>,
 }
 
 impl Calculator {
@@ -107,7 +132,9 @@ impl Calculator {
     }
 
     fn display(&self) -> String {
-        if self.entry.is_empty() {
+        if let Some(error) = self.error {
+            error.into()
+        } else if self.entry.is_empty() {
             "0".into()
         } else {
             self.entry.clone()
@@ -115,18 +142,22 @@ impl Calculator {
     }
 
     fn set(&mut self, value: f64) {
-        self.entry = if value.is_finite() {
+        if value.is_finite() {
             // Up to 10 significant decimals, without trailing zeros.
             let text = format!("{value:.10}");
-            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+            self.entry = text.trim_end_matches('0').trim_end_matches('.').to_owned();
         } else {
-            "Error".into()
-        };
+            self.error = Some(TOO_LARGE);
+        }
     }
 
     fn apply(&mut self) {
         if let (Some(left), Some(op)) = (self.left.take(), self.op.take()) {
             let right = self.value();
+            if op == '÷' && right == 0.0 {
+                self.error = Some(DIVIDE_BY_ZERO);
+                return;
+            }
             self.set(match op {
                 '+' => left + right,
                 '−' => left - right,
@@ -137,6 +168,14 @@ impl Calculator {
     }
 
     fn press(&mut self, key: &str) {
+        if self.error.is_some() {
+            // Only a new number or C goes on from an error; the error is no operand.
+            let digit = key == "." || key.chars().all(|c| c.is_ascii_digit());
+            if !digit && key != "C" {
+                return;
+            }
+            *self = Self::default();
+        }
         match key {
             "C" => *self = Self::default(),
             "±" => {
@@ -156,12 +195,14 @@ impl Calculator {
             }
             "+" | "−" | "×" | "÷" => {
                 self.apply();
-                self.left = Some(self.value());
-                self.op = key.chars().next();
-                self.fresh = true;
+                if self.error.is_none() {
+                    self.left = Some(self.value());
+                    self.op = key.chars().next();
+                    self.fresh = true;
+                }
             }
             digit => {
-                if self.fresh || self.entry == "Error" {
+                if self.fresh {
                     self.entry.clear();
                     self.fresh = false;
                 }
@@ -179,22 +220,129 @@ impl Calculator {
     }
 }
 
+/// The calculator key a typed character stands for.
+fn calculator_char(c: char) -> Option<&'static str> {
+    let key = match c {
+        '-' => "−",
+        '*' | 'x' | 'X' => "×",
+        '/' => "÷",
+        c => {
+            return KEYS
+                .iter()
+                .copied()
+                .find(|k| k.len() == 1 && k.starts_with(c));
+        }
+    };
+    Some(key)
+}
+
+/// One Notes window. The notes themselves are [`MiniOs::notes`], shared by every Notes
+/// window.
+#[derive(Debug, Clone, Copy)]
+struct NotesWindow {
+    list: WidgetId,
+    area: WidgetId,
+    search: WidgetId,
+    new: WidgetId,
+    delete: WidgetId,
+    /// Says why the list is empty.
+    empty: WidgetId,
+    /// `None` when no note is shown.
+    current: Option<usize>,
+}
+
+impl NotesWindow {
+    fn query(&self, tree: &UiTree) -> String {
+        tree.get::<SearchField>(self.search)
+            .map(|f| f.text().trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// After notes were added or removed: lists them again with the search applied, and
+    /// shows the current note, or the first one listed when it is not.
+    fn refresh(&mut self, tree: &mut UiTree, notes: &[String]) {
+        let titles = note_titles(notes);
+        let query = self.query(tree);
+        let found: Vec<bool> = notes.iter().map(|t| holds_words(t, &query)).collect();
+        tree.update::<TableView, _>(self.list, |t, cx| {
+            t.set_data(cx, titles);
+            if query.is_empty() {
+                t.clear_filter(cx);
+            } else {
+                t.set_filter(cx, move |_, row| found.get(row).is_none_or(|&f| f));
+            }
+        });
+        let table = tree.get::<TableView>(self.list);
+        let current = (self.current)
+            .filter(|&r| table.is_some_and(|t| t.is_row_shown(r)))
+            .or_else(|| table.and_then(|t| t.displayed_rows().first().copied()));
+        self.show(tree, notes, current);
+    }
+
+    /// Shows note `row` in the editor and selects it in the list; with no note, Delete
+    /// has nothing to act on.
+    fn show(&mut self, tree: &mut UiTree, notes: &[String], row: Option<usize>) {
+        self.current = row.filter(|&r| r < notes.len());
+        let current = self.current;
+        let text = current.map_or(String::new(), |r| notes[r].clone());
+        if tree
+            .get::<TextArea>(self.area)
+            .is_some_and(|a| a.text() != text)
+        {
+            tree.update::<TextArea, _>(self.area, |a, cx| a.set_text(cx, text));
+        }
+        tree.update::<TableView, _>(self.list, |t, cx| t.select_rows(cx, current));
+        if current.is_none() && tree.focused() == Some(self.delete) {
+            tree.set_focus(Some(self.new));
+        }
+        tree.set_enabled(self.delete, current.is_some());
+        let listed = tree
+            .get::<TableView>(self.list)
+            .is_some_and(|t| !t.displayed_rows().is_empty());
+        let message = if notes.is_empty() {
+            "No notes yet. Press New, or start typing in the editor.".to_owned()
+        } else {
+            format!(
+                "No notes match “{}”. Clear the search, or press New.",
+                self.query(tree)
+            )
+        };
+        set_label(tree, self.empty, message);
+        tree.set_hidden(self.empty, listed);
+    }
+}
+
+/// How far the notes changed, and so how much each Notes window shows again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotesSync {
+    /// The text of a note, not its title.
+    Text,
+    /// Titles, with the same notes in the same order.
+    Titles,
+    /// Notes were added or removed.
+    Rows,
+}
+
+/// A note just deleted, which the toast's Undo puts back.
+#[derive(Debug)]
+struct Deleted {
+    toast: WidgetId,
+    row: usize,
+    text: String,
+    window: WidgetId,
+}
+
 enum App {
     Finder {
         sidebar: WidgetId,
         search: WidgetId,
         table: WidgetId,
+        /// Says why the table is empty.
+        empty: WidgetId,
+        /// The folder the table lists, as in [`FOLDERS`].
+        folder: usize,
     },
-    Notes {
-        list: WidgetId,
-        area: WidgetId,
-        search: WidgetId,
-        new: WidgetId,
-        delete: WidgetId,
-        texts: Vec<String>,
-        /// `None` when no note is shown.
-        current: Option<usize>,
-    },
+    Notes(NotesWindow),
     Calculator {
         display: WidgetId,
         keys: Vec<WidgetId>,
@@ -203,6 +351,7 @@ enum App {
     Settings {
         designs: [WidgetId; Design::ALL.len()],
         appearance: [WidgetId; 2],
+        /// "Default", then [`ACCENTS`].
         accents: Vec<WidgetId>,
     },
 }
@@ -212,15 +361,41 @@ impl App {
     fn name(&self) -> &'static str {
         match self {
             App::Finder { .. } => "Finder",
-            App::Notes { .. } => "Notes",
+            App::Notes(_) => "Notes",
             App::Calculator { .. } => "Calculator",
             App::Settings { .. } => "Settings",
+        }
+    }
+
+    fn owns(&self, id: WidgetId) -> bool {
+        match self {
+            App::Finder {
+                sidebar,
+                search,
+                table,
+                ..
+            } => [*sidebar, *search, *table].contains(&id),
+            App::Notes(w) => [w.list, w.area, w.search, w.new, w.delete].contains(&id),
+            App::Calculator { keys, .. } => keys.contains(&id),
+            App::Settings {
+                designs,
+                appearance,
+                accents,
+            } => designs.contains(&id) || appearance.contains(&id) || accents.contains(&id),
         }
     }
 }
 
 /// The diameter of the dot below a running app's button.
 const RUNNING_DOT: f32 = 5.0;
+
+/// What the menus, the dock's count and the shelf of minimized windows show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Chrome {
+    active: bool,
+    open: usize,
+    minimized: usize,
+}
 
 pub struct MiniOs {
     tree: UiTree,
@@ -232,12 +407,19 @@ pub struct MiniOs {
     running: Vec<WidgetId>,
     status: WidgetId,
     apps: Vec<(WidgetId, App)>,
+    /// Shared by every Notes window.
+    notes: Vec<String>,
+    notes_opened: usize,
+    deleted: Option<Deleted>,
     about: Option<WidgetId>,
     notifications: NotificationCenter,
     bell: WidgetId,
     badge: WidgetId,
     unread_shown: usize,
     switcher: Switcher,
+    chrome: Option<Chrome>,
+    /// The viewport the windows were last fitted to.
+    fitted: Option<Size>,
     meter: Meter,
 }
 
@@ -250,6 +432,11 @@ fn column(gap: f32, padding: f32) -> Style {
         },
         padding: LayoutRect::length(padding),
         flex_grow: 1.0,
+        // As small as the window: what does not fit scrolls rather than spilling out.
+        min_size: LayoutSize {
+            width: length(0.0),
+            height: length(0.0),
+        },
         ..Default::default()
     }
 }
@@ -264,6 +451,75 @@ fn row(gap: f32) -> Style {
         },
         ..Default::default()
     }
+}
+
+/// Takes the space its parent has left along the parent's direction.
+fn grow() -> Style {
+    Style {
+        flex_grow: 1.0,
+        flex_basis: length(0.0),
+        min_size: LayoutSize {
+            width: length(0.0),
+            height: length(0.0),
+        },
+        ..Default::default()
+    }
+}
+
+/// A [`ScrollView`] that takes the space left and stacks its content, which keeps its
+/// own height and so scrolls when taller.
+fn scrolling() -> Style {
+    Style {
+        flex_direction: FlexDirection::Column,
+        ..grow()
+    }
+}
+
+/// Muted text laid over the top of a list in `parent`, saying why the list is empty,
+/// as the Notification Center says "No Notifications". Hidden while the list has rows.
+fn empty_state(tree: &mut UiTree, parent: WidgetId, top: f32) -> WidgetId {
+    let holder = tree.insert(
+        Some(parent),
+        Container::new(Style {
+            position: Position::Absolute,
+            inset: LayoutRect {
+                left: length(10.0),
+                right: length(10.0),
+                top: length(top),
+                bottom: auto(),
+            },
+            ..Default::default()
+        }),
+    );
+    tree.insert(Some(holder), Label::new("").color(Role::Muted).wrap(true));
+    tree.set_hidden(holder, true);
+    holder
+}
+
+/// Sets the text of the label in an [`empty_state`].
+fn set_label(tree: &mut UiTree, holder: WidgetId, text: String) {
+    let Some(&label) = tree.children(holder).first() else {
+        return;
+    };
+    if tree.get::<Label>(label).is_some_and(|l| l.text() != text) {
+        tree.update::<Label, _>(label, |l, cx| l.set_text(cx, text));
+    }
+}
+
+/// `frame` (desktop coordinates) moved and shrunk, no more than needed, to lie inside
+/// `area` with a margin.
+fn fit(frame: Rect, area: Size) -> Rect {
+    let width = frame
+        .width
+        .min(area.width - 2.0 * FIT_MARGIN)
+        .max(WINDOW_MIN_SIZE.width);
+    let height = frame
+        .height
+        .min(area.height - 2.0 * FIT_MARGIN)
+        .max(WINDOW_MIN_SIZE.height);
+    let x = frame.x.min(area.width - width - FIT_MARGIN).max(0.0);
+    let y = frame.y.min(area.height - height - FIT_MARGIN).max(0.0);
+    Rect::new(x, y, width, height)
 }
 
 /// A note's title: its first line that is not blank.
@@ -287,19 +543,6 @@ fn holds_words(text: &str, query: &str) -> bool {
         .all(|word| text.contains(&word.to_lowercase()))
 }
 
-fn show_note(
-    tree: &mut UiTree,
-    (list, area): (WidgetId, WidgetId),
-    texts: &[String],
-    current: &mut Option<usize>,
-    row: Option<usize>,
-) {
-    *current = row.filter(|&r| r < texts.len());
-    let text = current.map_or(String::new(), |r| texts[r].clone());
-    tree.update::<TextArea, _>(area, |a, cx| a.set_text(cx, text));
-    tree.update::<TableView, _>(list, |t, cx| t.select_rows(cx, *current));
-}
-
 fn files(folder: usize) -> Vec<Vec<String>> {
     FOLDERS[folder]
         .1
@@ -313,6 +556,58 @@ fn files(folder: usize) -> Vec<Vec<String>> {
             ]
         })
         .collect()
+}
+
+/// The menus as they are while `chrome` holds: the Window menu's commands are enabled
+/// only with a window to act on, and each shows its shortcut.
+fn menus(chrome: Chrome, glyphs: bool) -> Vec<MenuBarMenu> {
+    let active = chrome.active;
+    let shown = chrome.open > chrome.minimized;
+    let switch = if glyphs { "⌥Tab" } else { "Ctrl+Tab" };
+    let apps = APPS
+        .iter()
+        .map(|a| MenuItem::new(*a))
+        .chain([
+            MenuItem::separator(),
+            MenuItem::new("New Finder Window"),
+            MenuItem::new("New Notes Window"),
+        ])
+        .collect();
+    vec![
+        MenuBarMenu::new(
+            "noa",
+            vec![
+                MenuItem::new("About This Mini OS"),
+                MenuItem::separator(),
+                MenuItem::new("Settings…"),
+                MenuItem::separator(),
+                MenuItem::new("Notification Center"),
+                MenuItem::new("Send Test Notification"),
+            ],
+        ),
+        MenuBarMenu::new("Apps", apps),
+        MenuBarMenu::new(
+            "Window",
+            vec![
+                MenuItem::new("Minimize")
+                    .enabled(active)
+                    .shortcut(Shortcut::command('m').label(glyphs)),
+                MenuItem::new("Zoom").enabled(active),
+                MenuItem::new("Close")
+                    .enabled(active)
+                    .shortcut(Shortcut::command('w').label(glyphs)),
+                MenuItem::separator(),
+                MenuItem::new("Minimize All").enabled(shown),
+                MenuItem::new("Switch Windows…")
+                    .enabled(chrome.open > 0)
+                    .shortcut(switch),
+                MenuItem::separator(),
+                MenuItem::new("Focus Menu Bar").shortcut(FOCUS_MENU_BAR.label(glyphs)),
+                MenuItem::new("Focus Dock").shortcut(FOCUS_DOCK.label(glyphs)),
+                MenuItem::new("Focus Next Area").shortcut(NEXT_AREA.label(glyphs)),
+            ],
+        ),
+    ]
 }
 
 impl MiniOs {
@@ -331,31 +626,12 @@ impl MiniOs {
             })
             .background(Role::Background),
         );
-        let menus = vec![
-            MenuBarMenu::new(
-                "noa",
-                vec![
-                    MenuItem::new("About This Mini OS"),
-                    MenuItem::separator(),
-                    MenuItem::new("Settings…"),
-                    MenuItem::separator(),
-                    MenuItem::new("Notification Center"),
-                    MenuItem::new("Send Test Notification"),
-                ],
-            ),
-            MenuBarMenu::new("Apps", APPS.iter().map(|a| MenuItem::new(*a)).collect()),
-            MenuBarMenu::new(
-                "Window",
-                vec![
-                    MenuItem::new("Minimize"),
-                    MenuItem::new("Zoom"),
-                    MenuItem::new("Close"),
-                    MenuItem::separator(),
-                    MenuItem::new("Minimize All"),
-                    MenuItem::new("Switch Windows…"),
-                ],
-            ),
-        ];
+        let chrome = Chrome {
+            active: false,
+            open: 0,
+            minimized: 0,
+        };
+        let menus = menus(chrome, tree.shortcut_glyphs());
         let menu_bar = tree.insert(Some(root), MenuBar::new(menus.clone()));
         tree.set_accessible_label(menu_bar, "App menus");
         let manager = WindowManager::new(
@@ -371,12 +647,18 @@ impl MiniOs {
                 ..Default::default()
             },
         );
+        // On a narrow screen the dock goes onto more lines rather than off the edges.
         let bar = tree.insert(
             Some(root),
             Container::new(Style {
                 justify_content: JustifyContent::CENTER,
+                flex_wrap: FlexWrap::Wrap,
                 padding: LayoutRect::length(8.0),
                 flex_shrink: 0.0,
+                gap: LayoutSize {
+                    width: length(8.0),
+                    height: length(6.0),
+                },
                 ..row(8.0)
             })
             .background(Role::Surface),
@@ -450,12 +732,20 @@ impl MiniOs {
             running,
             status,
             apps: Vec::new(),
+            notes: NOTES
+                .iter()
+                .map(|(title, body)| format!("{title}\n{body}"))
+                .collect(),
+            notes_opened: 0,
+            deleted: None,
             about: None,
             notifications: NotificationCenter::default(),
             bell,
             badge,
             unread_shown: 0,
             switcher: Switcher::default(),
+            chrome: None,
+            fitted: None,
         };
         os.launch("Finder");
         os.launch("Notes");
@@ -466,31 +756,45 @@ impl MiniOs {
             "Welcome",
             "Press ⌥Tab (Ctrl+Tab elsewhere) to switch windows.",
         );
-        os.sync_badge();
+        os.after_input();
         os
     }
 
-    /// Calculator and Settings have a single window, which comes forward.
+    /// The dock and the Apps menu bring the app's front window forward (restoring it if
+    /// minimized), and open one only when the app has none.
+    fn open_app(&mut self, app: &str) {
+        let front = self.manager.windows().into_iter().rev().find(|&window| {
+            self.apps
+                .iter()
+                .any(|(w, a)| *w == window && a.name() == app)
+        });
+        match front {
+            Some(window) => self.manager.activate(&mut self.tree, window),
+            None => self.launch(app),
+        }
+    }
+
+    /// Opens a window of `app`. Calculator and Settings have a single window, which
+    /// comes forward.
     fn launch(&mut self, app: &str) {
         let single = matches!(app, "Calculator" | "Settings");
-        let existing = self.apps.iter().find(|(_, a)| {
-            matches!(
-                (app, a),
-                ("Calculator", App::Calculator { .. }) | ("Settings", App::Settings { .. })
-            )
-        });
+        let existing = self.apps.iter().find(|(_, a)| a.name() == app);
         if let (true, Some(&(window, _))) = (single, existing) {
             self.manager.activate(&mut self.tree, window);
             return;
         }
         let n = self.apps.len() as f32;
+        // Inside the desktop once it has a size; the first windows are fitted when it
+        // is laid out.
+        let desktop = self.desktop_rect();
+        let area = Size::new(desktop.width, desktop.height - DESKTOP_DOCK);
         let at = |w: f32, h: f32| {
-            Some(Rect::new(
-                40.0 + (n % 5.0) * 120.0,
-                24.0 + (n % 5.0) * 56.0,
-                w,
-                h,
-            ))
+            let frame = Rect::new(40.0 + (n % 5.0) * 120.0, 24.0 + (n % 5.0) * 56.0, w, h);
+            Some(if desktop.width > 0.0 {
+                fit(frame, area)
+            } else {
+                frame
+            })
         };
         let tree = &mut self.tree;
         let (window, state) = match app {
@@ -513,21 +817,41 @@ impl MiniOs {
                     .sidebar()
                     .selection_mode(SelectionMode::Single)
                     .width(150.0)
-                    .height(260.0),
+                    .fill_height(),
                 );
                 tree.set_accessible_label(sidebar, "Sidebar");
+                // Item 0 is the "Favorites" group; the folders follow.
+                tree.update::<OutlineView, _>(sidebar, |o, cx| {
+                    o.select_item(cx, Some(START_FOLDER + 1));
+                });
                 let content = tree.insert(
                     Some(body),
                     Container::new(Style {
                         align_items: AlignItems::END,
+                        min_size: LayoutSize {
+                            width: length(0.0),
+                            height: length(0.0),
+                        },
                         ..column(6.0, 6.0)
                     }),
                 );
                 let search =
                     tree.insert(Some(content), SearchField::new("Search this folder", 180.0));
                 tree.set_accessible_label(search, "Search files");
-                let table = tree.insert(
+                let frame = tree.insert(
                     Some(content),
+                    Container::new(Style {
+                        flex_direction: FlexDirection::Column,
+                        position: Position::Relative,
+                        size: LayoutSize {
+                            width: percent(1.0),
+                            height: auto(),
+                        },
+                        ..grow()
+                    }),
+                );
+                let table = tree.insert(
+                    Some(frame),
                     TableView::new(
                         vec![
                             TableColumn::new("Name", 170.0).hideable(false),
@@ -536,76 +860,118 @@ impl MiniOs {
                             // Shown from the header's menu (right-click a title).
                             TableColumn::new("Date Modified", 110.0).hidden(true),
                         ],
-                        files(1),
+                        files(START_FOLDER),
                     )
                     .column_chooser(true)
-                    .width(354.0)
-                    .height(224.0),
+                    .fill_height(),
                 );
                 tree.set_accessible_label(table, "Files");
+                let empty = empty_state(tree, frame, 34.0);
                 (
                     window,
                     App::Finder {
                         sidebar,
                         search,
                         table,
+                        empty,
+                        folder: START_FOLDER,
                     },
                 )
             }
             "Notes" => {
-                let window = self.manager.open(tree, "Notes", at(470.0, 300.0));
-                let body = tree.insert(
-                    Some(window),
+                self.notes_opened += 1;
+                let title = match self.notes_opened {
+                    1 => "Notes".to_owned(),
+                    n => format!("Notes {n}"),
+                };
+                let window = self.manager.open(tree, &title, at(470.0, 300.0));
+                let body = tree.insert(Some(window), Container::new(column(8.0, 8.0)));
+                // In reading order, which is also the Tab order: the search and the
+                // buttons, then the list, then the note.
+                let toolbar = tree.insert(
+                    Some(body),
+                    Container::new(Style {
+                        flex_shrink: 0.0,
+                        ..row(6.0)
+                    }),
+                );
+                let search = tree.insert(Some(toolbar), SearchField::new("Search", 140.0));
+                tree.set_accessible_label(search, "Search notes");
+                tree.insert(
+                    Some(toolbar),
                     Container::new(Style {
                         flex_grow: 1.0,
-                        align_items: AlignItems::START,
-                        padding: LayoutRect::length(8.0),
-                        ..row(8.0)
+                        ..Default::default()
+                    }),
+                );
+                let new = tree.insert(Some(toolbar), Button::new("New"));
+                let delete = tree.insert(Some(toolbar), Button::new("Delete"));
+                let main = tree.insert(
+                    Some(body),
+                    Container::new(Style {
+                        align_items: AlignItems::STRETCH,
+                        ..Style {
+                            gap: row(8.0).gap,
+                            ..grow()
+                        }
                     }),
                 );
                 let side = tree.insert(
-                    Some(body),
+                    Some(main),
                     Container::new(Style {
-                        flex_grow: 0.0,
-                        ..column(6.0, 0.0)
+                        flex_direction: FlexDirection::Column,
+                        position: Position::Relative,
+                        flex_shrink: 0.0,
+                        size: LayoutSize {
+                            width: length(140.0),
+                            height: auto(),
+                        },
+                        ..Default::default()
                     }),
                 );
-                let search = tree.insert(Some(side), SearchField::new("Search", 140.0));
-                tree.set_accessible_label(search, "Search notes");
-                let texts: Vec<String> = NOTES
-                    .iter()
-                    .map(|(title, body)| format!("{title}\n{body}"))
-                    .collect();
                 let list = tree.insert(
                     Some(side),
-                    TableView::new(vec![TableColumn::new("Notes", 130.0)], note_titles(&texts))
-                        .selection_mode(SelectionMode::Single)
-                        .width(140.0)
-                        .height(180.0),
+                    TableView::new(
+                        vec![TableColumn::new("Notes", 130.0)],
+                        note_titles(&self.notes),
+                    )
+                    .selection_mode(SelectionMode::Single)
+                    .width(140.0)
+                    .fill_height(),
                 );
                 tree.set_accessible_label(list, "Notes");
-                let buttons = tree.insert(Some(side), Container::new(row(6.0)));
-                let new = tree.insert(Some(buttons), Button::new("New"));
-                let delete = tree.insert(Some(buttons), Button::new("Delete"));
-                let area = tree.insert(
-                    Some(body),
-                    TextArea::new("Write a note…").width(300.0).min_lines(10),
+                let empty = empty_state(tree, side, 34.0);
+                // A long note scrolls; a short one still fills the space.
+                let scroll = tree.insert(Some(main), ScrollView::new(scrolling()));
+                let editor = tree.insert(
+                    Some(scroll),
+                    Container::new(Style {
+                        align_items: AlignItems::STRETCH,
+                        flex_shrink: 0.0,
+                        size: LayoutSize {
+                            width: percent(1.0),
+                            height: auto(),
+                        },
+                        min_size: LayoutSize {
+                            width: length(0.0),
+                            height: percent(1.0),
+                        },
+                        ..Default::default()
+                    }),
                 );
+                let area = tree.insert(Some(editor), TextArea::new("Write a note…").min_lines(6));
                 tree.set_accessible_label(area, "Note");
-                let mut current = None;
-                show_note(tree, (list, area), &texts, &mut current, Some(0));
-                (
-                    window,
-                    App::Notes {
-                        list,
-                        area,
-                        search,
-                        new,
-                        delete,
-                        texts,
-                        current,
-                    },
-                )
+                let mut notes = NotesWindow {
+                    list,
+                    area,
+                    search,
+                    new,
+                    delete,
+                    empty,
+                    current: Some(0),
+                };
+                notes.refresh(tree, &self.notes);
+                (window, App::Notes(notes))
             }
             "Calculator" => {
                 let window = self.manager.open(tree, "Calculator", at(230.0, 300.0));
@@ -650,34 +1016,45 @@ impl MiniOs {
                 )
             }
             _ => {
-                let window = self.manager.open(tree, "Settings", at(340.0, 300.0));
-                let body = tree.insert(Some(window), Container::new(column(10.0, 14.0)));
-                tree.insert(Some(body), Label::new("Style").weight(600));
-                let styles = tree.insert(
-                    Some(body),
+                let window = self.manager.open(tree, "Settings", at(360.0, 430.0));
+                // Every choice stays reachable in a window made smaller than its content.
+                let scroll = tree.insert(Some(window), ScrollView::new(scrolling()));
+                let body = tree.insert(
+                    Some(scroll),
                     Container::new(Style {
-                        flex_wrap: noa_gpui_core::style::FlexWrap::Wrap,
-                        ..row(8.0)
+                        size: LayoutSize {
+                            width: percent(1.0),
+                            height: auto(),
+                        },
+                        flex_grow: 0.0,
+                        flex_shrink: 0.0,
+                        ..column(10.0, 14.0)
                     }),
                 );
+                let wrapping = || {
+                    Container::new(Style {
+                        flex_wrap: FlexWrap::Wrap,
+                        gap: LayoutSize {
+                            width: length(8.0),
+                            height: length(8.0),
+                        },
+                        ..row(8.0)
+                    })
+                };
+                tree.insert(Some(body), Label::new("Style").weight(600));
+                let styles = tree.insert(Some(body), wrapping());
                 let designs = Design::ALL.map(|d| tree.insert(Some(styles), Button::new(d.name())));
                 tree.insert(Some(body), Label::new("Appearance").weight(600));
-                let modes = tree.insert(Some(body), Container::new(row(8.0)));
+                let modes = tree.insert(Some(body), wrapping());
                 let appearance = [
                     tree.insert(Some(modes), Button::new("Light")),
                     tree.insert(Some(modes), Button::new("Dark")),
                 ];
                 tree.insert(Some(body), Label::new("Accent color").weight(600));
-                let colors = tree.insert(
-                    Some(body),
-                    Container::new(Style {
-                        flex_wrap: noa_gpui_core::style::FlexWrap::Wrap,
-                        ..row(8.0)
-                    }),
-                );
-                let accents = ACCENTS
-                    .iter()
-                    .map(|(name, _)| tree.insert(Some(colors), Button::new(*name)))
+                let colors = tree.insert(Some(body), wrapping());
+                let accents = std::iter::once("Default")
+                    .chain(ACCENTS.iter().map(|(name, _)| *name))
+                    .map(|name| tree.insert(Some(colors), Button::new(name)))
                     .collect();
                 (
                     window,
@@ -705,13 +1082,15 @@ impl MiniOs {
                         .set_autosave_name(*sidebar, format!("{name}.sidebar"));
                     self.tree.set_autosave_name(*table, format!("{name}.files"));
                 }
-                App::Notes { list, .. } => {
-                    self.tree.set_autosave_name(*list, format!("{name}.list"));
+                App::Notes(notes) => {
+                    self.tree
+                        .set_autosave_name(notes.list, format!("{name}.list"));
                 }
                 _ => {}
             }
         }
         self.apps.push((window, state));
+        self.sync_settings();
         self.update_status();
     }
 
@@ -741,18 +1120,56 @@ impl MiniOs {
         let kind = apps.iter().find(|(w, _)| *w == window).map(|(_, a)| a);
         Color::hex(match kind {
             Some(App::Finder { .. }) => 0x2f7de1,
-            Some(App::Notes { .. }) => 0xe0a526,
+            Some(App::Notes(_)) => 0xe0a526,
             Some(App::Calculator { .. }) => 0xe8762d,
             Some(App::Settings { .. }) => 0x7a7f8c,
             None => 0x5b6170,
         })
     }
 
+    fn chrome_state(&self) -> Chrome {
+        Chrome {
+            active: self.manager.active().is_some(),
+            open: self.apps.len(),
+            minimized: (self.apps.iter())
+                .filter(|(w, _)| self.manager.is_minimized(*w))
+                .count(),
+        }
+    }
+
+    /// The menus, the dock's count and the shelf of minimized windows follow the
+    /// windows.
+    fn sync_chrome(&mut self) {
+        let chrome = self.chrome_state();
+        if self.chrome == Some(chrome) {
+            return;
+        }
+        self.chrome = Some(chrome);
+        self.menus = menus(chrome, self.tree.shortcut_glyphs());
+        let menus = self.menus.clone();
+        self.tree
+            .update::<MenuBar, _>(self.menu_bar, |m, cx| m.set_menus(cx, menus));
+        let shelf = if chrome.minimized == 0 {
+            "Minimized windows appear here"
+        } else {
+            "Minimized:"
+        };
+        self.tree
+            .update::<Desktop, _>(self.manager.desktop(), |d, cx| {
+                d.set_dock_label(cx, Some(shelf.into()));
+            });
+        self.update_status();
+    }
+
     fn update_status(&mut self) {
-        let text = match self.apps.len() {
+        let chrome = self.chrome_state();
+        let mut text = match chrome.open {
             1 => "1 window open".to_owned(),
             n => format!("{n} windows open"),
         };
+        if chrome.minimized > 0 {
+            text.push_str(&format!(" · {} minimized", chrome.minimized));
+        }
         self.tree
             .update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
         for (i, app) in APPS.iter().enumerate() {
@@ -767,6 +1184,41 @@ impl MiniOs {
                 n => format!("{app}, {n} windows open"),
             };
             self.tree.set_accessible_label(self.launcher[i], label);
+        }
+    }
+
+    /// Each Settings button shows whether it is the current choice.
+    fn sync_settings(&mut self) {
+        let theme = self.tree.theme().clone();
+        let own = Theme::new(theme.design, theme.appearance).accent;
+        for (_, app) in &self.apps {
+            let App::Settings {
+                designs,
+                appearance,
+                accents,
+            } = app
+            else {
+                continue;
+            };
+            let chosen = designs
+                .iter()
+                .zip(Design::ALL.map(|d| d == theme.design))
+                .chain(
+                    appearance
+                        .iter()
+                        .zip([Appearance::Light, Appearance::Dark].map(|a| a == theme.appearance)),
+                )
+                .chain(
+                    accents.iter().zip(
+                        std::iter::once(own)
+                            .chain(ACCENTS.iter().map(|&(_, hex)| Color::hex(hex)))
+                            .map(|accent| accent == theme.accent),
+                    ),
+                );
+            for (&button, selected) in chosen {
+                self.tree
+                    .update::<Button, _>(button, |b, cx| b.set_selected(cx, selected));
+            }
         }
     }
 
@@ -794,7 +1246,7 @@ impl MiniOs {
         let active = self.manager.active();
         match label.as_str() {
             "About This Mini OS" => self.about(),
-            "Settings…" => self.launch("Settings"),
+            "Settings…" => self.open_app("Settings"),
             "Notification Center" => {
                 let desktop = self.desktop_rect();
                 self.notifications.toggle(&mut self.tree, text, desktop);
@@ -835,8 +1287,14 @@ impl MiniOs {
                     self.manager.minimize(&mut self.tree, window);
                 }
             }
-            app => self.launch(app),
+            "Focus Menu Bar" => self.focus_menu_bar(),
+            "Focus Dock" => self.focus_dock(),
+            "Focus Next Area" => self.focus_next_area(),
+            "New Finder Window" => self.launch("Finder"),
+            "New Notes Window" => self.launch("Notes"),
+            app => self.open_app(app),
         }
+        self.sync_chrome();
     }
 
     fn closed(&mut self, window: WidgetId) {
@@ -844,156 +1302,411 @@ impl MiniOs {
         self.update_status();
     }
 
-    fn app_message(&mut self, message: &Message) {
-        let source = message.source;
-        let clicked = message.downcast_ref::<ButtonClicked>().is_some();
-        let tree = &mut self.tree;
-        for (_, app) in &mut self.apps {
-            match app {
-                App::Finder { search, table, .. } if source == *search => {
-                    if let Some(TextChanged(query)) = message.downcast_ref() {
-                        tree.update::<TableView, _>(*table, |t, cx| t.set_filter_text(cx, query));
-                    }
-                    return;
+    fn focus_menu_bar(&mut self) {
+        self.tree.set_focus(Some(self.menu_bar));
+    }
+
+    fn focus_dock(&mut self) {
+        self.tree.set_focus(self.launcher.first().copied());
+    }
+
+    /// Back into the front window. Returns whether there is one.
+    fn focus_window(&mut self) -> bool {
+        let Some(window) = self.manager.active() else {
+            return false;
+        };
+        self.manager.activate(&mut self.tree, window);
+        true
+    }
+
+    fn in_dock(&self, id: WidgetId) -> bool {
+        id == self.bell || self.launcher.contains(&id)
+    }
+
+    /// The menu bar, then the dock, then the front window, and around again.
+    fn focus_next_area(&mut self) {
+        let focused = self.tree.focused();
+        if focused == Some(self.menu_bar) {
+            self.focus_dock();
+        } else if focused.is_some_and(|f| self.in_dock(f)) {
+            if !self.focus_window() {
+                self.focus_menu_bar();
+            }
+        } else {
+            self.focus_menu_bar();
+        }
+    }
+
+    /// Keys the screen takes before the tree: moving between the menu bar, the dock and
+    /// the front window, and typing into the Calculator. Returns whether `event` was
+    /// taken.
+    fn keyboard(&mut self, event: &Event) -> bool {
+        if let Event::KeyDown { key, modifiers } = event {
+            let plain = !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.meta);
+            let ctrl_only = modifiers.ctrl && !modifiers.alt && !modifiers.shift;
+            match key {
+                Key::F2 if ctrl_only => {
+                    self.focus_menu_bar();
+                    return true;
                 }
-                App::Finder { sidebar, table, .. } if source == *sidebar => {
-                    if message.downcast_ref::<RowSelectionChanged>().is_none() {
-                        return;
-                    }
-                    // Item 0 is the "Favorites" group; the folders follow.
-                    let folder = tree
-                        .get::<OutlineView>(*sidebar)
-                        .and_then(|o| o.selected_items().first().copied())
-                        .and_then(|item| item.checked_sub(1));
-                    if let Some(folder) = folder.filter(|&f| f < FOLDERS.len()) {
-                        tree.update::<TableView, _>(*table, |t, cx| t.set_data(cx, files(folder)));
-                    }
-                    return;
+                Key::F3 if ctrl_only => {
+                    self.focus_dock();
+                    return true;
                 }
-                App::Notes {
-                    list,
-                    area,
-                    search,
-                    new,
-                    delete,
-                    texts,
-                    current,
-                } => {
-                    let views = (*list, *area);
-                    if source == *area
-                        && let Some(TextChanged(text)) = message.downcast_ref()
-                    {
-                        let Some(row) = *current else { return };
-                        let retitled = note_title(&texts[row]) != note_title(text);
-                        texts[row] = text.clone();
-                        if retitled {
-                            // The first line is the title, so the list follows typing.
-                            let titles = note_titles(texts);
-                            tree.update::<TableView, _>(*list, |t, cx| {
-                                t.set_data_keeping_selection(cx, titles, |_, row| row)
-                            });
-                        }
-                        return;
-                    }
-                    if source == *list && message.downcast_ref::<RowSelectionChanged>().is_some() {
-                        let row = tree
-                            .get::<TableView>(*list)
-                            .and_then(|t| t.selected_rows().first().copied());
-                        if row.is_some() {
-                            show_note(tree, views, texts, current, row);
-                        }
-                        return;
-                    }
-                    if source == *search
-                        && let Some(TextChanged(query)) = message.downcast_ref()
-                    {
-                        // Search the current text of each note, so notes made after the
-                        // search starts are shown.
-                        let found: Vec<bool> =
-                            texts.iter().map(|t| holds_words(t, query)).collect();
-                        tree.update::<TableView, _>(*list, |t, cx| {
-                            if query.trim().is_empty() {
-                                t.clear_filter(cx);
-                            } else {
-                                t.set_filter(cx, move |_, row| found.get(row).is_none_or(|&f| f));
-                            }
-                        });
-                        let table = tree.get::<TableView>(*list);
-                        let shown =
-                            table.is_some_and(|t| current.is_some_and(|r| t.is_row_shown(r)));
-                        if !shown {
-                            let first = table.and_then(|t| t.displayed_rows().first().copied());
-                            show_note(tree, views, texts, current, first);
-                        }
-                        return;
-                    }
-                    if clicked && source == *new {
-                        texts.push(String::new());
-                        tree.update::<SearchField, _>(*search, |f, cx| f.set_text(cx, ""));
-                        let titles = note_titles(texts);
-                        tree.update::<TableView, _>(*list, |t, cx| {
-                            t.clear_filter(cx);
-                            t.set_data(cx, titles);
-                        });
-                        show_note(tree, views, texts, current, Some(texts.len() - 1));
-                        tree.set_focus(Some(*area));
-                        return;
-                    }
-                    if clicked && source == *delete {
-                        let Some(row) = *current else { return };
-                        // The next note shown takes its place, or the one before it.
-                        let next = tree.get::<TableView>(*list).and_then(|t| {
-                            let shown = t.displayed_rows();
-                            let pos = shown.iter().position(|&r| r == row)?;
-                            shown
-                                .get(pos + 1)
-                                .or(pos.checked_sub(1).and_then(|p| shown.get(p)))
-                                .copied()
-                        });
-                        texts.remove(row);
-                        let titles = note_titles(texts);
-                        tree.update::<TableView, _>(*list, |t, cx| t.set_data(cx, titles));
-                        let next = next.map(|r| if r > row { r - 1 } else { r });
-                        show_note(tree, views, texts, current, next);
-                        return;
-                    }
+                Key::F6 if plain => {
+                    self.focus_next_area();
+                    return true;
                 }
-                App::Calculator {
-                    display,
-                    keys,
-                    calc,
-                } if clicked => {
-                    if let Some(key) = keys.iter().position(|&k| k == source) {
-                        calc.press(KEYS[key]);
-                        let text = calc.display();
-                        tree.update::<Label, _>(*display, |l, cx| l.set_text(cx, text));
-                        return;
-                    }
-                }
-                App::Settings {
-                    designs,
-                    appearance,
-                    accents,
-                } if clicked => {
-                    let theme = tree.theme().clone();
-                    if let Some(design) = designs.iter().position(|&b| b == source) {
-                        tree.set_theme(theme.with_design(Design::ALL[design]));
-                        return;
-                    }
-                    if let Some(mode) = appearance.iter().position(|&b| b == source) {
-                        let appearance = [Appearance::Light, Appearance::Dark][mode];
-                        tree.set_theme(theme.with_appearance(appearance));
-                        return;
-                    }
-                    if let Some(accent) = accents.iter().position(|&b| b == source) {
-                        tree.set_theme(theme.with_accent(Color::hex(ACCENTS[accent].1)));
-                        return;
+                Key::Escape if plain => {
+                    let menu_closed = (self.tree.get::<MenuBar>(self.menu_bar))
+                        .is_some_and(|m| m.open_menu().is_none());
+                    let focused = self.tree.focused();
+                    let outside = (focused == Some(self.menu_bar) && menu_closed)
+                        || focused.is_some_and(|f| self.in_dock(f));
+                    if outside && !self.notifications.is_open() && self.focus_window() {
+                        return true;
                     }
                 }
                 _ => {}
             }
         }
+        self.calculator_keys(event)
     }
+
+    /// Digits, operators, Return (=), Backspace (⌫) and Escape (C) work the Calculator
+    /// while its window is in front and has the focus.
+    fn calculator_keys(&mut self, event: &Event) -> bool {
+        let Some(active) = self.manager.active() else {
+            return false;
+        };
+        let inside =
+            (self.tree.focused()).is_none_or(|f| self.tree.ancestors(f).any(|a| a == active));
+        if !inside || self.notifications.is_open() {
+            return false;
+        }
+        let Some(App::Calculator { display, calc, .. }) = self
+            .apps
+            .iter_mut()
+            .find_map(|(w, a)| (*w == active).then_some(a))
+        else {
+            return false;
+        };
+        let keys: Vec<&str> = match event {
+            Event::Text(typed) => {
+                match typed
+                    .chars()
+                    .map(calculator_char)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(keys) => keys,
+                    None => return false,
+                }
+            }
+            Event::KeyDown { key, modifiers }
+                if !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.meta) =>
+            {
+                match key {
+                    Key::Enter => vec!["="],
+                    Key::Backspace => vec!["⌫"],
+                    Key::Escape => vec!["C"],
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        for key in keys {
+            calc.press(key);
+        }
+        show_calculator(&mut self.tree, *display, calc);
+        true
+    }
+
+    fn app_message(&mut self, message: &Message) {
+        let source = message.source;
+        let clicked = message.downcast_ref::<ButtonClicked>().is_some();
+        let Some(index) = self.apps.iter().position(|(_, a)| a.owns(source)) else {
+            return;
+        };
+        let window = self.apps[index].0;
+        let tree = &mut self.tree;
+        match &mut self.apps[index].1 {
+            App::Finder { search, table, .. } => {
+                if source == *search
+                    && let Some(TextChanged(query)) = message.downcast_ref()
+                {
+                    tree.update::<TableView, _>(*table, |t, cx| t.set_filter_text(cx, query));
+                }
+                self.sync_finders();
+            }
+            App::Notes(notes) => {
+                let notes = *notes;
+                if source == notes.area
+                    && let Some(TextChanged(text)) = message.downcast_ref()
+                {
+                    self.note_edited(index, text);
+                } else if source == notes.list
+                    && message.downcast_ref::<RowSelectionChanged>().is_some()
+                {
+                    let row = tree
+                        .get::<TableView>(notes.list)
+                        .and_then(|t| t.selected_rows().first().copied());
+                    if row.is_some() {
+                        self.notes_window(index, |w, tree, all| w.show(tree, all, row));
+                    }
+                } else if source == notes.search && message.downcast_ref::<TextChanged>().is_some()
+                {
+                    self.notes_window(index, |w, tree, all| w.refresh(tree, all));
+                } else if clicked && source == notes.new {
+                    self.notes.push(String::new());
+                    let row = self.notes.len() - 1;
+                    self.tree
+                        .update::<SearchField, _>(notes.search, |f, cx| f.set_text(cx, ""));
+                    self.notes_window(index, |w, _, _| w.current = Some(row));
+                    self.sync_notes(NotesSync::Rows);
+                    self.tree.set_focus(Some(notes.area));
+                } else if clicked && source == notes.delete {
+                    self.delete_note(window, notes);
+                }
+            }
+            App::Calculator {
+                display,
+                keys,
+                calc,
+            } if clicked => {
+                if let Some(key) = keys.iter().position(|&k| k == source) {
+                    calc.press(KEYS[key]);
+                    show_calculator(tree, *display, calc);
+                }
+            }
+            App::Settings {
+                designs,
+                appearance,
+                accents,
+            } if clicked => {
+                let theme = tree.theme().clone();
+                if let Some(design) = designs.iter().position(|&b| b == source) {
+                    tree.set_theme(theme.with_design(Design::ALL[design]));
+                } else if let Some(mode) = appearance.iter().position(|&b| b == source) {
+                    let appearance = [Appearance::Light, Appearance::Dark][mode];
+                    tree.set_theme(theme.with_appearance(appearance));
+                } else if let Some(accent) = accents.iter().position(|&b| b == source) {
+                    let color = match accent.checked_sub(1) {
+                        Some(i) => Color::hex(ACCENTS[i].1),
+                        None => Theme::new(theme.design, theme.appearance).accent,
+                    };
+                    tree.set_theme(theme.with_accent(color));
+                }
+                self.sync_settings();
+            }
+            _ => {}
+        }
+    }
+
+    /// Runs `f` on the Notes window at `index` in [`MiniOs::apps`].
+    fn notes_window(
+        &mut self,
+        index: usize,
+        f: impl FnOnce(&mut NotesWindow, &mut UiTree, &[String]),
+    ) {
+        if let Some((_, App::Notes(window))) = self.apps.get_mut(index) {
+            f(window, &mut self.tree, &self.notes);
+        }
+    }
+
+    /// Every Notes window shows the notes as they are now.
+    fn sync_notes(&mut self, sync: NotesSync) {
+        let titles = note_titles(&self.notes);
+        for (_, app) in &mut self.apps {
+            let App::Notes(window) = app else { continue };
+            match sync {
+                NotesSync::Rows => window.refresh(&mut self.tree, &self.notes),
+                NotesSync::Titles | NotesSync::Text => {
+                    if sync == NotesSync::Titles {
+                        // The rows stay where the search put them, as when the search
+                        // was typed.
+                        let titles = titles.clone();
+                        self.tree.update::<TableView, _>(window.list, |t, cx| {
+                            t.set_data_keeping_selection(cx, titles, |_, row| row)
+                        });
+                    }
+                    window.show(&mut self.tree, &self.notes, window.current);
+                }
+            }
+        }
+    }
+
+    /// Typing with no note shown starts a new note, so nothing typed is lost.
+    fn note_edited(&mut self, index: usize, text: &str) {
+        let Some((_, App::Notes(window))) = self.apps.get_mut(index) else {
+            return;
+        };
+        let (row, started) = match window.current {
+            Some(row) => (row, false),
+            None if text.is_empty() => return,
+            None => {
+                self.notes.push(String::new());
+                let row = self.notes.len() - 1;
+                window.current = Some(row);
+                self.tree
+                    .update::<SearchField, _>(window.search, |f, cx| f.set_text(cx, ""));
+                (row, true)
+            }
+        };
+        let retitled = note_title(&self.notes[row]) != note_title(text);
+        self.notes[row] = text.to_owned();
+        self.sync_notes(if started {
+            NotesSync::Rows
+        } else if retitled {
+            NotesSync::Titles
+        } else {
+            NotesSync::Text
+        });
+    }
+
+    /// Deletes the note `window` shows and offers to put it back.
+    fn delete_note(&mut self, window: WidgetId, notes: NotesWindow) {
+        let Some(row) = notes.current else { return };
+        // The next note shown takes its place, or the one before it.
+        let next = self.tree.get::<TableView>(notes.list).and_then(|t| {
+            let shown = t.displayed_rows();
+            let pos = shown.iter().position(|&r| r == row)?;
+            shown
+                .get(pos + 1)
+                .or(pos.checked_sub(1).and_then(|p| shown.get(p)))
+                .copied()
+        });
+        let text = self.notes.remove(row);
+        for (id, app) in &mut self.apps {
+            let App::Notes(other) = app else { continue };
+            let current = if *id == window { next } else { other.current };
+            other.current = match current {
+                Some(r) if r == row => None,
+                Some(r) if r > row => Some(r - 1),
+                current => current,
+            };
+        }
+        self.sync_notes(NotesSync::Rows);
+        self.dismiss_undo();
+        let toast = Toast::new(format!("Deleted “{}”", note_title(&text)))
+            .action("Undo")
+            .show_at(&mut self.tree, WindowCorner::TopRight);
+        self.deleted = Some(Deleted {
+            toast,
+            row,
+            text,
+            window,
+        });
+    }
+
+    fn dismiss_undo(&mut self) {
+        if let Some(deleted) = self.deleted.take() {
+            self.tree
+                .update::<Toast, _>(deleted.toast, |t, cx| t.dismiss(cx));
+        }
+    }
+
+    /// Puts the deleted note back where it was, shown in the window it was deleted from.
+    fn undo_delete(&mut self) {
+        let Some(deleted) = self.deleted.take() else {
+            return;
+        };
+        let row = deleted.row.min(self.notes.len());
+        self.notes.insert(row, deleted.text);
+        for (id, app) in &mut self.apps {
+            let App::Notes(other) = app else { continue };
+            other.current = if *id == deleted.window {
+                Some(row)
+            } else {
+                other.current.map(|r| if r >= row { r + 1 } else { r })
+            };
+        }
+        self.sync_notes(NotesSync::Rows);
+    }
+
+    /// Each Finder lists the folder its sidebar has selected, keeps a folder selected,
+    /// and says why its table is empty.
+    fn sync_finders(&mut self) {
+        let tree = &mut self.tree;
+        for (_, app) in &mut self.apps {
+            let App::Finder {
+                sidebar,
+                table,
+                empty,
+                folder,
+                ..
+            } = app
+            else {
+                continue;
+            };
+            let selected = tree
+                .get::<OutlineView>(*sidebar)
+                .and_then(|o| o.selected_items().first().copied())
+                .and_then(|item| item.checked_sub(1))
+                .filter(|&f| f < FOLDERS.len());
+            match selected {
+                Some(f) if f != *folder => {
+                    *folder = f;
+                    tree.update::<TableView, _>(*table, |t, cx| t.set_data(cx, files(f)));
+                }
+                Some(_) => {}
+                None => {
+                    let item = *folder + 1;
+                    tree.update::<OutlineView, _>(*sidebar, |o, cx| o.select_item(cx, Some(item)));
+                }
+            }
+            let Some(view) = tree.get::<TableView>(*table) else {
+                continue;
+            };
+            let listed = !view.displayed_rows().is_empty();
+            let (name, all) = (FOLDERS[*folder].0, FOLDERS[*folder].1.len());
+            let message = if all == 0 {
+                format!("{name} is empty.")
+            } else {
+                format!(
+                    "No files in {name} match “{}”. Clear the search to see all {all}.",
+                    view.filter_text().trim()
+                )
+            };
+            set_label(tree, *empty, message);
+            tree.set_hidden(*empty, listed);
+        }
+    }
+
+    /// Fits the windows inside the desktop after the screen changed size, so none is
+    /// out of reach. Returns whether one moved.
+    fn fit_windows(&mut self) -> bool {
+        let desktop = self.desktop_rect();
+        if desktop.width <= 0.0 {
+            return false;
+        }
+        let area = Size::new(desktop.width, desktop.height - DESKTOP_DOCK);
+        let mut moved = false;
+        for window in self.manager.windows() {
+            let Some(WindowPlacement::Frame(frame)) =
+                self.tree.get::<InnerWindow>(window).map(|w| w.placement())
+            else {
+                continue;
+            };
+            let fitted = fit(frame, area);
+            if fitted != frame {
+                moved = true;
+                self.tree.update::<InnerWindow, _>(window, |w, cx| {
+                    w.set_placement(cx, WindowPlacement::Frame(fitted));
+                });
+            }
+        }
+        moved
+    }
+}
+
+fn show_calculator(tree: &mut UiTree, display: WidgetId, calc: &Calculator) {
+    let text = calc.display();
+    // A message is longer than a number, so it is set smaller to fit.
+    let size = if calc.error.is_some() { 15.0 } else { 24.0 };
+    tree.update::<Label, _>(display, |l, cx| {
+        l.set_font(cx, None, size, 400, false);
+        l.set_text(cx, text);
+    });
 }
 
 impl MiniOs {
@@ -1029,6 +1742,14 @@ impl Screen for MiniOs {
             }
             return;
         }
+        if self.deleted.as_ref().is_some_and(|d| d.toast == source) {
+            if message.downcast_ref::<ToastAction>().is_some() {
+                self.undo_delete();
+            } else if message.downcast_ref::<ToastClosed>().is_some() {
+                self.deleted = None;
+            }
+            return;
+        }
         let desktop = self.desktop_rect();
         if self
             .notifications
@@ -1060,7 +1781,7 @@ impl Screen for MiniOs {
         if message.downcast_ref::<ButtonClicked>().is_some()
             && let Some(app) = self.launcher.iter().position(|&b| b == source)
         {
-            self.launch(APPS[app]);
+            self.open_app(APPS[app]);
             return;
         }
         self.app_message(&message);
@@ -1070,6 +1791,7 @@ impl Screen for MiniOs {
     fn set_system_appearance(&mut self, appearance: Appearance) {
         let theme = self.tree.theme().clone().with_appearance(appearance);
         self.tree.set_theme(theme);
+        self.sync_settings();
     }
 
     fn frame_presented(&mut self, report: &FrameReport<'_>) {
@@ -1099,7 +1821,7 @@ impl Screen for MiniOs {
         if matches!(event, Event::PointerDown { .. }) {
             self.notifications.pointer(true);
         }
-        if step == SwitchStep::Pass {
+        if step == SwitchStep::Pass && !self.keyboard(&event) {
             self.tree.dispatch(event, text);
         }
         for message in self.tree.take_messages() {
@@ -1113,12 +1835,25 @@ impl Screen for MiniOs {
 
     fn after_input(&mut self) {
         self.sync_badge();
+        self.sync_chrome();
     }
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
+        let resized = self.fitted != Some(viewport);
+        if resized {
+            self.tree.set_hidden(self.status, viewport.width < NARROW);
+        }
+        // A sidebar restored from saved view state chooses the folder listed.
+        self.sync_finders();
         let changed = self.tree.prepare(viewport, text).is_some();
-        // The panel follows the desktop when the window is resized. The desktop's
-        // position is known only after layout, so the panel is laid out after it.
+        // The windows and the panel follow the desktop when the window is resized. The
+        // desktop's position is known only after layout, so they are laid out after it.
+        if resized {
+            self.fitted = Some(viewport);
+            if self.fit_windows() {
+                self.tree.prepare(viewport, text);
+            }
+        }
         let desktop = self.desktop_rect();
         if self.notifications.fit(&mut self.tree, desktop) {
             self.tree.prepare(viewport, text);
@@ -1365,10 +2100,8 @@ mod tests {
             .window_rect(os.notifications.panel().unwrap())
             .unwrap();
         assert!((panel.right() - (desktop.right() - 8.0)).abs() < 0.5);
-        assert!(
-            (panel.height - (desktop.height - noa_gpui_core::widgets::DESKTOP_DOCK - 16.0)).abs()
-                < 0.5
-        );
+        // Clear of the shelf of minimized windows at the desktop's bottom.
+        assert!((panel.height - (desktop.height - DESKTOP_DOCK - 16.0)).abs() < 0.5);
 
         os.notify(&mut text, "Calculator", "Result", "42");
         os.prepare(VIEWPORT, &mut text);
@@ -1420,10 +2153,8 @@ mod tests {
             .window_rect(os.notifications.panel().unwrap())
             .unwrap();
         assert!((panel.right() - (desktop.right() - 8.0)).abs() < 0.5);
-        assert!(
-            (panel.height - (desktop.height - noa_gpui_core::widgets::DESKTOP_DOCK - 16.0)).abs()
-                < 0.5
-        );
+        // Clear of the shelf of minimized windows at the desktop's bottom.
+        assert!((panel.height - (desktop.height - DESKTOP_DOCK - 16.0)).abs() < 0.5);
     }
 
     #[test]
@@ -1551,8 +2282,13 @@ mod tests {
         assert_eq!(run(&["9", "±"]), "-9");
         assert_eq!(run(&["5", "0", "%"]), "0.5");
         assert_eq!(run(&["1", "2", "3", "⌫"]), "12");
-        assert_eq!(run(&["1", "÷", "0", "="]), "Error");
+        assert_eq!(run(&["1", "÷", "0", "="]), DIVIDE_BY_ZERO);
         assert_eq!(run(&["1", "÷", "0", "=", "7"]), "7");
+        // The message is no operand: operators wait for a new number.
+        assert_eq!(run(&["1", "÷", "0", "=", "+"]), DIVIDE_BY_ZERO);
+        assert_eq!(run(&["1", "÷", "0", "=", "×", "3", "="]), "3");
+        assert_eq!(run(&["1", "÷", "0", "=", "C"]), "0");
+        assert_eq!(run(&["1", "÷", "0", "+", "2", "="]), "2");
         assert_eq!(run(&["8", "+", "1", "=", "C"]), "0");
         assert_eq!(run(&["2", "+", "2", "=", "5"]), "5");
         assert_eq!(run(&["1", ".", ".", "5"]), "1.5");
@@ -1567,6 +2303,7 @@ mod tests {
                     sidebar,
                     search,
                     table,
+                    ..
                 } => Some((*w, *sidebar, *search, *table)),
                 _ => None,
             })
@@ -1578,21 +2315,29 @@ mod tests {
         send(os, text, Event::Text(typed.into()));
     }
 
+    /// The notes, and the note shown and the list, editor, search field, New and Delete
+    /// of the first Notes window.
     fn notes(os: &MiniOs) -> (&[String], Option<usize>, [WidgetId; 5]) {
+        let window = notes_window(os, 0);
+        let ids = [
+            window.list,
+            window.area,
+            window.search,
+            window.new,
+            window.delete,
+        ];
+        (&os.notes[..], window.current, ids)
+    }
+
+    /// The `n`th Notes window open.
+    fn notes_window(os: &MiniOs, n: usize) -> NotesWindow {
         os.apps
             .iter()
-            .find_map(|(_, a)| match a {
-                App::Notes {
-                    list,
-                    area,
-                    search,
-                    new,
-                    delete,
-                    texts,
-                    current,
-                } => Some((&texts[..], *current, [*list, *area, *search, *new, *delete])),
+            .filter_map(|(_, a)| match a {
+                App::Notes(window) => Some(*window),
                 _ => None,
             })
+            .nth(n)
             .unwrap()
     }
 
@@ -1735,7 +2480,381 @@ mod tests {
         }
         assert!(notes(&os).0.is_empty());
         assert_eq!(notes(&os).1, None);
+        assert!(!os.tree.is_enabled(delete), "nothing to delete");
         click(&mut os, &mut text, delete);
         assert_eq!(os.tree.get::<TextArea>(area).unwrap().text(), "");
+        let empty = notes_window(&os, 0).empty;
+        assert!(!os.tree.is_hidden(empty));
+        assert!(empty_text(&os, empty).starts_with("No notes yet."));
+    }
+
+    /// The text of an empty-state message.
+    fn empty_text(os: &MiniOs, holder: WidgetId) -> String {
+        let label = os.tree.children(holder)[0];
+        os.tree.get::<Label>(label).unwrap().text().to_owned()
+    }
+
+    /// Clicks the action button of `toast` (Undo, Show).
+    fn click_toast_action(os: &mut MiniOs, text: &mut TextStore, toast: WidgetId) {
+        let rect = os.tree.window_rect(toast).unwrap();
+        // Left of the × (20 wide, 10 in from the right) and the 6 between them.
+        let pos = Point::new(rect.right() - 46.0, rect.y + rect.height / 2.0);
+        let button = PointerButton::Primary;
+        send(os, text, Event::PointerMove { pos });
+        send(os, text, Event::PointerDown { pos, button });
+        send(os, text, Event::PointerUp { pos, button });
+    }
+
+    #[test]
+    fn a_deleted_note_comes_back_with_undo() {
+        let (mut os, mut text) = setup();
+        let [_, area, _, _, delete] = notes(&os).2;
+        click(&mut os, &mut text, delete);
+        assert_eq!(note_list(&os), ["Groceries", "Ideas"]);
+        let toast = os.deleted.as_ref().expect("an undo toast").toast;
+        let message = os.tree.get::<Toast>(toast).unwrap().message().to_owned();
+        assert_eq!(message, "Deleted “Welcome”");
+
+        click_toast_action(&mut os, &mut text, toast);
+        assert!(os.deleted.is_none());
+        assert_eq!(note_list(&os), ["Welcome", "Groceries", "Ideas"]);
+        assert_eq!(notes(&os).1, Some(0), "shown again where it was deleted");
+        let shown = os.tree.get::<TextArea>(area).unwrap().text().to_owned();
+        assert!(shown.starts_with("Welcome\n"), "{shown}");
+
+        // A second delete replaces the first one's undo.
+        click(&mut os, &mut text, delete);
+        let first = os.deleted.as_ref().unwrap().toast;
+        click(&mut os, &mut text, delete);
+        let second = os.deleted.as_ref().unwrap();
+        assert_ne!(second.toast, first);
+        assert_eq!(note_title(&second.text), "Groceries");
+        assert!(os.tree.get::<Toast>(first).unwrap().is_closing());
+    }
+
+    #[test]
+    fn typing_with_no_note_shown_starts_one_instead_of_losing_the_text() {
+        let (mut os, mut text) = setup();
+        let [_, area, search, _, delete] = notes(&os).2;
+        type_into(&mut os, &mut text, search, "zzz");
+        assert_eq!(note_list(&os), [] as [&str; 0]);
+        assert_eq!(notes(&os).1, None);
+        assert!(!os.tree.is_enabled(delete));
+        let empty = notes_window(&os, 0).empty;
+        assert!(!os.tree.is_hidden(empty));
+        assert_eq!(
+            empty_text(&os, empty),
+            "No notes match “zzz”. Clear the search, or press New."
+        );
+
+        type_into(&mut os, &mut text, area, "important text");
+        assert_eq!(notes(&os).0.len(), 4);
+        assert_eq!(notes(&os).0[3], "important text");
+        assert_eq!(notes(&os).1, Some(3));
+        let field = os
+            .tree
+            .get::<SearchField>(search)
+            .unwrap()
+            .text()
+            .to_owned();
+        assert_eq!(field, "", "the search is cleared to show the new note");
+        assert_eq!(note_list(&os)[3], "important text");
+        assert!(os.tree.is_enabled(delete));
+        assert!(os.tree.is_hidden(empty));
+        send(&mut os, &mut text, Event::Text(" kept".into()));
+        assert_eq!(notes(&os).0[3], "important text kept");
+        assert_eq!(notes(&os).0.len(), 4, "typed into the same note");
+    }
+
+    #[test]
+    fn the_dock_brings_back_the_open_window_and_notes_windows_share_the_notes() {
+        let (mut os, mut text) = setup();
+        let first = os.apps[1].0;
+        let notes_button = os.launcher[1];
+        let finder = os.apps[0].0;
+        os.manager.activate(&mut os.tree, finder);
+        click(&mut os, &mut text, notes_button);
+        assert_eq!(os.apps.len(), 2, "no second Notes window");
+        assert_eq!(os.manager.active(), Some(first));
+        os.manager.minimize(&mut os.tree, first);
+        os.after_input();
+        os.prepare(VIEWPORT, &mut text);
+        click(&mut os, &mut text, notes_button);
+        assert!(!os.manager.is_minimized(first), "restored");
+        assert_eq!(os.apps.len(), 2);
+
+        // A second window comes only from the Apps menu.
+        os.menu_chosen(1, 6, &mut text);
+        os.prepare(VIEWPORT, &mut text);
+        assert_eq!(os.apps.len(), 3);
+        let second = os.apps[2].0;
+        assert_eq!(title(&os, Some(second)), "Notes 2");
+        let other = notes_window(&os, 1);
+        assert_eq!(other.current, Some(0));
+        type_into(&mut os, &mut text, other.area, "Hello ");
+        assert!(os.notes[0].contains("Hello "));
+        let area = notes_window(&os, 0).area;
+        assert_eq!(os.tree.get::<TextArea>(area).unwrap().text(), os.notes[0]);
+
+        let new = other.new;
+        click(&mut os, &mut text, new);
+        assert_eq!(os.notes.len(), 4);
+        assert_eq!(note_list(&os).len(), 4, "the first window lists it too");
+        assert_eq!(notes_window(&os, 0).current, Some(0));
+    }
+
+    /// The Style, Appearance and Accent buttons that show as chosen.
+    fn chosen_settings(os: &MiniOs) -> Vec<String> {
+        let App::Settings {
+            designs,
+            appearance,
+            accents,
+        } = &os
+            .apps
+            .iter()
+            .find(|(_, a)| a.name() == "Settings")
+            .unwrap()
+            .1
+        else {
+            unreachable!()
+        };
+        (designs.iter().chain(appearance).chain(accents))
+            .map(|&b| os.tree.get::<Button>(b).unwrap())
+            .filter(|b| b.is_selected())
+            .map(|b| b.label().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn settings_show_the_current_choices() {
+        let (mut os, mut text) = setup();
+        os.set_system_appearance(Appearance::Light);
+        os.launch("Settings");
+        os.prepare(VIEWPORT, &mut text);
+        let design = os.tree.theme().design.name().to_owned();
+        assert_eq!(chosen_settings(&os), [design.as_str(), "Light", "Default"]);
+        let App::Settings {
+            designs,
+            appearance,
+            accents,
+        } = &os.apps.last().unwrap().1
+        else {
+            panic!("Settings opened last");
+        };
+        let (aero, dark, green) = (designs[1], appearance[1], accents[5]);
+        click(&mut os, &mut text, dark);
+        click(&mut os, &mut text, green);
+        click(&mut os, &mut text, aero);
+        let aero_name = Design::ALL[1].name();
+        assert_eq!(chosen_settings(&os), [aero_name, "Dark", "Green"]);
+        os.set_system_appearance(Appearance::Light);
+        assert_eq!(chosen_settings(&os), [aero_name, "Light", "Green"]);
+        // Every choice is in reach: the last accent lies inside the window.
+        let window = os.apps.last().unwrap().0;
+        let frame = os.tree.window_rect(window).unwrap();
+        let last = os.tree.window_rect(green).unwrap();
+        assert!(last.bottom() <= frame.bottom(), "{last:?} in {frame:?}");
+    }
+
+    const CTRL: Modifiers = Modifiers {
+        shift: false,
+        ctrl: true,
+        alt: false,
+        meta: false,
+        command: false,
+        command_is_meta: false,
+    };
+
+    fn focus_in(os: &MiniOs, window: WidgetId) -> bool {
+        os.tree
+            .focused()
+            .is_some_and(|f| os.tree.ancestors(f).any(|a| a == window))
+    }
+
+    #[test]
+    fn the_keyboard_reaches_the_menu_bar_and_the_dock_and_comes_back() {
+        let (mut os, mut text) = setup();
+        let notes = os.manager.active().unwrap();
+        key(&mut os, &mut text, Key::F2, CTRL);
+        assert_eq!(os.tree.focused(), Some(os.menu_bar));
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(focus_in(&os, notes), "back to the front window");
+
+        key(&mut os, &mut text, Key::F3, CTRL);
+        assert_eq!(os.tree.focused(), Some(os.launcher[0]));
+        key(&mut os, &mut text, Key::Tab, Modifiers::default());
+        assert_eq!(os.tree.focused(), Some(os.launcher[1]), "along the dock");
+        key(&mut os, &mut text, Key::Space, Modifiers::default());
+        assert_eq!(os.apps.len(), 2, "Notes was open already");
+        assert!(focus_in(&os, notes));
+
+        key(&mut os, &mut text, Key::F6, Modifiers::default());
+        assert_eq!(os.tree.focused(), Some(os.menu_bar));
+        key(&mut os, &mut text, Key::F6, Modifiers::default());
+        assert_eq!(os.tree.focused(), Some(os.launcher[0]));
+        key(&mut os, &mut text, Key::F6, Modifiers::default());
+        assert!(focus_in(&os, notes));
+
+        // The menu bar opens from the keyboard, and the Window menu shows the keys.
+        key(&mut os, &mut text, Key::F2, CTRL);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        let bar = os.tree.get::<MenuBar>(os.menu_bar).unwrap();
+        assert_eq!(bar.open_menu(), Some(0));
+        let glyphs = os.tree.shortcut_glyphs();
+        let window = &bar.menus()[2].items;
+        let hint = |label: &str| {
+            let item = window.iter().find(|i| i.label() == label).unwrap();
+            item.shortcut_hint().map(str::to_owned)
+        };
+        assert_eq!(hint("Focus Menu Bar"), Some(FOCUS_MENU_BAR.label(glyphs)));
+        assert_eq!(hint("Focus Dock"), Some(FOCUS_DOCK.label(glyphs)));
+        assert_eq!(hint("Focus Next Area"), Some(NEXT_AREA.label(glyphs)));
+        assert!(hint("Switch Windows…").is_some());
+        assert_eq!(hint("Minimize"), Some(Shortcut::command('m').label(glyphs)));
+    }
+
+    #[test]
+    fn the_window_menu_and_the_dock_follow_the_windows() {
+        let (mut os, mut text) = setup();
+        let enabled = |os: &MiniOs, label: &str| {
+            let bar = os.tree.get::<MenuBar>(os.menu_bar).unwrap();
+            (bar.menus()[2].items.iter())
+                .find(|i| i.label() == label)
+                .unwrap()
+                .is_enabled()
+        };
+        let status = |os: &MiniOs| {
+            let label = os.tree.get::<Label>(os.status).unwrap();
+            label.text().to_owned()
+        };
+        let shelf = |os: &MiniOs| {
+            let desktop = os.tree.get::<Desktop>(os.manager.desktop()).unwrap();
+            desktop.dock_label().unwrap_or_default().to_owned()
+        };
+        assert!(enabled(&os, "Minimize") && enabled(&os, "Close"));
+        assert_eq!(status(&os), "2 windows open");
+        assert_eq!(shelf(&os), "Minimized windows appear here");
+
+        os.menu_chosen(2, 4, &mut text);
+        os.prepare(VIEWPORT, &mut text);
+        for label in ["Minimize", "Zoom", "Close", "Minimize All"] {
+            assert!(!enabled(&os, label), "{label} has no window to act on");
+        }
+        assert!(enabled(&os, "Switch Windows…"));
+        assert_eq!(status(&os), "2 windows open · 2 minimized");
+        assert_eq!(shelf(&os), "Minimized:");
+
+        os.menu_chosen(1, 0, &mut text);
+        assert!(enabled(&os, "Minimize"));
+        assert_eq!(status(&os), "2 windows open · 1 minimized");
+    }
+
+    #[test]
+    fn the_calculator_takes_typed_keys() {
+        let (mut os, mut text) = setup();
+        os.launch("Calculator");
+        os.prepare(VIEWPORT, &mut text);
+        let App::Calculator { display, .. } = os.apps.last().unwrap().1 else {
+            panic!("the Calculator opened last");
+        };
+        let shown = |os: &MiniOs| os.tree.get::<Label>(display).unwrap().text().to_owned();
+        send(&mut os, &mut text, Event::Text("12+3".into()));
+        assert_eq!(shown(&os), "3");
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        assert_eq!(shown(&os), "15");
+        send(&mut os, &mut text, Event::Text("*2-1=".into()));
+        assert_eq!(shown(&os), "29");
+        key(&mut os, &mut text, Key::Backspace, Modifiers::default());
+        assert_eq!(shown(&os), "2");
+        send(&mut os, &mut text, Event::Text("/0=".into()));
+        assert_eq!(shown(&os), DIVIDE_BY_ZERO);
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert_eq!(shown(&os), "0");
+        // Not while another window is in front.
+        let finder = os.apps[0].0;
+        os.manager.activate(&mut os.tree, finder);
+        send(&mut os, &mut text, Event::Text("7".into()));
+        assert_eq!(shown(&os), "0");
+    }
+
+    #[test]
+    fn the_finder_shows_its_folder_and_says_when_nothing_matches() {
+        let (mut os, mut text) = setup();
+        let (window, sidebar, search, table) = finder(&os);
+        let selected =
+            |os: &MiniOs| (os.tree.get::<OutlineView>(sidebar).unwrap()).selected_items();
+        assert_eq!(selected(&os), [START_FOLDER + 1], "Documents is shown");
+        let App::Finder { empty, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        assert!(os.tree.is_hidden(empty));
+        os.manager.activate(&mut os.tree, window);
+        os.prepare(VIEWPORT, &mut text);
+        type_into(&mut os, &mut text, search, "zzz");
+        assert!(
+            os.tree
+                .get::<TableView>(table)
+                .unwrap()
+                .displayed_rows()
+                .is_empty()
+        );
+        assert!(!os.tree.is_hidden(empty));
+        assert_eq!(
+            empty_text(&os, empty),
+            "No files in Documents match “zzz”. Clear the search to see all 5."
+        );
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(os.tree.is_hidden(empty));
+
+        // The table fills the window, which keeps a margin below it.
+        let frame = os.tree.window_rect(window).unwrap();
+        let files = os.tree.window_rect(table).unwrap();
+        assert!(
+            files.bottom() <= frame.bottom() - 4.0,
+            "{files:?} in {frame:?}"
+        );
+        os.manager.zoom(&mut os.tree, window);
+        os.prepare(VIEWPORT, &mut text);
+        let zoomed = os.tree.window_rect(table).unwrap();
+        assert!(zoomed.width > files.width + 200.0 && zoomed.height > files.height + 200.0);
+    }
+
+    #[test]
+    fn a_narrow_screen_keeps_the_dock_and_the_windows_in_reach() {
+        let (mut os, mut text) = setup();
+        let narrow = Size::new(360.0, 700.0);
+        os.prepare(narrow, &mut text);
+        for &button in os.launcher.iter().chain([&os.bell]) {
+            let rect = os.tree.window_rect(button).unwrap();
+            assert!(rect.x >= 0.0 && rect.right() <= narrow.width, "{rect:?}");
+        }
+        assert!(
+            os.tree.is_hidden(os.status),
+            "its count is in the buttons' names"
+        );
+        let desktop = os.desktop_rect();
+        for (window, _) in &os.apps {
+            let rect = os.tree.window_rect(*window).unwrap();
+            assert!(
+                rect.x >= desktop.x && rect.right() <= desktop.right(),
+                "{rect:?}"
+            );
+            assert!(rect.bottom() <= desktop.bottom() - DESKTOP_DOCK, "{rect:?}");
+        }
+        os.prepare(VIEWPORT, &mut text);
+        assert!(!os.tree.is_hidden(os.status));
+    }
+
+    #[test]
+    fn at_most_three_notification_toasts_show_and_the_rest_wait_unread() {
+        let (mut os, mut text) = setup();
+        for n in 0..4 {
+            os.notify(&mut text, "Mini OS", "Test", &format!("number {n}"));
+        }
+        assert_eq!(os.notifications.toasts().count(), 3);
+        assert_eq!(os.notifications.unread(), 5);
+        let toast = os.notifications.toasts().last().unwrap();
+        let message = os.tree.get::<Toast>(toast).unwrap().message().to_owned();
+        assert_eq!(message, "Test\nnumber 3", "the title above the body");
     }
 }
