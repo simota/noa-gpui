@@ -108,16 +108,18 @@ struct AlertDemo {
     critical: WidgetId,
     as_sheet: WidgetId,
     result: WidgetId,
-    /// The open alert and its button labels.
-    open: Option<(WidgetId, Vec<String>)>,
+    sheet_result: WidgetId,
+    /// The open alert, its readout label, and its button labels.
+    open: Option<(WidgetId, WidgetId, Vec<String>)>,
 }
 
 impl Demo for AlertDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        if let Some((alert, labels)) = &self.open
+        if let Some((alert, target, labels)) = &self.open
             && message.source == *alert
             && let Some(response) = message.downcast_ref::<AlertResponse>()
         {
+            let target = *target;
             let text = format!(
                 "Answered: {}{}",
                 labels[response.button],
@@ -128,28 +130,37 @@ impl Demo for AlertDemo {
                 }
             );
             self.open = None;
-            set_label(cx, self.result, text);
+            set_label(cx, target, text);
             return true;
         }
-        let alert = if clicked(message, self.informational) {
-            Alert::new("Software Update")
-                .informative_text("Version 2.0 is ready to install. It takes about a minute.")
-                .button("Install")
-                .button("Later")
+        let (alert, target) = if clicked(message, self.informational) {
+            (
+                Alert::new("Software Update")
+                    .informative_text("Version 2.0 is ready to install. It takes about a minute.")
+                    .button("Install")
+                    .button("Later"),
+                self.result,
+            )
         } else if clicked(message, self.critical) {
-            Alert::new("Delete “Quarterly Report”?")
-                .informative_text("This item will be deleted immediately. You can’t undo this.")
-                .style(AlertStyle::Critical)
-                .button("Delete")
-                .button("Cancel")
-                .suppression("Do not ask again")
+            (
+                Alert::new("Delete “Quarterly Report”?")
+                    .informative_text("This item will be deleted immediately. You can’t undo this.")
+                    .style(AlertStyle::Critical)
+                    .button("Cancel")
+                    .button("Delete")
+                    .suppression("Do not ask again"),
+                self.result,
+            )
         } else if clicked(message, self.as_sheet) {
-            Alert::new("Do you want to keep the changes you made to “Notes”?")
-                .informative_text("Your changes will be lost if you don’t save them.")
-                .style(AlertStyle::Warning)
-                .button("Save")
-                .button("Cancel")
-                .button("Don’t Save")
+            (
+                Alert::new("Do you want to keep the changes you made to “Notes”?")
+                    .informative_text("Your changes will be lost if you don’t save them.")
+                    .style(AlertStyle::Warning)
+                    .button("Save")
+                    .button("Cancel")
+                    .button("Don’t Save"),
+                self.sheet_result,
+            )
         } else {
             return false;
         };
@@ -159,27 +170,28 @@ impl Demo for AlertDemo {
         } else {
             alert.open(cx.tree)
         };
-        self.open = Some((id, labels));
+        self.open = Some((id, target, labels));
         true
     }
 }
 
 fn alert(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Alert::open: centered, fades in");
+    let card = kit.card("Alert::open: centered, fades in · AlertResponse");
     let buttons = row(kit, card);
     let informational = kit
         .tree
         .insert(Some(buttons), Button::new("Informational…"));
     let critical = kit.tree.insert(Some(buttons), Button::new("Critical…"));
+    let result = note(kit, card, "Answered: —");
     let card = kit.card("Alert::open_as_sheet: slides down");
     let as_sheet = kit.tree.insert(Some(card), Button::new("Close Document…"));
-    let card = kit.card("AlertResponse");
-    let result = note(kit, card, "Answered: —");
+    let sheet_result = note(kit, card, "Answered: —");
     Box::new(AlertDemo {
         informational,
         critical,
         as_sheet,
         result,
+        sheet_result,
         open: None,
     })
 }
@@ -981,4 +993,126 @@ fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
         opened: 2,
         sheet: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::{Event, Key, Modifiers, PointerButton, UiTree};
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::{ImageId, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    fn make_catalog() -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn all_ids(tree: &UiTree) -> Vec<WidgetId> {
+        let mut out = Vec::new();
+        let mut stack = vec![tree.root().unwrap()];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend_from_slice(tree.children(id));
+        }
+        out
+    }
+
+    fn click(catalog: &mut Catalog, text: &mut TextStore, id: WidgetId, viewport: Size) {
+        let r = catalog.tree.window_rect(id).unwrap();
+        let pos = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        catalog.tree.prepare(viewport, text);
+    }
+
+    #[test]
+    fn critical_alert_defaults_to_cancel_and_reports_answer_in_trigger_card() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Alert").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let ids = all_ids(&catalog.tree);
+        let critical = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Critical…")
+            })
+            .expect("critical alert button");
+        let close_doc = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Close Document…")
+            })
+            .expect("close document button");
+
+        let trigger_card = catalog
+            .tree
+            .parent(catalog.tree.parent(critical).unwrap())
+            .unwrap();
+        let sheet_card = catalog.tree.parent(close_doc).unwrap();
+
+        click(&mut catalog, &mut text, critical, viewport);
+        let alert_id = catalog
+            .tree
+            .focused()
+            .filter(|&id| catalog.tree.get::<Alert>(id).is_some())
+            .expect("critical alert overlay");
+        let buttons = catalog.tree.get::<Alert>(alert_id).unwrap().buttons();
+        assert_eq!(buttons, &["Cancel", "Delete"]);
+
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        let has_label = |tree: &UiTree, parent: WidgetId, expected: &str| {
+            tree.children(parent)
+                .iter()
+                .any(|&id| tree.get::<Label>(id).is_some_and(|l| l.text() == expected))
+        };
+        assert!(has_label(&catalog.tree, trigger_card, "Answered: Cancel"));
+
+        let mut now = catalog.tree.now();
+        for _ in 0..30 {
+            now += 1.0 / 60.0;
+            catalog.tree.animate(now, &mut text);
+            catalog.tree.prepare(viewport, &mut text);
+        }
+
+        click(&mut catalog, &mut text, close_doc, viewport);
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(has_label(&catalog.tree, sheet_card, "Answered: Save"));
+    }
 }
