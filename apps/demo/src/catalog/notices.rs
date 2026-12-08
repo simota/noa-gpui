@@ -174,6 +174,10 @@ impl Demo for BannerDemo {
             cx.tree.remove(child, cx.text);
         }
         self.banners = add_banners(cx.tree, self.column);
+        // Disabling the focused button would drop the focus out of the page.
+        if cx.tree.focused() == Some(self.reset) {
+            cx.tree.set_focus(Some(self.banners[0]));
+        }
         cx.tree.set_enabled(self.reset, false);
         cx.tree
             .update::<Label, _>(self.status, |l, cx| l.set_text(cx, "—"));
@@ -666,5 +670,43 @@ mod tests {
         catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
         assert!(!catalog.tree.is_enabled(reset));
         assert_eq!(catalog.tree.get::<Label>(status).unwrap().text(), "—");
+
+        // From the keyboard, the focus goes on to the first banner shown again rather
+        // than out of the page with the button that disables itself.
+        let first = all_ids(&catalog.tree)
+            .into_iter()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<NotificationBanner>(id)
+                    .is_some_and(|b| b.message().contains("ready to install"))
+            })
+            .expect("shown again");
+        catalog.tree.set_focus(Some(first));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Escape,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        catalog.tree.prepare(viewport, &mut text);
+        catalog.tree.set_focus(Some(reset));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Space,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(!catalog.tree.is_enabled(reset));
+        let focused = catalog.tree.focused().expect("the focus stays on the page");
+        assert!(
+            catalog
+                .tree
+                .get::<NotificationBanner>(focused)
+                .is_some_and(|b| b.message().contains("ready to install")),
+            "on the first banner"
+        );
     }
 }
