@@ -1,3 +1,4 @@
+use noa_gpui_core::style::{AlignItems, FlexDirection, Size as LayoutSize, auto, percent};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, CollectionItem, CollectionView, ComboBox, DatePicker, DatePickerStyle,
     DateRangeChanged, FIND_SHORTCUT, FindBar, FormField, InlineEditableLabel, ItemRenamed,
@@ -5,10 +6,13 @@ use noa_gpui_core::widgets::{
     ReadingChanged, SecureTextField, ShortcutChanged, ShortcutRecorder, Slider, TextChanged,
     TextField, TextView, TokenField, TokensChanged, ValueChanged, drive_find,
 };
-use noa_gpui_core::{DateTime, Message, Role, Shortcut, ShortcutPressed, WidgetId, kana};
+use noa_gpui_core::{
+    DateTime, Event, EventCx, Message, PaintCx, Role, Shortcut, ShortcutPressed, Style, Widget,
+    WidgetId, kana,
+};
 use noa_gpui_scene::Color;
 
-use super::kit::{Kit, row_style};
+use super::kit::{Kit, gap, row_style};
 use super::{Demo, DemoCx, SectionSpec};
 use noa_gpui_core::widgets::{Container, Label};
 
@@ -49,7 +53,7 @@ pub const SECTIONS: [SectionSpec; 9] = [
         description: "Find and replace in a text view, like NSTextFinder: matches are \
                       highlighted as you type, Return / ⇧Return (or ⌘G / ⇧⌘G) walk them, \
                       with toggles for case, whole words and regular expressions, and a \
-                      replace row. ⌘F shows the bar here, Escape hides it.",
+                      replace row. ⌘F shows the bar while focused here, Escape hides it.",
         build: find,
     },
     SectionSpec {
@@ -208,6 +212,27 @@ struct FormDemo {
 
 impl Demo for FormDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if message.downcast_ref::<TextChanged>().is_some() {
+            let form = if message.source == self.email {
+                self.email_form
+            } else if message.source == self.password {
+                self.password_form
+            } else {
+                return false;
+            };
+            cx.tree
+                .update::<FormField, _>(form, |f, cx| f.set_error(cx, None));
+            let any_error = [self.email_form, self.password_form].into_iter().any(|id| {
+                cx.tree
+                    .get::<FormField>(id)
+                    .is_some_and(|f| f.error().is_some())
+            });
+            if !any_error {
+                cx.tree
+                    .update::<Label, _>(self.result, |l, cx| l.set_text(cx, "—"));
+            }
+            return true;
+        }
         if message.source != self.submit || message.downcast_ref::<ButtonClicked>().is_none() {
             return false;
         }
@@ -229,15 +254,25 @@ impl Demo for FormDemo {
             None
         };
         let password_error = (password < 8).then(|| "Use at least 8 characters.".to_owned());
-        let ok = email_error.is_none() && password_error.is_none();
+        let first_invalid = if email_error.is_some() {
+            Some(self.email)
+        } else if password_error.is_some() {
+            Some(self.password)
+        } else {
+            None
+        };
+        let errors = usize::from(email_error.is_some()) + usize::from(password_error.is_some());
         cx.tree
             .update::<FormField, _>(self.email_form, |f, cx| f.set_error(cx, email_error));
         cx.tree
             .update::<FormField, _>(self.password_form, |f, cx| f.set_error(cx, password_error));
-        let text = if ok {
-            "Signed up."
-        } else {
-            "Check the fields marked in red."
+        if let Some(field) = first_invalid {
+            cx.tree.set_focus(Some(field));
+        }
+        let text = match errors {
+            0 => "Signed up.",
+            1 => "Check the field marked in red.",
+            _ => "Check the fields marked in red.",
         };
         cx.tree
             .update::<Label, _>(self.result, |l, cx| l.set_text(cx, text));
@@ -338,7 +373,7 @@ fn inline(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         CollectionView::new(items)
             .renamable(true)
-            .item_size(70.0, 92.0)
+            .item_size(70.0, 70.0)
             .width(260.0)
             .height(120.0),
     );
@@ -352,7 +387,36 @@ const FIND_TEXT: &str = "The find bar searches this text view. Type in its field
                          \"find\" until you turn on case or whole words. With .* on, \
                          try \\bf\\w+ or (\\w+)ing and replace with $1.";
 
+struct FindScope;
+
+impl Widget for FindScope {
+    fn style(&self) -> Style {
+        Style {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::START,
+            gap: gap(0.0, 8.0),
+            size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
+            },
+            ..Default::default()
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut PaintCx) {}
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        if let Event::KeyDown { key, modifiers } = event
+            && FIND_SHORTCUT.matches(*key, *modifiers)
+        {
+            cx.emit(ShortcutPressed(FIND_SHORTCUT));
+            cx.set_handled();
+        }
+    }
+}
+
 struct FindDemo {
+    scope: WidgetId,
     bar: WidgetId,
     view: WidgetId,
     show: WidgetId,
@@ -361,7 +425,7 @@ struct FindDemo {
 impl Demo for FindDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         let shortcut =
-            message.source == self.bar && message.downcast_ref::<ShortcutPressed>().is_some();
+            message.source == self.scope && message.downcast_ref::<ShortcutPressed>().is_some();
         let button =
             message.source == self.show && message.downcast_ref::<ButtonClicked>().is_some();
         if shortcut || button {
@@ -378,18 +442,21 @@ fn find(kit: &mut Kit) -> Box<dyn Demo> {
         "FindBar::new() + TextView, connected with drive_find",
         560.0,
     );
-    let bar = kit.tree.insert(Some(card), FindBar::new());
-    let view = kit
-        .tree
-        .insert(Some(card), TextView::new(120.0).width(524.0));
+    let scope = kit.tree.insert(Some(card), FindScope);
+    let bar = kit.tree.insert(Some(scope), FindBar::new());
+    let view = kit.tree.insert(Some(scope), TextView::new(120.0));
     kit.tree.set_accessible_label(view, "Document");
     kit.tree
         .update::<TextView, _>(view, |v, cx| v.set_text(cx, FIND_TEXT));
     let show = kit
         .tree
-        .insert(Some(card), Button::new("Show Find Bar (⌘F)"));
-    kit.tree.add_shortcut(FIND_SHORTCUT, bar);
-    Box::new(FindDemo { bar, view, show })
+        .insert(Some(scope), Button::new("Show Find Bar (⌘F)"));
+    Box::new(FindDemo {
+        scope,
+        bar,
+        view,
+        show,
+    })
 }
 
 const TODAY: DateTime = DateTime {
@@ -592,4 +659,258 @@ fn furigana(kit: &mut Kit) -> Box<dyn Demo> {
         furigana,
         code,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::widgets::ScrollView;
+    use noa_gpui_core::{Key, Modifiers, PointerButton, UiTree};
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::{ImageId, Point, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    fn make_catalog() -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.tree.prepare(viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn all_ids(tree: &UiTree) -> Vec<WidgetId> {
+        let mut out = Vec::new();
+        let mut stack = vec![tree.root().unwrap()];
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            stack.extend_from_slice(tree.children(id));
+        }
+        out
+    }
+
+    fn click(catalog: &mut Catalog, text: &mut TextStore, id: WidgetId, viewport: Size) {
+        let r = catalog.tree.window_rect(id).unwrap();
+        let pos = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        catalog.tree.prepare(viewport, text);
+    }
+
+    #[test]
+    fn find_shortcut_only_fires_when_focus_is_inside_the_find_demo() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let cmd_f = Event::KeyDown {
+            key: Key::Char('f'),
+            modifiers: Modifiers {
+                command: true,
+                ..Default::default()
+            },
+        };
+        let ids = all_ids(&catalog.tree);
+        let bar = ids
+            .iter()
+            .copied()
+            .find(|&id| catalog.tree.get::<FindBar>(id).is_some())
+            .expect("find bar");
+        let doc = ids
+            .iter()
+            .copied()
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Document"))
+            .expect("find document");
+        let show = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Show Find Bar (⌘F)")
+            })
+            .expect("show find bar button");
+
+        catalog.dispatch(cmd_f.clone(), &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        assert_eq!(
+            catalog
+                .tree
+                .get::<ScrollView>(catalog.scroll)
+                .unwrap()
+                .offset(),
+            0.0
+        );
+        assert_ne!(catalog.tree.focused(), Some(bar));
+
+        let index = catalog.section_index("Find bar").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        catalog.tree.set_focus(Some(bar));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Escape,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(catalog.tree.is_hidden(bar));
+        assert_eq!(catalog.tree.focused(), Some(doc));
+
+        catalog.dispatch(cmd_f, &mut text);
+        assert!(!catalog.tree.is_hidden(bar));
+        assert_eq!(catalog.tree.focused(), Some(bar));
+
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Escape,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        assert!(catalog.tree.is_hidden(bar));
+        catalog.tree.prepare(viewport, &mut text);
+        click(&mut catalog, &mut text, show, viewport);
+        assert!(!catalog.tree.is_hidden(bar));
+        assert_eq!(catalog.tree.focused(), Some(bar));
+    }
+
+    #[test]
+    fn form_focuses_first_invalid_field_and_clears_error_on_edit() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Form field").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let ids = all_ids(&catalog.tree);
+        let submit = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Sign Up")
+            })
+            .expect("sign up button");
+        let email_form = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<FormField>(id)
+                    .is_some_and(|f| f.label() == "Email")
+            })
+            .expect("email form field");
+        let password_form = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<FormField>(id)
+                    .is_some_and(|f| f.label() == "Password")
+            })
+            .expect("password form field");
+        let email = catalog.tree.children(email_form)[0];
+        let password = catalog.tree.children(password_form)[0];
+        let card = catalog.tree.parent(submit).unwrap();
+        let result = *catalog.tree.children(card).last().unwrap();
+
+        click(&mut catalog, &mut text, submit, viewport);
+        assert!(
+            catalog
+                .tree
+                .get::<FormField>(email_form)
+                .unwrap()
+                .error()
+                .is_some()
+        );
+        assert!(
+            catalog
+                .tree
+                .get::<FormField>(password_form)
+                .unwrap()
+                .error()
+                .is_some()
+        );
+        assert_eq!(catalog.tree.focused(), Some(email));
+        assert_eq!(
+            catalog.tree.get::<Label>(result).unwrap().text(),
+            "Check the fields marked in red."
+        );
+
+        catalog.dispatch(Event::Text("ada@example.com".into()), &mut text);
+        assert!(
+            catalog
+                .tree
+                .get::<FormField>(email_form)
+                .unwrap()
+                .error()
+                .is_none()
+        );
+        assert!(
+            catalog
+                .tree
+                .get::<FormField>(password_form)
+                .unwrap()
+                .error()
+                .is_some()
+        );
+
+        click(&mut catalog, &mut text, submit, viewport);
+        assert_eq!(catalog.tree.focused(), Some(password));
+        assert_eq!(
+            catalog.tree.get::<Label>(result).unwrap().text(),
+            "Check the field marked in red."
+        );
+
+        catalog.dispatch(Event::Text("secret123".into()), &mut text);
+        assert!(
+            catalog
+                .tree
+                .get::<FormField>(password_form)
+                .unwrap()
+                .error()
+                .is_none()
+        );
+        assert_eq!(catalog.tree.get::<Label>(result).unwrap().text(), "—");
+
+        click(&mut catalog, &mut text, submit, viewport);
+        assert_eq!(
+            catalog.tree.get::<Label>(result).unwrap().text(),
+            "Signed up."
+        );
+    }
+
+    #[test]
+    fn inline_collection_fits_its_items_without_clipping_labels() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        let index = catalog.section_index("Inline editing").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+
+        let collection = all_ids(&catalog.tree)
+            .into_iter()
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Themes"))
+            .expect("inline editing collection");
+        let rect = catalog.tree.window_rect(collection).unwrap();
+        let view = catalog.tree.get::<CollectionView>(collection).unwrap();
+        assert_eq!(view.visible_items(), 0..3);
+        assert_eq!(view.columns(), 3);
+        assert!(
+            rect.height >= 118.0,
+            "collection height {} too short",
+            rect.height
+        );
+    }
 }
