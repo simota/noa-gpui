@@ -41,6 +41,10 @@ pub struct AppOptions {
     /// Desktop: what shows where the main window's frame is not opaque.
     #[cfg(not(target_arch = "wasm32"))]
     pub background: WindowBackground,
+    /// Linux: the Wayland app_id and the X11 WM_CLASS of every window, matched by the
+    /// desktop to the app's `.desktop` file. `None` leaves winit's default. Ignored
+    /// elsewhere.
+    pub app_id: Option<String>,
 }
 
 /// What shows through a window where its frame is not opaque: where
@@ -74,7 +78,13 @@ impl AppOptions {
             min_size: None,
             #[cfg(not(target_arch = "wasm32"))]
             background: WindowBackground::Opaque,
+            app_id: None,
         }
+    }
+
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        self.app_id = Some(id.into());
+        self
     }
 
     /// The main window as these options describe it, before a saved size and position
@@ -91,6 +101,12 @@ impl AppOptions {
             &self.titlebar,
             self.min_size,
         );
+        #[cfg(target_os = "linux")]
+        let attributes = if let Some(id) = &self.app_id {
+            winit::platform::wayland::WindowAttributesExtWayland::with_name(attributes, id, id)
+        } else {
+            attributes
+        };
         attributes
     }
 }
@@ -744,6 +760,7 @@ impl App {
                 &gfx.ctx,
                 request,
                 &self.waker,
+                self.options.app_id.as_deref(),
             ) {
                 self.windows.push(window);
             }
@@ -1446,7 +1463,19 @@ fn alert_result(
 
 #[cfg(test)]
 mod tests {
-    use super::visibility_change;
+    use super::{AppOptions, visibility_change};
+
+    #[test]
+    fn app_id_defaults_to_none_and_builder_sets_it() {
+        assert_eq!(AppOptions::new("x").app_id, None);
+        assert_eq!(
+            AppOptions::new("x")
+                .app_id("com.example.roa")
+                .app_id
+                .as_deref(),
+            Some("com.example.roa")
+        );
+    }
 
     /// A title bar the screen draws: a press asks the OS to move the window.
     #[cfg(feature = "native")]

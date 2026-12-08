@@ -36,6 +36,7 @@ impl SecondaryWindow {
         gpu: &GpuContext,
         request: WindowRequest,
         waker: &crate::Waker,
+        app_id: Option<&str>,
     ) -> Option<Self> {
         let attributes = crate::titlebar::apply(
             Window::default_attributes()
@@ -52,6 +53,14 @@ impl SecondaryWindow {
         } else {
             attributes
         };
+        #[cfg(target_os = "linux")]
+        let attributes = if let Some(id) = app_id {
+            winit::platform::wayland::WindowAttributesExtWayland::with_name(attributes, id, id)
+        } else {
+            attributes
+        };
+        #[cfg(not(target_os = "linux"))]
+        let _ = app_id;
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
