@@ -20,13 +20,14 @@ use noa_gpui_core::style::{
     percent,
 };
 use noa_gpui_core::widgets::{
-    AnchorNav, AnchorSelected, Button, ButtonClicked, COMMAND_PALETTE_SHORTCUTS, CommandChosen,
-    CommandPalette, Container, Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem,
-    PaletteCommand, RecentCommands, ScrollView, Sheet, SheetClosed, menu_commands, menu_item,
+    Alert, AnchorNav, AnchorSelected, Button, ButtonClicked, COMMAND_PALETTE_SHORTCUTS,
+    CommandChosen, CommandPalette, Container, Kbd, Label, MenuBar, MenuBarChosen, MenuBarMenu,
+    MenuItem, PaletteCommand, RecentCommands, ScrollView, Sheet, SheetClosed, menu_commands,
+    menu_item,
 };
 use noa_gpui_core::{
-    Appearance, Edge, Event, Length, Message, Role, Shortcut, ShortcutPressed, Style, StylePatch,
-    UiTree, WidgetId,
+    Appearance, Edge, Event, Key, Length, Message, Role, Shortcut, ShortcutPressed, Style,
+    StylePatch, UiTree, WidgetId,
 };
 use noa_gpui_scene::{Color, Point, Size};
 use noa_gpui_text::TextStore;
@@ -57,6 +58,10 @@ const NARROW: f32 = SIDEBAR_WIDTH + 2.0 * CONTENT_PAD + 2.0 * CARD_WIDTH + CARD_
 /// and the search box, and the cards fill the one column there is room for.
 const COMPACT: f32 = 560.0;
 const SIDEBAR_SHORTCUT: Shortcut = Shortcut::command('s').with_alt();
+const TOP_SHORTCUT: Shortcut = Shortcut {
+    command: true,
+    ..Shortcut::key(Key::ArrowUp)
+};
 
 pub struct SectionSpec {
     pub title: &'static str,
@@ -171,6 +176,9 @@ pub struct Catalog {
     /// The sections in a drawer, open in a narrow window: the sheet, its nav and its
     /// Close button.
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
+    /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
+    /// Keyboard section and its Done button.
+    shortcuts_sheet: Option<(WidgetId, WidgetId, WidgetId)>,
     /// Every card, with the widest it grows to in a window with room for more than one
     /// column.
     cards: Vec<(WidgetId, f32)>,
@@ -441,6 +449,7 @@ impl Catalog {
             narrow: false,
             compact: false,
             nav_drawer: None,
+            shortcuts_sheet: None,
             cards,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
@@ -496,8 +505,6 @@ impl Catalog {
                 .key(Shortcut::command('n'))
                 .enabled(cfg!(feature = "native")),
             MenuItem::new("Export as PDF…").key(Shortcut::command('p')),
-            MenuItem::separator(),
-            MenuItem::new("Go to Top").key(Shortcut::command('t')),
         ];
         // In a narrow window the same item opens the sections in a drawer.
         let sidebar = if self.narrow {
@@ -518,13 +525,14 @@ impl Catalog {
                     .collect(),
             ),
         ];
-        let go = GROUPS
-            .iter()
-            .map(|(group, specs)| {
-                MenuItem::new(*group)
-                    .submenu(specs.iter().map(|s| MenuItem::new(s.title)).collect())
-            })
-            .collect();
+        let mut go = vec![
+            MenuItem::new("Go to Top").key(TOP_SHORTCUT),
+            MenuItem::separator(),
+        ];
+        go.extend(GROUPS.iter().map(|(group, specs)| {
+            MenuItem::new(title_case(group))
+                .submenu(specs.iter().map(|s| MenuItem::new(s.title)).collect())
+        }));
         let help = vec![
             MenuItem::new("Keyboard Shortcuts"),
             MenuItem::new("About This Catalog"),
@@ -641,13 +649,10 @@ impl Catalog {
                 });
             }
             ("File", "Export as PDF…") => self.export_pdf(),
-            ("File", "Go to Top") | ("Help", "About This Catalog") => self.scroll_to(0),
+            ("Go", "Go to Top") => self.scroll_to(0),
+            ("Help", "About This Catalog") => self.open_about(),
             ("View", "Command Palette…") => self.open_palette(),
-            ("Help", "Keyboard Shortcuts") => {
-                if let Some(i) = self.section_index("Keyboard") {
-                    self.scroll_to(i);
-                }
-            }
+            ("Help", "Keyboard Shortcuts") => self.open_shortcuts(),
             ("View", "Show Sidebar" | "Show Sections") => self.toggle_sidebar(),
             ("View", choice @ ("System" | "Light" | "Dark")) => self.set_appearance(choice),
             ("Go", section) => {
@@ -927,6 +932,120 @@ impl Catalog {
             Sheet::close(&mut self.tree, sheet);
         }
         toggles
+    }
+
+    /// Help › Keyboard Shortcuts: the catalog's own shortcuts, as the menus give them,
+    /// with a way to the Keyboard section, which shows how to add shortcuts.
+    fn open_shortcuts(&mut self) {
+        if self.shortcuts_sheet.is_some() {
+            return;
+        }
+        let glyphs = self.tree.shortcut_glyphs();
+        let mut rows: Vec<(String, Shortcut)> = Vec::new();
+        for menu in &self.menus {
+            for item in &menu.items {
+                if let Some(key) = item.shortcut_key()
+                    && item.is_enabled()
+                {
+                    rows.push((format!("{} › {}", menu.title, item.label()), key));
+                }
+            }
+        }
+        rows.push((
+            "Command Palette… (as in VS Code)".into(),
+            COMMAND_PALETTE_SHORTCUTS[1],
+        ));
+        rows.extend([
+            ("Next control".into(), Shortcut::key(Key::Tab)),
+            (
+                "Previous control".into(),
+                Shortcut::key(Key::Tab).with_shift(),
+            ),
+            (
+                "Out of a control that takes Tab".into(),
+                Shortcut::key(Key::Tab).with_ctrl(),
+            ),
+            (
+                "Close a sheet, drawer or menu".into(),
+                Shortcut::key(Key::Escape),
+            ),
+        ]);
+        let width = self
+            .tree
+            .viewport()
+            .map_or(440.0, |v| 440.0_f32.min(v.width - 2.0 * COMPACT_PAD));
+        let top = self.content_top();
+        let tree = &mut self.tree;
+        let sheet = Sheet::new(width).open(tree, top);
+        tree.insert(
+            Some(sheet),
+            Label::new("Keyboard shortcuts").font_size(15.0).weight(700),
+        );
+        let list = tree.insert(
+            Some(sheet),
+            Container::new(Style {
+                flex_direction: FlexDirection::Column,
+                gap: gap(0.0, 6.0),
+                ..Default::default()
+            }),
+        );
+        for (name, key) in rows {
+            let row = tree.insert(
+                Some(list),
+                Container::new(Style {
+                    flex_direction: FlexDirection::Row,
+                    align_items: AlignItems::CENTER,
+                    gap: gap(12.0, 0.0),
+                    ..Default::default()
+                }),
+            );
+            let label = tree.insert(Some(row), Label::new(name).wrap(true));
+            tree.set_inline_style(label, {
+                let mut grow = StylePatch::EMPTY;
+                grow.flex_grow = Some(1.0);
+                grow.flex_shrink = Some(1.0);
+                grow
+            });
+            tree.insert(Some(row), Kbd::shortcut_with(key, glyphs));
+        }
+        tree.insert(
+            Some(sheet),
+            Label::new("The Keyboard section shows how an app adds shortcuts of its own.")
+                .color(Role::Muted)
+                .wrap(true),
+        );
+        let buttons = tree.insert(
+            Some(sheet),
+            Container::new(Style {
+                flex_direction: FlexDirection::Row,
+                justify_content: noa_gpui_core::style::JustifyContent::END,
+                gap: gap(8.0, 0.0),
+                ..Default::default()
+            }),
+        );
+        let section = tree.insert(Some(buttons), Button::new("Keyboard Section"));
+        // Return and Escape both answer it.
+        let done = tree.insert(
+            Some(buttons),
+            Button::new("Done").default_button(true).cancel_button(true),
+        );
+        tree.set_focus(Some(done));
+        self.shortcuts_sheet = Some((sheet, section, done));
+    }
+
+    /// Help › About This Catalog.
+    fn open_about(&mut self) {
+        let sections: usize = GROUPS.iter().map(|(_, specs)| specs.len()).sum();
+        Alert::new("noa-gpui UI catalog")
+            .informative_text(format!(
+                "Version {}. {sections} sections in {} groups show every widget of \
+                 noa-gpui, live: open one from the sidebar, the Go menu or the command \
+                 palette.",
+                env!("CARGO_PKG_VERSION"),
+                GROUPS.len(),
+            ))
+            .button("OK")
+            .open(&mut self.tree);
     }
 
     fn scroll_to(&mut self, index: usize) {
@@ -1255,6 +1374,23 @@ impl Screen for Catalog {
                 self.tree.set_focus(Some(self.sidebar_button));
                 self.sync_sidebar_button();
                 self.refresh_menus();
+                return;
+            }
+        }
+        if let Some((sheet, section, done)) = self.shortcuts_sheet {
+            if message.downcast_ref::<ButtonClicked>().is_some()
+                && (message.source == section || message.source == done)
+            {
+                if message.source == section
+                    && let Some(i) = self.section_index("Keyboard")
+                {
+                    self.scroll_to(i);
+                }
+                Sheet::close(&mut self.tree, sheet);
+                return;
+            }
+            if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
+                self.shortcuts_sheet = None;
                 return;
             }
         }
@@ -2361,6 +2497,123 @@ mod tests {
                 "{title} is not a section"
             );
         }
+    }
+
+    #[test]
+    fn help_lists_the_catalogs_own_shortcuts_and_leads_to_the_keyboard_section() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.perform("Help", "Keyboard Shortcuts", &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        let (sheet, section, _) = catalog.shortcuts_sheet.expect("a sheet of shortcuts");
+        let mut shown = Vec::new();
+        let mut stack = vec![sheet];
+        while let Some(id) = stack.pop() {
+            if let Some(kbd) = catalog.tree.get::<Kbd>(id) {
+                shown.push(kbd.keys().to_vec());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        let glyphs = catalog.tree.shortcut_glyphs();
+        let mut wanted = vec![COMMAND_PALETTE_SHORTCUTS[1]];
+        for menu in &catalog.menus {
+            wanted.extend(
+                menu.items
+                    .iter()
+                    .filter(|i| i.is_enabled())
+                    .filter_map(|i| i.shortcut_key()),
+            );
+        }
+        assert!(wanted.contains(&TOP_SHORTCUT) && wanted.contains(&SIDEBAR_SHORTCUT));
+        for key in wanted {
+            assert!(
+                shown.contains(&key.keys(glyphs)),
+                "{:?} is not listed in {shown:?}",
+                key.label(glyphs)
+            );
+        }
+
+        // Its button goes to the section that shows how to add shortcuts.
+        click(&mut catalog, &mut text, section, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        assert!(!catalog.tree.contains(sheet));
+        assert!(catalog.shortcuts_sheet.is_none());
+        let keyboard = catalog.section_index("Keyboard");
+        assert_eq!(
+            catalog.tree.get::<AnchorNav>(catalog.nav).unwrap().active(),
+            keyboard
+        );
+    }
+
+    #[test]
+    fn about_says_what_the_catalog_is_and_keeps_the_place() {
+        use noa_gpui_core::widgets::Alert;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let index = catalog.section_index("Data grid").unwrap();
+        catalog.scroll_to(index);
+        settle(&mut catalog, &mut text, viewport);
+        catalog.perform("Help", "About This Catalog", &mut text);
+        let alert = catalog
+            .tree
+            .overlays()
+            .find_map(|o| catalog.tree.get::<Alert>(o))
+            .expect("an About alert");
+        assert_eq!(alert.message(), "noa-gpui UI catalog");
+        let sections: usize = GROUPS.iter().map(|(_, s)| s.len()).sum();
+        let update = catalog.tree.accessibility_update(1.0);
+        let about = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == noa_gpui_core::accesskit::Role::AlertDialog)
+            .and_then(|(_, n)| n.description())
+            .unwrap_or_default()
+            .to_owned();
+        assert!(about.contains(env!("CARGO_PKG_VERSION")), "{about}");
+        assert!(about.contains(&format!("{sections} sections")), "{about}");
+        settle(&mut catalog, &mut text, viewport);
+        assert_eq!(
+            catalog.tree.get::<AnchorNav>(catalog.nav).unwrap().active(),
+            Some(index),
+            "About moved the page"
+        );
+    }
+
+    #[test]
+    fn the_go_menu_goes_to_the_top_and_no_two_items_share_a_shortcut() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let go = catalog.menus.iter().find(|m| m.title == "Go").unwrap();
+        assert_eq!(go.items[0].label(), "Go to Top");
+        assert_eq!(go.items[0].shortcut_key(), Some(TOP_SHORTCUT));
+        // Groups are named as the palette names them, not in capitals.
+        assert!(go.items.iter().any(|i| i.label() == "Layout"));
+        assert!(!go.items.iter().any(|i| i.label() == "LAYOUT"));
+        let file = catalog.menus.iter().find(|m| m.title == "File").unwrap();
+        assert!(!file.items.iter().any(|i| i.label() == "Go to Top"));
+
+        fn keys(items: &[MenuItem], out: &mut Vec<Shortcut>) {
+            for item in items {
+                out.extend(item.shortcut_key());
+                keys(item.submenu_items(), out);
+            }
+        }
+        let mut all = vec![COMMAND_PALETTE_SHORTCUTS[1]];
+        for menu in &catalog.menus {
+            keys(&menu.items, &mut all);
+        }
+        for (i, key) in all.iter().enumerate() {
+            assert!(!all[..i].contains(key), "{key:?} is used twice");
+        }
+
+        let index = catalog.section_index("Data grid").unwrap();
+        catalog.scroll_to(index);
+        settle(&mut catalog, &mut text, viewport);
+        catalog.perform("Go", "Go to Top", &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        let offset = catalog
+            .tree
+            .get::<ScrollView>(catalog.scroll)
+            .unwrap()
+            .offset();
+        assert_eq!(offset, 0.0);
     }
 
     /// The cards of the section titled `title`, in order.
