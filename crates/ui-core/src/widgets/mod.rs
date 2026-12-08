@@ -121,8 +121,8 @@ pub use menu_bar::{ContextMenuArea, MENU_BAR, MenuBar, MenuBarChosen, MenuBarMen
 pub use menu_buttons::{ComboButton, PopUpButton, PullDownButton};
 pub use number_input::{NumberInput, SCRUB_PIXELS, format_number, parse_number};
 pub use outline::{
-    ItemExpanded, ItemsMoved, OUTLINE_INDENT, OUTLINE_RAIL_WIDTH, OutlineItem, OutlineStyle,
-    OutlineView,
+    ItemExpanded, ItemMenuChosen, ItemsMoved, OUTLINE_INDENT, OUTLINE_RAIL_WIDTH, OutlineItem,
+    OutlineStyle, OutlineView,
 };
 pub use panel::{PANEL_TITLE_BAR, Panel, PanelClosed, PanelStyle};
 pub use panes::{

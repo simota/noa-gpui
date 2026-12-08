@@ -11,9 +11,10 @@ use super::rows::{
 };
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill, stripe};
-use super::{Icon, focus_ring};
+use super::{Icon, MenuItem, Tone, focus_ring};
 use crate::event::{Event, Key, Modifiers, PointerButton};
-use crate::theme::{Corner, Role, mix};
+use crate::overlay::Placement;
+use crate::theme::{Corner, Paint, Role, mix};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -30,12 +31,15 @@ const DRAG_START: f32 = 4.0;
 /// The part of a row at its top and at its bottom where a drag drops between rows;
 /// the middle drops into the row's item.
 const DROP_EDGE: f32 = 0.25;
+const STATUS_DOT: f32 = 6.0;
 
 #[derive(Debug, Clone, Default)]
 pub struct OutlineItem {
     title: String,
     icon: Option<Icon>,
     badge: Option<String>,
+    badge_tone: Option<Tone>,
+    status: Option<Paint>,
     expanded: bool,
     children: Vec<OutlineItem>,
 }
@@ -56,6 +60,20 @@ impl OutlineItem {
 
     pub fn badge(mut self, badge: impl Into<String>) -> Self {
         self.badge = Some(badge.into());
+        self
+    }
+
+    /// Draw the badge as a chip in `tone`'s color (a light wash with a border) rather
+    /// than the plain gray pill.
+    pub fn badge_tone(mut self, tone: Tone) -> Self {
+        self.badge_tone = Some(tone);
+        self
+    }
+
+    /// A small dot at the end of the row (after the badge), in `paint`: a connection's
+    /// state, say.
+    pub fn status(mut self, paint: impl Into<Paint>) -> Self {
+        self.status = Some(paint.into());
         self
     }
 
@@ -82,6 +100,14 @@ impl OutlineItem {
         self.badge.as_deref()
     }
 
+    pub fn tone(&self) -> Option<Tone> {
+        self.badge_tone
+    }
+
+    pub fn status_paint(&self) -> Option<Paint> {
+        self.status
+    }
+
     pub fn is_expanded(&self) -> bool {
         self.expanded
     }
@@ -105,6 +131,14 @@ pub struct ItemExpanded {
     pub expanded: bool,
 }
 
+/// Emitted when an item of an [`OutlineView::item_menu`] is chosen: `index` is the
+/// chosen item's depth-first index (see [`MenuItem::submenu`]) in the menu of `item`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemMenuChosen {
+    pub item: usize,
+    pub index: usize,
+}
+
 /// Emitted after items were dragged to a new place (see [`OutlineView::reorderable`]),
 /// in the terms of [`OutlineView::move_items`] and with the ids from before the move:
 /// `items` were taken out, in this order, and put under `parent` (`None`: the top
@@ -123,6 +157,8 @@ pub(crate) struct Node {
     pub title: String,
     pub icon: Option<Icon>,
     pub badge: Option<String>,
+    pub badge_tone: Option<Tone>,
+    pub status: Option<Paint>,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub depth: usize,
@@ -141,6 +177,8 @@ pub(crate) fn flatten(items: Vec<OutlineItem>) -> (Vec<Node>, Vec<usize>) {
             title: item.title,
             icon: item.icon,
             badge: item.badge,
+            badge_tone: item.badge_tone,
+            status: item.status,
             parent,
             children: Vec::new(),
             depth,
@@ -176,6 +214,8 @@ impl Draft {
                 title: item.title,
                 icon: item.icon,
                 badge: item.badge,
+                badge_tone: item.badge_tone,
+                status: item.status,
                 parent: None,
                 children: Vec::new(),
                 depth: 0,
@@ -241,7 +281,8 @@ struct RowDrag {
 }
 
 /// A hierarchy of rows (`NSOutlineView`; with [`OutlineStyle::Sidebar`], a source list).
-/// Emits [`ItemExpanded`], [`RowActivated`], [`ItemRenamed`] and [`ItemsMoved`].
+/// Emits [`ItemExpanded`], [`RowActivated`] (Return or a double click), [`ItemRenamed`],
+/// [`ItemsMoved`] and [`ItemMenuChosen`].
 ///
 /// Items are identified by their position in a depth-first walk of the items passed
 /// to [`OutlineView::new`]; methods that change the hierarchy number them again by
@@ -275,6 +316,11 @@ pub struct OutlineView {
     reorderable: bool,
     drag: Option<RowDrag>,
     autoscroll: EdgeScroll,
+    /// Draw the box: the surface fill, its border and the focus ring around it.
+    boxed: bool,
+    item_menu: Option<Box<dyn Fn(usize) -> Vec<MenuItem>>>,
+    /// The item whose [`OutlineView::item_menu`] is open (set when it is asked for).
+    menu_item: std::cell::Cell<Option<usize>>,
 }
 
 impl std::fmt::Debug for OutlineView {
@@ -314,6 +360,9 @@ impl OutlineView {
             reorderable: false,
             drag: None,
             autoscroll: EdgeScroll::default(),
+            boxed: true,
+            item_menu: None,
+            menu_item: std::cell::Cell::new(None),
         };
         view.rebuild();
         view
@@ -386,6 +435,29 @@ impl OutlineView {
         }
         self.rebuild();
         self
+    }
+
+    /// Draw no box: no fill (what is behind shows through), no border and no focus
+    /// ring around the view; focus shows in the selected rows' fill alone. Unlike
+    /// [`OutlineView::sidebar`], top-level items stay ordinary rows that open and close,
+    /// and the row height stays as set.
+    pub fn borderless(mut self) -> Self {
+        self.boxed = false;
+        self
+    }
+
+    /// A context menu for each row: `menu(item)` gives the items for `item` (none: no
+    /// menu). A right click on a row, or the context menu key, opens it for that row
+    /// (outlined while open) without changing the selection; a choice emits
+    /// [`ItemMenuChosen`].
+    pub fn item_menu(mut self, menu: impl Fn(usize) -> Vec<MenuItem> + 'static) -> Self {
+        self.item_menu = Some(Box::new(menu));
+        self
+    }
+
+    /// The item whose [`OutlineView::item_menu`] is open.
+    pub fn menu_item(&self) -> Option<usize> {
+        self.menu_item.get()
     }
 
     pub fn selection_mode(mut self, mode: SelectionMode) -> Self {
@@ -529,6 +601,26 @@ impl OutlineView {
         cx.request_paint();
     }
 
+    /// See [`OutlineItem::badge_tone`]; `None` goes back to the gray pill.
+    pub fn set_badge_tone(&mut self, cx: &mut UpdateCx, item: usize, tone: Option<Tone>) {
+        self.nodes[item].badge_tone = tone;
+        cx.request_paint();
+    }
+
+    pub fn badge_tone(&self, item: usize) -> Option<Tone> {
+        self.nodes[item].badge_tone
+    }
+
+    /// See [`OutlineItem::status`]; `None` removes the dot.
+    pub fn set_status(&mut self, cx: &mut UpdateCx, item: usize, status: Option<Paint>) {
+        self.nodes[item].status = status;
+        cx.request_paint();
+    }
+
+    pub fn status(&self, item: usize) -> Option<Paint> {
+        self.nodes[item].status
+    }
+
     /// How far a sidebar shows its titles: 0 at the rail width, 1 when wide enough.
     /// Always 1 for a plain outline.
     pub fn title_fade(&self) -> f32 {
@@ -620,6 +712,8 @@ impl OutlineView {
                 title: node.title.clone(),
                 icon: node.icon.clone(),
                 badge: node.badge.clone(),
+                badge_tone: node.badge_tone,
+                status: node.status,
                 expanded: node.expanded,
                 children: node.children.iter().map(|&c| item(view, c)).collect(),
             }
@@ -1005,7 +1099,7 @@ impl OutlineView {
     }
 
     fn viewport(&self) -> Rect {
-        let inset = if self.style == OutlineStyle::Sidebar {
+        let inset = if self.style == OutlineStyle::Sidebar || !self.boxed {
             0.0
         } else {
             1.0
@@ -1317,6 +1411,28 @@ impl OutlineView {
                     self.changed(cx);
                 }
             }
+            Key::ContextMenu | Key::F10
+                if self.item_menu.is_some() && (key == Key::ContextMenu || modifiers.shift) =>
+            {
+                if let Some(pos) = self.selection.lead_position(&self.visible) {
+                    self.reveal(pos);
+                    let id = self.visible[pos];
+                    let items = self.menu_for(id);
+                    if !items.is_empty() {
+                        let v = self.viewport();
+                        let bottom =
+                            v.y + (pos + 1) as f32 * self.row_height - self.scroller.offset.y;
+                        let origin = cx.window_rect();
+                        let at = Point::new(
+                            origin.x + self.indent_x(self.nodes[id].depth),
+                            origin.y + bottom,
+                        );
+                        self.menu_item.set(Some(id));
+                        cx.open_menu(items, Placement::At(at), 0.0, None);
+                        cx.request_paint();
+                    }
+                }
+            }
             Key::Enter => {
                 if let Some(id) = lead {
                     if self.renamable && !self.is_heading(id) {
@@ -1361,6 +1477,12 @@ impl OutlineView {
         }
         true
     }
+    fn menu_for(&self, id: usize) -> Vec<MenuItem> {
+        self.item_menu
+            .as_ref()
+            .map_or_else(Vec::new, |menu| menu(id))
+    }
+
     /// Row `pos` with its top at widget `y`.
     fn paint_row(&mut self, cx: &mut PaintCx, pos: usize, y: f32, look: &RowLook) {
         let RowLook {
@@ -1444,8 +1566,20 @@ impl OutlineView {
         let style = if heading { heading_style } else { row_style };
         let title = node.title.clone();
         let badge = node.badge.clone();
+        let (badge_tone, status) = (node.badge_tone, node.status);
         let (has_children, expanded) = (kids, open);
         let mut right = v.right() - if sidebar { 16.0 } else { PAD };
+        if let Some(status) = status.filter(|_| !heading && fade > 0.0) {
+            let dot = Rect::new(
+                right - STATUS_DOT,
+                y + (rh - STATUS_DOT) / 2.0,
+                STATUS_DOT,
+                STATUS_DOT,
+            );
+            let color = faded(cx.color(status), fade);
+            cx.rounded_rect(dot, STATUS_DOT / 2.0, color, Border::default());
+            right = dot.x - PAD;
+        }
         if let Some(badge) = badge.filter(|_| !heading) {
             if fade < 1.0
                 && let Some(icon) = icon_rect
@@ -1458,14 +1592,42 @@ impl OutlineView {
             if let Some(layout) = layout.filter(|_| fade > 0.0) {
                 let w = (size.width + 12.0).max(20.0);
                 let pill = Rect::new(right - w, y + (rh - 16.0) / 2.0, w, 16.0);
-                let fill = if selected {
-                    selected_ink.with_alpha(0.25)
-                } else {
-                    mix(surface, ink, 0.12)
-                };
-                let ink = if selected { selected_ink } else { muted };
-                let (fill, ink) = (faded(fill, fade), faded(ink, fade));
-                super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
+                match badge_tone {
+                    Some(tone) => {
+                        let color = tone.color(cx);
+                        let (fill, edge, ink) = if selected {
+                            (
+                                selected_ink.with_alpha(0.2),
+                                selected_ink.with_alpha(0.6),
+                                selected_ink,
+                            )
+                        } else {
+                            (
+                                tone.wash(cx, 0.14),
+                                color.with_alpha(color.a * 0.6),
+                                tone.ink(cx),
+                            )
+                        };
+                        let radius = cx.corner(Corner::Inner, 4.0, pill.height);
+                        let border = Border {
+                            width: 1.0,
+                            color: faded(edge, fade),
+                        };
+                        cx.rounded_rect(pill, radius, faded(fill, fade), border);
+                        let label = super::badge::centered(pill, size);
+                        cx.text(label, layout, faded(ink, fade));
+                    }
+                    None => {
+                        let fill = if selected {
+                            selected_ink.with_alpha(0.25)
+                        } else {
+                            mix(surface, ink, 0.12)
+                        };
+                        let ink = if selected { selected_ink } else { muted };
+                        let (fill, ink) = (faded(fill, fade), faded(ink, fade));
+                        super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
+                    }
+                }
                 right = pill.x - PAD;
             }
         }
@@ -1612,7 +1774,7 @@ impl Widget for OutlineView {
         if sidebar {
             let fill = cx.color(Role::SurfaceAlt);
             cx.fill_rect(bounds, fill);
-        } else {
+        } else if self.boxed {
             let outline = cx.color(Role::Outline);
             cx.rounded_rect(
                 bounds,
@@ -1671,9 +1833,24 @@ impl Widget for OutlineView {
         {
             self.paint_drop(cx, target);
         }
+        if let Some(pos) = self
+            .menu_item
+            .get()
+            .and_then(|id| self.visible.iter().position(|&v| v == id))
+        {
+            let y = v.y + pos as f32 * rh - off;
+            let r = Rect::new(v.x + 2.0, y + 1.0, v.width - 4.0, rh - 2.0);
+            let radius = cx.corner(Corner::Inner, 4.0, r.height);
+            let accent = cx.color(Role::Accent);
+            let border = Border {
+                width: 2.0,
+                color: accent,
+            };
+            cx.rounded_rect(r, radius, noa_gpui_scene::Color::TRANSPARENT, border);
+        }
         cx.pop_clip();
         self.scroller.paint(cx);
-        if focused && !sidebar {
+        if focused && !sidebar && self.boxed {
             focus_ring(cx, bounds, 0.0);
         }
     }
@@ -1733,6 +1910,9 @@ impl Widget for OutlineView {
                     && !modifiers.shift;
                 if !keep && self.selection.click(&self.visible, pos, modifiers) {
                     self.changed(cx);
+                }
+                if cx.click_count() == 2 && !modifiers.command && !modifiers.shift {
+                    cx.emit(RowActivated(id));
                 }
                 if self.reorderable && self.selection.is_selected(id) {
                     self.drag = Some(RowDrag {
@@ -1810,6 +1990,15 @@ impl Widget for OutlineView {
                     self.changed(cx);
                 }
             }
+            Event::MenuClosed { chosen } => {
+                if let Some(item) = self.menu_item.take() {
+                    if let Some(index) = *chosen {
+                        cx.emit(ItemMenuChosen { item, index });
+                    }
+                    cx.set_handled();
+                    cx.request_paint();
+                }
+            }
             _ => {}
         }
     }
@@ -1820,6 +2009,21 @@ impl Widget for OutlineView {
 
     fn text_input_area(&self) -> Option<Rect> {
         self.renamer.input_area()
+    }
+
+    /// The [`OutlineView::item_menu`] of the row under `local`, remembered as the
+    /// [`OutlineView::menu_item`] until the menu closes.
+    fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {
+        self.item_menu.as_ref()?;
+        let id = self.visible[self.position_at(local)?];
+        if self.is_heading(id) {
+            return None;
+        }
+        let items = self.menu_for(id);
+        (!items.is_empty()).then(|| {
+            self.menu_item.set(Some(id));
+            items
+        })
     }
 
     /// In a rail, the title of the row under the pointer (only its icon is drawn).

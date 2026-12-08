@@ -4,14 +4,14 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Aggregate, BrowserPathChanged, BrowserView, CellActionClicked, CellButton, CellButtonClicked,
     CellLook, CollectionItem, CollectionView, ColumnResized, ColumnSort, ColumnVisibilityChanged,
-    Container, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemsMoved, Menu,
-    OutlineItem, OutlineView, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
-    RowsMoved, Rule, RuleEditor, RuleField, RuleMatch, RuleOperator, RulesChanged, SelectionMode,
-    SortChanged, TABLE_CHECK_COLUMN, TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableText,
-    TableView, TextView, Tone, Truncation,
+    Container, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemMenuChosen,
+    ItemsMoved, Menu, MenuItem, OutlineItem, OutlineView, RemoteRows, RowActivated,
+    RowSelectionChanged, RowSeparator, RowsMoved, Rule, RuleEditor, RuleField, RuleMatch,
+    RuleOperator, RulesChanged, SelectionMode, SortChanged, TABLE_CHECK_COLUMN, TABLE_HEADER,
+    TABLE_ROW, TableColumn, TableData, TableText, TableView, TextView, Tone, Truncation,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Style, Theme, UiTree, Widget, WidgetId,
+    Event, Key, Message, Modifiers, PointerButton, Role, Style, Theme, UiTree, Widget, WidgetId,
 };
 use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Size, VectorIcon};
 use noa_gpui_text::cosmic_text::Family;
@@ -1522,6 +1522,175 @@ fn outline_triangles_expand_and_collapse_and_option_does_a_whole_branch() {
     assert_eq!(outline(&h, o).visible_items(), [0, 6, 7]);
     assert!(!outline(&h, o).is_expanded(1));
     assert_eq!(outline(&h, o).selected_items(), [0]);
+}
+
+#[test]
+fn double_clicking_an_outline_row_activates_it() {
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(tree_items()).width(300.0));
+    h.click(outline_row(&h, o, 1, 120.0));
+    assert!(values::<RowActivated>(&h.messages()).is_empty());
+    h.click(outline_row(&h, o, 1, 120.0));
+    assert_eq!(values::<RowActivated>(&h.messages()), [RowActivated(6)]);
+    assert_eq!(outline(&h, o).selected_items(), [6]);
+}
+
+fn choose(h: &mut Harness, row: usize) {
+    let menu = h.open_menu().unwrap();
+    let r = h.rect(menu);
+    let at = Point::new(r.x + 30.0, r.y + 5.0 + row as f32 * 24.0 + 12.0);
+    h.click(at);
+}
+
+#[test]
+fn an_outline_item_menu_opens_for_the_row_under_the_pointer_and_says_which_row() {
+    let mut h = Harness::new();
+    let o = h.add(
+        OutlineView::new(tree_items())
+            .width(300.0)
+            .item_menu(|item| match item {
+                6 => Vec::new(),
+                _ => vec![
+                    MenuItem::new("Open"),
+                    MenuItem::new(format!("Delete {item}")),
+                ],
+            }),
+    );
+    h.click(outline_row(&h, o, 0, 120.0));
+    h.messages();
+    let at = outline_row(&h, o, 0, 120.0);
+    right_click(&mut h, at);
+    h.key(Key::ArrowRight);
+    h.key(Key::Escape);
+    assert!(h.open_menu().is_none());
+    assert_eq!(outline(&h, o).menu_item(), None);
+
+    let at = outline_row(&h, o, 0, 120.0);
+    right_click(&mut h, at);
+    let menu = h.open_menu().expect("the menu of Animals");
+    assert_eq!(
+        h.tree.get::<Menu>(menu).unwrap().items()[1].label(),
+        "Delete 0"
+    );
+    assert_eq!(outline(&h, o).menu_item(), Some(0));
+    let accent = h.tree.theme().color(Role::Accent);
+    assert!(
+        quads(&h)
+            .iter()
+            .any(|(_, fill, border)| *fill == Color::TRANSPARENT && border.color == accent),
+        "the row is outlined while its menu is open"
+    );
+    choose(&mut h, 1);
+    let messages = h.messages();
+    assert_eq!(
+        values::<ItemMenuChosen>(&messages),
+        [ItemMenuChosen { item: 0, index: 1 }]
+    );
+    assert!(values::<RowSelectionChanged>(&messages).is_empty());
+    assert_eq!(outline(&h, o).menu_item(), None);
+
+    let at = outline_row(&h, o, 1, 120.0);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_none(), "Plants has no menu");
+    let at = outline_row(&h, o, 5, 120.0);
+    right_click(&mut h, at);
+    assert!(h.open_menu().is_none(), "no row there");
+
+    h.tree.set_focus(Some(o));
+    h.key(Key::ArrowDown);
+    h.key(Key::ContextMenu);
+    assert!(h.open_menu().is_none(), "Plants has no menu");
+    assert_eq!(outline(&h, o).menu_item(), None);
+    h.key(Key::ArrowUp);
+    h.key(Key::ContextMenu);
+    assert_eq!(
+        outline(&h, o).menu_item(),
+        Some(0),
+        "the key opens the lead row's menu"
+    );
+    choose(&mut h, 0);
+    assert_eq!(
+        values::<ItemMenuChosen>(&h.messages()),
+        [ItemMenuChosen { item: 0, index: 0 }]
+    );
+}
+
+#[test]
+fn a_borderless_outline_draws_no_box_or_ring_and_keeps_its_rows_ordinary() {
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(tree_items()).width(300.0).borderless());
+    h.tree.set_focus(Some(o));
+    h.prepare();
+    let bounds = h.rect(o);
+    let (surface, outline_color, ring) = {
+        let theme = h.tree.theme();
+        (
+            theme.color(Role::Surface),
+            theme.color(Role::Outline),
+            theme.color(Role::FocusRing),
+        )
+    };
+    for (rect, fill, border) in quads(&h) {
+        assert!(
+            !(rect == bounds && (fill == surface || border.color == outline_color)),
+            "no box"
+        );
+        assert!(
+            !(border.width > 0.0 && border.color == ring),
+            "no focus ring"
+        );
+    }
+    // Row 0 starts at the top edge, with no border inset, and is an ordinary row.
+    let rh = 22.0;
+    h.click(h.at(o, 12.0, rh / 2.0));
+    assert_eq!(outline(&h, o).visible_items(), [0, 1, 4, 6]);
+    h.click(h.at(o, 120.0, rh / 2.0));
+    assert_eq!(outline(&h, o).selected_items(), [0]);
+    let selected = quads(&h)
+        .into_iter()
+        .find(|(r, _, _)| r.y == bounds.y && r.height == rh)
+        .expect("the selected row is filled");
+    assert_eq!(selected.0.width, bounds.width);
+}
+
+#[test]
+fn outline_badges_take_a_tone_and_rows_a_status_dot() {
+    let mut h = Harness::new();
+    let green = Color::hex(0x22aa44);
+    let items = vec![
+        OutlineItem::new("Prod")
+            .badge("Prod")
+            .badge_tone(Tone::Critical)
+            .status(green),
+        OutlineItem::new("Dev").badge("Dev"),
+    ];
+    let o = h.add(OutlineView::new(items).width(300.0));
+    let critical = h.tree.theme().critical;
+    let bounds = h.rect(o);
+    let quads_now = quads(&h);
+    let dot = quads_now
+        .iter()
+        .find(|(_, fill, _)| *fill == green)
+        .expect("the status dot");
+    assert_eq!((dot.0.width, dot.0.height), (6.0, 6.0));
+    assert!(dot.0.right() <= bounds.right() - 6.0 + 0.01);
+    let chip = quads_now
+        .iter()
+        .find(|(_, _, border)| {
+            border.width == 1.0 && border.color.r == critical.r && border.color.g == critical.g
+        })
+        .expect("a chip framed in the critical color");
+    assert!(chip.0.right() < dot.0.x, "the badge sits before the dot");
+
+    h.tree.update::<OutlineView, _>(o, |v, cx| {
+        v.set_badge_tone(cx, 0, None);
+        v.set_status(cx, 0, None);
+        v.set_badge_tone(cx, 1, Some(Tone::Accent));
+    });
+    h.prepare();
+    assert!(!quads(&h).iter().any(|(_, fill, _)| *fill == green));
+    assert_eq!(outline(&h, o).badge_tone(1), Some(Tone::Accent));
+    assert_eq!(outline(&h, o).items()[1].tone(), Some(Tone::Accent));
 }
 
 #[test]
