@@ -20,7 +20,8 @@ pub enum Placement {
     /// (dropdowns, popovers).
     Below(Rect),
     /// Right of the anchor, top edges aligned; left of it if there is no room on the right
-    /// (submenus).
+    /// (submenus). With room on neither side, below the anchor (above it if there is no
+    /// room below), so it does not hide the anchor.
     Beside(Rect),
     /// Centered horizontally, a third of the way down (alerts).
     Center,
@@ -130,12 +131,22 @@ pub fn place(placement: Placement, size: Size, viewport: Size) -> Point {
         Placement::Beside(anchor) => {
             let right = anchor.right();
             let left = anchor.x - size.width;
-            let x = if right + size.width > viewport.width && left >= 0.0 {
-                left
+            if right + size.width <= viewport.width {
+                (right, anchor.y)
+            } else if left >= 0.0 {
+                (left, anchor.y)
             } else {
-                right
-            };
-            (x, anchor.y)
+                // No room on either side (a narrow window): below the anchor, or above
+                // it, so the anchor and what is on its other side stay in view.
+                let below = anchor.bottom() + ANCHOR_GAP;
+                let above = anchor.y - ANCHOR_GAP - size.height;
+                let y = if below + size.height > viewport.height && above >= 0.0 {
+                    above
+                } else {
+                    below
+                };
+                (right, y)
+            }
         }
         Placement::Center => (
             (viewport.width - size.width) / 2.0,
