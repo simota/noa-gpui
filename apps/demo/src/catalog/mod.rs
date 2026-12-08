@@ -1226,11 +1226,13 @@ fn section_keywords(group: &str, title: &str, description: &str, captions: &[Str
     }
     for caption in captions {
         for word in split(caption) {
+            // "AlertRequest: the OS's own alert" names the type `AlertRequest`.
+            let word = word.trim_matches(':');
             // `Sheet::drawer` names the type `Sheet`.
             if let Some((ty, _)) = word.split_once("::") {
                 add(ty);
-            } else if camel(&word) && word.chars().next().is_some_and(char::is_uppercase) {
-                add(&word);
+            } else if camel(word) && word.chars().next().is_some_and(char::is_uppercase) {
+                add(word);
             }
         }
     }
@@ -2478,6 +2480,21 @@ mod tests {
         let titles = search(&mut catalog, &mut text, "tree");
         for plumbing in ["Keyboard", "Overlay", "Drag and drop"] {
             assert!(!titles.iter().any(|t| t == plumbing), "{titles:?}");
+        }
+        // A section another name finds comes before titles holding the query's letters
+        // scattered ("Shortcut recorder" for "tree", "Keyboard" for "kbd").
+        for (query, section) in [
+            ("tree", "Outline view"),
+            ("kbd", "Keycaps"),
+            ("modal", "Alert"),
+            ("dialog", "Alert"),
+            ("dropdown", "Combo box"),
+            ("password", "Secure field"),
+            ("table", "Table view"),
+            ("scroll", "Scroll view"),
+        ] {
+            let titles = search(&mut catalog, &mut text, query);
+            assert_eq!(titles[0], section, "{query}: {titles:?}");
         }
         // Human names in the sidebar; the Rust type still finds the section first.
         for (query, section) in [("ScrollView", "Scroll view"), ("TextField", "Text field")] {
