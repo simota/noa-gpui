@@ -741,6 +741,8 @@ pub struct Desktop {
     dock: Vec<String>,
     dock_texts: Vec<CachedText>,
     dock_rects: Vec<Rect>,
+    dock_label: Option<String>,
+    dock_label_text: CachedText,
     pressed: Option<usize>,
     preview: Option<Rect>,
 }
@@ -755,9 +757,24 @@ impl Desktop {
             dock: Vec::new(),
             dock_texts: Vec::new(),
             dock_rects: Vec::new(),
+            dock_label: None,
+            dock_label_text: CachedText::default(),
             pressed: None,
             preview: None,
         }
+    }
+
+    /// Muted text at the start of the dock, before the minimized windows: what the
+    /// strip is for ("Minimized"), or what to do while it is empty.
+    pub fn set_dock_label(&mut self, cx: &mut UpdateCx, label: Option<String>) {
+        if label != self.dock_label {
+            self.dock_label = label;
+            cx.request_paint();
+        }
+    }
+
+    pub fn dock_label(&self) -> Option<&str> {
+        self.dock_label.as_deref()
     }
 
     /// In dock order.
@@ -832,6 +849,17 @@ impl Widget for Desktop {
             .resize_with(self.dock.len(), CachedText::default);
         self.dock_rects.clear();
         let mut x = 8.0;
+        if let Some(label) = &self.dock_label {
+            let size =
+                self.dock_label_text
+                    .shape(cx.text_store(), label, TextStyle::new(11.0), None);
+            if let Some(layout) = self.dock_label_text.layout() {
+                let muted = cx.color(Role::Muted);
+                let y = top + (DESKTOP_DOCK - size.height) / 2.0;
+                cx.text(Rect::new(x, y, size.width, size.height), layout, muted);
+            }
+            x += size.width + 8.0;
+        }
         for (i, title) in self.dock.iter().enumerate() {
             let size = self.dock_texts[i].shape(cx.text_store(), title, TextStyle::new(12.0), None);
             let rect = Rect::new(x, top + 5.0, size.width + 20.0, DESKTOP_DOCK - 10.0);
@@ -947,6 +975,7 @@ impl Widget for Desktop {
         for t in &mut self.dock_texts {
             t.release(text);
         }
+        self.dock_label_text.release(text);
     }
 }
 

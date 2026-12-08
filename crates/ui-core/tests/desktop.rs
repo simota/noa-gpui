@@ -376,6 +376,37 @@ fn minimizing_sends_a_window_to_the_dock_and_its_item_brings_it_back() {
 }
 
 #[test]
+fn a_dock_label_comes_before_the_minimized_windows() {
+    let mut h = Harness::new();
+    let a = h.open("Alpha", Rect::new(40.0, 40.0, 300.0, 200.0));
+    let desktop = h.manager.desktop();
+    h.manager.minimize(&mut h.tree, a);
+    h.prepare();
+    let item = |h: &Harness| {
+        (h.tree.get::<Desktop>(desktop).unwrap())
+            .dock_item_rect(0)
+            .unwrap()
+    };
+    let unlabelled = item(&h);
+    assert_eq!(unlabelled.x, 8.0);
+    h.tree.update::<Desktop, _>(desktop, |d, cx| {
+        d.set_dock_label(cx, Some("Minimized".into()));
+    });
+    h.prepare();
+    assert_eq!(
+        h.tree.get::<Desktop>(desktop).unwrap().dock_label(),
+        Some("Minimized")
+    );
+    let labelled = item(&h);
+    assert!(labelled.x > unlabelled.x + 20.0, "{labelled:?}");
+    h.click(Point::new(
+        labelled.x + labelled.width / 2.0,
+        labelled.y + labelled.height / 2.0,
+    ));
+    assert!(!h.manager.is_minimized(a));
+}
+
+#[test]
 fn the_close_button_and_the_keyboard_commands_work_on_the_active_window() {
     let mut h = Harness::new();
     let a = h.open("A", Rect::new(40.0, 40.0, 300.0, 200.0));
