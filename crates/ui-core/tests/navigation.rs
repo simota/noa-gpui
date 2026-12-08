@@ -265,6 +265,77 @@ fn a_checked_command_shows_a_checkmark_and_reads_as_checked() {
 }
 
 #[test]
+fn palette_rows_keep_checkmarks_details_and_keycaps_in_columns() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Toggle Sidebar")
+            .detail("View")
+            .checked(true)
+            .shortcut(Shortcut::command('s').with_alt()),
+        PaletteCommand::new("Dark").detail("View").checked(true),
+        PaletteCommand::new("Light").detail("View"),
+        PaletteCommand::new("Open")
+            .detail("File")
+            .shortcut(Shortcut::command('o')),
+        PaletteCommand::new("About"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    let panel = h.rect(id);
+    let commands = h.tree.display_list().commands();
+    let row_of = |y: f32| ((y - panel.y - 61.0) / 40.0).floor() as i32;
+    let mut titles = Vec::new();
+    let mut details = Vec::new();
+    for c in commands {
+        if let DrawCommand::Text { rect, layout, .. } = c {
+            let text = h.text.layouts().buffer(*layout).lines[0].text().to_owned();
+            match text.as_str() {
+                "Toggle Sidebar" | "Dark" | "Light" | "Open" | "About" => titles.push(rect.x),
+                "View" | "File" => details.push(rect.x),
+                _ => {}
+            }
+        }
+    }
+    let checks: Vec<(i32, f32)> = commands
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Shape {
+                shape: noa_gpui_scene::Shape::Line { from, to, .. },
+                ..
+            } => Some((row_of(from.y), from.x.min(to.x))),
+            _ => None,
+        })
+        // Below the search field's magnifier.
+        .filter(|&(row, _)| row >= 0)
+        .collect();
+    let same = |xs: &[f32]| xs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5);
+    assert_eq!(titles.len(), 5);
+    assert!(same(&titles), "titles start in one column: {titles:?}");
+    assert_eq!(details.len(), 4);
+    assert!(same(&details), "details start in one column: {details:?}");
+    let rows: Vec<i32> = checks.iter().map(|c| c.0).collect();
+    assert_eq!(rows, [0, 0, 1, 1], "two strokes on each checked row");
+    let check_x: Vec<f32> = checks.chunks(2).map(|c| c[0].1.min(c[1].1)).collect();
+    assert!(same(&check_x), "{check_x:?}");
+    assert!(check_x[0] < titles[0], "the checkmark leads the title");
+    // Keycaps end at the same right edge, after the details.
+    let keycap_right = |row: i32| {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                DrawCommand::Quad { rect, .. } if rect.width < 60.0 && row_of(rect.y) == row => {
+                    Some(rect.right())
+                }
+                _ => None,
+            })
+            .fold(f32::MIN, f32::max)
+    };
+    let (first, fourth) = (keycap_right(0), keycap_right(3));
+    assert!((first - fourth).abs() < 0.5, "{first} vs {fourth}");
+    assert!(details[0] + 20.0 < first);
+}
+
+#[test]
 fn keywords_match_one_at_a_time_and_say_what_to_try_when_nothing_matches() {
     let mut h = Harness::new();
     let commands = vec![

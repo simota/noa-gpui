@@ -253,6 +253,7 @@ const LIST_PAD: f32 = 8.0;
 const ROW_INSET: f32 = 12.0;
 const ICON: f32 = 16.0;
 const CHECK: f32 = 10.0;
+const COLUMN_GAP: f32 = 12.0;
 const RADIUS: f32 = 12.0;
 const TOP: f32 = 72.0;
 /// Seconds.
@@ -338,6 +339,13 @@ impl RecentCommands {
         }
         recent
     }
+}
+
+#[derive(Debug, Default)]
+struct Columns {
+    check: bool,
+    detail: f32,
+    keys: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -639,7 +647,32 @@ impl CommandPalette {
         );
     }
 
-    fn paint_row(&self, cx: &mut PaintCx, row: Rect, found: &Found, highlighted: bool) {
+    /// The widths of the columns every row lines up on, from all the commands so they
+    /// stay put while typing filters the list.
+    fn columns(&self) -> Columns {
+        let mut columns = Columns::default();
+        for (i, command) in self.commands.iter().enumerate() {
+            columns.check |= command.checked;
+            if command.detail.is_some() {
+                columns.detail = columns.detail.max(self.details[i].size().width);
+            }
+            columns.keys = columns.keys.max(keycaps_width(&self.keycaps[i]));
+        }
+        columns
+    }
+
+    /// From the left: a checkmark (in a column kept for it when any command can show
+    /// one), the icon and the title; on the right, the detail left-aligned in its
+    /// column and the keycaps against the row's right edge, both in line from row to
+    /// row.
+    fn paint_row(
+        &self,
+        cx: &mut PaintCx,
+        row: Rect,
+        found: &Found,
+        highlighted: bool,
+        columns: &Columns,
+    ) {
         let accent = cx.color(Role::Accent);
         if highlighted {
             let fill = cx.theme().accent.with_alpha(0.16);
@@ -648,6 +681,14 @@ impl CommandPalette {
         }
         let command = &self.commands[found.command];
         let mut x = row.x + ROW_INSET;
+        if columns.check {
+            if command.checked {
+                let y = row.y + (row.height - CHECK) / 2.0;
+                let ink = cx.color(Role::Text);
+                cx.checkmark(Rect::new(x, y, CHECK, CHECK), 1.8, ink);
+            }
+            x += CHECK + COLUMN_GAP;
+        }
         if let Some(icon) = &command.icon {
             let rect = Rect::new(x, row.y + (row.height - ICON) / 2.0, ICON, ICON);
             icon.paint(cx, rect, accent);
@@ -656,29 +697,27 @@ impl CommandPalette {
         let mut right = row.right() - ROW_INSET;
         let caps = &self.keycaps[found.command];
         if !caps.is_empty() {
-            let width = keycaps_width(caps);
-            right -= width;
-            let origin = Point::new(right, row.y + (row.height - KEYCAP_HEIGHT) / 2.0);
+            let origin = Point::new(
+                right - keycaps_width(caps),
+                row.y + (row.height - KEYCAP_HEIGHT) / 2.0,
+            );
             paint_keycaps(cx, caps, origin);
-            right -= 12.0;
         }
-        if command.checked {
-            right -= CHECK;
-            let y = row.y + (row.height - CHECK) / 2.0;
-            let ink = cx.color(Role::Text);
-            cx.checkmark(Rect::new(right, y, CHECK, CHECK), 1.8, ink);
-            right -= 12.0;
+        if columns.keys > 0.0 {
+            right -= columns.keys + COLUMN_GAP;
         }
-        let detail = &self.details[found.command];
-        if command.detail.is_some()
-            && let Some(layout) = detail.layout()
-        {
-            let size = detail.size();
-            right -= size.width;
-            let y = row.y + (row.height - size.height) / 2.0;
-            let muted = cx.color(Role::Muted);
-            cx.text(Rect::new(right, y, size.width, size.height), layout, muted);
-            right -= 12.0;
+        if columns.detail > 0.0 {
+            right -= columns.detail;
+            let detail = &self.details[found.command];
+            if command.detail.is_some()
+                && let Some(layout) = detail.layout()
+            {
+                let size = detail.size();
+                let y = row.y + (row.height - size.height) / 2.0;
+                let muted = cx.color(Role::Muted);
+                cx.text(Rect::new(right, y, size.width, size.height), layout, muted);
+            }
+            right -= COLUMN_GAP;
         }
         let title = &self.titles[found.command];
         let Some(layout) = title.layout() else {
@@ -784,6 +823,7 @@ impl Widget for CommandPalette {
             return;
         }
         let rows = self.rows();
+        let columns = self.columns();
         for (row, index) in (self.first..self.found.len()).take(rows).enumerate() {
             let rect = Rect::new(
                 LIST_PAD,
@@ -791,7 +831,13 @@ impl Widget for CommandPalette {
                 self.width - 2.0 * LIST_PAD,
                 ROW_H,
             );
-            self.paint_row(cx, rect, &self.found[index], index == self.highlight);
+            self.paint_row(
+                cx,
+                rect,
+                &self.found[index],
+                index == self.highlight,
+                &columns,
+            );
         }
         if self.found.len() > rows {
             let track = rows as f32 * ROW_H;
