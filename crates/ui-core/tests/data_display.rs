@@ -742,6 +742,61 @@ fn clicking_a_cell_focuses_it_and_arrows_move_the_focus() {
 }
 
 #[test]
+fn row_numbers_stand_before_the_columns_without_being_one_and_their_header_selects_all() {
+    let mut h = Harness::new();
+    let columns = (0..4)
+        .map(|c| TableColumn::new(format!("C{c}"), 100.0))
+        .collect();
+    let id = h.add(
+        TableView::new(columns, grid_rows(12))
+            .cell_selection(true)
+            .row_numbers(true)
+            .width(302.0)
+            .height(TEN_ROWS),
+    );
+    let numbers = 32.0;
+    let r = h.rect(id);
+    let in_numbers = |rect: &Rect| rect.right() <= r.x + 1.0 + numbers;
+    let texts: Vec<Rect> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        texts.iter().filter(|t| in_numbers(t)).count(),
+        11,
+        "the header's # and the ten rows on screen"
+    );
+    // 110 points in: column 1 without the numbers, still column 0 with them.
+    h.click(h.at(id, 1.0 + 110.0, cell(&h, id, 2, 0).y - r.y));
+    assert_eq!(table(&h, id).focused_cell(), Some((2, 0)));
+    assert_eq!(table(&h, id).copy_text().as_deref(), Some("r2c0"));
+
+    let corner = h.at(id, 10.0, TABLE_HEADER / 2.0);
+    h.click(corner);
+    assert_eq!(
+        table(&h, id).selected_cells(),
+        Some(CellRange {
+            rows: 0..12,
+            columns: 0..4
+        })
+    );
+    assert!(table(&h, id).copy_text().unwrap().starts_with("r0c0\tr0c1"));
+    h.click(corner);
+    assert_eq!(table(&h, id).selected_cells(), None);
+    assert_eq!(
+        table(&h, id).sort_column(),
+        None,
+        "the corner does not sort"
+    );
+}
+
+#[test]
 fn shift_and_dragging_select_a_rectangle_of_cells() {
     let mut h = Harness::new();
     let id = data_grid(&mut h, 30, 0);

@@ -69,6 +69,12 @@ const DASH_GAP: f32 = 3.0;
 const HIDDEN: usize = usize::MAX;
 /// How many changes to a data grid's cells Cmd+Z can take back.
 const UNDO_LIMIT: usize = 100;
+/// The cache part of a row number (keyed by its displayed position).
+const NUMBER_PART: usize = usize::MAX - 2;
+/// The narrowest the row number column gets.
+const NUMBER_COLUMN_MIN: f32 = 32.0;
+/// Room per digit of a row number (12-point digits are at most this wide).
+const NUMBER_DIGIT: f32 = 7.5;
 
 /// The rows a [`TableView`] shows. Only the cells on screen are asked for, so a source
 /// can compute or load them lazily.
@@ -710,6 +716,8 @@ enum Press {
         index: usize,
     },
     Group(usize),
+    /// Pressing the header of the row number column.
+    Numbers,
     /// Pressing the checkbox of a data row, or the header's (`None`).
     Check(Option<usize>),
 }
@@ -762,6 +770,8 @@ pub struct TableView {
     sorts_rows: bool,
     selection: Selection,
     checkboxes: bool,
+    row_numbers: bool,
+    number_mark: CachedText,
     scroller: Scroller,
     row_height: f32,
     alternating: bool,
@@ -850,6 +860,8 @@ impl TableView {
             sorts_rows: true,
             selection: Selection::new(SelectionMode::Multiple, rows),
             checkboxes: false,
+            row_numbers: false,
+            number_mark: CachedText::default(),
             scroller,
             row_height: TABLE_ROW,
             alternating: true,
@@ -1390,6 +1402,18 @@ impl TableView {
         self
     }
 
+    /// Number the rows, 1 up in displayed order, in a column before the first one (and
+    /// before the [`TableView::selection_checkboxes`]) that stays in place when the
+    /// columns scroll. Clicking its header, `#`, selects everything (every cell of a
+    /// data grid, every row otherwise); clicking it again selects nothing.
+    ///
+    /// The numbers are not a column of the data: column numbers, the copied and
+    /// exported text, sorting and type to select are as without them.
+    pub fn row_numbers(mut self, numbers: bool) -> Self {
+        self.row_numbers = numbers;
+        self
+    }
+
     /// Alternate the row background (on by default).
     pub fn alternating(mut self, alternating: bool) -> Self {
         self.alternating = alternating;
@@ -1859,15 +1883,39 @@ impl TableView {
         }
     }
 
+    /// Width of the row number column (0 without it): room for the largest number.
+    fn numbers_width(&self) -> f32 {
+        if !self.row_numbers {
+            return 0.0;
+        }
+        let digits = self.order.len().max(1).ilog10() + 1;
+        (digits as f32 * NUMBER_DIGIT + 2.0 * TABLE_CELL_PADDING).max(NUMBER_COLUMN_MIN)
+    }
+
+    /// What comes before the first column and stays in place: the row numbers and the
+    /// checkboxes.
+    fn lead_width(&self) -> f32 {
+        self.numbers_width() + self.check_width()
+    }
+
+    fn in_number_column(&self, x: f32) -> bool {
+        let v = self.viewport();
+        self.row_numbers && x >= v.x && x < v.x + self.content_inset + self.numbers_width()
+    }
+
     fn in_check_column(&self, x: f32) -> bool {
         let v = self.viewport();
-        x >= v.x && x < v.x + self.content_inset + self.check_width()
+        let start = v.x + self.content_inset + self.numbers_width();
+        x >= if self.row_numbers { start } else { v.x } && x < start + self.check_width()
     }
 
     /// The checkbox of a row (or the header) from widget `top` down `height`.
     fn check_box(&self, top: f32, height: f32) -> Rect {
         Rect::new(
-            self.viewport().x + self.content_inset + (TABLE_CHECK_COLUMN - CHECK_BOX) / 2.0,
+            self.viewport().x
+                + self.content_inset
+                + self.numbers_width()
+                + (TABLE_CHECK_COLUMN - CHECK_BOX) / 2.0,
             top + (height - CHECK_BOX) / 2.0,
             CHECK_BOX,
             CHECK_BOX,
@@ -1910,6 +1958,67 @@ impl TableView {
         }
     }
 
+    /// The anchor and focus of a selection of every cell shown (group rows and hidden
+    /// columns left out), if there is a cell.
+    fn all_cells(&self) -> Option<((usize, usize), (usize, usize))> {
+        let n = self.order.len();
+        let first = self.skip_groups(0, true)?;
+        let last = self.skip_groups(n.checked_sub(1)?, false)?;
+        let left = self.visible_from(0, true)?;
+        let right = self.visible_from(self.columns.len().checked_sub(1)?, false)?;
+        Some(((self.order[first], left), (self.order[last], right)))
+    }
+
+    /// The row number header's click: everything selected, or nothing when it was.
+    fn toggle_everything(&mut self, cx: &mut EventCx) {
+        if !self.cell_mode {
+            if self.selection.mode == SelectionMode::Multiple {
+                self.toggle_all(cx);
+            }
+            return;
+        }
+        let Some((anchor, focus)) = self.all_cells() else {
+            return;
+        };
+        if (self.cell_anchor, self.cell_focus) == (Some(anchor), Some(focus)) {
+            self.cell_anchor = None;
+            self.cell_focus = None;
+            cx.request_paint();
+        } else {
+            self.cell_anchor = Some(anchor);
+            self.cell_focus = Some(focus);
+            self.cells_changed(cx);
+        }
+    }
+
+    /// The row numbers of the rows `rows` (displayed positions) over the scrolling
+    /// columns, on `background`.
+    fn paint_numbers(&mut self, cx: &mut PaintCx, rows: Range<usize>, background: Color) {
+        let v = self.viewport();
+        let (rh, off) = (self.row_height, self.scroller.offset.y);
+        let width = self.content_inset + self.numbers_width();
+        let ink = cx.color(Role::Muted);
+        let column = Rect::new(v.x, v.y, width, v.height);
+        cx.fill_rect(column, background);
+        let style = TextStyle::new(11.0);
+        for pos in rows {
+            if self.groups[self.order[pos]] {
+                continue;
+            }
+            let y = v.y + pos as f32 * rh - off;
+            let text = (pos + 1).to_string();
+            let key = (pos, HIDDEN, NUMBER_PART);
+            let (layout, size) = self.cells.get(cx.text_store(), key, &text, style);
+            if let Some(layout) = layout {
+                let x = column.right() - TABLE_CELL_PADDING - size.width;
+                let r = Rect::new(x, y + (rh - size.height) / 2.0, size.width, size.height);
+                cx.text(r, layout, ink);
+            }
+        }
+        let line = cx.color(Role::Separator);
+        cx.fill_rect(Rect::new(column.right() - 0.5, v.y, 1.0, v.height), line);
+    }
+
     fn toggle_all(&mut self, cx: &mut EventCx) {
         if self.header_check_state() == CheckState::On {
             self.selection.set(None);
@@ -1942,7 +2051,7 @@ impl TableView {
     /// Hidden columns take no width: they stay in place, between their neighbors,
     /// at zero width.
     fn layout_columns(&mut self) {
-        let room = self.viewport().width - 2.0 * self.content_inset - self.check_width();
+        let room = self.viewport().width - 2.0 * self.content_inset - self.lead_width();
         let width = |c: &TableColumn| if c.hidden { 0.0 } else { c.width };
         let flex = |c: &TableColumn| if c.hidden { 0.0 } else { c.flex };
         let fixed: f32 = self.columns.iter().map(width).sum();
@@ -1977,7 +2086,7 @@ impl TableView {
         self.size = size;
         self.layout_columns();
         let content = Size::new(
-            self.total_width() + 2.0 * self.content_inset + self.check_width(),
+            self.total_width() + 2.0 * self.content_inset + self.lead_width(),
             self.order.len() as f32 * self.row_height,
         );
         self.scroller.set_geometry(self.viewport(), content);
@@ -2087,7 +2196,7 @@ impl TableView {
     /// The left edge (widget coordinates) of `column`, which starts `start` into the
     /// columns, given the [`TableView::trailing_shift`].
     fn column_left(&self, column: usize, start: f32, shift: f32) -> f32 {
-        let first = self.viewport().x + self.content_inset + self.check_width();
+        let first = self.viewport().x + self.content_inset + self.lead_width();
         if column < self.frozen_column_count() {
             first + start
         } else if column >= self.trailing_start() {
@@ -2121,7 +2230,7 @@ impl TableView {
             return 0.0;
         }
         let v = self.viewport();
-        let natural = v.x + self.content_inset + self.check_width() - self.scroller.offset.x
+        let natural = v.x + self.content_inset + self.lead_width() - self.scroller.offset.x
             + self.widths[..start].iter().sum::<f32>();
         (natural - (v.right() - self.trailing_reach())).max(0.0)
     }
@@ -2147,7 +2256,7 @@ impl TableView {
     /// checkboxes and the frozen columns after the [`TableView::content_inset`], or
     /// nothing without them.
     fn frozen_edge(&self) -> f32 {
-        let checks = self.check_width();
+        let checks = self.lead_width();
         if self.frozen_column_count() == 0 && checks == 0.0 {
             0.0
         } else {
@@ -2299,7 +2408,7 @@ impl TableView {
             (self.scroller.offset.x, 1.0)
         } else {
             let start =
-                self.content_inset + self.check_width() + self.widths[..column].iter().sum::<f32>();
+                self.content_inset + self.lead_width() + self.widths[..column].iter().sum::<f32>();
             let frozen = self.frozen_edge();
             (
                 start - frozen,
@@ -2696,22 +2805,11 @@ impl TableView {
                 true
             }
             Key::Char('a') if command => {
-                let (Some(first), Some(last)) =
-                    (self.skip_groups(0, true), self.skip_groups(n - 1, false))
-                else {
-                    return true;
-                };
-                let (Some(left), Some(right)) = (
-                    self.visible_from(0, true),
-                    self.visible_from(columns - 1, false),
-                ) else {
-                    return true;
-                };
-                let anchor = Some((self.order[first], left));
-                let focus = Some((self.order[last], right));
-                if (self.cell_anchor, self.cell_focus) != (anchor, focus) {
-                    self.cell_anchor = anchor;
-                    self.cell_focus = focus;
+                if let Some((anchor, focus)) = self.all_cells()
+                    && (self.cell_anchor, self.cell_focus) != (Some(anchor), Some(focus))
+                {
+                    self.cell_anchor = Some(anchor);
+                    self.cell_focus = Some(focus);
                     self.cells_changed(cx);
                 }
                 true
@@ -3008,7 +3106,7 @@ impl TableView {
         let (layout, size) = self.cells.get(cx.text_store(), (id, 0, 0), &text, style);
         let Some(layout) = layout else { return };
         let muted = cx.color(Role::Muted);
-        let mut x = v.x + self.content_inset + self.check_width() + self.cell_pad;
+        let mut x = v.x + self.content_inset + self.lead_width() + self.cell_pad;
         let text_y = y + (rh - size.height) / 2.0;
         if let Some(dot) = self.data.cell_dot(id, 0) {
             let color = dot.color(cx);
@@ -3824,7 +3922,7 @@ impl Widget for TableView {
         let off = self.scroller.offset;
         let spans = self.column_spans();
         let row_width =
-            (self.total_width() + 2.0 * self.content_inset + self.check_width()).max(v.width);
+            (self.total_width() + 2.0 * self.content_inset + self.lead_width()).max(v.width);
         let focused = cx.is_focused();
         let (selected_fill, selected_ink) = selection_fill(cx, focused);
         let stripe = stripe(cx);
@@ -3966,6 +4064,9 @@ impl Widget for TableView {
             let line = cx.color(Role::Separator);
             cx.fill_rect(Rect::new(v.x, y + rh - 1.0, v.width, 1.0), line);
         }
+        if self.row_numbers {
+            self.paint_numbers(cx, first..last.min(self.order.len()), background);
+        }
         self.cells.end(cx.text_store());
         if let Press::Row {
             dragging: true,
@@ -4088,6 +4189,29 @@ impl Widget for TableView {
                 }
                 cx.pop_clip();
             }
+            if self.row_numbers {
+                let width = self.content_inset + self.numbers_width();
+                let corner = Rect::new(header.x, 0.0, width, TABLE_HEADER);
+                if self.press == Press::Numbers {
+                    let tint = mix(header_fill, ink, 0.08);
+                    cx.fill_rect(
+                        Rect::new(corner.x, 1.0, corner.width, TABLE_HEADER - 2.0),
+                        tint,
+                    );
+                }
+                let size = self
+                    .number_mark
+                    .shape(cx.text_store(), "#", title_style, None);
+                if let Some(layout) = self.number_mark.layout() {
+                    let x = corner.right() - TABLE_CELL_PADDING - size.width;
+                    let y = (TABLE_HEADER - size.height) / 2.0;
+                    cx.text(Rect::new(x, y, size.width, size.height), layout, muted);
+                }
+                cx.fill_rect(
+                    Rect::new(corner.right() - 0.5, 6.0, 1.0, TABLE_HEADER - 12.0),
+                    line,
+                );
+            }
             if self.has_header_check() {
                 let b = self.check_box(0.0, TABLE_HEADER);
                 let pressed = self.press == Press::Check(None);
@@ -4126,7 +4250,10 @@ impl Widget for TableView {
             } => {
                 let p = cx.local(*pos);
                 if self.header && p.y < TABLE_HEADER {
-                    if self.has_header_check() && self.in_check_column(p.x) {
+                    if self.in_number_column(p.x) {
+                        self.press = Press::Numbers;
+                        cx.request_paint();
+                    } else if self.has_header_check() && self.in_check_column(p.x) {
                         self.press = Press::Check(None);
                         cx.request_paint();
                     } else if let Some(column) = self.resize_edge_at(p) {
@@ -4347,6 +4474,12 @@ impl Widget for TableView {
                             self.toggle_all(cx);
                         }
                     }
+                    Press::Numbers => {
+                        cx.request_paint();
+                        if p.y < TABLE_HEADER && self.in_number_column(p.x) {
+                            self.toggle_everything(cx);
+                        }
+                    }
                     Press::Check(Some(row)) => {
                         cx.request_paint();
                         if self.in_check_column(p.x)
@@ -4519,6 +4652,7 @@ impl Widget for TableView {
     fn removed(&mut self, text: &mut TextStore) {
         self.editor.removed(text);
         self.cells.release(text);
+        self.number_mark.release(text);
         for title in &mut self.titles {
             title.release(text);
         }
