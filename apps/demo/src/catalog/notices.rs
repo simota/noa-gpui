@@ -98,7 +98,8 @@ impl Demo for ToastDemo {
             return false;
         };
         if message.source == self.top {
-            toast.show_at(cx.tree, WindowCorner::TopRight);
+            // Below the menu bar and the header, not over them.
+            toast.show_below(cx.tree, WindowCorner::TopRight, cx.content_top);
         } else {
             toast.show(cx.tree);
         }
