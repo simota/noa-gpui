@@ -2106,6 +2106,29 @@ fn a_right_click_on_a_frozen_cell_over_a_hidden_editor_selects_the_frozen_cell()
 }
 
 #[test]
+fn a_right_click_on_a_neighbour_the_editor_overhangs_commits_the_edit_and_selects_it() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Size", 100.0).editable(true),
+                TableColumn::new("Kind", 120.0),
+            ],
+            Generated::new(20),
+        )
+        .cell_padding(0.0)
+        .cell_selection(true)
+        .cell_menu(|_, _| vec![MenuItem::new("Copy")])
+        .width(400.0)
+        .height(TEN_ROWS),
+    );
+    // Size starts at x 161; its editor's box reaches a few pixels into Name.
+    let at = h.at(t, 159.0, TABLE_HEADER + 2.5 * TABLE_ROW);
+    right_click_where_the_editor_was(&mut h, t, Point::new(0.0, 0.0), at, (2, 0));
+}
+
+#[test]
 fn a_cell_menu_names_the_data_cell_in_a_sorted_filtered_table_with_a_hidden_first_column() {
     for cells in [true, false] {
         let mut h = Harness::new();

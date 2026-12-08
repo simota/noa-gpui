@@ -2433,9 +2433,9 @@ impl TableView {
         self.cell_at(p).filter(|&(pos, _)| !self.is_group_at(pos))
     }
 
-    /// A secondary press on a data cell: end an edit in progress as a press outside
-    /// its editor does (a press in the editor is left to it), then select the cell (or
-    /// its row) unless it is one of several selected.
+    /// A secondary press on a data cell: commit an edit in progress (a press in the
+    /// edited cell's editor is left to it), then select the cell (or its row) unless
+    /// it is one of several selected.
     fn context_press(&mut self, cx: &mut EventCx, pos: Point) {
         let local = cx.local(pos);
         let Some((at, column)) = self.menu_cell_at(local) else {
@@ -2450,8 +2450,9 @@ impl TableView {
             {
                 return;
             }
-            let button = PointerButton::Secondary;
-            self.edit_event(cx, &Event::PointerDown { pos, button });
+            // Not a PointerDown: the editor keeps a press its box overhangs into
+            // a neighbouring cell.
+            self.edit_event(cx, &Event::FocusChanged(false));
         }
         let row = self.order[at];
         if self.cell_mode {
