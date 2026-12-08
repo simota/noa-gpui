@@ -67,6 +67,9 @@ impl InputState {
                 };
                 vec![Event::Wheel { pos, delta }]
             }
+            WindowEvent::PinchGesture { delta, .. } => {
+                magnify(self.cursor, *delta).into_iter().collect()
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
                 let (ctrl, meta) = (state.control_key(), state.super_key());
@@ -199,6 +202,16 @@ pub fn command_is_meta() -> bool {
     }
 }
 
+/// A trackpad pinch at the pointer. winit documents that `delta` may be NaN; nothing
+/// comes of that or of a pinch without a known pointer position.
+fn magnify(cursor: Option<Point>, delta: f64) -> Option<Event> {
+    let pos = cursor?;
+    delta.is_finite().then_some(Event::Magnify {
+        pos,
+        delta: delta as f32,
+    })
+}
+
 fn pointer_button(button: MouseButton) -> Option<PointerButton> {
     match button {
         MouseButton::Left => Some(PointerButton::Primary),
@@ -265,6 +278,18 @@ mod tests {
             assert_eq!(named_key(named), Key::function(n).unwrap());
         }
         assert_eq!(named_key(NamedKey::F13), Key::Other);
+    }
+
+    #[test]
+    fn a_pinch_magnifies_at_the_pointer_unless_it_is_unknown_or_not_a_number() {
+        let pos = Point::new(12.0, 34.0);
+        assert_eq!(
+            magnify(Some(pos), 0.25),
+            Some(Event::Magnify { pos, delta: 0.25 })
+        );
+        assert_eq!(magnify(Some(pos), f64::NAN), None);
+        assert_eq!(magnify(Some(pos), f64::INFINITY), None);
+        assert_eq!(magnify(None, 0.25), None);
     }
 
     #[test]
