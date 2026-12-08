@@ -1606,20 +1606,38 @@ impl MiniOs {
         }
     }
 
-    /// Puts the deleted note back where it was, shown in the window it was deleted from.
+    /// Puts the deleted note back where it was, shown in the window it was deleted from,
+    /// or with that window closed in the front Notes window (Notes opens if none is).
+    /// A search that would hide it is cleared.
     fn undo_delete(&mut self) {
         let Some(deleted) = self.deleted.take() else {
             return;
         };
         let row = deleted.row.min(self.notes.len());
         self.notes.insert(row, deleted.text);
-        for (id, app) in &mut self.apps {
-            let App::Notes(other) = app else { continue };
-            other.current = if *id == deleted.window {
-                Some(row)
-            } else {
-                other.current.map(|r| if r >= row { r + 1 } else { r })
-            };
+        for (_, app) in &mut self.apps {
+            if let App::Notes(other) = app {
+                other.current = other.current.map(|r| if r >= row { r + 1 } else { r });
+            }
+        }
+        let is_notes = |apps: &[(WidgetId, App)], window| {
+            apps.iter()
+                .any(|(w, a)| *w == window && matches!(a, App::Notes(_)))
+        };
+        if !is_notes(&self.apps, deleted.window) {
+            self.open_app("Notes");
+        }
+        let shown_in = if is_notes(&self.apps, deleted.window) {
+            deleted.window
+        } else {
+            self.manager.active().expect("Notes is in front")
+        };
+        if let Some((_, App::Notes(window))) = self.apps.iter_mut().find(|(w, _)| *w == shown_in) {
+            window.current = Some(row);
+            if !holds_words(&self.notes[row], &window.query(&self.tree)) {
+                self.tree
+                    .update::<SearchField, _>(window.search, |f, cx| f.set_text(cx, ""));
+            }
         }
         self.sync_notes(NotesSync::Rows);
     }
@@ -2531,6 +2549,68 @@ mod tests {
         assert_ne!(second.toast, first);
         assert_eq!(note_title(&second.text), "Groceries");
         assert!(os.tree.get::<Toast>(first).unwrap().is_closing());
+    }
+
+    #[test]
+    fn undo_shows_the_restored_note_past_a_search_or_a_closed_window() {
+        let (mut os, mut text) = setup();
+        let [_, area, search, _, delete] = notes(&os).2;
+        let search_text = |os: &MiniOs| {
+            os.tree
+                .get::<SearchField>(search)
+                .unwrap()
+                .text()
+                .to_owned()
+        };
+        type_into(&mut os, &mut text, search, "Welcome");
+        click(&mut os, &mut text, delete);
+        click(&mut os, &mut text, search);
+        for _ in "Welcome".chars() {
+            key(&mut os, &mut text, Key::Backspace, Modifiers::default());
+        }
+        type_into(&mut os, &mut text, search, "Groceries");
+        assert_eq!(note_list(&os), ["Groceries"]);
+        let toast = os.deleted.as_ref().unwrap().toast;
+        click_toast_action(&mut os, &mut text, toast);
+        assert_eq!(notes(&os).1, Some(0), "the restored note is shown");
+        assert_eq!(search_text(&os), "", "the search that hid it is cleared");
+        assert!(note_list(&os).contains(&"Welcome".to_owned()));
+        let shown = os.tree.get::<TextArea>(area).unwrap().text().to_owned();
+        assert!(shown.starts_with("Welcome\n"), "{shown}");
+
+        // Deleted in a window closed since: another Notes window shows it.
+        let first = os.apps.iter().find(|(_, a)| a.name() == "Notes").unwrap().0;
+        os.launch("Notes");
+        os.prepare(VIEWPORT, &mut text);
+        os.manager.activate(&mut os.tree, first);
+        click(&mut os, &mut text, delete);
+        os.manager.close(&mut os.tree, &mut text, first);
+        os.closed(first);
+        os.prepare(VIEWPORT, &mut text);
+        let toast = os.deleted.as_ref().unwrap().toast;
+        click_toast_action(&mut os, &mut text, toast);
+        assert_eq!(notes_window(&os, 0).current, Some(0));
+
+        // With no Notes window left, Notes opens again to show it.
+        let second = os.apps.iter().find(|(_, a)| a.name() == "Notes").unwrap().0;
+        os.manager.activate(&mut os.tree, second);
+        let delete = notes_window(&os, 0).delete;
+        click(&mut os, &mut text, delete);
+        os.manager.close(&mut os.tree, &mut text, second);
+        os.closed(second);
+        os.prepare(VIEWPORT, &mut text);
+        assert!(os.apps.iter().all(|(_, a)| a.name() != "Notes"));
+        let toast = os.deleted.as_ref().unwrap().toast;
+        click_toast_action(&mut os, &mut text, toast);
+        let reopened = notes_window(&os, 0);
+        assert_eq!(reopened.current, Some(0));
+        let shown = os
+            .tree
+            .get::<TextArea>(reopened.area)
+            .unwrap()
+            .text()
+            .to_owned();
+        assert!(shown.starts_with("Welcome\n"), "{shown}");
     }
 
     #[test]
