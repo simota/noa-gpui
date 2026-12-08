@@ -1,12 +1,13 @@
 //! ```text
 //! noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] [--bench=FRAMES]
-//!          [--snapshot=FILE.png] [--stylesheet=FILE.noa.css] [--view-state=FILE]
+//!          [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] [--view-state=FILE]
 //!          [--record=FILE] [--replay=FILE]
 //! ```
 //!
 //! `--snapshot` writes the first frame as a PNG without a window and exits. Without a
 //! GPU adapter it draws on the CPU. A file name ending in `.pdf` writes a vector PDF of
-//! the frame instead.
+//! the frame instead. `--size` draws it at that window size in points instead of the
+//! default, to see how a narrow or short window lays out.
 //!
 //! `--record` writes the window's input to a file as it happens. `--replay` plays such
 //! a file back before `--snapshot` takes its picture (a second after the last step,
@@ -21,7 +22,7 @@
 use demo::Config;
 
 const USAGE: &str = "usage: noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] \
-                     [--bench=FRAMES] [--snapshot=FILE.png] [--stylesheet=FILE.noa.css] \
+                     [--bench=FRAMES] [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] \
                      [--view-state=FILE] [--record=FILE] [--replay=FILE]";
 
 fn main() {
@@ -36,6 +37,19 @@ fn main() {
         .iter()
         .find_map(|a| a.strip_prefix("--stylesheet="))
         .map(std::path::PathBuf::from);
+    let size = match args.iter().find_map(|a| a.strip_prefix("--size=")) {
+        Some(value) => match value
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
+        {
+            Some(size) => Some(size),
+            None => {
+                eprintln!("error: --size expects WIDTHxHEIGHT, got {value:?}\n{USAGE}");
+                std::process::exit(2);
+            }
+        },
+        None => None,
+    };
     let view_state = args
         .iter()
         .find_map(|a| a.strip_prefix("--view-state="))
@@ -51,10 +65,15 @@ fn main() {
     let options = args.iter().filter(|a| {
         !a.starts_with("--snapshot=")
             && !a.starts_with("--stylesheet=")
+            && !a.starts_with("--size=")
             && !a.starts_with("--view-state=")
             && !a.starts_with("--record=")
             && !a.starts_with("--replay=")
     });
+    if size.is_some() && snapshot.is_none() {
+        eprintln!("error: --size needs --snapshot\n{USAGE}");
+        std::process::exit(2);
+    }
     if replay.is_some() && snapshot.is_none() {
         eprintln!("error: --replay needs --snapshot\n{USAGE}");
         std::process::exit(2);
@@ -65,8 +84,14 @@ fn main() {
     });
 
     if let Some(path) = snapshot {
-        if let Err(e) = demo::snapshot(config, &path, 2.0, stylesheet.as_deref(), replay.as_deref())
-        {
+        if let Err(e) = demo::snapshot(
+            config,
+            &path,
+            2.0,
+            stylesheet.as_deref(),
+            replay.as_deref(),
+            size,
+        ) {
             eprintln!("error: {e}");
             std::process::exit(1);
         }
