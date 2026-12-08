@@ -157,7 +157,7 @@ pub struct Catalog {
     menu_bar: WidgetId,
     menus: Vec<MenuBarMenu>,
     /// The state `menus` was built from, so rebuilding is skipped when it is unchanged.
-    menu_key: Option<(bool, bool, bool, Appearance)>,
+    menu_key: Option<(bool, bool, bool, bool, Appearance)>,
     sidebar: WidgetId,
     /// Whether the sidebar is wanted (View › Show Sidebar); a narrow window leaves it
     /// out all the same and offers the sections in a drawer.
@@ -499,12 +499,16 @@ impl Catalog {
             MenuItem::separator(),
             MenuItem::new("Go to Top").key(Shortcut::command('t')),
         ];
+        // In a narrow window the same item opens the sections in a drawer.
+        let sidebar = if self.narrow {
+            MenuItem::new("Show Sections").checked(self.nav_drawer.is_some())
+        } else {
+            MenuItem::new("Show Sidebar").checked(self.sidebar_visible)
+        };
         let view = vec![
             MenuItem::new("Command Palette…").key(COMMAND_PALETTE_SHORTCUTS[0]),
             MenuItem::separator(),
-            MenuItem::new("Show Sidebar")
-                .checked(self.sidebar_visible && !self.narrow)
-                .key(Shortcut::command('s').with_alt()),
+            sidebar.key(SIDEBAR_SHORTCUT),
             MenuItem::separator(),
             MenuItem::new("Appearance").submenu(
                 ["System", "Light", "Dark"]
@@ -538,6 +542,7 @@ impl Catalog {
         let key = Some((
             self.sidebar_visible,
             self.narrow,
+            self.nav_drawer.is_some(),
             self.follow_system,
             self.tree.theme().appearance,
         ));
@@ -643,7 +648,7 @@ impl Catalog {
                     self.scroll_to(i);
                 }
             }
-            ("View", "Show Sidebar") => self.toggle_sidebar(),
+            ("View", "Show Sidebar" | "Show Sections") => self.toggle_sidebar(),
             ("View", choice @ ("System" | "Light" | "Dark")) => self.set_appearance(choice),
             ("Go", section) => {
                 if let Some(i) = self.section_index(section) {
@@ -760,11 +765,14 @@ impl Catalog {
     }
 
     /// The header's sidebar button and View › Show Sidebar: hide or show the sidebar,
-    /// or in a narrow window, where there is no room for it, open the sections in a
-    /// drawer.
+    /// or in a narrow window, where there is no room for it, open or close the drawer
+    /// of sections.
     fn toggle_sidebar(&mut self) {
         if self.narrow {
-            self.open_nav_drawer();
+            match self.nav_drawer {
+                Some((sheet, _, _)) => Sheet::close(&mut self.tree, sheet),
+                None => self.open_nav_drawer(),
+            }
             return;
         }
         self.sidebar_visible = !self.sidebar_visible;
@@ -802,24 +810,30 @@ impl Catalog {
         for &(card, width) in &self.cards {
             fit_card(&mut self.tree, card, (!self.compact).then_some(width));
         }
-        let hint = SIDEBAR_SHORTCUT.label(self.tree.shortcut_glyphs());
-        // A toggle in a wide window, a button that opens the drawer in a narrow one.
-        let (name, action, toggled) = match (self.narrow, shown) {
-            (true, _) => ("Show sections", "Show sections", None),
-            (false, true) => ("Sidebar", "Hide sidebar", Some(true)),
-            (false, false) => ("Sidebar", "Show sidebar", Some(false)),
-        };
-        let tooltip = format!("{action} ({hint})");
-        self.tree
-            .update::<HeaderButton, _>(self.sidebar_button, |b, cx| {
-                b.set_name(cx, name, &tooltip);
-                b.set_toggled(cx, toggled);
-            });
+        self.sync_sidebar_button();
         if !self.narrow
             && let Some((sheet, _, _)) = self.nav_drawer
         {
             Sheet::close(&mut self.tree, sheet);
         }
+    }
+
+    /// The header's sidebar button toggles the sidebar in a wide window and the drawer
+    /// of sections in a narrow one, and shows which is open.
+    fn sync_sidebar_button(&mut self) {
+        let hint = SIDEBAR_SHORTCUT.label(self.tree.shortcut_glyphs());
+        let (name, open) = if self.narrow {
+            ("Sections", self.nav_drawer.is_some())
+        } else {
+            ("Sidebar", self.sidebar_visible)
+        };
+        let action = if open { "Hide" } else { "Show" };
+        let tooltip = format!("{action} {} ({hint})", name.to_lowercase());
+        self.tree
+            .update::<HeaderButton, _>(self.sidebar_button, |b, cx| {
+                b.set_name(cx, name, &tooltip);
+                b.set_toggled(cx, Some(open));
+            });
     }
 
     /// The sidebar's sections in a drawer from the left, for a narrow window. Choosing
@@ -887,6 +901,32 @@ impl Catalog {
         self.nav_drawer = Some((sheet, nav, close));
         // Shown at the section being read, once the drawer is laid out.
         self.reveal_in_drawer = true;
+        self.sync_sidebar_button();
+        self.refresh_menus();
+    }
+
+    /// While the drawer is open everything below it is blocked, the header too: its
+    /// sidebar button and the sidebar shortcut still close the drawer, as they opened
+    /// it. Returns whether `event` was taken for that.
+    fn closes_drawer(&mut self, event: &Event) -> bool {
+        let Some((sheet, _, _)) = self.nav_drawer else {
+            return false;
+        };
+        let toggles = match event {
+            Event::PointerDown {
+                pos,
+                button: noa_gpui_core::PointerButton::Primary,
+            } => self
+                .tree
+                .window_rect(self.sidebar_button)
+                .is_some_and(|r| r.contains(*pos)),
+            Event::KeyDown { key, modifiers } => SIDEBAR_SHORTCUT.matches(*key, *modifiers),
+            _ => false,
+        };
+        if toggles {
+            Sheet::close(&mut self.tree, sheet);
+        }
+        toggles
     }
 
     fn scroll_to(&mut self, index: usize) {
@@ -1107,6 +1147,16 @@ impl Screen for Catalog {
         &self.tree
     }
 
+    fn dispatch(&mut self, event: Event, text: &mut TextStore) {
+        if !self.closes_drawer(&event) {
+            self.tree.dispatch(event, text);
+        }
+        for message in self.tree.take_messages() {
+            self.handle(message, text);
+        }
+        self.after_input();
+    }
+
     fn tree_mut(&mut self) -> &mut UiTree {
         &mut self.tree
     }
@@ -1203,6 +1253,8 @@ impl Screen for Catalog {
                 self.nav_drawer = None;
                 // Back where the drawer was opened from.
                 self.tree.set_focus(Some(self.sidebar_button));
+                self.sync_sidebar_button();
+                self.refresh_menus();
                 return;
             }
         }
@@ -2081,13 +2133,9 @@ mod tests {
         let view = catalog.tree.window_rect(catalog.scroll).unwrap();
         assert!(view.width >= 300.0 + 2.0 * CONTENT_PAD, "{view:?}");
 
-        // The View menu does not claim a sidebar that is not there.
-        let checked = |catalog: &Catalog| {
-            let view = catalog.menus.iter().find(|m| m.title == "View").unwrap();
-            let item = view.items.iter().find(|i| i.label() == "Show Sidebar");
-            item.unwrap().is_checked()
-        };
-        assert!(!checked(&catalog));
+        // The View menu does not claim a sidebar that is not there: it offers the
+        // drawer of sections instead.
+        assert_eq!(sidebar_item(&catalog), ("Show Sections".into(), false));
 
         // Reading far down the page, then opening the drawer: it shows that section.
         let index = catalog.section_index("Slider").unwrap();
@@ -2134,7 +2182,77 @@ mod tests {
         // Widening the window brings the sidebar back, and the menu's check.
         Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
         assert!(!catalog.tree.is_hidden(catalog.sidebar));
-        assert!(checked(&catalog));
+        assert_eq!(sidebar_item(&catalog), ("Show Sidebar".into(), true));
+    }
+
+    /// The View menu's item that shows the sidebar or the drawer: its label and check.
+    fn sidebar_item(catalog: &Catalog) -> (String, bool) {
+        let view = catalog.menus.iter().find(|m| m.title == "View").unwrap();
+        let item = view
+            .items
+            .iter()
+            .find(|i| i.shortcut_key() == Some(SIDEBAR_SHORTCUT))
+            .unwrap();
+        (item.label().to_owned(), item.is_checked())
+    }
+
+    fn header_toggled(catalog: &Catalog) -> bool {
+        let update = catalog.tree.accessibility_update(1.0);
+        let node = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == noa_gpui_core::access_id(catalog.sidebar_button))
+            .map(|(_, node)| node)
+            .unwrap();
+        node.toggled() == Some(noa_gpui_core::accesskit::Toggled::True)
+    }
+
+    #[test]
+    fn the_header_button_and_the_shortcut_close_the_drawer_they_opened() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        assert!(!header_toggled(&catalog));
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        let (sheet, _, _) = catalog.nav_drawer.expect("a drawer of sections");
+        settle(&mut catalog, &mut text, viewport);
+        // The button and the menu show that it is open.
+        assert!(header_toggled(&catalog));
+        assert_eq!(sidebar_item(&catalog), ("Show Sections".into(), true));
+
+        // The drawer blocks the page, but not the button that opened it.
+        click(&mut catalog, &mut text, button, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        assert!(
+            !catalog.tree.contains(sheet),
+            "the button left the drawer open"
+        );
+        assert!(catalog.nav_drawer.is_none());
+        assert!(!header_toggled(&catalog));
+        assert_eq!(sidebar_item(&catalog), ("Show Sections".into(), false));
+
+        // Nor the shortcut: ⌥⌘S opens it and closes it again.
+        let shortcut = Event::KeyDown {
+            key: SIDEBAR_SHORTCUT.key,
+            modifiers: noa_gpui_core::Modifiers {
+                alt: true,
+                command: true,
+                command_is_meta: true,
+                meta: true,
+                ..Default::default()
+            },
+        };
+        catalog.dispatch(shortcut.clone(), &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        assert!(
+            catalog.nav_drawer.is_some(),
+            "the shortcut opened no drawer"
+        );
+        catalog.dispatch(shortcut, &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        assert!(
+            catalog.nav_drawer.is_none(),
+            "the shortcut left the drawer open"
+        );
     }
 
     fn choose_in_palette(catalog: &mut Catalog, text: &mut TextStore, query: &str) {
