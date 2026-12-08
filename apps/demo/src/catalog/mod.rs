@@ -264,6 +264,20 @@ impl Catalog {
             })
             .background(HEADER_BG),
         );
+        // The header keeps its dark color in either appearance; this line sets it off
+        // from the content where the dark theme's surfaces are about as dark.
+        tree.insert(
+            Some(root),
+            Container::new(Style {
+                size: LayoutSize {
+                    width: percent(1.0),
+                    height: length(1.0),
+                },
+                flex_shrink: 0.0,
+                ..Default::default()
+            })
+            .background(DIVIDER),
+        );
         let icons = icons::Icons::load();
         let glyphs = tree.shortcut_glyphs();
         let sidebar_button = tree.insert(
