@@ -203,13 +203,12 @@ pub fn command_is_meta() -> bool {
 }
 
 /// A trackpad pinch at the pointer. winit documents that `delta` may be NaN; nothing
-/// comes of that or of a pinch without a known pointer position.
+/// comes of that, of a delta too large for an `f32`, or of a pinch without a known
+/// pointer position.
 fn magnify(cursor: Option<Point>, delta: f64) -> Option<Event> {
     let pos = cursor?;
-    delta.is_finite().then_some(Event::Magnify {
-        pos,
-        delta: delta as f32,
-    })
+    let delta = delta as f32;
+    delta.is_finite().then_some(Event::Magnify { pos, delta })
 }
 
 fn pointer_button(button: MouseButton) -> Option<PointerButton> {
@@ -289,6 +288,7 @@ mod tests {
         );
         assert_eq!(magnify(Some(pos), f64::NAN), None);
         assert_eq!(magnify(Some(pos), f64::INFINITY), None);
+        assert_eq!(magnify(Some(pos), 1e300), None, "too large for an f32");
         assert_eq!(magnify(None, 0.25), None);
     }
 
