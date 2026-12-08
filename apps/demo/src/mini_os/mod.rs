@@ -1677,16 +1677,19 @@ impl MiniOs {
                 continue;
             };
             let listed = !view.displayed_rows().is_empty();
-            let (name, all) = (FOLDERS[*folder].0, FOLDERS[*folder].1.len());
-            let message = if all == 0 {
-                format!("{name} is empty.")
-            } else {
-                format!(
-                    "No files in {name} match “{}”. Clear the search to see all {all}.",
-                    view.filter_text().trim()
-                )
-            };
-            set_label(tree, *empty, message);
+            // The message is written only when it shows (this runs every frame).
+            if !listed {
+                let (name, all) = (FOLDERS[*folder].0, FOLDERS[*folder].1.len());
+                let message = if all == 0 {
+                    format!("{name} is empty.")
+                } else {
+                    format!(
+                        "No files in {name} match “{}”. Clear the search to see all {all}.",
+                        view.filter_text().trim()
+                    )
+                };
+                set_label(tree, *empty, message);
+            }
             tree.set_hidden(*empty, listed);
         }
     }

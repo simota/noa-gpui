@@ -9,8 +9,8 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     Appearance, Cursor, Design, DragData, Event, MeasureCx, MeasureInput, Message,
-    OverlayDismissed, OverlayOptions, Placement, Role, Shortcut, ShortcutPressed, Style, UiTree,
-    WidgetId,
+    OverlayDismissed, OverlayOptions, Placement, Role, Shortcut, ShortcutPressed, Style, Theme,
+    UiTree, WidgetId,
 };
 use noa_gpui_core::{EventCx, PaintCx, UpdateCx, Widget};
 use noa_gpui_scene::{Border, BoxShadow, Color, Point, Rect, Size, TextLayoutId};
@@ -111,11 +111,14 @@ struct ThemeDemo {
     contrast: WidgetId,
     motion: WidgetId,
     follow_system: bool,
+    /// The theme and follow-system choice the controls last showed.
+    synced: Option<(Theme, bool)>,
 }
 
 impl ThemeDemo {
-    fn sync(&self, tree: &mut UiTree) {
+    fn sync(&mut self, tree: &mut UiTree) {
         let theme = tree.theme().clone();
+        self.synced = Some((theme.clone(), self.follow_system));
         for (i, &id) in self.designs.iter().enumerate() {
             let selected = Design::ALL[i] == theme.design;
             tree.update::<Button, _>(id, |b, cx| b.set_selected(cx, selected));
@@ -217,7 +220,11 @@ impl Demo for ThemeDemo {
     }
 
     fn after_input(&mut self, tree: &mut UiTree) {
-        self.sync(tree);
+        let shown = (self.synced.as_ref())
+            .is_some_and(|(theme, follow)| theme == tree.theme() && *follow == self.follow_system);
+        if !shown {
+            self.sync(tree);
+        }
     }
 }
 
@@ -333,6 +340,7 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         contrast,
         motion,
         follow_system: true,
+        synced: None,
     })
 }
 
