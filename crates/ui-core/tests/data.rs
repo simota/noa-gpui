@@ -2027,6 +2027,84 @@ fn the_context_menu_key_opens_nothing_in_a_table_without_a_shown_column() {
     }
 }
 
+/// The cell under the pointer, with its edit's text "42" typed into cell (2, 1)
+/// before the table moved, is the one a right click selects and names.
+fn right_click_where_the_editor_was(
+    h: &mut Harness,
+    t: WidgetId,
+    scroll: Point,
+    at: Point,
+    expect: (usize, usize),
+) {
+    h.tree
+        .update::<TableView, _>(t, |v, cx| v.edit_cell(cx, 2, 1))
+        .unwrap();
+    h.prepare();
+    h.tree.set_focus(Some(t));
+    h.key_with(Key::Char('a'), CMD);
+    h.type_text("42");
+    h.messages();
+    h.wheel(at, scroll);
+    h.prepare();
+
+    right_click(h, at);
+
+    let messages = h.messages();
+    assert_eq!(
+        values::<CellEdited>(&messages)
+            .iter()
+            .map(|e| (e.row, e.column, e.text.as_str()))
+            .collect::<Vec<_>>(),
+        [(2, 1, "42")],
+        "the edit was committed"
+    );
+    assert_eq!(get(h, t).editing_cell(), None);
+    assert_eq!(get(h, t).focused_cell(), Some(expect));
+    assert_eq!(get(h, t).menu_cell(), Some(expect));
+    assert!(h.open_menu().is_some());
+}
+
+#[test]
+fn a_right_click_where_a_scrolled_away_editor_was_selects_the_cell_now_there() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, true);
+    let at = h.at(
+        t,
+        161.0 + TABLE_CELL_PADDING + 2.0,
+        TABLE_HEADER + 2.5 * TABLE_ROW,
+    );
+    let down = Point::new(0.0, -5.0 * TABLE_ROW);
+    right_click_where_the_editor_was(&mut h, t, down, at, (7, 1));
+}
+
+#[test]
+fn a_right_click_on_a_frozen_cell_over_a_hidden_editor_selects_the_frozen_cell() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Size", 100.0).editable(true),
+                TableColumn::new("Kind", 400.0),
+            ],
+            Generated::new(20),
+        )
+        .cell_selection(true)
+        .frozen_columns(1)
+        .cell_menu(|_, _| vec![MenuItem::new("Copy")])
+        .width(400.0)
+        .height(TEN_ROWS),
+    );
+    // Size, from x 160 to 260, slides 80 left behind Name, which stays at 0 to 160.
+    let at = h.at(
+        t,
+        81.0 + TABLE_CELL_PADDING + 2.0,
+        TABLE_HEADER + 2.5 * TABLE_ROW,
+    );
+    let right = Point::new(-80.0, 0.0);
+    right_click_where_the_editor_was(&mut h, t, right, at, (2, 0));
+}
+
 #[test]
 fn a_borderless_outline_draws_no_box_or_ring_and_keeps_its_rows_ordinary() {
     let mut h = Harness::new();

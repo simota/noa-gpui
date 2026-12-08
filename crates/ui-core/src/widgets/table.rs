@@ -2441,11 +2441,12 @@ impl TableView {
         let Some((at, column)) = self.menu_cell_at(local) else {
             return;
         };
-        if let Some((editing, _)) = self.editing_cell() {
-            if self
-                .editor
-                .editor_for(editing)
-                .is_some_and(|editor| editor.rect().contains(local))
+        if let Some(edited) = self.editing_cell() {
+            if (self.order[at], column) == edited
+                && self
+                    .editor
+                    .editor_for(edited.0)
+                    .is_some_and(|editor| editor.rect().contains(local))
             {
                 return;
             }
