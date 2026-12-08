@@ -2,8 +2,8 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, ScrollView, Toast,
-    ToastAction, ToastClosed, Truncation,
+    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, MENU_BAR, ScrollView,
+    Toast, ToastAction, ToastClosed, Truncation,
 };
 use noa_gpui_core::{
     Message, OverlayDismissed, OverlayOptions, Placement, Role, Style, UiTree, WidgetId,
@@ -107,7 +107,8 @@ impl NotificationCenter {
             // The title on its own line above the body, as in the panel.
             let toast = Toast::new(format!("{title}\n{body}"))
                 .action("Show")
-                .show_at(tree, WindowCorner::TopRight);
+                // Below the menu bar, not over its menus.
+                .show_below(tree, WindowCorner::TopRight, MENU_BAR);
             self.toasts.push((toast, self.items.len() - 1));
             while self.toasts.len() > MAX_TOASTS {
                 let (oldest, _) = self.toasts.remove(0);

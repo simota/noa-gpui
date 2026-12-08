@@ -4,10 +4,10 @@ use noa_gpui_core::style::{
 };
 use noa_gpui_core::widgets::{
     Alert, Badge, Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Desktop,
-    InnerWindow, Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem, OutlineItem, OutlineView,
-    RowSelectionChanged, ScrollView, SearchField, SelectionMode, TableColumn, TableView, TextArea,
-    TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WindowEvent, WindowManager,
-    WindowPlacement, menu_item,
+    InnerWindow, Label, MENU_BAR, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem, OutlineItem,
+    OutlineView, RowSelectionChanged, ScrollView, SearchField, SelectionMode, TableColumn,
+    TableView, TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE,
+    WindowEvent, WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Role, Shortcut, Style, Theme,
@@ -1589,7 +1589,7 @@ impl MiniOs {
         self.dismiss_undo();
         let toast = Toast::new(format!("Deleted “{}”", note_title(&text)))
             .action("Undo")
-            .show_at(&mut self.tree, WindowCorner::TopRight);
+            .show_below(&mut self.tree, WindowCorner::TopRight, MENU_BAR);
         self.deleted = Some(Deleted {
             toast,
             row,
