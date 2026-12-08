@@ -1,12 +1,13 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, Container, Label, ScrollView, TextArea, TextChanged, TextField,
+    Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, ScrollView, Sheet,
+    TextArea, TextChanged, TextField, Toast,
 };
 use noa_gpui_core::{
-    Design, DragData, Event, Key, Modifiers, OverlayDismissed, OverlayOptions, Placement,
+    Design, DragData, Edge, Event, Key, Modifiers, OverlayDismissed, OverlayOptions, Placement,
     PointerButton, Role, Shortcut, ShortcutPressed, Style, Theme, UiTree, WidgetId,
 };
-use noa_gpui_scene::{Color, DrawCommand, Point, Size};
+use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
 
 const VIEWPORT: Size = Size::new(400.0, 300.0);
@@ -872,6 +873,64 @@ fn switching_the_theme_repaints_every_widget_with_role_colors() {
 
     tree.set_theme(Theme::dark());
     assert!(tree.prepare(VIEWPORT, &mut text).is_none());
+}
+
+/// A toast, popover, sheet, menu and hover card open, run for half a second with the
+/// theme switched to dark at `switch_at` (`None`: dark from the start).
+fn overlays_drawn(switch_at: Option<f64>) -> String {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    if switch_at.is_none() {
+        tree.set_theme(Theme::dark());
+    }
+    tree.insert(None, Container::new(column()));
+    tree.set_now(0.0);
+    tree.prepare(VIEWPORT, &mut text);
+    Toast::new("Saved").action("Undo").show(&mut tree);
+    let anchor = Rect::new(20.0, 20.0, 40.0, 20.0);
+    let popover = Popover::new().open(&mut tree, anchor, Edge::Bottom);
+    tree.insert(Some(popover), Label::new("popover"));
+    let sheet = Sheet::new(160.0).open(&mut tree, 30.0);
+    tree.insert(Some(sheet), Label::new("sheet"));
+    let items = vec![MenuItem::new("Open"), MenuItem::new("Close")];
+    tree.open_overlay(
+        Menu::new(items, 100.0, Some(0)),
+        Placement::At(Point::new(240.0, 120.0)),
+        OverlayOptions::MENU,
+    );
+    let card = tree.open_overlay(
+        HoverCard::new(),
+        Placement::At(Point::new(240.0, 20.0)),
+        OverlayOptions::PASSIVE,
+    );
+    tree.insert(Some(card), Label::new("card"));
+    for frame in 0..30 {
+        let now = f64::from(frame) / 60.0;
+        if switch_at.is_some_and(|at| at <= now && at > now - 1.0 / 60.0) {
+            tree.set_theme(Theme::dark());
+        }
+        tree.set_now(now);
+        tree.animate(now, &mut text);
+        tree.prepare(VIEWPORT, &mut text);
+    }
+    format!("{:?}", tree.display_list().commands())
+}
+
+#[test]
+fn switching_the_theme_repaints_open_overlays_as_if_they_had_opened_in_it() {
+    let dark = overlays_drawn(None);
+    assert_ne!(
+        overlays_drawn(Some(1.0)),
+        dark,
+        "never switched: still light"
+    );
+    // While they fade or slide in, and after.
+    for at in [0.0, 0.05, 0.4] {
+        assert!(
+            overlays_drawn(Some(at)) == dark,
+            "overlays switched at {at}s still show the light theme"
+        );
+    }
 }
 
 #[test]
