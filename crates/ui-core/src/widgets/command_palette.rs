@@ -54,8 +54,10 @@ impl PaletteCommand {
         self
     }
 
-    /// Searched but not shown. Separate words with spaces: a query matches one keyword
-    /// at a time, so a long list does not match letters scattered across its words.
+    /// Searched, and shown under the title only when one explains why the command is
+    /// listed (screen readers hear `matches "tree"`). Separate words with spaces: a
+    /// query matches one keyword at a time, so a long list does not match letters
+    /// scattered across its words.
     pub fn keywords(mut self, keywords: impl Into<String>) -> Self {
         self.keywords = keywords.into();
         self
@@ -259,6 +261,15 @@ const TOP: f32 = 72.0;
 /// Seconds.
 const APPEAR: f64 = 0.14;
 const EMPTY: &str = "No matching commands";
+/// Taken from a title match for each run of matched characters after the first, so
+/// that a keyword the query starts outranks letters scattered across a title.
+const TITLE_GAP: i32 = 5;
+/// Taken from a keyword the query starts, so that a title the query starts, or one of
+/// whose words it starts, stays above it.
+const KEYWORD_PREFIX: i32 = 3;
+/// Taken from a keyword match that is not at the keyword's start, which ranks below
+/// every title match.
+const KEYWORD_LOOSE: i32 = 100;
 
 /// Most recent first. Keep it between palettes, as the palette closes after a choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,8 +362,16 @@ struct Columns {
 #[derive(Debug, Clone)]
 struct Found {
     command: usize,
-    /// Matched bytes of the title (empty when only the keywords matched).
+    /// Matched bytes of the title, or of `keyword` when there is one.
     ranges: Vec<Range<usize>>,
+    /// The keyword that matched better than the title, if one did: shown under it.
+    keyword: Option<String>,
+}
+
+impl Found {
+    fn reason(&self) -> Option<String> {
+        self.keyword.as_ref().map(|k| format!("matches \"{k}\""))
+    }
 }
 
 /// A command palette floating near the top of the window (VS Code's ⇧⌘P, Raycast,
@@ -373,6 +392,9 @@ pub struct CommandPalette {
     closing: bool,
     titles: Vec<CachedText>,
     details: Vec<CachedText>,
+    /// For each command, the keyword it is listed for, when one matched better than its
+    /// title.
+    keywords: Vec<CachedText>,
     keycaps: Vec<Vec<CachedText>>,
     empty_text: CachedText,
     /// [`WIDTH`], or less in a narrow window (see [`CommandPalette::open`]).
@@ -403,6 +425,7 @@ impl CommandPalette {
             closing: false,
             titles: (0..n).map(|_| CachedText::default()).collect(),
             details: (0..n).map(|_| CachedText::default()).collect(),
+            keywords: (0..n).map(|_| CachedText::default()).collect(),
             keycaps: (0..n).map(|_| Vec::new()).collect(),
             empty_text: CachedText::default(),
             width: WIDTH,
@@ -501,7 +524,9 @@ impl CommandPalette {
             .collect();
     }
 
-    /// Best first; ties keep their order.
+    /// Best first; ties keep their order. A title the query starts comes first, then
+    /// one of whose words it starts, then a keyword it starts and a title with the
+    /// query's letters in a few runs, then a keyword holding them anywhere.
     fn filter(&mut self) {
         let query = self.line.edit.editor.text().to_owned();
         let mut found: Vec<(i32, Found)> = self
@@ -509,27 +534,37 @@ impl CommandPalette {
             .iter()
             .enumerate()
             .filter_map(|(command, c)| {
-                if let Some(m) = fuzzy_match(&query, &c.title) {
-                    return Some((
-                        m.score,
-                        Found {
-                            command,
-                            ranges: m.ranges,
-                        },
-                    ));
-                }
-                // Keywords find a command too, ranked below title matches.
-                let score = c
+                let title = fuzzy_match(&query, &c.title).map(|m| {
+                    let gaps = m.ranges.len().saturating_sub(1) as i32;
+                    (m.score - TITLE_GAP * gaps, m.ranges)
+                });
+                let keyword = c
                     .keywords
                     .split_whitespace()
-                    .filter_map(|k| fuzzy_match(&query, k))
-                    .map(|m| m.score)
-                    .max()?;
+                    .filter_map(|k| {
+                        let m = fuzzy_match(&query, k)?;
+                        let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
+                        let penalty = if prefix {
+                            KEYWORD_PREFIX
+                        } else {
+                            KEYWORD_LOOSE
+                        };
+                        Some((m.score - penalty, m.ranges, k))
+                    })
+                    .reduce(|best, k| if k.0 > best.0 { k } else { best });
+                let (score, ranges, keyword) = match (title, keyword) {
+                    (Some((t, _)), Some((k, ranges, word))) if k > t => (k, ranges, Some(word)),
+                    (Some((t, ranges)), _) => (t, ranges, None),
+                    (None, Some((k, ranges, word))) => (k, ranges, Some(word)),
+                    (None, None) => return None,
+                };
+                let keyword = keyword.map(str::to_owned);
                 Some((
-                    score - 100,
+                    score,
                     Found {
                         command,
-                        ranges: Vec::new(),
+                        ranges,
+                        keyword,
                     },
                 ))
             })
@@ -724,17 +759,32 @@ impl CommandPalette {
             return;
         };
         let size = title.size();
-        let y = row.y + (row.height - size.height) / 2.0;
+        let keyword = &self.keywords[found.command];
+        let keyword = found
+            .keyword
+            .as_ref()
+            .and(keyword.layout())
+            .map(|l| (l, keyword.size()));
+        let below = keyword.map_or(0.0, |(_, s)| s.height);
+        let y = row.y + (row.height - size.height - below) / 2.0;
         cx.push_clip(Rect::new(x, row.y, (right - x).max(0.0), row.height));
+        let (marked, at) = match keyword {
+            Some((layout, _)) => (layout, Point::new(x, y + size.height)),
+            None => (layout, Point::new(x, y)),
+        };
         let mark = cx.theme().accent.with_alpha(0.24);
         for range in &found.ranges {
             let rects = cx
                 .text_store()
-                .selection_rects(layout, range.start, range.end);
+                .selection_rects(marked, range.start, range.end);
             for r in rects {
-                let r = Rect::new(x + r.x, y + r.y + 1.0, r.width, r.height - 2.0);
+                let r = Rect::new(at.x + r.x, at.y + r.y + 1.0, r.width, r.height - 2.0);
                 cx.rounded_rect(r, 3.0, mark, Border::default());
             }
+        }
+        if let Some((layout, s)) = keyword {
+            let muted = cx.color(Role::Muted);
+            cx.text(Rect::new(at.x, at.y, s.width, s.height), layout, muted);
         }
         let ink = cx.color(Role::Text);
         cx.text(Rect::new(x, y, size.width, size.height), layout, ink);
@@ -764,6 +814,12 @@ impl Widget for CommandPalette {
         self.line.measure(cx.text);
         let title_style = TextStyle::new(14.0);
         let detail_style = TextStyle::new(12.0);
+        let keyword_style = TextStyle::new(11.0);
+        for found in &self.found {
+            if let Some(keyword) = &found.keyword {
+                self.keywords[found.command].shape(cx.text, keyword, keyword_style, None);
+            }
+        }
         for (i, command) in self.commands.iter().enumerate() {
             self.titles[i].shape(cx.text, &command.title, title_style, None);
             if let Some(detail) = &command.detail {
@@ -953,11 +1009,16 @@ impl Widget for CommandPalette {
             .take(self.rows())
             .enumerate()
             .map(|(row, index)| {
-                let command = &self.commands[self.found[index].command];
+                let found = &self.found[index];
+                let command = &self.commands[found.command];
                 let mut node = accesskit::Node::new(accesskit::Role::ListBoxOption);
                 node.set_label(command.title.clone());
-                if let Some(detail) = &command.detail {
-                    node.set_description(detail.clone());
+                let description = match (&command.detail, found.reason()) {
+                    (Some(detail), Some(reason)) => Some(format!("{detail}, {reason}")),
+                    (detail, reason) => detail.clone().or(reason),
+                };
+                if let Some(description) = description {
+                    node.set_description(description);
                 }
                 if let Some(shortcut) = command.shortcut {
                     node.set_keyboard_shortcut(shortcut.label(false));
@@ -981,7 +1042,12 @@ impl Widget for CommandPalette {
 
     fn removed(&mut self, text: &mut TextStore) {
         self.line.edit.removed(text);
-        for cached in self.titles.iter_mut().chain(&mut self.details) {
+        for cached in self
+            .titles
+            .iter_mut()
+            .chain(&mut self.details)
+            .chain(&mut self.keywords)
+        {
             cached.release(text);
         }
         for caps in &mut self.keycaps {

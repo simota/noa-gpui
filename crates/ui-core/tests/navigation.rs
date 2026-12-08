@@ -362,6 +362,152 @@ fn keywords_match_one_at_a_time_and_say_what_to_try_when_nothing_matches() {
     assert!(says, "the empty list does not say what to try");
 }
 
+/// Sections as the catalog lists them: a title, the group as the detail, and other
+/// names for what it shows as keywords.
+fn sections() -> Vec<PaletteCommand> {
+    vec![
+        PaletteCommand::new("Keyboard")
+            .detail("Platform section")
+            .keywords("shortcuts focus hotkeys"),
+        PaletteCommand::new("Shortcut recorder")
+            .detail("Input section")
+            .keywords("hotkey keybinding")
+            .shortcut(Shortcut::command('r')),
+        PaletteCommand::new("Keycaps")
+            .detail("Display section")
+            .keywords("kbd shortcut keys"),
+        PaletteCommand::new("Outline view")
+            .detail("Data section")
+            .keywords("tree hierarchy treeview nested"),
+        PaletteCommand::new("Tree map").detail("Data section"),
+        PaletteCommand::new("Alert").keywords("modal dialog confirm"),
+    ]
+}
+
+#[test]
+fn a_keyword_the_query_starts_outranks_letters_scattered_across_a_title() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(sections()).open(&mut h.tree);
+    h.prepare();
+    // "Shortcut recorder" holds t, r, e, e in three runs; "Outline view" has the
+    // keyword "tree". A title the query starts stays first.
+    h.type_text("tree");
+    assert_eq!(palette(&h, id).matches(), [4, 3, 1]);
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    // Letters scattered across a keyword ("keybinding") rank below every title.
+    h.type_text("kbd");
+    assert_eq!(palette(&h, id).matches(), [2, 0, 1]);
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    // A title the query starts outranks the keywords it starts ("shortcuts",
+    // "shortcut"), which keep their order.
+    h.type_text("short");
+    assert_eq!(palette(&h, id).matches(), [1, 0, 2]);
+}
+
+#[test]
+fn a_row_listed_for_a_keyword_shows_it_under_the_title_and_tells_screen_readers() {
+    use noa_gpui_core::access_item_id;
+    let mut h = Harness::new();
+    let id = CommandPalette::new(sections()).open(&mut h.tree);
+    h.prepare();
+    h.type_text("tree");
+    let texts: Vec<(String, Rect)> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, layout, .. } => Some((
+                h.text.layouts().buffer(*layout).lines[0].text().to_owned(),
+                *rect,
+            )),
+            _ => None,
+        })
+        .collect();
+    let panel = h.rect(id);
+    let list = panel.y + 52.0;
+    let find = |s: &str| {
+        let mut found = texts.iter().filter(|(t, r)| t == s && r.y > list);
+        let rect = found.next().map(|(_, r)| *r);
+        assert!(found.next().is_none(), "{s} twice in the list");
+        rect
+    };
+    // Only the row the title does not explain shows the keyword it is listed for:
+    // "Tree map" and "Shortcut recorder" match by their titles.
+    let keyword = find("tree").expect("the keyword under Outline view");
+    let title = find("Outline view").unwrap();
+    assert_eq!(keyword.x, title.x, "under the title, in its column");
+    assert!(
+        keyword.y >= title.bottom() - 0.5,
+        "{keyword:?} below {title:?}"
+    );
+    let words = ["hierarchy", "hotkey", "keybinding", "matches"];
+    assert!(
+        texts
+            .iter()
+            .all(|(t, _)| !words.iter().any(|w| t.contains(w)))
+    );
+    // The matched letters are marked on the keyword, as on a title.
+    let marked = h.tree.display_list().commands().iter().any(|c| {
+        matches!(c, DrawCommand::Quad { rect, .. }
+            if rect.x >= keyword.x - 0.5
+                && rect.right() <= keyword.right() + 0.5
+                && rect.y >= keyword.y - 0.5
+                && rect.bottom() <= keyword.bottom() + 0.5)
+    });
+    assert!(marked, "no mark on the keyword");
+    let row = Rect::new(
+        panel.x + 8.0,
+        panel.y + 61.0 + 40.0,
+        panel.width - 16.0,
+        40.0,
+    );
+    assert!(
+        row.y <= title.y && keyword.bottom() <= row.bottom(),
+        "inside its row"
+    );
+    // The details still line up.
+    let details: Vec<f32> = texts
+        .iter()
+        .filter(|(t, _)| t.ends_with(" section"))
+        .map(|(_, r)| r.x)
+        .collect();
+    assert_eq!(details.len(), 3);
+    assert!(
+        details.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5),
+        "{details:?}"
+    );
+
+    let update = h.tree.accessibility_update(1.0);
+    let description = |i| {
+        let node = update
+            .nodes
+            .iter()
+            .find(|(n, _)| *n == access_item_id(id, i))
+            .unwrap();
+        node.1.description().map(str::to_owned)
+    };
+    assert_eq!(description(0).as_deref(), Some("Data section"));
+    assert_eq!(
+        description(1).as_deref(),
+        Some(r#"Data section, matches "tree""#)
+    );
+}
+
 #[test]
 fn the_palette_fits_a_narrow_window() {
     let mut h = Harness::new();
