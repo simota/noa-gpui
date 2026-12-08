@@ -3156,11 +3156,13 @@ impl UiTree {
         self.tooltip.overlay
     }
 
-    /// The closed hand while a widget's drag-and-drop is under way; the arrow over a
-    /// disabled widget or outside the window. Otherwise, from the widget under the
-    /// pointer (or holding the capture) up, the first that asks for one with
-    /// [`crate::Widget::cursor`] or the stylesheet's `cursor`, the widget first at each
-    /// node. The platform reads it after each input event and frame.
+    /// The closed hand while a widget's drag-and-drop is under way; the arrow outside
+    /// the window. While a widget holds the pointer capture, that widget alone decides:
+    /// its [`crate::Widget::cursor`], else its node's stylesheet `cursor`, else the
+    /// arrow (the arrow too when it is disabled); its ancestors are not asked.
+    /// Otherwise the arrow over a disabled widget, and else, from the widget under the
+    /// pointer up, the first that asks for one, the widget before the stylesheet at
+    /// each node. The platform reads it after each input event and frame.
     pub fn cursor(&self) -> Cursor {
         let Some(pos) = self.pointer else {
             return Cursor::Default;
