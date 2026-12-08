@@ -2,7 +2,7 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, FlexWrap, LengthPercentage, Rect as LayoutRect, Size as LayoutSize,
     auto, length, percent,
 };
-use noa_gpui_core::widgets::{Container, GroupBox, Label, Separator};
+use noa_gpui_core::widgets::{Container, GroupBox, Label, ScrollView, Separator};
 use noa_gpui_core::{
     Event, EventCx, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Style,
     StylePatch, UiTree, Widget, WidgetId,
@@ -43,6 +43,62 @@ impl Kit<'_> {
         self.cards.push((card, width));
         content
     }
+}
+
+impl Kit<'_> {
+    /// A [`wide_card`](Self::wide_card) whose content is as wide as it is made and no
+    /// less: in a window narrower than that, the content scrolls sideways inside the
+    /// card instead of pushing the card (and the page) wider than the window.
+    pub fn scrolling_card(&mut self, caption: &str, width: f32) -> WidgetId {
+        let card = self.wide_card(caption, width);
+        // A flex basis of nothing, grown to the row, keeps the scrolling content from
+        // setting the card's least width.
+        let row = self.tree.insert(
+            Some(card),
+            Container::new(Style {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::STRETCH,
+                size: LayoutSize {
+                    width: percent(1.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            }),
+        );
+        let scroll = self.tree.insert(
+            Some(row),
+            ScrollView::new(Style {
+                flex_direction: FlexDirection::Column,
+                flex_basis: length(0.0),
+                flex_grow: 1.0,
+                min_size: LayoutSize {
+                    width: length(0.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            })
+            .horizontal(true)
+            .vertical(false),
+        );
+        self.tree.insert(
+            Some(scroll),
+            Container::new(Style {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::START,
+                gap: gap(0.0, 8.0),
+                ..Default::default()
+            }),
+        )
+    }
+}
+
+/// Makes `widget`'s width a maximum of `max` points: it is as wide as its row, up to
+/// that, so a field sized for a wide window shrinks with a narrow card.
+pub fn fluid_width(tree: &mut UiTree, max: f32, widget: WidgetId) {
+    let mut style = StylePatch::EMPTY;
+    style.width = Some(Length::Percent(1.0));
+    style.max_width = Some(Length::Px(max));
+    tree.set_inline_style(widget, style);
 }
 
 /// The width of a card, which a row of cards wraps by.

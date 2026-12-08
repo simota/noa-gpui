@@ -12,7 +12,7 @@ use noa_gpui_core::{
 };
 use noa_gpui_scene::Color;
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, fluid_width, gap, row_style};
 use super::{Demo, DemoCx, SectionSpec};
 use noa_gpui_core::widgets::{Container, Label};
 
@@ -438,7 +438,7 @@ impl Demo for FindDemo {
 }
 
 fn find(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "FindBar::new() + TextView, connected with drive_find",
         560.0,
     );
@@ -632,28 +632,36 @@ fn furigana(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card("TextField::new(\"…\", 200.0).capture_reading(true)");
     let form = kit.tree.insert(
         Some(card),
-        FormField::new("氏名").label_position(LabelPosition::Leading(80.0)),
+        FormField::new("氏名")
+            .fill_width()
+            .label_position(LabelPosition::Leading(80.0)),
     );
     let name = kit.tree.insert(
         Some(form),
         TextField::new("山田 太郎", 200.0).capture_reading(true),
     );
+    fluid_width(kit.tree, 200.0, name);
     let form = kit.tree.insert(
         Some(card),
-        FormField::new("フリガナ").label_position(LabelPosition::Leading(80.0)),
+        FormField::new("フリガナ")
+            .fill_width()
+            .label_position(LabelPosition::Leading(80.0)),
     );
     let furigana = kit
         .tree
         .insert(Some(form), TextField::new("ヤマダ タロウ", 200.0));
+    fluid_width(kit.tree, 200.0, furigana);
 
     let card = kit.card("kana::normalize_width(text)");
     let form = kit.tree.insert(
         Some(card),
         FormField::new("Code")
+            .fill_width()
             .label_position(LabelPosition::Leading(80.0))
             .help("Try ＡＢＣ１２３ or ｶﾞｯｺｳ"),
     );
     let code = kit.tree.insert(Some(form), TextField::new("", 200.0));
+    fluid_width(kit.tree, 200.0, code);
     Box::new(FuriganaDemo {
         name,
         furigana,

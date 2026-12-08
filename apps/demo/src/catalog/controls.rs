@@ -1,4 +1,6 @@
-use noa_gpui_core::style::{FlexDirection, Rect as LayoutRect, Size as LayoutSize, length};
+use noa_gpui_core::style::{
+    FlexDirection, FlexWrap, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
+};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
     Container, ControlSize, Disclosure, Label, MenuChosen, MenuItem, PopUpButton, Pressable,
@@ -192,7 +194,12 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     let engine = kit.tree.insert(
         Some(pressable),
         Pressable::new(Style {
-            gap: gap(8.0, 0.0),
+            gap: gap(8.0, 4.0),
+            flex_wrap: FlexWrap::Wrap,
+            max_size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
+            },
             padding: LayoutRect {
                 left: length(8.0),
                 right: length(8.0),

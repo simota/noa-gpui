@@ -2725,6 +2725,46 @@ mod tests {
     }
 
     #[test]
+    fn no_card_is_wider_than_the_window_or_holds_more_than_it_shows() {
+        for width in [360.0, 560.0, 1024.0, 1280.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let tree = &catalog.tree;
+            let view = tree.window_rect(catalog.scroll).unwrap();
+            for &(card, _) in &catalog.cards {
+                let r = tree.window_rect(card).unwrap();
+                let mut far = r.right();
+                let mut stack = tree.children(card).to_vec();
+                while let Some(id) = stack.pop() {
+                    if tree.is_hidden(id) {
+                        continue;
+                    }
+                    far = far.max(tree.window_rect(id).unwrap().right());
+                    // What scrolls inside the card may be as wide as it likes.
+                    if tree.get::<ScrollView>(id).is_none() {
+                        stack.extend_from_slice(tree.children(id));
+                    }
+                }
+                let caption = tree
+                    .children(card)
+                    .iter()
+                    .rev()
+                    .find_map(|&c| tree.get::<Label>(c).map(|l| l.text().to_owned()));
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{width}: a card {:.0} wide sticks out of the window: {caption:?}",
+                    r.width
+                );
+                assert!(
+                    far <= r.right() + 0.5,
+                    "{width}: a card {:.0} wide holds {:.0}: {caption:?}",
+                    r.width,
+                    far - r.x
+                );
+            }
+        }
+    }
+
+    #[test]
     fn cards_in_a_row_end_together_with_their_captions_at_the_bottom() {
         let (catalog, _, _) = catalog_at(1280.0);
         for title in ["Container", "Stack view", "Form field", "Theme"] {
@@ -2861,13 +2901,14 @@ mod tests {
     }
 
     #[test]
-    fn every_card_can_be_scrolled_into_view() {
+    fn no_card_is_cut_off_or_needs_the_page_to_scroll_sideways() {
         use noa_gpui_core::widgets::GroupBox;
         for (width, height) in [
             (1280.0, 800.0),
             (1024.0, 768.0),
             (900.0, 700.0),
             (640.0, 480.0),
+            (360.0, 640.0),
         ] {
             let mut next = 0;
             let assets = Assets::generate(|_, _, _| {
@@ -2879,7 +2920,7 @@ mod tests {
                 locale: "en-US".into(),
                 load_system_fonts: false,
             });
-            catalog.tree.prepare(Size::new(width, height), &mut text);
+            Screen::prepare(&mut catalog, Size::new(width, height), &mut text);
             let tree = &catalog.tree;
             let view = tree.window_rect(catalog.scroll).unwrap();
             let layout = tree.layout(catalog.scroll).unwrap();
@@ -2900,26 +2941,10 @@ mod tests {
                     }
                 }
             }
-            if width >= 1024.0 {
-                assert_eq!(cut, 0, "{width}: cards cut off");
-                assert_eq!(
-                    layout.content_size.width, layout.rect.width,
-                    "{width}: nothing to scroll to sideways"
-                );
-                continue;
-            }
-            assert!(cut > 0, "{width}: the test no longer covers a cut-off card");
-            catalog.tree.dispatch(
-                Event::Wheel {
-                    pos: Point::new(view.x + 8.0, view.y + 8.0),
-                    delta: Point::new(-40.0, 0.0),
-                },
-                &mut text,
-            );
-            let scroll = catalog.tree.get::<ScrollView>(catalog.scroll).unwrap();
-            assert!(
-                scroll.scroll_position().x > 0.0,
-                "{width}: no sideways scrolling"
+            assert_eq!(cut, 0, "{width}: cards cut off");
+            assert_eq!(
+                layout.content_size.width, layout.rect.width,
+                "{width}: nothing to scroll to sideways"
             );
         }
     }

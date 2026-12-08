@@ -560,7 +560,7 @@ fn framed(kit: &mut Kit, parent: WidgetId, height: f32) -> WidgetId {
 }
 
 fn splits(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "SplitView::horizontal() — sidebar fixed(120).min(80).collapsible, content flexible, \
          inspector fixed(110).min(80)",
         560.0,
@@ -891,7 +891,7 @@ impl Demo for ResizableDemo {
 }
 
 fn visual_effects(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "VisualEffectView::new(style, Material::Sidebar | Popover | Hud | Titlebar)",
         560.0,
     );

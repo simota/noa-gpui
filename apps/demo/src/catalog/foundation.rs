@@ -1171,7 +1171,7 @@ impl Widget for ShadowSamples {
 }
 
 fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("BoxShadow { color, offset, blur, spread }", 460.0);
+    let card = kit.scrolling_card("BoxShadow { color, offset, blur, spread }", 460.0);
     kit.tree.insert(Some(card), ShadowSamples);
     Box::new(())
 }

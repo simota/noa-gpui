@@ -15,7 +15,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{Message, Role, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, fluid_width, gap, row_style};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 12] = [
@@ -618,6 +618,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         SearchField::new("Filter rows, e.g. image 0042", 300.0),
     );
+    fluid_width(kit.tree, 300.0, search);
     kit.tree.set_accessible_label(search, "Filter files");
     let columns = vec![
         TableColumn::new("Name", 200.0)
@@ -989,7 +990,7 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "OutlineView::new(items).sidebar() · OutlineItem::new(..).icon(..).badge(..) · \
          .reorderable(true)",
         420.0,
@@ -1216,7 +1217,7 @@ impl Demo for RuleDemo {
 }
 
 fn rules(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "RuleEditor::new(fields, width) · RuleField::text(..) / ::number(..)",
         720.0,
     );

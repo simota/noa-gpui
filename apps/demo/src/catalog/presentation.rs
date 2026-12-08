@@ -950,7 +950,7 @@ impl Demo for InnerWindowsDemo {
 }
 
 fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("Desktop · InnerWindow · WindowManager", 720.0);
+    let card = kit.scrolling_card("Desktop · InnerWindow · WindowManager", 720.0);
     let buttons = row(kit, card);
     let new_button = kit.tree.insert(Some(buttons), Button::new("New Window"));
     let sheet_button = kit

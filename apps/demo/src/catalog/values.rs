@@ -356,7 +356,7 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(calendar, "Date");
     readouts.watch(kit, card, calendar, "Value", initial);
 
-    let card = kit.wide_card(
+    let card = kit.scrolling_card(
         "Graphical · DateAndTime — Tab moves from the calendar to the clock",
         420.0,
     );
