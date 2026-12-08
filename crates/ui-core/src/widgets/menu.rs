@@ -1,5 +1,5 @@
 use noa_gpui_layout::{MeasureInput, Style};
-use noa_gpui_scene::{Border, Direction, Rect, Size};
+use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
@@ -18,6 +18,9 @@ const SHORTCUT_GAP: f32 = 28.0;
 const CHEVRON: f32 = 16.0;
 /// Seconds within which typed letters add to the item search.
 const TYPE_SELECT: f64 = 1.0;
+/// How far, on either axis, the pointer must travel from the press that opened a menu
+/// before releasing that press chooses the row under it.
+const DRAG_SLOP: f32 = 4.0;
 
 /// A submenu closed with Escape: close every menu of the chain.
 pub(crate) const DISMISS_ALL: usize = usize::MAX;
@@ -187,6 +190,9 @@ pub struct Menu {
     replacing: bool,
     /// Letters typed for the item search, and when the last one was.
     typed: (String, f64),
+    /// Where the press that opened the menu went down, while its release must not
+    /// choose: until the pointer drags away from it or a new press lands in the menu.
+    opening_press: Option<Point>,
 }
 
 impl Menu {
@@ -211,6 +217,7 @@ impl Menu {
             open: None,
             replacing: false,
             typed: (String::new(), f64::NEG_INFINITY),
+            opening_press: None,
         }
     }
 
@@ -218,6 +225,14 @@ impl Menu {
         self.highlighted = highlight.filter(|&i| self.items.get(i).is_some_and(|i| i.selectable()));
         self.submenu = submenu;
         self.bar = bar;
+        self
+    }
+
+    /// The menu opened while a button was held down at `press` (window coordinates):
+    /// releasing it where it went down leaves the menu open, as on macOS, and only a
+    /// press dragged onto a row and released there chooses it.
+    pub(crate) fn opened_during_press(mut self, press: Option<Point>) -> Self {
+        self.opening_press = press;
         self
     }
 
@@ -476,6 +491,11 @@ impl Widget for Menu {
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         match event {
             Event::PointerMove { pos } => {
+                if self.opening_press.is_some_and(|press| {
+                    (pos.x - press.x).abs() > DRAG_SLOP || (pos.y - press.y).abs() > DRAG_SLOP
+                }) {
+                    self.opening_press = None;
+                }
                 let row = self
                     .row_at(cx.local(*pos).y)
                     .filter(|&i| self.items[i].selectable());
@@ -492,9 +512,15 @@ impl Widget for Menu {
                 }
                 cx.set_handled();
             }
-            Event::PointerDown { .. } => cx.set_handled(),
+            Event::PointerDown { .. } => {
+                self.opening_press = None;
+                cx.set_handled();
+            }
             Event::PointerUp { pos, .. } => {
-                if let Some(i) = self.row_at(cx.local(*pos).y) {
+                let dragged = self.opening_press.take().is_none_or(|press| {
+                    (pos.x - press.x).abs() > DRAG_SLOP || (pos.y - press.y).abs() > DRAG_SLOP
+                });
+                if dragged && let Some(i) = self.row_at(cx.local(*pos).y) {
                     self.choose(cx, i, false);
                 }
                 cx.set_handled();

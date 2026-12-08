@@ -258,6 +258,45 @@ fn right_click_opens_the_context_menu_at_the_pointer_and_a_click_chooses() {
 }
 
 #[test]
+fn releasing_the_right_click_that_opened_a_menu_over_a_row_does_not_choose_it() {
+    let mut h = Harness::new();
+    h.viewport = Size::new(300.0, 190.0);
+    h.prepare();
+    area(&mut h);
+    let at = Point::new(290.0, 180.0);
+    h.press(at, PointerButton::Secondary);
+    let menu = h.menus()[0];
+    assert!(
+        h.rect(menu).contains(at),
+        "kept inside the window, under the pointer"
+    );
+    let jitter = Point::new(at.x - 2.0, at.y + 2.0);
+    h.hover(jitter);
+    h.release(jitter, PointerButton::Secondary);
+    assert_eq!(
+        h.menus(),
+        [menu],
+        "the release that ends the opening press stays open"
+    );
+    assert!(values::<MenuChosen>(&h.messages()).is_empty());
+
+    h.click(h.row(menu, 1));
+    assert!(h.menus().is_empty());
+    assert_eq!(values::<MenuChosen>(&h.messages()), [MenuChosen(1)]);
+
+    h.press(at, PointerButton::Secondary);
+    let menu = h.menus()[0];
+    let copy = h.row(menu, 1);
+    h.hover(copy);
+    h.release(copy, PointerButton::Secondary);
+    assert!(
+        h.menus().is_empty(),
+        "a press dragged onto a row and released chooses it"
+    );
+    assert_eq!(values::<MenuChosen>(&h.messages()), [MenuChosen(1)]);
+}
+
+#[test]
 fn ctrl_click_opens_it_on_a_mac_and_a_plain_click_does_not() {
     let mut h = Harness::new();
     let (_, button) = area(&mut h);

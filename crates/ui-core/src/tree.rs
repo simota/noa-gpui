@@ -215,6 +215,8 @@ pub struct UiTree {
     drop_accepted: bool,
     shortcut_glyphs: bool,
     clicks: ClickCounter,
+    /// Where the button now held down was pressed, until it is released.
+    held_at: Option<Point>,
     tooltip: TooltipState,
     hover_card: HoverCardState,
     timers: Vec<(f64, WidgetId)>,
@@ -303,6 +305,7 @@ impl Default for UiTree {
             drop_accepted: false,
             shortcut_glyphs: cfg!(target_vendor = "apple"),
             clicks: ClickCounter::default(),
+            held_at: None,
             tooltip: TooltipState::default(),
             hover_card: HoverCardState::default(),
             timers: Vec::new(),
@@ -1360,6 +1363,7 @@ impl UiTree {
     fn open_menu_overlay(&mut self, owner: WidgetId, request: crate::widget::MenuRequest) {
         let menu = crate::widgets::Menu::new(request.items, request.min_width, request.checked)
             .opened_as(request.highlight, request.submenu, request.bar)
+            .opened_during_press(self.held_at)
             .shortcut_glyphs(self.shortcut_glyphs);
         let root = self.insert_node(None, Box::new(menu));
         self.overlays.push(Overlay {
@@ -2915,6 +2919,7 @@ impl UiTree {
             }
             Event::PointerDown { pos, button } => {
                 self.clicks.press(self.now, *pos, *button);
+                self.held_at = Some(*pos);
                 self.hide_tooltip(true, text);
                 let hit = self.hit_test(*pos);
                 self.hover_card.due = None;
@@ -2981,6 +2986,7 @@ impl UiTree {
                 if let Some(target) = self.captured.or_else(|| self.hit_test(*pos)) {
                     self.bubble(target, &event, text);
                 }
+                self.held_at = None;
                 // A holder that did not release the capture itself (the release of
                 // another button, a handler that leaves it to the tree) is told it is
                 // gone, as when a press ends any other way.
