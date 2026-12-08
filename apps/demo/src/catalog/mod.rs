@@ -850,6 +850,7 @@ impl Catalog {
         let top = self.content_top();
         let tree = &mut self.tree;
         let sheet = Sheet::drawer(Edge::Left, 264.0).open(tree, top);
+        tree.set_accessible_label(sheet, "Sections");
         let bar = tree.insert(
             Some(sheet),
             Container::new(Style {
@@ -970,22 +971,33 @@ impl Catalog {
                 Shortcut::key(Key::Escape),
             ),
         ]);
-        let width = self
-            .tree
-            .viewport()
-            .map_or(440.0, |v| 440.0_f32.min(v.width - 2.0 * COMPACT_PAD));
+        let width = self.tree.viewport().map_or(440.0, |v| {
+            440.0_f32.min(v.width - 2.0 * COMPACT_PAD).max(0.0)
+        });
         let top = self.content_top();
         let tree = &mut self.tree;
         let sheet = Sheet::new(width).open(tree, top);
+        tree.set_accessible_label(sheet, "Keyboard shortcuts");
+        // No taller than the room below the header: the list scrolls instead.
+        tree.set_inline_style(sheet, {
+            let mut fit = StylePatch::EMPTY;
+            fit.max_height = Some(noa_gpui_core::Length::Percent(1.0));
+            fit
+        });
         tree.insert(
             Some(sheet),
             Label::new("Keyboard shortcuts").font_size(15.0).weight(700),
         );
         let list = tree.insert(
             Some(sheet),
-            Container::new(Style {
+            ScrollView::new(Style {
                 flex_direction: FlexDirection::Column,
                 gap: gap(0.0, 6.0),
+                flex_shrink: 1.0,
+                min_size: LayoutSize {
+                    width: auto(),
+                    height: length(0.0),
+                },
                 ..Default::default()
             }),
         );
@@ -2514,6 +2526,50 @@ mod tests {
                 "{title} is not a section"
             );
         }
+    }
+
+    /// Help › Keyboard Shortcuts in a window of `viewport`: the sheet, its Keyboard
+    /// Section and Done buttons.
+    fn shortcuts_in(viewport: Size) -> (Catalog, (WidgetId, WidgetId, WidgetId)) {
+        let (mut catalog, mut text, _) = catalog_at(viewport.width);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        catalog.perform("Help", "Keyboard Shortcuts", &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        let sheet = catalog.shortcuts_sheet.expect("a sheet of shortcuts");
+        (catalog, sheet)
+    }
+
+    #[test]
+    fn the_shortcuts_sheet_scrolls_in_a_short_window_and_both_panels_are_named() {
+        for viewport in [Size::new(600.0, 440.0), Size::new(360.0, 480.0)] {
+            let (catalog, (sheet, section, done)) = shortcuts_in(viewport);
+            assert_eq!(
+                catalog.tree.accessible_label(sheet),
+                Some("Keyboard shortcuts")
+            );
+            let sheet_rect = catalog.tree.window_rect(sheet).unwrap();
+            assert!(
+                sheet_rect.y >= catalog.content_top() && sheet_rect.bottom() <= viewport.height,
+                "{viewport:?}: hangs below the header and ends in the window: {sheet_rect:?}"
+            );
+            for button in [section, done] {
+                let r = catalog.tree.window_rect(button).unwrap();
+                assert!(
+                    r.y >= sheet_rect.y && r.bottom() <= sheet_rect.bottom(),
+                    "{viewport:?}: {button:?} at {r:?} is out of the sheet {sheet_rect:?}"
+                );
+            }
+        }
+
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        let (drawer, _, _) = catalog.nav_drawer.expect("a drawer of sections");
+        assert_eq!(catalog.tree.accessible_label(drawer), Some("Sections"));
+
+        // Narrower than the sheet's margins: it gets no width rather than less than none.
+        let (catalog, (sheet, _, _)) = shortcuts_in(Size::new(20.0, 440.0));
+        assert!(catalog.tree.window_rect(sheet).unwrap().width >= 0.0);
     }
 
     #[test]
