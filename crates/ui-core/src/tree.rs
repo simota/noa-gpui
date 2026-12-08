@@ -2406,10 +2406,22 @@ impl UiTree {
         let modal = self.modal_overlay();
         for overlay in &self.overlays {
             if Some(overlay.root) == modal {
-                let shown = node_at(&self.slots, overlay.root).widget.opacity();
-                let scrim = modal_scrim(&self.theme);
-                self.list
-                    .fill_rect(window, scrim.with_alpha(scrim.a * shown));
+                let node = node_at(&self.slots, overlay.root);
+                let shown = node.widget.appear_progress() * node.style().opacity.unwrap_or(1.0);
+                if !node.is_hidden() && shown > 0.0 {
+                    // Chrome above a sheet or drawer stays live, so it is not shaded.
+                    let top = match overlay.placement {
+                        Placement::Sheet { top } | Placement::Drawer { top, .. } => {
+                            top.clamp(0.0, viewport.height)
+                        }
+                        _ => 0.0,
+                    };
+                    let scrim = modal_scrim(&self.theme);
+                    self.list.fill_rect(
+                        Rect::new(0.0, top, viewport.width, viewport.height - top),
+                        scrim.with_alpha(scrim.a * shown),
+                    );
+                }
             }
             emit(
                 &self.slots,

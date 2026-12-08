@@ -215,6 +215,10 @@ impl Widget for Sheet {
         }
     }
 
+    fn appear_progress(&self) -> f32 {
+        self.appear.value()
+    }
+
     fn clips_children(&self) -> bool {
         true
     }

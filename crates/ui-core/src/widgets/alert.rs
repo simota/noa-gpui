@@ -619,6 +619,10 @@ impl Widget for Alert {
         if self.sheet { 1.0 } else { self.appear.value() }
     }
 
+    fn appear_progress(&self) -> f32 {
+        self.appear.value()
+    }
+
     fn focusable(&self) -> bool {
         true
     }

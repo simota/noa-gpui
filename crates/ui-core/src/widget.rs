@@ -128,6 +128,13 @@ pub trait Widget: Any {
         1.0
     }
 
+    /// For a modal overlay's root: how far it has come in, 0 to 1, which the shade
+    /// behind it follows. Its [`Widget::opacity`] unless it slides in rather than fades
+    /// (a sheet or drawer). Ask for a composite after changing it.
+    fn appear_progress(&self) -> f32 {
+        self.opacity()
+    }
+
     /// `local` is in widget coordinates. Also given to assistive technology as the widget's
     /// description.
     fn tooltip(&self, _local: Point) -> Option<String> {

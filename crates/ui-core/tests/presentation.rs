@@ -1033,6 +1033,94 @@ fn a_panel_held_against_the_window_edge_keeps_its_grab_point() {
     assert_eq!(h.rect(panel).x, 10.0);
 }
 
+/// The shade behind a modal overlay: where it starts and its alpha.
+fn shade(tree: &UiTree) -> Option<(f32, f32)> {
+    tree.display_list().commands().iter().find_map(|c| match c {
+        DrawCommand::Quad { rect, color, .. }
+            if rect.x == 0.0
+                && rect.width == VIEWPORT.width
+                && rect.bottom() == VIEWPORT.height
+                && color.a < 1.0
+                && (color.r, color.g, color.b) == (0.0, 0.0, 0.0) =>
+        {
+            Some((rect.y, color.a))
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn no_shade_is_drawn_for_a_modal_overlay_that_is_not_seen() {
+    let mut h = Harness::new();
+    h.add(Button::new("Behind"));
+    let alert = Alert::new("Wait").open(&mut h.tree);
+    h.prepare();
+    // The first frame starts it from nothing.
+    h.run(0.001);
+    assert_eq!(shade(&h.tree), None, "the alert has not faded in yet");
+    h.run(0.5);
+    assert!(shade(&h.tree).is_some());
+    h.tree.set_hidden(alert, true);
+    h.prepare();
+    assert_eq!(shade(&h.tree), None, "hidden");
+    h.tree.set_hidden(alert, false);
+    let clear = noa_gpui_core::StylePatch::parse("opacity: 0").unwrap();
+    h.tree.set_inline_style(alert, clear);
+    h.prepare();
+    assert_eq!(shade(&h.tree), None, "styled clear");
+}
+
+#[test]
+fn the_shade_slides_in_and_out_with_a_sheet_and_leaves_the_chrome_above_it_clear() {
+    let mut h = Harness::new();
+    h.add(Button::new("Behind"));
+    let top = 40.0;
+    let full = {
+        let alert = Alert::new("Full").open(&mut h.tree);
+        h.prepare();
+        h.run(0.5);
+        let (_, full) = shade(&h.tree).unwrap();
+        h.tree.close_overlay(alert, &mut h.text);
+        h.prepare();
+        full
+    };
+
+    let sheet = Sheet::new(300.0).open(&mut h.tree, top);
+    h.prepare();
+    // The first frame starts it from nothing.
+    h.run(0.001);
+    assert_eq!(shade(&h.tree), None, "not slid in yet");
+    h.run(0.06);
+    let (y, partway) = shade(&h.tree).unwrap();
+    assert_eq!(y, top, "the chrome above the sheet is not shaded");
+    assert!(partway > 0.0 && partway < full, "{partway} of {full}");
+    h.run(0.5);
+    assert_eq!(shade(&h.tree), Some((top, full)));
+
+    Sheet::close(&mut h.tree, sheet);
+    h.run(0.06);
+    let (_, leaving) = shade(&h.tree).unwrap();
+    assert!(leaving < full, "fades as it slides out: {leaving}");
+    h.run(0.5);
+    assert_eq!(shade(&h.tree), None);
+
+    let drawer = Sheet::drawer(Edge::Left, 200.0).open(&mut h.tree, top);
+    h.prepare();
+    h.run(0.5);
+    assert_eq!(shade(&h.tree), Some((top, full)), "a drawer too");
+    Sheet::close(&mut h.tree, drawer);
+    h.run(0.5);
+
+    let alert = Alert::new("As a sheet").open_as_sheet(&mut h.tree, top);
+    h.prepare();
+    // The first frame starts it from nothing.
+    h.run(0.001);
+    assert_eq!(shade(&h.tree), None, "an alert sheet slides in too");
+    h.run(0.5);
+    assert_eq!(shade(&h.tree), Some((top, full)));
+    h.tree.close_overlay(alert, &mut h.text);
+}
+
 #[test]
 fn a_modal_overlay_shades_the_window_behind_it_and_more_in_dark_mode() {
     let mut h = Harness::new();
