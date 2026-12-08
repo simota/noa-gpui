@@ -7,6 +7,9 @@ use noa_gpui_scene::{Point, Rect, Size};
 /// Gap between an anchor and an overlay placed next to it.
 pub const ANCHOR_GAP: f32 = 4.0;
 
+/// The least room kept between a [`Placement::Sheet`] overlay and the window's sides.
+pub const SHEET_MARGIN: f32 = 12.0;
+
 /// Where an overlay goes. Rectangles and points are in window coordinates. The result
 /// is always shifted to stay inside the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,7 +28,8 @@ pub enum Placement {
     /// there is no room (popovers, whose arrow then points back at the anchor).
     Edge { anchor: Rect, edge: Edge },
     /// Centered horizontally with its top edge at `top`, as if hanging from the title
-    /// bar or toolbar (sheets).
+    /// bar or toolbar (sheets). It is laid out in the window's area below `top` less
+    /// [`SHEET_MARGIN`] on each side, so a percentage size or maximum is a share of that.
     Sheet { top: f32 },
     /// In a corner of the window, `inset` from its edges (notifications). The overlay
     /// keeps that corner when it grows or shrinks.

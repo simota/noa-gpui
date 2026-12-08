@@ -2166,12 +2166,16 @@ impl UiTree {
         for index in 0..self.overlays.len() {
             let root = self.overlays[index].root;
             let root_layout = self.node(root).expect("overlay root is alive").layout_id;
-            // A drawer is laid out in the window's area below its top; other overlays at
-            // their content size.
+            // A drawer is laid out in the window's area below its top, a sheet in that
+            // area less a margin on each side; other overlays at their content size.
             let area = match (self.overlays[index].placement, self.viewport) {
                 (Placement::Drawer { top, .. }, Some(viewport)) => {
                     Some(Size::new(viewport.width, (viewport.height - top).max(0.0)))
                 }
+                (Placement::Sheet { top }, Some(viewport)) => Some(Size::new(
+                    (viewport.width - 2.0 * crate::overlay::SHEET_MARGIN).max(0.0),
+                    (viewport.height - top).max(0.0),
+                )),
                 _ => None,
             };
             let Self {
@@ -2393,7 +2397,14 @@ impl UiTree {
             &mut self.list,
             &mut self.stats,
         );
+        let modal = self.modal_overlay();
         for overlay in &self.overlays {
+            if Some(overlay.root) == modal {
+                let shown = node_at(&self.slots, overlay.root).widget.opacity();
+                let scrim = modal_scrim(&self.theme);
+                self.list
+                    .fill_rect(window, scrim.with_alpha(scrim.a * shown));
+            }
             emit(
                 &self.slots,
                 overlay.root,
@@ -2886,11 +2897,13 @@ impl UiTree {
                 }
                 // Dismissing may have removed what was under the pointer.
                 let hit = self.hit_test(*pos);
-                // A press outside a modal overlay does nothing (focus stays inside it).
+                // A press outside a modal overlay goes to its root alone (a drawer closes
+                // on it); focus stays inside it.
                 if let Some(modal) = self.modal_overlay()
                     && hit == Some(modal)
                     && !self.window_rect(modal).is_some_and(|r| r.contains(*pos))
                 {
+                    self.deliver(modal, &event, text);
                     return;
                 }
                 self.update_hover(hit, text);
@@ -3457,6 +3470,16 @@ impl UiTree {
     pub fn take_messages(&mut self) -> Vec<Message> {
         std::mem::take(&mut self.messages)
     }
+}
+
+/// Drawn over the window below the topmost modal overlay, so what it blocks reads as
+/// inactive: a light shade, deeper on a dark background where a light one is not seen.
+fn modal_scrim(theme: &Theme) -> noa_gpui_scene::Color {
+    let alpha = match theme.appearance {
+        crate::theme::Appearance::Light => 0.18,
+        crate::theme::Appearance::Dark => 0.4,
+    };
+    noa_gpui_scene::Color::BLACK.with_alpha(alpha)
 }
 
 fn node_at(slots: &[Slot], id: WidgetId) -> &Node {

@@ -20,6 +20,7 @@ struct Harness {
     text: TextStore,
     root: WidgetId,
     now: f64,
+    viewport: Size,
 }
 
 impl Harness {
@@ -45,6 +46,7 @@ impl Harness {
             }),
             root,
             now: 10.0,
+            viewport: VIEWPORT,
         };
         h.tree.set_now(h.now);
         h
@@ -57,7 +59,7 @@ impl Harness {
     }
 
     fn prepare(&mut self) {
-        self.tree.prepare(VIEWPORT, &mut self.text);
+        self.tree.prepare(self.viewport, &mut self.text);
     }
 
     fn rect(&self, id: WidgetId) -> Rect {
@@ -130,15 +132,33 @@ fn command() -> Modifiers {
     }
 }
 
+/// The faintest quad drawn, leaving out the scrim over the whole window behind a modal
+/// overlay.
 fn min_quad_alpha(tree: &UiTree) -> f32 {
     tree.display_list()
         .commands()
         .iter()
         .filter_map(|c| match c {
-            DrawCommand::Quad { color, .. } if color.a > 0.0 => Some(color.a),
+            DrawCommand::Quad { rect, color, .. } if color.a > 0.0 && *rect != window() => {
+                Some(color.a)
+            }
             _ => None,
         })
         .fold(1.0, f32::min)
+}
+
+fn window() -> Rect {
+    Rect::new(0.0, 0.0, VIEWPORT.width, VIEWPORT.height)
+}
+
+/// The alpha of the shade drawn over the whole window, if any.
+fn scrim(tree: &UiTree) -> Option<f32> {
+    tree.display_list().commands().iter().find_map(|c| match c {
+        DrawCommand::Quad { rect, color, .. } if *rect == window() && color.a < 1.0 => {
+            Some(color.a)
+        }
+        _ => None,
+    })
 }
 
 #[test]
@@ -1011,4 +1031,173 @@ fn a_panel_held_against_the_window_edge_keeps_its_grab_point() {
         button: PointerButton::Primary,
     });
     assert_eq!(h.rect(panel).x, 10.0);
+}
+
+#[test]
+fn a_modal_overlay_shades_the_window_behind_it_and_more_in_dark_mode() {
+    let mut h = Harness::new();
+    let anchor = h.add(Button::new("Anchor"));
+    let at = h.rect(anchor);
+    let popover = Popover::new().open(&mut h.tree, at, Edge::Bottom);
+    h.prepare();
+    h.run(0.5);
+    assert_eq!(scrim(&h.tree), None, "a popover blocks nothing");
+    h.tree.close_overlay(popover, &mut h.text);
+
+    let alert = Alert::new("Wait").open(&mut h.tree);
+    h.prepare();
+    h.run(0.5);
+    let light = scrim(&h.tree).expect("a shade behind the alert");
+    assert!(light > 0.05 && light < 0.5, "subtle: {light}");
+    // The shade is under the alert: the alert's opaque panel comes after it.
+    let commands = h.tree.display_list().commands();
+    let shade = commands
+        .iter()
+        .position(|c| matches!(c, DrawCommand::Quad { rect, .. } if *rect == window()))
+        .unwrap();
+    let panel = commands
+        .iter()
+        .position(|c| matches!(c, DrawCommand::Quad { rect, color, .. } if color.a == 1.0 && rect.width == 260.0))
+        .unwrap();
+    assert!(shade < panel);
+
+    h.tree.set_theme(noa_gpui_core::Theme::dark());
+    h.prepare();
+    let dark = scrim(&h.tree).expect("a shade in dark mode too");
+    assert!(dark > light, "deeper on a dark window: {dark} vs {light}");
+
+    h.tree.close_overlay(alert, &mut h.text);
+    h.prepare();
+    assert_eq!(scrim(&h.tree), None, "gone with the alert");
+
+    // One shade however many modal overlays are open: an alert over a sheet shades
+    // the sheet too, but not the window twice.
+    let sheet = Sheet::new(300.0).open(&mut h.tree, 0.0);
+    h.prepare();
+    let _ = Alert::new("Over the sheet").open(&mut h.tree);
+    h.prepare();
+    h.run(0.5);
+    let shades = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter(|c| matches!(c, DrawCommand::Quad { rect, color, .. } if *rect == window() && color.a < 1.0))
+        .count();
+    assert_eq!(shades, 1);
+    assert!(h.tree.contains(sheet));
+}
+
+/// The upward triangles drawn, smallest first.
+fn triangles(tree: &UiTree) -> Vec<f32> {
+    let mut widths: Vec<f32> = tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Shape {
+                shape:
+                    noa_gpui_scene::Shape::Triangle {
+                        rect,
+                        direction: noa_gpui_scene::Direction::Up,
+                    },
+                ..
+            } => Some(rect.width),
+            _ => None,
+        })
+        .collect();
+    widths.sort_by(f32::total_cmp);
+    widths
+}
+
+#[test]
+fn a_warning_alert_shows_a_caution_badge_unlike_an_informational_one() {
+    let mut shown = Vec::new();
+    for style in [
+        AlertStyle::Informational,
+        AlertStyle::Warning,
+        AlertStyle::Critical,
+    ] {
+        let mut h = Harness::new();
+        Alert::new("Close the document?")
+            .style(style)
+            .open(&mut h.tree);
+        h.prepare();
+        h.run(0.5);
+        shown.push(triangles(&h.tree));
+    }
+    let [informational, warning, critical] = &shown[..] else {
+        unreachable!()
+    };
+    assert!(informational.is_empty(), "the app's icon alone");
+    assert_eq!(warning.len(), 1, "a caution badge on the app's icon");
+    assert_eq!(
+        critical.len(),
+        1,
+        "a caution triangle with the app as a badge"
+    );
+    assert!(
+        warning[0] < critical[0] * 0.6,
+        "the warning's triangle is a badge: {warning:?} vs {critical:?}"
+    );
+}
+
+#[test]
+fn a_sheet_keeps_off_the_sides_of_a_narrow_window_and_its_field_fits_inside() {
+    let mut h = Harness::new();
+    h.viewport = Size::new(360.0, 700.0);
+    let sheet = Sheet::new(360.0).open(&mut h.tree, 52.0);
+    let name = h.tree.insert(Some(sheet), TextField::new("Name", 320.0));
+    h.prepare();
+    let r = h.rect(sheet);
+    let margin = noa_gpui_core::overlay::SHEET_MARGIN;
+    assert_eq!((r.x, r.width), (margin, 360.0 - 2.0 * margin));
+    let field = h.rect(name);
+    assert!(
+        field.x >= r.x + 20.0 && field.right() <= r.right() - 20.0,
+        "the field narrows to the sheet's content: {field:?} in {r:?}"
+    );
+
+    // A wide window keeps the width asked for.
+    h.viewport = VIEWPORT;
+    h.prepare();
+    assert_eq!(h.rect(sheet).width, 360.0);
+    assert_eq!(h.rect(name).width, 320.0);
+}
+
+#[test]
+fn a_press_outside_a_drawer_closes_it_but_not_a_sheet() {
+    let mut h = Harness::new();
+    let bg = background(&mut h);
+    let drawer = Sheet::drawer(Edge::Left, 200.0).open(&mut h.tree, 0.0);
+    let done = h.tree.insert(Some(drawer), Button::new("Done"));
+    h.prepare();
+    h.run(0.5);
+    h.messages();
+    // Its own controls take presses as usual.
+    h.click(h.center(done));
+    assert_eq!(
+        find::<ButtonClicked>(&h.messages()).map(|m| m.0),
+        Some(done)
+    );
+    assert!(!h.tree.get::<Sheet>(drawer).unwrap().is_closing());
+
+    let outside = Point::new(VIEWPORT.width - 20.0, VIEWPORT.height / 2.0);
+    h.click(outside);
+    assert!(h.tree.get::<Sheet>(drawer).unwrap().is_closing());
+    assert!(h.messages().is_empty(), "the press reached nothing below");
+    h.run(0.5);
+    assert_eq!(
+        find::<SheetClosed>(&h.messages()).map(|m| m.0),
+        Some(drawer)
+    );
+    assert!(!h.tree.contains(drawer));
+    assert!(poke(&mut h, &bg).iter().any(|g| g == "click"));
+
+    let sheet = Sheet::new(300.0).open(&mut h.tree, 0.0);
+    h.prepare();
+    h.run(0.5);
+    h.click(outside);
+    h.run(0.5);
+    assert!(h.tree.contains(sheet), "a sheet waits for its answer");
 }

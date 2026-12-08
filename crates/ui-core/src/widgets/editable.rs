@@ -1,5 +1,7 @@
 use noa_gpui_layout::Style;
-use noa_gpui_layout::style::{Dimension, Rect as LayoutRect, Size as LayoutSize, length};
+use noa_gpui_layout::style::{
+    Dimension, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
+};
 use noa_gpui_scene::{Point, Rect, Size};
 use noa_gpui_text::{CaretPosition, TextStore, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
@@ -725,6 +727,12 @@ impl SingleLine {
             size: LayoutSize {
                 width: length(self.width),
                 height: Dimension::auto(),
+            },
+            // The width given is the most it takes: in a narrower container (a sheet in a
+            // narrow window) it narrows to fit instead of being cut off.
+            max_size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
             },
             padding: LayoutRect {
                 left: length(self.pad_left),
