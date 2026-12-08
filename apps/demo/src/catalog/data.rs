@@ -2,15 +2,15 @@ use std::borrow::Cow;
 
 use noa_gpui_core::style::{AlignItems, FlexDirection, Size as LayoutSize, auto, length, percent};
 use noa_gpui_core::widgets::{
-    Aggregate, BrowserPathChanged, BrowserView, Button, ButtonClicked, CellActionClicked,
-    CellButton, CellButtonClicked, CellEdited, CellLook, CellSelectionChanged, Chart,
-    ChartPointActivated, ChartSeries, CollectionItem, CollectionView, ColumnAlign, ColumnSort,
-    ColumnVisibilityChanged, Container, DescriptionList, DescriptionListParts, GroupActionClicked,
-    GroupRowClicked, Grouping, ItemExpanded, ItemRenamed, ItemsMoved, Label, NumberInput,
-    OutlineItem, OutlineView, PageRequest, PropertyGrid, PropertyValue, RemoteRows, RowActivated,
-    RowSelectionChanged, RowSeparator, RowsMoved, RuleEditor, RuleField, RulesChanged, ScrollView,
-    SearchField, SortChanged, TableColumn, TableData, TableView, TextChanged, Tone, from_hsv,
-    hex_string,
+    Aggregate, Alert, AlertResponse, AlertStyle, BrowserPathChanged, BrowserView, Button,
+    ButtonClicked, CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook,
+    CellSelectionChanged, Chart, ChartPointActivated, ChartSeries, CollectionItem, CollectionView,
+    ColumnAlign, ColumnSort, ColumnVisibilityChanged, Container, DescriptionList,
+    DescriptionListParts, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemRenamed,
+    ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest, PropertyGrid,
+    PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator, RowsMoved,
+    RuleEditor, RuleField, RulesChanged, ScrollView, SearchField, SortChanged, TableColumn,
+    TableData, TableView, TextChanged, Tone, from_hsv, hex_string,
 };
 use noa_gpui_core::{Message, Role, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
@@ -798,6 +798,8 @@ struct OutlineDemo {
     /// The add-folder and delete-selection buttons.
     edit: Option<(WidgetId, WidgetId)>,
     status: WidgetId,
+    /// The alert asking before the selected items are deleted, and those items.
+    confirm: Option<(WidgetId, Vec<usize>)>,
 }
 
 impl OutlineDemo {
@@ -854,19 +856,48 @@ impl Demo for OutlineDemo {
             let text = if message.source == add {
                 self.new_folder(cx)
             } else {
-                let selected = cx
-                    .tree
-                    .get::<OutlineView>(self.view)
-                    .unwrap()
-                    .selected_items();
+                let view = cx.tree.get::<OutlineView>(self.view).unwrap();
+                let selected = view.selected_items();
+                let question = match selected.as_slice() {
+                    [] => None,
+                    [one] => Some(format!("Delete “{}”?", view.title(*one))),
+                    many => Some(format!("Delete {} items?", many.len())),
+                };
+                match question {
+                    None => "select items to delete".to_owned(),
+                    Some(question) => {
+                        // Deleting can't be undone here, so ask first; Cancel is the
+                        // default, so Return keeps the items.
+                        let alert = Alert::new(question)
+                            .informative_text("Folders are deleted with what they hold.")
+                            .style(AlertStyle::Critical)
+                            .button("Cancel")
+                            .button("Delete")
+                            .open(cx.tree);
+                        self.confirm = Some((alert, selected));
+                        "confirm or cancel the delete".to_owned()
+                    }
+                }
+            };
+            set_status(cx, self.status, text);
+            return true;
+        }
+        if let Some((alert, _)) = &self.confirm
+            && message.source == *alert
+            && let Some(response) = message.downcast_ref::<AlertResponse>()
+        {
+            let (_, selected) = self.confirm.take().unwrap();
+            let text = if response.button == 1 {
                 cx.tree
                     .update::<OutlineView, _>(self.view, |v, cx| v.remove_items(cx, &selected));
                 match selected.len() {
-                    0 => "select items to delete".to_owned(),
                     1 => "deleted 1 item".to_owned(),
                     n => format!("deleted {n} items"),
                 }
+            } else {
+                "kept the items".to_owned()
             };
+            cx.tree.set_focus(Some(self.view));
             set_status(cx, self.status, text);
             return true;
         }
@@ -985,6 +1016,7 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
         view,
         search: Some(search),
         edit: Some((add, delete)),
+        confirm: None,
         status,
     })
 }
@@ -1039,6 +1071,7 @@ fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
         view,
         search: None,
         edit: None,
+        confirm: None,
         status,
     })
 }

@@ -1770,7 +1770,34 @@ mod tests {
         assert_eq!(view.title(new), "assets");
         assert!(view.renaming().is_none());
 
+        // Deleting asks first, and Return (the default, Cancel) keeps the folder.
+        let alerts = |c: &Catalog| {
+            c.tree
+                .overlays()
+                .filter(|&o| c.tree.get::<noa_gpui_core::widgets::Alert>(o).is_some())
+                .count()
+        };
+        let press = |catalog: &mut Catalog, text: &mut TextStore, key| {
+            let modifiers = noa_gpui_core::Modifiers::default();
+            catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+            catalog.tree.prepare(viewport, text);
+        };
         click(&mut catalog, &mut text, button("Delete"));
+        assert_eq!(alerts(&catalog), 1, "Delete asks before deleting");
+        assert_eq!(count(&catalog), before + 1, "nothing is gone while it asks");
+        press(&mut catalog, &mut text, noa_gpui_core::Key::Enter);
+        assert_eq!(count(&catalog), before + 1, "Return keeps the folder");
+        for now in [10.0, 11.0] {
+            catalog.animate(now, &mut text);
+        }
+        catalog.tree.prepare(viewport, &mut text);
+        assert_eq!(alerts(&catalog), 0);
+        let view = catalog.tree.get::<OutlineView>(outline).unwrap();
+        assert_eq!(view.selected_items(), [new], "the selection is kept");
+
+        click(&mut catalog, &mut text, button("Delete"));
+        press(&mut catalog, &mut text, noa_gpui_core::Key::Tab);
+        press(&mut catalog, &mut text, noa_gpui_core::Key::Space);
         assert_eq!(count(&catalog), before);
         let view = catalog.tree.get::<OutlineView>(outline).unwrap();
         assert!(!view.items().iter().any(|i| i.title() == "assets"));
