@@ -25,14 +25,18 @@ use noa_gpui_core::widgets::{
     PaletteCommand, RecentCommands, ScrollView, Sheet, SheetClosed, menu_commands, menu_item,
 };
 use noa_gpui_core::{
-    Appearance, Edge, Event, Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
+    Appearance, Edge, Event, Length, Message, Role, Shortcut, ShortcutPressed, Style, StylePatch,
+    UiTree, WidgetId,
 };
 use noa_gpui_scene::{Color, Point, Size};
 use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
 use crate::bench::{Meter, center_of};
-use kit::{DIVIDER, HeaderButton, HeaderButtonClicked, HeaderButtonKind, Kit, gap, zero};
+use kit::{
+    CARD_GAP, CARD_WIDTH, DIVIDER, HeaderButton, HeaderButtonClicked, HeaderButtonKind, Kit,
+    fit_card, gap, zero,
+};
 #[cfg(feature = "native")]
 use noa_gpui_platform::{
     AlertRequest, AlertResult, FileDialogRequest, FileDialogResult, WindowRequest,
@@ -42,11 +46,15 @@ use noa_gpui_platform::{FrameReport, Screen};
 const HEADER_BG: Color = Color::hex(0x1e2230);
 const SECTION_GAP: f32 = 40.0;
 const CONTENT_PAD: f32 = 32.0;
+/// The content's padding in a [`COMPACT`] window, where cards fill the one column.
+const COMPACT_PAD: f32 = 16.0;
+const SIDEBAR_WIDTH: f32 = 200.0;
 /// Below this window width the sidebar gives its room to the content and the sections
-/// open in a drawer instead: a 300 px card needs the rest.
-const NARROW: f32 = 720.0;
+/// open in a drawer instead: the sidebar docks only beside two columns of cards, so
+/// widening the window never takes a column away.
+const NARROW: f32 = SIDEBAR_WIDTH + 2.0 * CONTENT_PAD + 2.0 * CARD_WIDTH + CARD_GAP;
 /// Below this width the header leaves out the renderer's status, to keep the title
-/// and the search box.
+/// and the search box, and the cards fill the one column there is room for.
 const COMPACT: f32 = 560.0;
 const SIDEBAR_SHORTCUT: Shortcut = Shortcut::command('s').with_alt();
 
@@ -163,6 +171,9 @@ pub struct Catalog {
     /// The sections in a drawer, open in a narrow window: the sheet, its nav and its
     /// Close button.
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
+    /// Every card, with the widest it grows to in a window with room for more than one
+    /// column.
+    cards: Vec<(WidgetId, f32)>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
     /// The sidebar has just been shown again: after the next layout, scroll it to the
@@ -311,7 +322,7 @@ impl Catalog {
             Container::new(Style {
                 flex_direction: FlexDirection::Column,
                 size: LayoutSize {
-                    width: length(200.0),
+                    width: length(SIDEBAR_WIDTH),
                     height: Dimension::auto(),
                 },
                 flex_shrink: 0.0,
@@ -360,6 +371,7 @@ impl Catalog {
         let mut nav = AnchorNav::new(scroll).scroll_margin(CONTENT_PAD);
         let mut demos = Vec::new();
         let mut keywords = Vec::new();
+        let mut cards = Vec::new();
         for (group, specs) in GROUPS {
             nav = nav.heading(group);
             for spec in specs {
@@ -371,9 +383,11 @@ impl Catalog {
                     grid,
                     waker: waker.clone(),
                     captions: Vec::new(),
+                    cards: Vec::new(),
                 };
                 demos.push((spec.build)(&mut kit));
                 keywords.push(section_keywords(group, spec.description, &kit.captions));
+                cards.append(&mut kit.cards);
             }
         }
         let nav = tree.insert(Some(nav_list), nav);
@@ -408,6 +422,7 @@ impl Catalog {
             narrow: false,
             compact: false,
             nav_drawer: None,
+            cards,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
             keywords,
@@ -741,6 +756,18 @@ impl Catalog {
         }
         self.tree.set_hidden(self.sidebar, !shown);
         self.tree.set_hidden(self.status, self.compact);
+        // One column fills the window, with the same margin on either side.
+        let pad = if self.compact {
+            COMPACT_PAD
+        } else {
+            CONTENT_PAD
+        };
+        let mut padding = StylePatch::EMPTY;
+        padding.padding = [Some(Length::Px(pad)); 4];
+        self.tree.set_inline_style(self.scroll, padding);
+        for &(card, width) in &self.cards {
+            fit_card(&mut self.tree, card, (!self.compact).then_some(width));
+        }
         let hint = SIDEBAR_SHORTCUT.label(self.tree.shortcut_glyphs());
         // A toggle in a wide window, a button that opens the drawer in a narrow one.
         let (name, action, toggled) = match (self.narrow, shown) {
@@ -1938,6 +1965,114 @@ mod tests {
         Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
         assert!(!catalog.tree.is_hidden(catalog.sidebar));
         assert!(checked(&catalog));
+    }
+
+    /// The cards of the section titled `title`, in order.
+    fn cards_of(catalog: &Catalog, title: &str) -> Vec<WidgetId> {
+        let index = catalog.section_index(title).unwrap();
+        let section = catalog
+            .tree
+            .get::<AnchorNav>(catalog.nav)
+            .unwrap()
+            .target(index)
+            .unwrap();
+        let grid = *catalog.tree.children(section).last().unwrap();
+        catalog.tree.children(grid).to_vec()
+    }
+
+    #[test]
+    fn widening_the_window_never_takes_a_column_of_cards_away() {
+        let columns = |width: f32| {
+            let (catalog, _, _) = catalog_at(width);
+            let cards = cards_of(&catalog, "Container");
+            let top = catalog.tree.window_rect(cards[0]).unwrap().y;
+            cards
+                .iter()
+                .filter(|&&c| catalog.tree.window_rect(c).unwrap().y == top)
+                .count()
+        };
+        let mut before = 0;
+        for width in [
+            360.0,
+            559.0,
+            560.0,
+            720.0,
+            NARROW - 1.0,
+            NARROW,
+            1024.0,
+            1600.0,
+        ] {
+            let now = columns(width);
+            assert!(now >= before, "{width}: {now} columns, {before} narrower");
+            before = now;
+        }
+        assert!(columns(NARROW) >= 2, "the sidebar docks beside one column");
+    }
+
+    #[test]
+    fn a_compact_window_gives_its_one_column_the_same_margin_on_either_side() {
+        for width in [360.0, 390.0, 520.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+            let card = catalog
+                .tree
+                .window_rect(cards_of(&catalog, "Container")[0])
+                .unwrap();
+            let (left, right) = (card.x - view.x, view.right() - card.right());
+            assert!((left - right).abs() < 0.5, "{width}: {left} | {right}");
+        }
+    }
+
+    #[test]
+    fn cards_fit_the_window_but_never_squeeze_what_they_hold() {
+        for width in [360.0, 720.0, 1280.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let tree = &catalog.tree;
+            let view = tree.window_rect(catalog.scroll).unwrap();
+            // A banner is as wide as its container: its card fits a narrow window.
+            let banner = tree
+                .window_rect(cards_of(&catalog, "Notification banner")[0])
+                .unwrap();
+            assert!(banner.right() <= view.right() + 0.5, "{width}: {banner:?}");
+            for &(card, max) in &catalog.cards {
+                let r = tree.window_rect(card).unwrap();
+                let mut far = r.right();
+                let mut stack = tree.children(card).to_vec();
+                while let Some(id) = stack.pop() {
+                    if tree.is_hidden(id) {
+                        continue;
+                    }
+                    far = far.max(tree.window_rect(id).unwrap().right());
+                    if tree.get::<ScrollView>(id).is_none() {
+                        stack.extend_from_slice(tree.children(id));
+                    }
+                }
+                // Only a card held at its widest may have more than fits in it.
+                assert!(
+                    far <= r.right() + 0.5 || (r.width - max).abs() < 0.5,
+                    "{width}: a card {:.0} wide holds {:.0}",
+                    r.width,
+                    far - r.x
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cards_in_a_row_end_together_with_their_captions_at_the_bottom() {
+        let (catalog, _, _) = catalog_at(1280.0);
+        for title in ["Container", "Stack view", "Form field", "Theme"] {
+            let cards = cards_of(&catalog, title);
+            let rect = |id: WidgetId| catalog.tree.window_rect(id).unwrap();
+            let top = rect(cards[0]).y;
+            let row: Vec<_> = cards.iter().filter(|&&c| rect(c).y == top).collect();
+            assert!(row.len() > 1, "{title}: one card in its first row");
+            let bottom = |id: WidgetId| rect(*catalog.tree.children(id).last().unwrap()).bottom();
+            for &&card in &row {
+                assert_eq!(rect(card).bottom(), rect(*row[0]).bottom(), "{title}");
+                assert_eq!(bottom(card), bottom(*row[0]), "{title}: captions");
+            }
+        }
     }
 
     #[test]
