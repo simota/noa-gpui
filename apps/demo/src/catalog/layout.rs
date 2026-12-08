@@ -7,8 +7,8 @@ use noa_gpui_core::widgets::{
     Checkbox, CheckboxChanged, Container, DisclosureGroup, GridCell, GridPlacementMode, GridTrack,
     GridView, GroupBox, Image, Label, Material, NewTabRequested, PanesChanged, PopUpButton,
     ResizableBox, ScrollView, ScrollerStyle, Separator, SplitPane, SplitView, StackAlignment,
-    StackDistribution, StackView, Switch, TabCloseRequested, TabMoved, TabView, TextArea,
-    TextChanged, TextField, VisualEffectView, from_hsv,
+    StackDistribution, StackView, Switch, TabCloseRequested, TabMoved, TabView, Tag, TextArea,
+    TextChanged, TextField, Tone, VisualEffectView, from_hsv,
 };
 use noa_gpui_core::{Message, Paint, Role, Style, WidgetId};
 use noa_gpui_scene::{Color, Size};
@@ -160,28 +160,21 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
             .border(1.0, Role::Separator)
             .radius(6.0),
     );
+    const TONES: [Tone; 5] = [
+        Tone::Accent,
+        Tone::Success,
+        Tone::Warning,
+        Tone::Critical,
+        Tone::Neutral,
+    ];
     for (i, word) in [
         "Rust", "GPU", "Layout", "Flexbox", "Grid", "Text", "Taffy", "wgpu", "Themes",
     ]
     .into_iter()
     .enumerate()
     {
-        let tag = kit.tree.insert(
-            Some(row),
-            Container::new(Style {
-                padding: LayoutRect {
-                    left: length(8.0),
-                    right: length(8.0),
-                    top: length(3.0),
-                    bottom: length(3.0),
-                },
-                ..Default::default()
-            })
-            .background(from_hsv(i as f32 * 40.0, 0.25, 0.95))
-            .radius(10.0),
-        );
         kit.tree
-            .insert(Some(tag), Label::new(word).color(Color::hex(0x1d1d1f)));
+            .insert(Some(row), Tag::new(word).tone(TONES[i % TONES.len()]));
     }
     let ratio = kit.card(".aspect_ratio(16 / 9 | 1 | 3 / 4) with only the width set");
     let row = kit.tree.insert(
@@ -994,5 +987,55 @@ fn layer(style: Style) -> Style {
         grid_row: first.clone(),
         grid_column: first,
         ..style
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_scene::ImageId;
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    #[test]
+    fn container_wrapping_row_uses_theme_adaptive_tags() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        catalog.tree.prepare(Size::new(1280.0, 800.0), &mut text);
+
+        let mut stack = vec![catalog.tree.root().unwrap()];
+        let mut caption_parent = None;
+        while let Some(id) = stack.pop() {
+            if catalog
+                .tree
+                .get::<Label>(id)
+                .is_some_and(|l| l.text() == "Container::wrapping_row(column_gap, row_gap)")
+            {
+                caption_parent = catalog.tree.parent(id);
+                break;
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        let card = caption_parent.expect("wrapping_row card");
+        let mut tags = Vec::new();
+        let mut walk = vec![card];
+        while let Some(id) = walk.pop() {
+            if let Some(tag) = catalog.tree.get::<Tag>(id) {
+                tags.push(tag.text().to_owned());
+            }
+            walk.extend_from_slice(catalog.tree.children(id));
+        }
+        assert_eq!(tags.len(), 9);
+        assert!(tags.contains(&"Rust".to_owned()));
+        assert!(tags.contains(&"Themes".to_owned()));
     }
 }
