@@ -154,13 +154,15 @@ pub fn section(
         Some(text_box),
         Label::new(description).color(Role::Muted).wrap(true),
     );
-    // Cards in a line share its height, so their captions line up at the bottom.
+    // Each card is as tall as what it holds, its caption right under its example:
+    // stretching the cards of a line to the tallest left short examples in large
+    // empty boxes.
     let grid = tree.insert(
         Some(section),
         Container::new(Style {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
-            align_items: AlignItems::STRETCH,
+            align_items: AlignItems::START,
             gap: gap(CARD_GAP, CARD_GAP),
             ..Default::default()
         }),
@@ -177,7 +179,6 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::START,
             gap: gap(0.0, 8.0),
-            flex_grow: 1.0,
             ..Default::default()
         }),
     );

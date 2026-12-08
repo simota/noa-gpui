@@ -2821,18 +2821,30 @@ mod tests {
     }
 
     #[test]
-    fn cards_in_a_row_end_together_with_their_captions_at_the_bottom() {
+    fn every_card_is_as_tall_as_its_example_with_the_caption_right_under_it() {
         let (catalog, _, _) = catalog_at(1280.0);
+        // Sections whose cards hold examples of very different heights side by side.
         for title in ["Container", "Stack view", "Form field", "Theme"] {
             let cards = cards_of(&catalog, title);
             let rect = |id: WidgetId| catalog.tree.window_rect(id).unwrap();
             let top = rect(cards[0]).y;
             let row: Vec<_> = cards.iter().filter(|&&c| rect(c).y == top).collect();
             assert!(row.len() > 1, "{title}: one card in its first row");
-            let bottom = |id: WidgetId| rect(*catalog.tree.children(id).last().unwrap()).bottom();
             for &&card in &row {
-                assert_eq!(rect(card).bottom(), rect(*row[0]).bottom(), "{title}");
-                assert_eq!(bottom(card), bottom(*row[0]), "{title}: captions");
+                let parts = catalog.tree.children(card);
+                // The example's box, the divider, the caption: measure from what the
+                // example's box holds, which a stretched box would leave behind.
+                let example = catalog
+                    .tree
+                    .children(parts[0])
+                    .iter()
+                    .map(|&c| rect(c).bottom())
+                    .fold(f32::MIN, f32::max);
+                let space = rect(parts[1]).y - example;
+                assert!(
+                    space <= 20.0,
+                    "{title}: {space} pt of empty card between an example and its caption"
+                );
             }
         }
     }
