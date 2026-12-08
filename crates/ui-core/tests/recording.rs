@@ -195,6 +195,10 @@ fn every_input_event_survives_the_saved_form() {
             pos: Point::new(10.0, 20.0),
             delta: Point::new(0.0, -12.5),
         },
+        Event::Magnify {
+            pos: Point::new(10.0, 20.0),
+            delta: -0.125,
+        },
         Event::KeyDown {
             key: Key::Char(' '),
             modifiers: shift_cmd,
@@ -246,6 +250,21 @@ fn every_input_event_survives_the_saved_form() {
         event: Event::FocusChanged(true),
     });
     assert_eq!(with_focus.to_text(), saved);
+}
+
+#[test]
+fn a_pinch_is_saved_as_a_magnify_line_and_a_context_press_is_not_recorded() {
+    let pos = Point::new(120.0, 34.0);
+    let step = Step::new(0.3, &Event::Magnify { pos, delta: 0.25 }).unwrap();
+    let recording = Recording {
+        steps: vec![step],
+        multi_click: None,
+    };
+    let saved = recording.to_text();
+    assert_eq!(saved, "0.300 magnify 120 34 0.25\n");
+    assert_eq!(Recording::parse(&saved), Ok(recording));
+    assert!(Recording::parse("0.3 magnify 120 34").is_err());
+    assert!(Step::new(0.3, &Event::ContextPress { pos }).is_none());
 }
 
 #[test]

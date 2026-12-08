@@ -2660,3 +2660,185 @@ fn a_widget_disabled_mid_press_and_moved_before_a_frame_is_told_in_its_new_tree(
         assert_eq!(take(&log), ["down", "lost"], "hide: {hide}");
     }
 }
+
+type Notes = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// Notes context presses, pinches, presses and menu lookups; handles the event kinds
+/// in `handles`, offers a menu when `menu` is set and a tooltip when `tip` is.
+struct Probe {
+    name: &'static str,
+    notes: Notes,
+    handles: &'static [&'static str],
+    menu: bool,
+    tip: bool,
+    size: f32,
+}
+
+impl Probe {
+    fn new(name: &'static str, notes: &Notes, size: f32) -> Self {
+        Self {
+            name,
+            notes: notes.clone(),
+            handles: &[],
+            menu: false,
+            tip: false,
+            size,
+        }
+    }
+}
+
+impl noa_gpui_core::Widget for Probe {
+    fn style(&self) -> Style {
+        fixed(self.size, self.size)
+    }
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+    fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+        let kind = match event {
+            Event::ContextPress { .. } => "context",
+            Event::Magnify { .. } => "magnify",
+            Event::PointerDown { .. } => "down",
+            _ => return,
+        };
+        let note = match event {
+            Event::Magnify { delta, .. } => format!("{} {kind} {delta}", self.name),
+            _ => format!("{} {kind}", self.name),
+        };
+        self.notes.borrow_mut().push(note);
+        if self.handles.contains(&kind) {
+            cx.set_handled();
+        }
+    }
+    fn context_menu(&self, _local: Point) -> Option<Vec<MenuItem>> {
+        self.notes.borrow_mut().push(format!("{} menu", self.name));
+        self.menu.then(|| vec![MenuItem::new("Item")])
+    }
+    fn tooltip(&self, _local: Point) -> Option<String> {
+        self.tip.then(|| "tip".into())
+    }
+}
+
+/// A `parent` probe holding a `child` probe; the child's center.
+fn probes(parent: Probe, child: Probe) -> (UiTree, TextStore, Point) {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let parent = tree.insert(Some(root), parent);
+    let child = tree.insert(Some(parent), child);
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = center(&tree, child);
+    (tree, text, pos)
+}
+
+fn take_notes(notes: &Notes) -> Vec<String> {
+    std::mem::take(&mut *notes.borrow_mut())
+}
+
+#[test]
+fn a_secondary_press_bubbles_a_context_press_before_the_menu_is_looked_up() {
+    let notes = Notes::default();
+    let parent = Probe {
+        handles: &["context"],
+        menu: true,
+        ..Probe::new("parent", &notes, 120.0)
+    };
+    let (mut tree, mut text, pos) = probes(parent, Probe::new("child", &notes, 40.0));
+
+    let button = PointerButton::Secondary;
+    tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+    assert_eq!(
+        take_notes(&notes),
+        [
+            "child context",
+            "parent context",
+            "child menu",
+            "parent menu"
+        ],
+        "the press itself is spent on the menu"
+    );
+    assert_eq!(tree.overlays().count(), 1);
+    tree.dispatch(Event::PointerUp { pos, button }, &mut text);
+    tree.dispatch(
+        Event::KeyDown {
+            key: Key::Escape,
+            modifiers: Modifiers::default(),
+        },
+        &mut text,
+    );
+    assert_eq!(tree.overlays().count(), 0);
+    take_notes(&notes);
+
+    // Ctrl with the primary button on a Mac is a secondary press too.
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Modifiers::on_apple()
+    };
+    tree.dispatch(Event::ModifiersChanged(ctrl), &mut text);
+    tree.dispatch(
+        Event::PointerDown {
+            pos,
+            button: PointerButton::Primary,
+        },
+        &mut text,
+    );
+    assert_eq!(
+        take_notes(&notes),
+        [
+            "child context",
+            "parent context",
+            "child menu",
+            "parent menu"
+        ]
+    );
+}
+
+#[test]
+fn a_primary_press_sends_no_context_press() {
+    let notes = Notes::default();
+    let parent = Probe {
+        menu: true,
+        ..Probe::new("parent", &notes, 120.0)
+    };
+    let (mut tree, mut text, pos) = probes(parent, Probe::new("child", &notes, 40.0));
+    click(&mut tree, &mut text, pos);
+    assert_eq!(take_notes(&notes), ["child down", "parent down"]);
+    assert_eq!(tree.overlays().count(), 0);
+}
+
+#[test]
+fn a_pinch_bubbles_from_the_widget_under_the_pointer_to_one_that_handles_it() {
+    let notes = Notes::default();
+    let parent = Probe {
+        handles: &["magnify"],
+        ..Probe::new("parent", &notes, 120.0)
+    };
+    let (mut tree, mut text, pos) = probes(parent, Probe::new("child", &notes, 40.0));
+    tree.dispatch(Event::Magnify { pos, delta: 0.5 }, &mut text);
+    assert_eq!(
+        take_notes(&notes),
+        ["child magnify 0.5", "parent magnify 0.5"]
+    );
+    assert_eq!(
+        Event::Magnify { pos, delta: 0.5 }.position(),
+        Some(pos),
+        "routed by its position"
+    );
+}
+
+#[test]
+fn a_pinch_hides_an_open_tooltip() {
+    let notes = Notes::default();
+    let child = Probe {
+        tip: true,
+        ..Probe::new("child", &notes, 40.0)
+    };
+    let (mut tree, mut text, pos) = probes(Probe::new("parent", &notes, 120.0), child);
+    tree.set_now(1.0);
+    tree.dispatch(Event::PointerMove { pos }, &mut text);
+    let due = tree.next_timer().expect("a tooltip is due");
+    tree.set_now(due);
+    tree.animate(due, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert!(tree.tooltip_overlay().is_some());
+    tree.dispatch(Event::Magnify { pos, delta: -0.25 }, &mut text);
+    assert!(tree.tooltip_overlay().is_none());
+}
