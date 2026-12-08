@@ -2371,7 +2371,7 @@ impl UiTree {
                 resolved_style,
                 ..
             } = node;
-            let first_child_read = std::cell::Cell::new(false);
+            let mut first_child_read = false;
             for (commands, above) in [(under, false), (over, true)] {
                 commands.clear();
                 let mut cx = PaintCx {
@@ -2395,9 +2395,9 @@ impl UiTree {
                     }
                     widget.paint(&mut cx);
                 }
-                first_child_read.set(first_child_read.get() || cx.first_child_read.get());
+                first_child_read |= cx.first_child_read.get();
             }
-            *painted_first_child = first_child.filter(|_| first_child_read.get());
+            *painted_first_child = first_child.filter(|_| first_child_read);
             self.stats.repainted += 1;
         }
     }
