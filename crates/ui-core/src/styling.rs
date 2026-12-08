@@ -13,6 +13,7 @@ use noa_gpui_layout::style::{
 use noa_gpui_scene::Color;
 use noa_gpui_text::TextAlign;
 
+use crate::event::Cursor;
 use crate::theme::{Paint, Role};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +197,10 @@ pub struct StylePatch {
     pub font_size: Option<f32>,
     pub font_weight: Option<u16>,
     pub text_align: Option<TextAlign>,
+    /// The pointer shown over the node and over descendants that do not ask for their
+    /// own (see [`crate::UiTree::cursor`]). Not inherited as a value: it applies to the
+    /// node's area, which holds its descendants.
+    pub cursor: Option<Cursor>,
     /// The text properties above that [`StylePatch::inherit_from`] took from the
     /// parent, one [`TextProperty::bit`] each.
     inherited: u8,
@@ -248,6 +253,7 @@ impl StylePatch {
         font_size: None,
         font_weight: None,
         text_align: None,
+        cursor: None,
         inherited: 0,
     };
 
@@ -293,7 +299,8 @@ impl StylePatch {
             border_radius,
             font_size,
             font_weight,
-            text_align
+            text_align,
+            cursor
         );
         for i in 0..4 {
             if let Some(value) = other.inset[i] {
@@ -309,7 +316,7 @@ impl StylePatch {
     }
 
     /// Whether the two differ in anything but the paint-only colors, radius and
-    /// opacity.
+    /// opacity, and the pointer.
     pub fn affects_layout_differently(&self, other: &Self) -> bool {
         let layout_part = |patch: &Self| Self {
             background_color: None,
@@ -317,6 +324,7 @@ impl StylePatch {
             border_color: None,
             border_radius: None,
             opacity: None,
+            cursor: None,
             inherited: patch.inherited & !TextProperty::Color.bit(),
             ..patch.clone()
         };
@@ -1604,6 +1612,31 @@ fn set_property(result: &mut StylePatch, name: &str, value: &str) -> Result<(), 
                 "center" => TextAlign::Center,
                 "end" | "right" => TextAlign::End,
                 _ => return Err(keyword("start, left, center, end or right")),
+            });
+        }
+        "cursor" => {
+            result.cursor = Some(match value {
+                "default" => Cursor::Default,
+                "pointer" => Cursor::Pointer,
+                "text" => Cursor::Text,
+                "crosshair" => Cursor::Crosshair,
+                "move" => Cursor::Move,
+                "grab" => Cursor::Grab,
+                "grabbing" => Cursor::Grabbing,
+                "not-allowed" => Cursor::NotAllowed,
+                "ew-resize" => Cursor::EwResize,
+                "ns-resize" => Cursor::NsResize,
+                "nwse-resize" => Cursor::NwseResize,
+                "nesw-resize" => Cursor::NeswResize,
+                "col-resize" => Cursor::ColResize,
+                "row-resize" => Cursor::RowResize,
+                _ => {
+                    return Err(keyword(
+                        "default, pointer, text, crosshair, move, grab, grabbing, \
+                         not-allowed, ew-resize, ns-resize, nwse-resize, nesw-resize, \
+                         col-resize or row-resize",
+                    ));
+                }
             });
         }
         "border" if value == "none" => result.border_width = Some(0.0),

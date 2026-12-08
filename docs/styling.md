@@ -69,6 +69,7 @@ tree.set_stylesheet(StyleSheet::parse(css)?);
 - **Positioning:** `position` (`relative` / `absolute`), `top` / `right` / `bottom` / `left`, the `inset` shorthand (px / %, negative values and `auto` allowed)
 - **Flex:** `flex-direction`, `flex-wrap`, `flex-grow`, `flex-shrink`, `flex-basis`, the `flex` shorthand (`none`, `<grow> [<shrink> [<basis>]]`), `align-items`, `align-self`, `justify-content`, `gap`, `row-gap`, `column-gap` (gaps are non-negative px)
 - **Painting:** `background-color`, `color`, `border`, `border-color`, `border-width`, `border-radius`
+- **Pointer:** `cursor` (`default`, `pointer`, `text`, `crosshair`, `move`, `grab`, `grabbing`, `not-allowed`, `ew-resize`, `ns-resize`, `nwse-resize`, `nesw-resize`, `col-resize`, `row-resize`; anything else is a `StyleError`)
 - **Text:** `font-size` (positive px), `font-weight` (`normal`, `bold`, 1–1000), `text-align` (`start` / `left`, `center`, `end` / `right`)
 - **Colors:** `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()` / `rgba()`, `hsl()` / `hsla()` (either all comma-separated, `rgb(0, 128, 255, 0.5)`, or space-separated with alpha after `/`, `rgb(0 128 255 / 50%)`; mixed syntax and empty arguments are errors; alpha is 0–1 or %), basic color names (17 colors such as `red`, `white`, `gray`, plus `grey` as an alias for `gray`), `transparent`, `theme(role)`. Valid `theme(role)` names (checked against `Role` in `crates/ui-core/src/styling.rs`): `background`, `surface`, `surface-alt`, `text`, `muted`, `accent`, `accent-hover`, `accent-pressed`, `on-accent`, `outline`, `separator`, `focus-ring`, `selection` (any other role name returns `StyleError`)
 - **Variables:** declare with `--name: value;` inside `:root`, and use with `var(--name)` / `var(--name, fallback)`
@@ -82,6 +83,14 @@ tree.set_stylesheet(StyleSheet::parse(css)?);
 | `background-color`, `border`, `border-radius` | All. `Container`, `Button`, and text inputs (below) build it into their own shape; for everything else the tree draws a box **under** the Widget's painting (including custom Widgets) |
 | `color`, `font-size`, `font-weight` | `Label`, `Button`, text inputs |
 | `text-align` | `Label` |
+| `cursor` | All nodes. `UiTree::cursor` goes from the widget under the pointer up its ancestors and, at each node, takes the widget's own `Widget::cursor` first and then the node's `cursor`: a text field's I-beam inside a styled container still wins, and a `Label` inside a `Button` shows the button's pointer. Disabled widgets keep the arrow. Parts drawn inside one widget (TabView close buttons, FindBar buttons, a table's header) are not nodes and keep the widget's own pointer |
+
+Without a `cursor` rule the pointer is the arrow, as before. To show the hand over the controls you press, opt in with:
+
+```css
+Button, Pressable, Checkbox, RadioGroup, Switch, Disclosure,
+PopUpButton, PullDownButton, ComboButton, SegmentedControl { cursor: pointer; }
+```
 
 The text inputs are `TextField`, `SecureTextField`, `SearchField`, `ComboBox`, `TextArea`, and `TextView`. `background-color`, `border`, and `border-radius` replace the fill, stroke, and corners of the standard frame (bezel). For `TokenField`, `NumberInput`, and `ShortcutRecorder`, only the frame changes.
 

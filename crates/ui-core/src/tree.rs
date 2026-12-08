@@ -3153,8 +3153,10 @@ impl UiTree {
     }
 
     /// The closed hand while a widget's drag-and-drop is under way; the arrow over a
-    /// disabled widget or outside the window. The platform reads it after each input
-    /// event and frame.
+    /// disabled widget or outside the window. Otherwise, from the widget under the
+    /// pointer (or holding the capture) up, the first that asks for one with
+    /// [`crate::Widget::cursor`] or the stylesheet's `cursor`, the widget first at each
+    /// node. The platform reads it after each input event and frame.
     pub fn cursor(&self) -> Cursor {
         let Some(pos) = self.pointer else {
             return Cursor::Default;
@@ -3162,12 +3164,13 @@ impl UiTree {
         if self.drag.as_ref().is_some_and(|d| d.source.is_some()) {
             return Cursor::Grabbing;
         }
+        // The widget's own cursor, then the stylesheet's for that node.
         let ask = |id: WidgetId| {
             let node = self.node(id)?;
             let origin = self.window_origin(id)?;
             let local = Point::new(pos.x - origin.x, pos.y - origin.y);
             let size = Size::new(node.layout.rect.width, node.layout.rect.height);
-            node.widget.cursor(local, size)
+            node.widget.cursor(local, size).or(node.style().cursor)
         };
         if let Some(captured) = self.captured {
             if !self.is_enabled(captured) {

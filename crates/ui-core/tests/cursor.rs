@@ -2,9 +2,9 @@ use std::borrow::Cow;
 
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    ComboBox, Container, InlineEditableLabel, Label, ResizableBox, ResizeEdges, SearchField,
-    SplitPane, SplitView, TABLE_HEADER, TableColumn, TableData, TableView, TextArea, TextField,
-    WindowManager,
+    Button, ComboBox, Container, InlineEditableLabel, Label, ResizableBox, ResizeEdges,
+    SearchField, SplitPane, SplitView, TABLE_HEADER, TableColumn, TableData, TableView, TextArea,
+    TextField, WindowManager,
 };
 use noa_gpui_core::{
     Cursor, DragData, Event, EventCx, Key, Modifiers, PaintCx, PointerButton, Style, UiTree,
@@ -402,4 +402,80 @@ fn a_drag_and_drop_shows_the_closed_hand_until_it_ends() {
     );
     h.up(Point::new(at.x, at.y + 200.0));
     assert_eq!(h.cursor_at(at), Cursor::Grab);
+}
+
+fn styled(h: &mut Harness, sheet: &str) {
+    h.tree
+        .set_stylesheet(noa_gpui_core::StyleSheet::parse(sheet).unwrap());
+    h.prepare();
+}
+
+fn card(h: &mut Harness) -> WidgetId {
+    let card = h.add(Container::new(Style {
+        flex_direction: FlexDirection::Column,
+        size: LayoutSize {
+            width: length(300.0),
+            height: length(200.0),
+        },
+        flex_shrink: 0.0,
+        ..Default::default()
+    }));
+    h.tree
+        .set_style_meta(card, noa_gpui_core::StyleMeta::new().class("card"));
+    h.prepare();
+    card
+}
+
+#[test]
+fn without_a_cursor_rule_a_button_shows_the_arrow() {
+    let mut h = Harness::new();
+    let button = h.add(Button::new("Save"));
+    assert_eq!(h.cursor_at(center(h.rect(button))), Cursor::Default);
+}
+
+#[test]
+fn a_cursor_rule_shows_its_pointer_over_the_widget_and_what_it_holds() {
+    let mut h = Harness::new();
+    let button = h.add(Button::new("Save"));
+    let card = card(&mut h);
+    let label = h.add_to(card, Label::new("Open"));
+    styled(&mut h, "Button, .card { cursor: pointer; }");
+    assert_eq!(h.cursor_at(center(h.rect(button))), Cursor::Pointer);
+    assert_eq!(h.cursor_at(center(h.rect(label))), Cursor::Pointer);
+    assert_eq!(h.cursor_at(center(h.rect(card))), Cursor::Pointer);
+    assert_eq!(h.cursor_at(Point::new(700.0, 550.0)), Cursor::Default);
+}
+
+#[test]
+fn a_widgets_own_cursor_beats_the_style_of_its_node_and_of_its_ancestors() {
+    let mut h = Harness::new();
+    let card = card(&mut h);
+    let field = h.add_to(card, TextField::new("Name", 200.0));
+    styled(&mut h, ".card, TextField { cursor: pointer; }");
+    assert_eq!(
+        h.tree.computed_style(field).unwrap().cursor,
+        Some(Cursor::Pointer)
+    );
+    assert_eq!(h.cursor_at(center(h.rect(field))), Cursor::Text);
+}
+
+#[test]
+fn a_disabled_button_with_a_cursor_rule_shows_the_arrow() {
+    let mut h = Harness::new();
+    let button = h.add(Button::new("Save"));
+    styled(&mut h, "Button { cursor: pointer; }");
+    let over = center(h.rect(button));
+    assert_eq!(h.cursor_at(over), Cursor::Pointer);
+    h.tree.set_enabled(button, false);
+    h.prepare();
+    assert_eq!(h.cursor_at(over), Cursor::Default);
+}
+
+#[test]
+fn a_hover_rule_sets_the_cursor_while_the_pointer_is_over_the_widget() {
+    let mut h = Harness::new();
+    let card = card(&mut h);
+    styled(&mut h, ".card:hover { cursor: grab; }");
+    assert_eq!(h.cursor_at(center(h.rect(card))), Cursor::Grab);
+    assert_eq!(h.cursor_at(Point::new(700.0, 550.0)), Cursor::Default);
 }
