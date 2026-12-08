@@ -1340,34 +1340,35 @@ impl MiniOs {
     /// Keys the screen takes before the tree: moving between the menu bar, the dock and
     /// the front window, and typing into the Calculator. Returns whether `event` was
     /// taken.
+    /// While the About alert, an open menu or the notification panel is up, every key
+    /// goes to it.
     fn keyboard(&mut self, event: &Event) -> bool {
+        let menu_open =
+            (self.tree.get::<MenuBar>(self.menu_bar)).is_some_and(|m| m.open_menu().is_some());
+        if self.about.is_some() || menu_open || self.notifications.is_open() {
+            return false;
+        }
         if let Event::KeyDown { key, modifiers } = event {
-            let plain = !(modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.meta);
-            let ctrl_only = modifiers.ctrl && !modifiers.alt && !modifiers.shift;
-            match key {
-                Key::F2 if ctrl_only => {
-                    self.focus_menu_bar();
+            let (key, modifiers) = (*key, *modifiers);
+            if FOCUS_MENU_BAR.matches(key, modifiers) {
+                self.focus_menu_bar();
+                return true;
+            }
+            if FOCUS_DOCK.matches(key, modifiers) {
+                self.focus_dock();
+                return true;
+            }
+            if NEXT_AREA.matches(key, modifiers) {
+                self.focus_next_area();
+                return true;
+            }
+            if Shortcut::key(Key::Escape).matches(key, modifiers) {
+                let focused = self.tree.focused();
+                let outside =
+                    focused == Some(self.menu_bar) || focused.is_some_and(|f| self.in_dock(f));
+                if outside && self.focus_window() {
                     return true;
                 }
-                Key::F3 if ctrl_only => {
-                    self.focus_dock();
-                    return true;
-                }
-                Key::F6 if plain => {
-                    self.focus_next_area();
-                    return true;
-                }
-                Key::Escape if plain => {
-                    let menu_closed = (self.tree.get::<MenuBar>(self.menu_bar))
-                        .is_some_and(|m| m.open_menu().is_none());
-                    let focused = self.tree.focused();
-                    let outside = (focused == Some(self.menu_bar) && menu_closed)
-                        || focused.is_some_and(|f| self.in_dock(f));
-                    if outside && !self.notifications.is_open() && self.focus_window() {
-                        return true;
-                    }
-                }
-                _ => {}
             }
         }
         self.calculator_keys(event)
@@ -1381,7 +1382,7 @@ impl MiniOs {
         };
         let inside =
             (self.tree.focused()).is_none_or(|f| self.tree.ancestors(f).any(|a| a == active));
-        if !inside || self.notifications.is_open() {
+        if !inside {
             return false;
         }
         let Some(App::Calculator { display, calc, .. }) = self
@@ -2656,13 +2657,14 @@ mod tests {
         assert!(last.bottom() <= frame.bottom(), "{last:?} in {frame:?}");
     }
 
+    /// Ctrl as a key of its own, as a Mac sends it (Cmd is the command key there).
     const CTRL: Modifiers = Modifiers {
         shift: false,
         ctrl: true,
         alt: false,
         meta: false,
         command: false,
-        command_is_meta: false,
+        command_is_meta: true,
     };
 
     fn focus_in(os: &MiniOs, window: WidgetId) -> bool {
@@ -2711,6 +2713,86 @@ mod tests {
         assert_eq!(hint("Focus Next Area"), Some(NEXT_AREA.label(glyphs)));
         assert!(hint("Switch Windows…").is_some());
         assert_eq!(hint("Minimize"), Some(Shortcut::command('m').label(glyphs)));
+    }
+
+    #[test]
+    fn the_focus_keys_need_their_exact_modifiers_and_wait_while_something_is_up_front() {
+        let (mut os, mut text) = setup();
+        let notes = os.manager.active().unwrap();
+        let start = os.tree.focused();
+        // Cmd+Ctrl+F2 on a Mac, Shift+F6 and Alt+F6 are other keys.
+        let cmd_ctrl = Modifiers {
+            meta: true,
+            command: true,
+            ..CTRL
+        };
+        key(&mut os, &mut text, Key::F2, cmd_ctrl);
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        key(&mut os, &mut text, Key::F6, shift);
+        key(&mut os, &mut text, Key::F6, ALT);
+        assert_eq!(os.tree.focused(), start);
+        // Elsewhere Ctrl is the command key and arrives as both.
+        let ctrl_elsewhere = Modifiers {
+            ctrl: true,
+            command: true,
+            ..Modifiers::elsewhere()
+        };
+        key(&mut os, &mut text, Key::F2, ctrl_elsewhere);
+        assert_eq!(os.tree.focused(), Some(os.menu_bar));
+        key(&mut os, &mut text, Key::Escape, shift);
+        assert_eq!(os.tree.focused(), Some(os.menu_bar), "Shift+Escape stays");
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(focus_in(&os, notes));
+
+        // The About alert keeps the focus.
+        os.about();
+        os.prepare(VIEWPORT, &mut text);
+        let about = os.about.unwrap();
+        let in_about = |os: &MiniOs| focus_in(os, about);
+        assert!(in_about(&os));
+        for (k, m) in [
+            (Key::F2, CTRL),
+            (Key::F3, CTRL),
+            (Key::F6, Modifiers::default()),
+        ] {
+            key(&mut os, &mut text, k, m);
+            assert!(in_about(&os), "{k:?} left the alert");
+        }
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        assert!(os.about.is_none());
+        os.tree.animate(5.0, &mut text);
+        os.prepare(VIEWPORT, &mut text);
+
+        // An open menu stays open and keeps the focus.
+        key(&mut os, &mut text, Key::F2, CTRL);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        let open = |os: &MiniOs| os.tree.get::<MenuBar>(os.menu_bar).unwrap().open_menu();
+        assert_eq!(open(&os), Some(0));
+        for (k, m) in [(Key::F3, CTRL), (Key::F6, Modifiers::default())] {
+            key(&mut os, &mut text, k, m);
+            assert_eq!(open(&os), Some(0), "{k:?} stranded the menu");
+            assert!(!os.tree.focused().is_some_and(|f| os.in_dock(f)));
+        }
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert_eq!(open(&os), None);
+
+        // So does the notification panel.
+        let desktop = os.desktop_rect();
+        os.notifications.open(&mut os.tree, &mut text, desktop);
+        os.prepare(VIEWPORT, &mut text);
+        let before = os.tree.focused();
+        for (k, m) in [
+            (Key::F2, CTRL),
+            (Key::F3, CTRL),
+            (Key::F6, Modifiers::default()),
+        ] {
+            key(&mut os, &mut text, k, m);
+            assert_eq!(os.tree.focused(), before, "{k:?} moved the focus");
+            assert!(os.notifications.is_open());
+        }
     }
 
     #[test]
