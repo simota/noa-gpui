@@ -270,6 +270,9 @@ const TITLE_GAP: i32 = 5;
 /// Taken from a keyword the query starts, so that a title the query starts, or one of
 /// whose words it starts, stays above it.
 const KEYWORD_PREFIX: i32 = 3;
+/// Added to a title that holds the query exactly as typed (ignoring case), so it
+/// ranks above any keyword match.
+const TITLE_LITERAL: i32 = 20;
 /// Taken from a keyword match that is not at the keyword's start, which ranks below
 /// every title match.
 const KEYWORD_LOOSE: i32 = 100;
@@ -532,6 +535,7 @@ impl CommandPalette {
     /// query's letters in a few runs, then a keyword holding them anywhere.
     fn filter(&mut self) {
         let query = self.line.edit.editor.text().to_owned();
+        let typed = query.trim().to_lowercase();
         let mut found: Vec<(i32, Found)> = self
             .commands
             .iter()
@@ -539,7 +543,13 @@ impl CommandPalette {
             .filter_map(|(command, c)| {
                 let title = fuzzy_match(&query, &c.title).map(|m| {
                     let gaps = m.ranges.len().saturating_sub(1) as i32;
-                    (m.score - TITLE_GAP * gaps, m.ranges)
+                    // A title holding the query as typed, spaces and all ("outline
+                    // view" in "Outline view"), is what was asked for: the matcher
+                    // drops spaces, so the title's own spaces would count as gaps and
+                    // let a keyword spelt without them ("OutlineView") win.
+                    let literal = !typed.is_empty() && c.title.to_lowercase().contains(&typed);
+                    let bonus = if literal { TITLE_LITERAL } else { 0 };
+                    (m.score - TITLE_GAP * gaps + bonus, m.ranges)
                 });
                 let keyword = c
                     .keywords

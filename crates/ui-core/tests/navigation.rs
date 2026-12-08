@@ -419,6 +419,24 @@ fn a_keyword_the_query_starts_outranks_letters_scattered_across_a_title() {
 }
 
 #[test]
+fn a_title_holding_the_query_as_typed_outranks_a_keyword_spelt_without_its_spaces() {
+    let mut h = Harness::new();
+    // The catalog gives many sections the type a card shows as a keyword.
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Inline editing").keywords("OutlineView"),
+        PaletteCommand::new("Sidebar").keywords("OutlineView"),
+        PaletteCommand::new("Outline view").keywords("OutlineView tree"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("outline view");
+    let palette = palette(&h, id);
+    assert_eq!(palette.matches()[0], 2, "the section named so comes first");
+    h.key(Key::Enter);
+    assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(2)]);
+}
+
+#[test]
 fn a_row_listed_for_a_keyword_shows_it_under_the_title_and_tells_screen_readers() {
     use noa_gpui_core::access_item_id;
     let mut h = Harness::new();
