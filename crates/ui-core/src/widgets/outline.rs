@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{Dimension, Size as LayoutSize, auto, length, percent};
-use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
+use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::inline_label::{ItemRenamed, RenameStep, Renamer};
@@ -14,7 +14,7 @@ use super::table::{RowActivated, selection_fill, stripe};
 use super::{Icon, MenuItem, Tone, focus_ring};
 use crate::event::{Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
-use crate::theme::{Corner, Paint, Role, mix};
+use crate::theme::{self, Corner, Paint, Role, mix};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -39,6 +39,7 @@ pub struct OutlineItem {
     icon: Option<Icon>,
     badge: Option<String>,
     badge_tone: Option<Tone>,
+    badge_color: Option<Color>,
     status: Option<Paint>,
     expanded: bool,
     children: Vec<OutlineItem>,
@@ -67,6 +68,14 @@ impl OutlineItem {
     /// than the plain gray pill.
     pub fn badge_tone(mut self, tone: Tone) -> Self {
         self.badge_tone = Some(tone);
+        self
+    }
+
+    /// Draw the badge as a solid pill in `color`, its text white or dark, whichever
+    /// reads better on it. Takes precedence over `badge_tone`; has effect only together
+    /// with [`OutlineItem::badge`].
+    pub fn badge_color(mut self, color: Color) -> Self {
+        self.badge_color = Some(color);
         self
     }
 
@@ -102,6 +111,11 @@ impl OutlineItem {
 
     pub fn tone(&self) -> Option<Tone> {
         self.badge_tone
+    }
+
+    /// Custom badge fill set by [`OutlineItem::badge_color`], if any.
+    pub fn badge_fill(&self) -> Option<Color> {
+        self.badge_color
     }
 
     pub fn status_paint(&self) -> Option<Paint> {
@@ -158,6 +172,7 @@ pub(crate) struct Node {
     pub icon: Option<Icon>,
     pub badge: Option<String>,
     pub badge_tone: Option<Tone>,
+    pub badge_color: Option<Color>,
     pub status: Option<Paint>,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
@@ -178,6 +193,7 @@ pub(crate) fn flatten(items: Vec<OutlineItem>) -> (Vec<Node>, Vec<usize>) {
             icon: item.icon,
             badge: item.badge,
             badge_tone: item.badge_tone,
+            badge_color: item.badge_color,
             status: item.status,
             parent,
             children: Vec::new(),
@@ -215,6 +231,7 @@ impl Draft {
                 icon: item.icon,
                 badge: item.badge,
                 badge_tone: item.badge_tone,
+                badge_color: item.badge_color,
                 status: item.status,
                 parent: None,
                 children: Vec::new(),
@@ -611,6 +628,17 @@ impl OutlineView {
         self.nodes[item].badge_tone
     }
 
+    /// `None` goes back to the tone, if any, else the gray pill.
+    pub fn set_badge_color(&mut self, cx: &mut UpdateCx, item: usize, color: Option<Color>) {
+        self.nodes[item].badge_color = color;
+        cx.request_paint();
+    }
+
+    /// Custom badge fill of `item`, if any (see [`OutlineView::set_badge_color`]).
+    pub fn badge_color(&self, item: usize) -> Option<Color> {
+        self.nodes[item].badge_color
+    }
+
     /// See [`OutlineItem::status`]; `None` removes the dot.
     pub fn set_status(&mut self, cx: &mut UpdateCx, item: usize, status: Option<Paint>) {
         self.nodes[item].status = status;
@@ -713,6 +741,7 @@ impl OutlineView {
                 icon: node.icon.clone(),
                 badge: node.badge.clone(),
                 badge_tone: node.badge_tone,
+                badge_color: node.badge_color,
                 status: node.status,
                 expanded: node.expanded,
                 children: node.children.iter().map(|&c| item(view, c)).collect(),
@@ -1493,6 +1522,7 @@ impl OutlineView {
             ink,
             muted,
             stripe,
+            ..
         } = *look;
         let v = self.viewport();
         let rh = self.row_height;
@@ -1505,6 +1535,7 @@ impl OutlineView {
         let id = self.visible[pos];
         let heading = self.is_heading(id);
         let selected = !heading && self.selection.is_selected(id);
+        let striped = !selected && self.alternating && pos % 2 == 1;
         let row = Rect::new(v.x, y, v.width, rh);
         if selected {
             if sidebar {
@@ -1514,7 +1545,7 @@ impl OutlineView {
             } else {
                 cx.fill_rect(row, selected_fill);
             }
-        } else if self.alternating && pos % 2 == 1 {
+        } else if striped {
             cx.fill_rect(row, stripe);
         }
         let (open, kids) = (self.is_open(id), self.has_kids(id));
@@ -1566,7 +1597,7 @@ impl OutlineView {
         let style = if heading { heading_style } else { row_style };
         let title = node.title.clone();
         let badge = node.badge.clone();
-        let (badge_tone, status) = (node.badge_tone, node.status);
+        let (badge_tone, badge_color, status) = (node.badge_tone, node.badge_color, node.status);
         let (has_children, expanded) = (kids, open);
         let mut right = v.right() - if sidebar { 16.0 } else { PAD };
         if let Some(status) = status.filter(|_| !heading && fade > 0.0) {
@@ -1592,40 +1623,47 @@ impl OutlineView {
             if let Some(layout) = layout.filter(|_| fade > 0.0) {
                 let w = (size.width + 12.0).max(20.0);
                 let pill = Rect::new(right - w, y + (rh - 16.0) / 2.0, w, 16.0);
-                match badge_tone {
-                    Some(tone) => {
-                        let color = tone.color(cx);
-                        let (fill, edge, ink) = if selected {
-                            (
-                                selected_ink.with_alpha(0.2),
-                                selected_ink.with_alpha(0.6),
-                                selected_ink,
-                            )
-                        } else {
-                            (
-                                tone.wash(cx, 0.14),
-                                color.with_alpha(color.a * 0.6),
-                                tone.ink(cx),
-                            )
-                        };
-                        let radius = cx.corner(Corner::Inner, 4.0, pill.height);
-                        let border = Border {
-                            width: 1.0,
-                            color: faded(edge, fade),
-                        };
-                        cx.rounded_rect(pill, radius, faded(fill, fade), border);
-                        let label = super::badge::centered(pill, size);
-                        cx.text(label, layout, faded(ink, fade));
-                    }
-                    None => {
-                        let fill = if selected {
-                            selected_ink.with_alpha(0.25)
-                        } else {
-                            mix(surface, ink, 0.12)
-                        };
-                        let ink = if selected { selected_ink } else { muted };
-                        let (fill, ink) = (faded(fill, fade), faded(ink, fade));
-                        super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
+                if let Some(color) = badge_color {
+                    let ground = look.row_ground(selected, striped);
+                    let (fill, ink) = badge_look(color, ground);
+                    let (fill, ink) = (faded(fill, fade), faded(ink, fade));
+                    super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
+                } else {
+                    match badge_tone {
+                        Some(tone) => {
+                            let color = tone.color(cx);
+                            let (fill, edge, ink) = if selected {
+                                (
+                                    selected_ink.with_alpha(0.2),
+                                    selected_ink.with_alpha(0.6),
+                                    selected_ink,
+                                )
+                            } else {
+                                (
+                                    tone.wash(cx, 0.14),
+                                    color.with_alpha(color.a * 0.6),
+                                    tone.ink(cx),
+                                )
+                            };
+                            let radius = cx.corner(Corner::Inner, 4.0, pill.height);
+                            let border = Border {
+                                width: 1.0,
+                                color: faded(edge, fade),
+                            };
+                            cx.rounded_rect(pill, radius, faded(fill, fade), border);
+                            let label = super::badge::centered(pill, size);
+                            cx.text(label, layout, faded(ink, fade));
+                        }
+                        None => {
+                            let fill = if selected {
+                                selected_ink.with_alpha(0.25)
+                            } else {
+                                mix(surface, ink, 0.12)
+                            };
+                            let ink = if selected { selected_ink } else { muted };
+                            let (fill, ink) = (faded(fill, fade), faded(ink, fade));
+                            super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
+                        }
                     }
                 }
                 right = pill.x - PAD;
@@ -1696,11 +1734,24 @@ impl OutlineView {
 struct RowLook {
     sidebar: bool,
     surface: noa_gpui_scene::Color,
+    ground: noa_gpui_scene::Color,
     selected_fill: noa_gpui_scene::Color,
     selected_ink: noa_gpui_scene::Color,
     ink: noa_gpui_scene::Color,
     muted: noa_gpui_scene::Color,
     stripe: noa_gpui_scene::Color,
+}
+
+impl RowLook {
+    fn row_ground(&self, selected: bool, striped: bool) -> Color {
+        if selected {
+            self.selected_fill
+        } else if striped {
+            self.stripe
+        } else {
+            self.ground
+        }
+    }
 }
 
 impl Widget for OutlineView {
@@ -1771,21 +1822,25 @@ impl Widget for OutlineView {
         let sidebar = self.style == OutlineStyle::Sidebar;
         let bounds = cx.bounds();
         let surface = cx.color(Role::Surface);
-        if sidebar {
+        let ground = if sidebar {
             let fill = cx.color(Role::SurfaceAlt);
             cx.fill_rect(bounds, fill);
-        } else if self.boxed {
-            let outline = cx.color(Role::Outline);
-            cx.rounded_rect(
-                bounds,
-                0.0,
-                surface,
-                Border {
-                    width: 1.0,
-                    color: outline,
-                },
-            );
-        }
+            fill
+        } else {
+            if self.boxed {
+                let outline = cx.color(Role::Outline);
+                cx.rounded_rect(
+                    bounds,
+                    0.0,
+                    surface,
+                    Border {
+                        width: 1.0,
+                        color: outline,
+                    },
+                );
+            }
+            surface
+        };
         let v = self.viewport();
         let rh = self.row_height;
         let off = self.scroller.offset.y;
@@ -1795,6 +1850,7 @@ impl Widget for OutlineView {
         let look = RowLook {
             sidebar,
             surface,
+            ground,
             selected_fill,
             selected_ink: cx.color(selected_ink),
             ink: cx.color(Role::Text),
@@ -2073,5 +2129,152 @@ impl Widget for OutlineView {
         self.titles.release(text);
         self.badges.release(text);
         self.renamer.removed(text);
+    }
+}
+
+fn badge_look(color: Color, ground: Color) -> (Color, Color) {
+    (color, theme::on_fill(theme::over(color, ground)))
+}
+
+#[cfg(test)]
+mod tests {
+    use noa_gpui_scene::DrawCommand;
+    use noa_gpui_text::FontOptions;
+
+    use super::*;
+    use crate::tree::UiTree;
+
+    fn badge_text_colors(view: OutlineView, badges: &[&str]) -> Vec<Color> {
+        let mut tree = UiTree::new();
+        let root = tree.root();
+        tree.insert(root, view);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        tree.prepare(Size::new(300.0, 200.0), &mut text);
+        badges
+            .iter()
+            .map(|&badge| {
+                tree.display_list()
+                    .commands()
+                    .iter()
+                    .find_map(|cmd| match cmd {
+                        DrawCommand::Text { layout, color, .. }
+                            if text.layouts().buffer(*layout).lines[0].text() == badge =>
+                        {
+                            Some(*color)
+                        }
+                        _ => None,
+                    })
+                    .expect("badge text should be drawn")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sidebar_unselected_badge_judges_contrast_against_sidebar_fill() {
+        let color = Color::rgba(0.0, 0.36, 0.0, 0.7);
+        let sidebar = OutlineView::new(vec![
+            OutlineItem::new("Section").child(OutlineItem::new("x").badge("3").badge_color(color)),
+        ])
+        .sidebar()
+        .width(240.0);
+        assert_eq!(badge_text_colors(sidebar, &["3"]), [Color::WHITE]);
+
+        let plain = OutlineView::new(vec![
+            OutlineItem::new("even").badge("0").badge_color(color),
+            OutlineItem::new("odd").badge("1").badge_color(color),
+        ])
+        .alternating(true)
+        .width(240.0);
+        assert_eq!(
+            badge_text_colors(plain, &["0", "1"]),
+            [theme::DARK_INK, Color::WHITE]
+        );
+    }
+
+    #[test]
+    fn row_ground_follows_selection_stripe_and_sidebar() {
+        let theme = theme::Theme::light();
+        let surface = theme.color(Role::Surface);
+        let sidebar_fill = theme.color(Role::SurfaceAlt);
+        let selected_fill = theme.color(Role::Accent);
+        let stripe = mix(surface, theme.color(Role::Text), 0.035);
+        let make = |sidebar, ground| RowLook {
+            sidebar,
+            surface,
+            ground,
+            selected_fill,
+            selected_ink: theme.color(Role::OnAccent),
+            ink: theme.color(Role::Text),
+            muted: theme.color(Role::Muted),
+            stripe,
+        };
+
+        let plain = make(false, surface);
+        assert_eq!(plain.row_ground(false, false), surface);
+        assert_eq!(plain.row_ground(false, true), stripe);
+        assert_eq!(plain.row_ground(true, true), selected_fill);
+
+        let sidebar = make(true, sidebar_fill);
+        assert_eq!(sidebar.row_ground(false, false), sidebar_fill);
+        assert_eq!(sidebar.row_ground(false, true), stripe);
+        assert_eq!(sidebar.row_ground(true, false), selected_fill);
+
+        let color = Color::rgba(0.0, 0.36, 0.0, 0.7);
+        assert_eq!(
+            badge_look(color, plain.row_ground(false, false)).1,
+            theme::DARK_INK
+        );
+        assert_eq!(
+            badge_look(color, sidebar.row_ground(false, false)).1,
+            Color::WHITE
+        );
+        assert_eq!(
+            badge_look(color, plain.row_ground(false, true)).1,
+            Color::WHITE
+        );
+    }
+
+    #[test]
+    fn badge_look_picks_contrasting_ink() {
+        let dark = Color::rgba(0.1, 0.1, 0.2, 1.0);
+        let light_yellow = Color::rgba(1.0, 0.96, 0.6, 1.0);
+        let white = Color::WHITE;
+
+        let (fill_dark, ink_dark) = badge_look(dark, white);
+        assert_eq!(fill_dark, dark);
+        assert_eq!(ink_dark, Color::WHITE);
+
+        let (fill_light, ink_light) = badge_look(light_yellow, white);
+        assert_eq!(fill_light, light_yellow);
+        assert_eq!(ink_light, theme::DARK_INK);
+    }
+
+    #[test]
+    fn badge_color_round_trips_and_wins_over_tone() {
+        let color = Color::rgba(0.2, 0.5, 0.9, 1.0);
+        let item = OutlineItem::new("Tagged")
+            .badge("3")
+            .badge_tone(Tone::Warning)
+            .badge_color(color);
+        assert_eq!(item.badge_fill(), Some(color));
+        assert_eq!(item.tone(), Some(Tone::Warning));
+
+        let mut tree = UiTree::new();
+        let root = tree.root();
+        let id = tree.insert(root, OutlineView::new(vec![item]));
+
+        tree.update::<OutlineView, _>(id, |view, cx| {
+            assert_eq!(view.badge_color(0), Some(color));
+            assert_eq!(view.badge_tone(0), Some(Tone::Warning));
+            assert_eq!(view.items()[0].badge_fill(), Some(color));
+
+            view.set_badge_color(cx, 0, None);
+            assert_eq!(view.badge_color(0), None);
+            assert_eq!(view.badge_tone(0), Some(Tone::Warning));
+            assert_eq!(view.items()[0].badge_fill(), None);
+        });
     }
 }
