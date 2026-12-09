@@ -4,8 +4,8 @@ use noa_gpui_core::widgets::{
     Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
     DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
     ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
-    SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TextArea, TextChanged, TextField,
-    TextView, TokenField, TokensChanged, ValueChanged, drive_find,
+    SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TableColumn, TableView, TextArea,
+    TextChanged, TextField, TextView, TokenField, TokensChanged, ValueChanged, drive_find,
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style,
@@ -800,6 +800,34 @@ fn pump(h: &mut Harness, bar: WidgetId, view: WidgetId) -> Vec<FindAction> {
     }
     h.prepare();
     values::<FindAction>(&messages)
+}
+
+#[test]
+fn a_find_bar_driven_into_a_table_searches_its_cells() {
+    let mut h = Harness::new();
+    let bar = h.add(FindBar::new().replacing(true));
+    let rows: Vec<Vec<String>> = ["red apple", "green pear", "red cherry"]
+        .iter()
+        .map(|s| vec![(*s).to_owned()])
+        .collect();
+    let table = h.add(
+        TableView::new(vec![TableColumn::new("Fruit", 200.0).editable(true)], rows)
+            .cell_selection(true)
+            .height(120.0),
+    );
+    h.prepare();
+    h.focus(Some(bar));
+    h.type_text("red");
+    pump(&mut h, bar, table);
+    let status = h.tree.get::<FindBar>(bar).unwrap().status().clone();
+    assert_eq!((status.total, status.current), (2, Some(0)));
+    h.key(Key::Enter);
+    pump(&mut h, bar, table);
+    let t = h.tree.get::<TableView>(table).unwrap();
+    assert_eq!(t.focused_cell(), Some((2, 0)));
+    h.key(Key::Escape);
+    pump(&mut h, bar, table);
+    assert_eq!(h.tree.get::<TableView>(table).unwrap().found_cell(), None);
 }
 
 #[test]

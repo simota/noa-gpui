@@ -6,7 +6,7 @@ use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::SingleLine;
-use super::{CachedText, LogView, TextArea, TextView};
+use super::{CachedText, LogView, TableView, TextArea, TextView};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
 use crate::shortcut::Shortcut;
 pub(crate) use crate::text_edit::compile;
@@ -45,17 +45,40 @@ pub fn find_matches(
         return Ok(Vec::new());
     }
     let re = compile(query, options)?;
+    Ok(regex_matches(text, &re))
+}
+
+/// The ranges of `text` a compiled query matches, as [`find_matches`] gives them.
+pub(crate) fn regex_matches(text: &str, re: &regex::Regex) -> Vec<Range<usize>> {
     // Whole characters only: "cafe" is not in a "café" written with a combining accent,
     // and a match that ends inside a character can be neither selected nor replaced.
-    Ok(re
-        .find_iter(text)
+    re.find_iter(text)
         .map(|m| m.range())
         .filter(|r| {
             !r.is_empty()
                 && is_grapheme_boundary(text, r.start)
                 && is_grapheme_boundary(text, r.end)
         })
-        .collect())
+        .collect()
+}
+
+/// `text` with every match of a compiled query replaced, and how many there were.
+pub(crate) fn regex_replace(
+    text: &str,
+    re: &regex::Regex,
+    options: FindOptions,
+    replacement: &str,
+) -> (String, usize) {
+    let matches = regex_matches(text, re);
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for range in &matches {
+        out.push_str(&text[last..range.start]);
+        out.push_str(&expand(text, range, re, options, replacement));
+        last = range.end;
+    }
+    out.push_str(&text[last..]);
+    (out, matches.len())
 }
 
 /// Returns the new text and the number of matches.
@@ -65,24 +88,15 @@ pub fn replace_all(
     options: FindOptions,
     replacement: &str,
 ) -> Result<(String, usize), FindError> {
-    let matches = find_matches(text, query, options)?;
-    if matches.is_empty() {
+    if query.is_empty() {
         return Ok((text.to_owned(), 0));
     }
     let re = compile(query, options)?;
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    for range in &matches {
-        out.push_str(&text[last..range.start]);
-        out.push_str(&expand(text, range, &re, options, replacement));
-        last = range.end;
-    }
-    out.push_str(&text[last..]);
-    Ok((out, matches.len()))
+    Ok(regex_replace(text, &re, options, replacement))
 }
 
 /// Emitted by a [`FindBar`]. Hand it to [`drive_find`], or to [`TextView::find`] /
-/// [`TextArea::find`].
+/// [`TextArea::find`] / [`TableView::find`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FindAction {
     Search {
@@ -111,8 +125,10 @@ pub struct FindStatus {
 }
 
 /// Returns whether `message` was a [`FindAction`] from `bar`. `target` is a
-/// [`TextView`], [`TextArea`] or [`LogView`]. On [`FindAction::Close`] the bar is hidden
-/// and the text gets the focus back.
+/// [`TextView`], [`TextArea`], [`LogView`] or [`TableView`]. On [`FindAction::Close`]
+/// the bar is hidden and the target gets the focus back. A table's replacements are
+/// edits of its cells: an app that keeps its own copy of the data reads them from
+/// [`TableView::take_find_edits`] afterwards.
 ///
 /// For an editor an app builds on [`crate::text_edit::TextEditor`], keep a
 /// [`TextFinder`](crate::text_edit::TextFinder) beside it and handle the message the
@@ -128,6 +144,7 @@ pub fn drive_find(tree: &mut UiTree, bar: WidgetId, target: WidgetId, message: &
         .update::<TextView, _>(target, |view, cx| view.find(cx, action))
         .or_else(|| tree.update::<TextArea, _>(target, |area, cx| area.find(cx, action)))
         .or_else(|| tree.update::<LogView, _>(target, |log, cx| log.find(cx, action)))
+        .or_else(|| tree.update::<TableView, _>(target, |table, cx| table.find(cx, action)))
         .unwrap_or_default();
     if *action == FindAction::Close {
         tree.set_hidden(bar, true);

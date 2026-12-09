@@ -10,6 +10,8 @@ use noa_gpui_layout::style::{Dimension, Size as LayoutSize, length, percent};
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{FontFamily, TextStore, TextStyle};
 
+use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, FindStatus};
+use super::find::{compile, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
     Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, pinned_group,
@@ -325,6 +327,18 @@ type RowCondition = Box<dyn Fn(&dyn TableData, usize) -> bool>;
 
 /// Builds a [`TableView::cell_menu`] for (data row, column).
 type CellMenu = Box<dyn Fn(usize, usize) -> Vec<MenuItem>>;
+
+/// The state of [`TableView::find`].
+#[derive(Default)]
+struct CellFind {
+    search: Option<(regex::Regex, FindOptions)>,
+    /// Why the query is not a regular expression.
+    error: Option<String>,
+    /// The cell of the current match, as (data row, column).
+    current: Option<(usize, usize)>,
+    /// Edits made by replacing, for [`TableView::take_find_edits`].
+    edits: Vec<CellEdited>,
+}
 
 #[derive(Default)]
 struct RowFilter {
@@ -810,6 +824,8 @@ pub struct TableView {
     titles: Vec<CachedText>,
     /// Each column's place among several sort keys ("2"), drawn by its arrow.
     sort_ranks: Vec<CachedText>,
+    /// What a [`super::FindBar`] looks for in the cells ([`TableView::find`]).
+    find: CellFind,
     press: Press,
     last_click: Option<(f64, usize)>,
     size: Size,
@@ -860,6 +876,7 @@ impl TableView {
             data: Box::new(data),
             titles: (0..columns.len()).map(|_| CachedText::default()).collect(),
             sort_ranks: (0..columns.len()).map(|_| CachedText::default()).collect(),
+            find: CellFind::default(),
             widths: columns.iter().map(|c| c.width).collect(),
             columns,
             families: None,
@@ -1346,6 +1363,200 @@ impl TableView {
     /// [`TableView::set_data`] also clears it.
     pub fn clear_undo_history(&mut self) {
         self.history.clear();
+    }
+
+    /// Carry out what a [`super::FindBar`] asks (see [`super::drive_find`]): look for
+    /// the query in the text of the cells shown, row by row in the order shown and
+    /// across the columns shown, and go to a match by focusing its cell (selecting its
+    /// row without [`TableView::cell_selection`]) and scrolling it into view. Every
+    /// match is marked in the cells, the current one more strongly. A search starts at
+    /// the focused cell or the lead row; Next and Previous wrap around.
+    ///
+    /// Replace changes every match in the current cell and moves on; Replace All
+    /// changes every match in the cells shown, as one step of [`TableView::undo`]. Only
+    /// cells of [`TableColumn::editable`] columns change (others are only gone to), a
+    /// cell being edited in place is left as it was before, and the edits are kept for
+    /// [`TableView::take_find_edits`]. The status counts matching cells; `replaced`
+    /// counts the matches replaced.
+    pub fn find(&mut self, cx: &mut UpdateCx, action: &FindAction) -> FindStatus {
+        let mut replaced = None;
+        match action {
+            FindAction::Search { query, options } => {
+                self.find.search = None;
+                self.find.error = None;
+                self.find.current = None;
+                if !query.is_empty() {
+                    match compile(query, *options) {
+                        Ok(re) => self.find.search = Some((re, *options)),
+                        Err(FindError(message)) => self.find.error = Some(message),
+                    }
+                }
+                let found = self.found_cells();
+                let start = match (self.cell_mode, self.cell_focus) {
+                    (true, Some((id, c))) => self.shown_at(id).map(|pos| (pos, c)),
+                    _ => self
+                        .selection
+                        .lead_position(&self.order)
+                        .map(|pos| (pos, 0)),
+                };
+                let first = start
+                    .and_then(|start| {
+                        found
+                            .iter()
+                            .find(|&&cell| self.shown_cell(cell) >= Some(start))
+                    })
+                    .or(found.first())
+                    .copied();
+                self.go_to_found(first);
+            }
+            FindAction::Next => self.step_found(true),
+            FindAction::Previous => self.step_found(false),
+            FindAction::Replace(replacement) => {
+                if let Some((id, c)) = self.find.current
+                    && let Some((re, options)) = &self.find.search
+                    && self.shown_at(id).is_some()
+                {
+                    let (text, count) =
+                        regex_replace(&self.data.cell(id, c), re, *options, replacement);
+                    if count > 0 {
+                        self.editor.cancel();
+                        if let Some(edit) = self.change_cell(id, c, &text) {
+                            self.find.edits.push(edit);
+                        }
+                        self.history.commit();
+                    }
+                }
+                self.step_found(true);
+            }
+            FindAction::ReplaceAll(replacement) => {
+                let mut count = 0;
+                if let Some((re, options)) = self.find.search.clone() {
+                    self.editor.cancel();
+                    for (id, c) in self.found_cells() {
+                        let (text, n) =
+                            regex_replace(&self.data.cell(id, c), &re, options, replacement);
+                        if let Some(edit) = self.change_cell(id, c, &text) {
+                            self.find.edits.push(edit);
+                            count += n;
+                        }
+                    }
+                    self.history.commit();
+                }
+                replaced = Some(count);
+                // Stay on the current cell if it still matches.
+                let found = self.found_cells();
+                let current = self.find.current.filter(|cell| found.contains(cell));
+                self.find.current = current;
+            }
+            FindAction::Close => {
+                self.find.search = None;
+                self.find.error = None;
+                self.find.current = None;
+            }
+        }
+        cx.request_paint();
+        let found = self.found_cells();
+        FindStatus {
+            total: found.len(),
+            current: self
+                .find
+                .current
+                .and_then(|cell| found.iter().position(|&f| f == cell)),
+            error: self.find.error.clone(),
+            replaced,
+        }
+    }
+
+    /// The cell of the current match of [`TableView::find`], as (data row, column).
+    pub fn found_cell(&self) -> Option<(usize, usize)> {
+        self.find.current
+    }
+
+    /// The cells [`TableView::find`] has changed since this was last called, in the
+    /// order changed: for an app that keeps its own copy of the data, as
+    /// [`TableView::undo`] returns the edits it made.
+    pub fn take_find_edits(&mut self) -> Vec<CellEdited> {
+        std::mem::take(&mut self.find.edits)
+    }
+
+    /// The cells shown that the find query matches, in the order shown.
+    fn found_cells(&self) -> Vec<(usize, usize)> {
+        let Some((re, _)) = &self.find.search else {
+            return Vec::new();
+        };
+        let columns = self.visible_columns();
+        let mut found = Vec::new();
+        for &id in &self.order {
+            if self.groups[id] {
+                continue;
+            }
+            for &c in &columns {
+                if self.cell_found(re, id, c) {
+                    found.push((id, c));
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the find query matches the text of a cell that shows text.
+    fn cell_found(&self, re: &regex::Regex, id: usize, column: usize) -> bool {
+        let look = self.data.cell_look(id, column);
+        if matches!(look, CellLook::Buttons | CellLook::Loading) {
+            return false;
+        }
+        !regex_matches(&self.data.cell(id, column), re).is_empty()
+    }
+
+    /// Where a cell is shown, as (displayed position, column), to compare cells in the
+    /// order a search goes through them; `None` for a cell of a hidden row.
+    fn shown_cell(&self, (id, column): (usize, usize)) -> Option<(usize, usize)> {
+        self.shown_at(id).map(|pos| (pos, column))
+    }
+
+    /// Go to the next (or previous) match after the current one, wrapping around. When
+    /// the current cell no longer matches, the match after where it is.
+    fn step_found(&mut self, forward: bool) {
+        let found = self.found_cells();
+        if found.is_empty() {
+            self.find.current = None;
+            return;
+        }
+        let n = found.len();
+        let at = self.find.current.and_then(|cell| {
+            let key = self.shown_cell(cell)?;
+            Some(match found.iter().position(|&f| f == cell) {
+                Some(i) if forward => (i + 1) % n,
+                Some(i) => (i + n - 1) % n,
+                None if forward => found
+                    .iter()
+                    .position(|&f| self.shown_cell(f) > Some(key))
+                    .unwrap_or(0),
+                None => found
+                    .iter()
+                    .rposition(|&f| self.shown_cell(f) < Some(key))
+                    .unwrap_or(n - 1),
+            })
+        });
+        let at = at.unwrap_or(if forward { 0 } else { n - 1 });
+        self.go_to_found(Some(found[at]));
+    }
+
+    fn go_to_found(&mut self, cell: Option<(usize, usize)>) {
+        self.find.current = cell;
+        let Some((id, column)) = cell else {
+            return;
+        };
+        if self.cell_mode {
+            self.cell_focus = Some((id, column));
+            self.cell_anchor = Some((id, column));
+        } else {
+            self.selection.set(Some(id));
+        }
+        if let Some(pos) = self.shown_at(id) {
+            self.reveal(pos);
+        }
+        self.reveal_cell(id, column);
     }
 
     fn step_history(&mut self, redo: bool) -> Vec<CellEdited> {
@@ -2728,8 +2939,20 @@ impl TableView {
     /// editable and the text differs, emitting [`CellEdited`]. Returns whether it
     /// changed.
     fn replace_cell(&mut self, cx: &mut EventCx, id: usize, column: usize, text: &str) -> bool {
+        match self.change_cell(id, column, text) {
+            Some(edit) => {
+                cx.emit(edit);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// As [`TableView::replace_cell`], returning the edit instead of emitting it. The
+    /// change joins the pending undo step.
+    fn change_cell(&mut self, id: usize, column: usize, text: &str) -> Option<CellEdited> {
         if !self.columns[column].editable || self.groups[id] || self.data.cell(id, column) == text {
-            return false;
+            return None;
         }
         self.history.pending.push(CellChange {
             row: id,
@@ -2738,13 +2961,12 @@ impl TableView {
             after: text.to_owned(),
         });
         let stored = self.data.set_cell(id, column, text);
-        cx.emit(CellEdited {
+        Some(CellEdited {
             row: id,
             column,
             text: text.to_owned(),
             stored,
-        });
-        true
+        })
     }
 
     fn clear_cells(&mut self, cx: &mut EventCx) {
@@ -3619,6 +3841,36 @@ impl TableView {
                 for r in spans {
                     let r = Rect::new(rect.x + r.x, rect.y + r.y + 1.0, r.width, r.height - 2.0);
                     cx.rounded_rect(r, 3.0, mark, Border::default());
+                }
+            }
+        }
+        if plain && let Some((re, _)) = &self.find.search {
+            let current = self.find.current == Some((id, c));
+            let mark = if current { FOUND_CURRENT } else { FOUND };
+            let ranges = regex_matches(&text, re);
+            if shortened && !ranges.is_empty() {
+                // The match may be in the part cut off: mark the whole cell.
+                cx.rounded_rect(
+                    Rect::new(
+                        cell.x + 2.0,
+                        cell.y + 2.0,
+                        cell.width - 4.0,
+                        cell.height - 4.0,
+                    ),
+                    3.0,
+                    mark.with_alpha(mark.a * 0.6),
+                    Border::default(),
+                );
+            } else {
+                for range in ranges {
+                    let spans = cx
+                        .text_store()
+                        .selection_rects(layout, range.start, range.end);
+                    for r in spans {
+                        let r =
+                            Rect::new(rect.x + r.x, rect.y + r.y + 1.0, r.width, r.height - 2.0);
+                        cx.rounded_rect(r, 3.0, mark, Border::default());
+                    }
                 }
             }
         }
