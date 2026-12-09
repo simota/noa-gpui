@@ -569,7 +569,10 @@ impl TableColumn {
     }
 }
 
-/// Emitted when a header click sorts the rows (the table has already reordered them).
+/// Emitted when a header click sorts the rows (the table has already reordered them):
+/// the column clicked and its order. A Shift+click adds the column to the sort keys
+/// (or reverses it there) instead of sorting by it alone; [`TableView::sort_keys`]
+/// gives every key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortChanged {
     pub column: usize,
@@ -779,7 +782,8 @@ pub struct TableView {
     /// Displayed positions of the group rows, ascending.
     group_at: Vec<usize>,
     floats_group_rows: bool,
-    sort: Option<(usize, bool)>,
+    /// The sort keys, most significant first: (column, ascending).
+    sort: Vec<(usize, bool)>,
     /// Whether the table orders the rows itself when sorted (see
     /// [`TableView::sorts_rows`]).
     sorts_rows: bool,
@@ -804,6 +808,8 @@ pub struct TableView {
     /// the pointer (widget coordinates) and the time of the last scroll step.
     autoscroll: Option<(Point, f64)>,
     titles: Vec<CachedText>,
+    /// Each column's place among several sort keys ("2"), drawn by its arrow.
+    sort_ranks: Vec<CachedText>,
     press: Press,
     last_click: Option<(f64, usize)>,
     size: Size,
@@ -853,6 +859,7 @@ impl TableView {
         let mut table = Self {
             data: Box::new(data),
             titles: (0..columns.len()).map(|_| CachedText::default()).collect(),
+            sort_ranks: (0..columns.len()).map(|_| CachedText::default()).collect(),
             widths: columns.iter().map(|c| c.width).collect(),
             columns,
             families: None,
@@ -878,7 +885,7 @@ impl TableView {
             groups,
             group_at: Vec::new(),
             floats_group_rows: true,
-            sort: None,
+            sort: Vec::new(),
             sorts_rows: true,
             selection: Selection::new(SelectionMode::Multiple, rows),
             checkboxes: false,
@@ -1519,9 +1526,17 @@ impl TableView {
         &self.order
     }
 
-    /// The sorted column and whether it is ascending.
+    /// The sorted column and whether it is ascending: the first of
+    /// [`TableView::sort_keys`].
     pub fn sort_column(&self) -> Option<(usize, bool)> {
-        self.sort
+        self.sort.first().copied()
+    }
+
+    /// The columns the rows are sorted by, most significant first, each with whether it
+    /// is ascending. Rows equal in the first are ordered by the second, and so on. A
+    /// header click sorts by one column; a Shift+click adds one (see [`SortChanged`]).
+    pub fn sort_keys(&self) -> &[(usize, bool)] {
+        &self.sort
     }
 
     /// Selected data rows, ascending.
@@ -1652,7 +1667,6 @@ impl TableView {
         }
     }
 
-    /// Sort by `column` as a header click would, without emitting [`SortChanged`].
     /// Whether a click on a sortable header orders the rows (the default). Off, the
     /// header still shows the sort and [`SortChanged`] is emitted, but the rows stay in
     /// the data's order: for data sorted elsewhere, such as rows a server returns in
@@ -1688,14 +1702,55 @@ impl TableView {
         cx.request_paint();
     }
 
+    /// Sort by `column` alone as a header click would, without emitting
+    /// [`SortChanged`].
     pub fn sort_by(&mut self, cx: &mut UpdateCx, column: usize, ascending: bool) {
         if column < self.columns.len() {
-            self.sort = Some((column, ascending));
-            self.apply_sort();
-            self.refilter();
-            self.cells_reordered();
+            self.sort = vec![(column, ascending)];
+            self.resort();
             cx.request_paint();
         }
+    }
+
+    /// Sort by several columns, most significant first, each with whether it is
+    /// ascending, without emitting [`SortChanged`]. Columns out of range or that do not
+    /// sort ([`ColumnSort::None`]), and a column given again, are left out. With no key
+    /// left the table is no longer sorted and the rows go back to the data's order.
+    pub fn sort_by_keys(
+        &mut self,
+        cx: &mut UpdateCx,
+        keys: impl IntoIterator<Item = (usize, bool)>,
+    ) {
+        let mut sort: Vec<(usize, bool)> = Vec::new();
+        for (column, ascending) in keys {
+            let sortable = self
+                .columns
+                .get(column)
+                .is_some_and(|c| c.sort != ColumnSort::None);
+            if sortable && sort.iter().all(|&(c, _)| c != column) {
+                sort.push((column, ascending));
+            }
+        }
+        if sort.is_empty() {
+            if self.sort.is_empty() {
+                return;
+            }
+            self.sort.clear();
+            if self.sorts_rows {
+                self.all = (0..self.data.row_count()).collect();
+            }
+        } else {
+            self.sort = sort;
+        }
+        self.resort();
+        cx.request_paint();
+    }
+
+    /// Order the rows by the sort keys again and show them as the filter allows.
+    fn resort(&mut self) {
+        self.apply_sort();
+        self.refilter();
+        self.cells_reordered();
     }
 
     /// Show only the rows that contain each word of `query` (separated by spaces), in
@@ -2157,42 +2212,45 @@ impl TableView {
     }
 
     fn apply_sort(&mut self) {
-        let Some((column, ascending)) = self.sort else {
-            return;
-        };
-        if !self.sorts_rows {
+        if self.sort.is_empty() || !self.sorts_rows {
             return;
         }
         let data = &*self.data;
         let groups = &self.groups;
-        // Rows are sorted within their groups; group rows stay where they are.
-        let runs = self.all.split_mut(|&id| groups[id]);
-        match self.columns[column].sort {
-            ColumnSort::None => {}
-            ColumnSort::Text => {
-                let keys: Vec<String> = (0..data.row_count())
-                    .map(|r| data.cell(r, column).to_lowercase())
-                    .collect();
-                for run in runs {
-                    run.sort_by(|&a, &b| directed(keys[a].cmp(&keys[b]), ascending));
-                }
-            }
-            ColumnSort::Number => {
-                let keys: Vec<f64> = (0..data.row_count())
-                    .map(|r| data.sort_number(r, column).unwrap_or(f64::NAN))
-                    .collect();
-                for run in runs {
-                    run.sort_by(|&a, &b| {
-                        let (x, y) = (keys[a], keys[b]);
-                        match (x.is_nan(), y.is_nan()) {
-                            (true, true) => Ordering::Equal,
-                            (true, false) => Ordering::Greater,
-                            (false, true) => Ordering::Less,
-                            _ => directed(x.total_cmp(&y), ascending),
-                        }
-                    });
-                }
-            }
+        let rows = data.row_count();
+        // Each key's values, read once per row.
+        let keys: Vec<(SortValues, bool)> = self
+            .sort
+            .iter()
+            .filter_map(|&(column, ascending)| {
+                let values = match self.columns[column].sort {
+                    ColumnSort::None => return None,
+                    ColumnSort::Text => SortValues::Text(
+                        (0..rows)
+                            .map(|r| data.cell(r, column).to_lowercase())
+                            .collect(),
+                    ),
+                    ColumnSort::Number => SortValues::Number(
+                        (0..rows)
+                            .map(|r| data.sort_number(r, column).unwrap_or(f64::NAN))
+                            .collect(),
+                    ),
+                };
+                Some((values, ascending))
+            })
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        // Rows are sorted within their groups; group rows stay where they are. The sort
+        // is stable: rows equal in every key keep their order.
+        for run in self.all.split_mut(|&id| groups[id]) {
+            run.sort_by(|&a, &b| {
+                keys.iter()
+                    .map(|(values, ascending)| values.compare(a, b, *ascending))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(Ordering::Equal)
+            });
         }
     }
 
@@ -2863,7 +2921,7 @@ impl TableView {
         if n == 0 || self.columns.is_empty() {
             return true;
         }
-        let column = self.nearest_visible(self.sort.map_or(0, |(c, _)| c));
+        let column = self.nearest_visible(self.sort.first().map_or(0, |&(c, _)| c));
         let current = self.selection.lead_position(&self.order);
         // A refined search may stay on the current row; a new one moves past it.
         let start = match current {
@@ -3189,7 +3247,7 @@ impl TableView {
         self.all = rest;
         self.refilter();
         // A dragged order is no longer sorted by a column.
-        self.sort = None;
+        self.sort.clear();
         cx.emit(RowsMoved {
             rows: moving,
             to: at,
@@ -3201,12 +3259,27 @@ impl TableView {
         if self.columns[column].sort == ColumnSort::None {
             return;
         }
-        let ascending = match self.sort {
-            Some((c, asc)) if c == column => !asc,
-            _ => true,
+        let ascending = if cx.modifiers().shift {
+            // Add the column as the least significant key, or reverse it where it is.
+            match self.sort.iter_mut().find(|(c, _)| *c == column) {
+                Some(key) => {
+                    key.1 = !key.1;
+                    key.1
+                }
+                None => {
+                    self.sort.push((column, true));
+                    true
+                }
+            }
+        } else {
+            let ascending = match self.sort.as_slice() {
+                [(c, asc)] if *c == column => !asc,
+                _ => true,
+            };
+            self.sort = vec![(column, ascending)];
+            ascending
         };
         let cells = self.selected_cells();
-        self.sort = Some((column, ascending));
         self.apply_sort();
         self.refilter();
         if let Some(pos) = self.selection.lead_position(&self.order) {
@@ -3840,6 +3913,33 @@ fn directed(order: Ordering, ascending: bool) -> Ordering {
     if ascending { order } else { order.reverse() }
 }
 
+/// One sort key's values for every data row.
+enum SortValues {
+    /// Lowercased cell texts.
+    Text(Vec<String>),
+    /// [`TableData::sort_number`]s, NaN for cells without one.
+    Number(Vec<f64>),
+}
+
+impl SortValues {
+    /// The order of data rows `a` and `b`. Cells without a number go last whichever way
+    /// the column is sorted.
+    fn compare(&self, a: usize, b: usize, ascending: bool) -> Ordering {
+        match self {
+            SortValues::Text(keys) => directed(keys[a].cmp(&keys[b]), ascending),
+            SortValues::Number(keys) => {
+                let (x, y) = (keys[a], keys[b]);
+                match (x.is_nan(), y.is_nan()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    _ => directed(x.total_cmp(&y), ascending),
+                }
+            }
+        }
+    }
+}
+
 /// Background of a selected row: the accent while the view has focus, gray otherwise.
 pub(crate) fn selection_fill(cx: &PaintCx, focused: bool) -> (noa_gpui_scene::Color, Role) {
     if focused {
@@ -3886,8 +3986,8 @@ struct CellColors {
 }
 
 impl Widget for TableView {
-    /// The widths of the columns the user resized, the sort order and the columns
-    /// hidden: `columns:4;widths:0=120,2=88.5;sort:1,desc;hidden:3`. Restored only into
+    /// The widths of the columns the user resized, the sort keys and the columns
+    /// hidden: `columns:4;widths:0=120,2=88.5;sort:1,desc,0,asc;hidden:3`. Restored only into
     /// a table with the same number of columns. The hidden columns are recorded only
     /// when they differ from those the app hid (`hidden:` with none when every column
     /// is shown).
@@ -3896,7 +3996,7 @@ impl Widget for TableView {
             .filter(|&c| self.columns[c].resized)
             .collect();
         let shown_changed = self.columns.iter().any(|c| c.hidden != c.hidden_at_start);
-        if resized.is_empty() && self.sort.is_none() && !shown_changed {
+        if resized.is_empty() && self.sort.is_empty() && !shown_changed {
             return None;
         }
         let mut out = format!("columns:{}", self.columns.len());
@@ -3910,9 +4010,16 @@ impl Widget for TableView {
                 view_state::push_number(&mut out, self.columns[c].width);
             }
         }
-        if let Some((column, ascending)) = self.sort {
-            let order = if ascending { "asc" } else { "desc" };
-            out.push_str(&format!(";sort:{column},{order}"));
+        if !self.sort.is_empty() {
+            let keys: Vec<String> = self
+                .sort
+                .iter()
+                .map(|&(column, ascending)| {
+                    format!("{column},{}", if ascending { "asc" } else { "desc" })
+                })
+                .collect();
+            out.push_str(";sort:");
+            out.push_str(&keys.join(","));
         }
         if shown_changed {
             let hidden: Vec<String> = (0..self.columns.len())
@@ -3946,18 +4053,22 @@ impl Widget for TableView {
                 }
             }
         }
-        if let Some((column, order)) =
-            view_state::field(state, "sort").and_then(|s| s.split_once(','))
-            && let Ok(column) = column.trim().parse::<usize>()
-            && self
-                .columns
-                .get(column)
-                .is_some_and(|c| c.sort != ColumnSort::None)
-        {
-            match order.trim() {
-                "asc" => self.sort_by(cx, column, true),
-                "desc" => self.sort_by(cx, column, false),
-                _ => {}
+        if let Some(sort) = view_state::field(state, "sort") {
+            // Pairs of column and order; a pair that does not read is passed over.
+            let parts: Vec<&str> = sort.split(',').map(str::trim).collect();
+            let keys: Vec<(usize, bool)> = parts
+                .chunks(2)
+                .filter_map(|pair| {
+                    let column = pair.first()?.parse::<usize>().ok()?;
+                    match *pair.get(1)? {
+                        "asc" => Some((column, true)),
+                        "desc" => Some((column, false)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            if !keys.is_empty() {
+                self.sort_by_keys(cx, keys);
             }
         }
         // State saved before columns could be hidden has no `hidden` field: the
@@ -4298,8 +4409,23 @@ impl Widget for TableView {
                         Cow::Borrowed(title.as_str())
                     };
                     let size = self.titles[c].shape(cx.text_store(), &title, title_style, None);
-                    let sorted = self.sort.filter(|&(s, _)| s == c);
-                    let arrow = if sorted.is_some() { 14.0 } else { 0.0 };
+                    let rank = self.sort.iter().position(|&(s, _)| s == c);
+                    let sorted = rank.map(|r| self.sort[r]);
+                    // With several keys, each sorted column says which key it is.
+                    let rank_size = match rank.filter(|_| self.sort.len() > 1) {
+                        Some(r) => {
+                            let style = TextStyle::new(9.0).weight(600);
+                            let label = (r + 1).to_string();
+                            Some(self.sort_ranks[c].shape(cx.text_store(), &label, style, None))
+                        }
+                        None => None,
+                    };
+                    let rank_width = rank_size.map_or(0.0, |s| s.width + 2.0);
+                    let arrow = if sorted.is_some() {
+                        14.0 + rank_width
+                    } else {
+                        0.0
+                    };
                     let room = right - left - 2.0 * self.cell_pad - arrow;
                     let x = match self.columns[c].align {
                         ColumnAlign::Leading => left + self.cell_pad,
@@ -4338,6 +4464,16 @@ impl Widget for TableView {
                             Direction::Down
                         };
                         cx.chevron(r, direction, 1.5, muted);
+                        if let (Some(size), Some(layout)) = (rank_size, self.sort_ranks[c].layout())
+                        {
+                            let at = Rect::new(
+                                r.x - 2.0 - size.width,
+                                (TABLE_HEADER - size.height) / 2.0,
+                                size.width,
+                                size.height,
+                            );
+                            cx.text(at, layout, muted);
+                        }
                     }
                     cx.fill_rect(Rect::new(right - 0.5, 6.0, 1.0, TABLE_HEADER - 12.0), line);
                 }
@@ -4826,7 +4962,7 @@ impl Widget for TableView {
         self.editor.removed(text);
         self.cells.release(text);
         self.number_mark.release(text);
-        for title in &mut self.titles {
+        for title in self.titles.iter_mut().chain(&mut self.sort_ranks) {
             title.release(text);
         }
     }

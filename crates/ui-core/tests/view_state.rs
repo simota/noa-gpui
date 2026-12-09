@@ -206,6 +206,38 @@ fn a_table_gets_back_the_widths_the_user_dragged_and_its_sort() {
 }
 
 #[test]
+fn a_table_gets_back_every_sort_key_and_reads_the_single_key_of_older_state() {
+    let mut h = Harness::new();
+    let t = h.add(table());
+    h.tree.set_autosave_name(t, "files");
+    h.tree.update::<TableView, _>(t, |view, cx| {
+        view.sort_by_keys(cx, [(1, false), (0, true)]);
+    });
+    let saved = h.saved();
+    assert_eq!(saved.get("files"), Some("columns:3;sort:1,desc,0,asc"));
+
+    let mut next = Harness::new();
+    next.tree.restore_view_state(saved);
+    let t = next.add(table());
+    next.tree.set_autosave_name(t, "files");
+    next.prepare();
+    let view = next.tree.get::<TableView>(t).unwrap();
+    assert_eq!(view.sort_keys(), [(1, false), (0, true)]);
+
+    // A pair that does not read is passed over; the others still sort.
+    let mut odd = Harness::new();
+    odd.tree.restore_view_state(ViewState::from_iter([(
+        "files".to_string(),
+        "columns:3;sort:1,sideways,0,desc,2".to_string(),
+    )]));
+    let t = odd.add(table());
+    odd.tree.set_autosave_name(t, "files");
+    odd.prepare();
+    let view = odd.tree.get::<TableView>(t).unwrap();
+    assert_eq!(view.sort_keys(), [(0, false)]);
+}
+
+#[test]
 fn a_table_whose_columns_changed_ignores_the_saved_state() {
     let mut state = ViewState::new();
     state.set("files", "columns:2;widths:0=300;sort:1,asc");

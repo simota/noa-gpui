@@ -502,13 +502,19 @@ struct TableDemo {
 impl TableDemo {
     fn describe(&self, cx: &DemoCx) -> String {
         let table = cx.tree.get::<TableView>(self.table).unwrap();
-        let sort = match table.sort_column() {
-            Some((c, asc)) => format!(
-                " · sorted by {} {}",
-                table.columns()[c].title(),
-                if asc { "↑" } else { "↓" }
-            ),
-            None => String::new(),
+        // Every sort key: a Shift+click on a header adds one.
+        let keys: Vec<String> = table
+            .sort_keys()
+            .iter()
+            .map(|&(c, asc)| {
+                let arrow = if asc { "↑" } else { "↓" };
+                format!("{} {arrow}", table.columns()[c].title())
+            })
+            .collect();
+        let sort = if keys.is_empty() {
+            String::new()
+        } else {
+            format!(" · sorted by {}", keys.join(", then "))
         };
         let rows = if table.is_filtered() {
             format!(
@@ -611,7 +617,8 @@ impl Demo for TableDemo {
 fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "TableView::new(columns, data) · TableColumn::new(..).sort(ColumnSort::Number) · \
-         .set_filter_text(query) · .column_chooser(true): right-click the header",
+         Shift+click a header to sort by it too (.sort_keys()) · .set_filter_text(query) · \
+         .column_chooser(true): right-click the header",
         720.0,
     );
     let search = kit.tree.insert(
