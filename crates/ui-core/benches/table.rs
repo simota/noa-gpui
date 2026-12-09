@@ -6,6 +6,7 @@
 //! ```sh
 //! cargo bench -p noa-gpui-core --bench table
 //! BENCH_ROWS=1000000 cargo bench -p noa-gpui-core --bench table
+//! BENCH_ROWS=10000000 cargo bench -p noa-gpui-core --bench table
 //! ```
 
 use std::borrow::Cow;
@@ -186,6 +187,11 @@ fn main() {
     }));
     let selected = tree.get::<TableView>(table).unwrap().selected_count();
     assert_eq!(selected, 1, "the last frame clicked one row");
+    key(&mut tree, &mut text, Key::Char('a'), cmd);
+    let selected = tree.get::<TableView>(table).unwrap().selected_count();
+    assert_eq!(selected, rows, "Cmd+A selected every row");
+    assert!(tree.get::<TableView>(table).unwrap().is_selected(rows - 1));
+    click(&mut tree, &mut text, on_row(3), Modifiers::default());
 
     // Sorting rereads every row: reported, but not a per-frame interaction.
     let started = Instant::now();
@@ -200,6 +206,23 @@ fn main() {
         "sort by Size: {:.1} ms (once per header click, not per frame)",
         started.elapsed().as_secs_f64() * 1000.0
     );
+
+    // Text columns: names that share their first 8 bytes in runs of 1,000, and kinds
+    // with only 4 values (every comparison a tie of whole texts).
+    for (column, x) in [("Name", 100.0), ("Kind", 600.0)] {
+        let started = Instant::now();
+        click(
+            &mut tree,
+            &mut text,
+            Point::new(x, 14.0),
+            Modifiers::default(),
+        );
+        tree.prepare(VIEWPORT, &mut text);
+        println!(
+            "sort by {column}: {:.1} ms (once per header click, not per frame)",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
 
     // Filtering also rereads every row, once per change of the search text.
     for query in ["image", "file 0042", ""] {
