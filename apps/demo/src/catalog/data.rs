@@ -1395,12 +1395,21 @@ impl Demo for GridDemo {
                 .tree
                 .update::<TableView, _>(self.grid, |t, _| t.take_find_edits())
                 .unwrap_or_default();
-            if !edits.is_empty() {
-                for edit in &edits {
-                    self.rows[edit.row][edit.column].clone_from(&edit.text);
-                }
-                let region = self.region;
+            for edit in &edits {
+                self.rows[edit.row][edit.column].clone_from(&edit.text);
+            }
+            // Going to a match moves the focus without CellSelectionChanged: the chart
+            // follows the region of the cell found.
+            let focused = cx
+                .tree
+                .get::<TableView>(self.grid)
+                .and_then(TableView::focused_cell)
+                .map(|(row, _)| row);
+            let region = focused.unwrap_or(self.region);
+            if !edits.is_empty() || region != self.region {
                 self.show_region(cx, region);
+            }
+            if !edits.is_empty() {
                 let cells = if edits.len() == 1 { "cell" } else { "cells" };
                 set_status(
                     cx,

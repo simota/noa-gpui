@@ -2019,6 +2019,51 @@ mod tests {
         let series = &catalog.tree.get::<Chart>(chart).unwrap().series_list()[0];
         assert_eq!(series.values[0], 999.0);
 
+        // A match in another region takes the chart there.
+        let north = catalog.tree.get::<Chart>(chart).unwrap().series_list()[0]
+            .name
+            .clone();
+        // Back to the find field, and a query for another region.
+        let shift_tab = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers: shift_tab,
+            },
+            &mut text,
+        );
+        let select_all = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Char('a'),
+                modifiers: select_all,
+            },
+            &mut text,
+        );
+        catalog.dispatch(Event::Text("South".into()), &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        let table = catalog.tree.get::<TableView>(grid).unwrap();
+        let (row, _) = table.focused_cell().unwrap();
+        let series = &catalog.tree.get::<Chart>(chart).unwrap().series_list()[0];
+        assert_ne!(series.name, north);
+        assert_eq!(
+            series.name,
+            table
+                .export_text(TableText::Csv)
+                .lines()
+                .nth(row + 1)
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap()
+        );
+
         // Escape closes the bar and gives the grid the focus back, marks cleared.
         key(&mut catalog, &mut text, Key::Escape, false);
         assert!(catalog.tree.is_hidden(bar));
