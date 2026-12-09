@@ -681,3 +681,66 @@ fn a_scroll_view_reopens_at_the_place_it_was_scrolled_to_within_its_content() {
     next.prepare();
     assert_eq!(next.tree.get::<ScrollView>(s).unwrap().offset(), 800.0);
 }
+
+#[test]
+fn a_table_gets_back_the_order_the_user_dragged_its_columns_into() {
+    let mut h = Harness::new();
+    let t = h.add(table().reorderable_columns(true));
+    h.tree.set_autosave_name(t, "files");
+    // Drag "Name" (0..160) past the middle of "Kind" (260..500, flexible).
+    let r = h.rect(t);
+    let name = Point::new(r.x + 60.0, r.y + TABLE_HEADER / 2.0);
+    h.drag(name, Point::new(r.x + 400.0, name.y));
+    let view = h.tree.get::<TableView>(t).unwrap();
+    assert_eq!(view.column_order(), [1, 2, 0]);
+    assert_eq!(view.sort_column(), None, "a drag does not sort");
+    assert_eq!(
+        h.tree.view_state().get("files"),
+        Some("columns:3;order:1,2,0")
+    );
+
+    let saved = h.saved();
+    let mut next = Harness::new();
+    next.tree.restore_view_state(saved);
+    let t = next.add(table().reorderable_columns(true));
+    next.tree.set_autosave_name(t, "files");
+    let view = next.tree.get::<TableView>(t).unwrap();
+    assert_eq!(view.column_order(), [1, 2, 0]);
+    assert_eq!(view.visible_columns(), [1, 2, 0]);
+    // Restored, the order shows: "Size" is the first header now.
+    let r = next.rect(t);
+    next.click(Point::new(r.x + 50.0, r.y + TABLE_HEADER / 2.0));
+    let view = next.tree.get::<TableView>(t).unwrap();
+    assert_eq!(view.sort_column(), Some((1, true)));
+
+    // Moving every column back records nothing about the order.
+    next.tree.update::<TableView, _>(t, |table, cx| {
+        assert!(table.move_column(cx, 0, 0));
+        assert_eq!(table.column_order(), [0, 1, 2]);
+        assert!(!table.move_column(cx, 2, 9), "already last");
+    });
+    assert_eq!(
+        next.tree.view_state().get("files"),
+        Some("columns:3;sort:1,asc")
+    );
+}
+
+#[test]
+fn a_table_keeps_the_apps_order_for_state_without_one_or_with_a_broken_one() {
+    for state in [
+        "columns:3;sort:0,asc",
+        "columns:3;order:0,0,1",
+        "columns:3;order:2,1",
+        "columns:3;order:3,1,0",
+        "columns:3;order:a,b,c",
+    ] {
+        let mut saved = ViewState::default();
+        saved.set("files", state);
+        let mut h = Harness::new();
+        h.tree.restore_view_state(saved);
+        let t = h.add(table().reorderable_columns(true));
+        h.tree.set_autosave_name(t, "files");
+        let view = h.tree.get::<TableView>(t).unwrap();
+        assert_eq!(view.column_order(), [0, 1, 2], "{state}");
+    }
+}

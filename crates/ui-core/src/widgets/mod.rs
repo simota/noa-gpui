@@ -157,10 +157,10 @@ pub use stepper::{REPEAT_DELAY, REPEAT_INTERVAL, Stepper};
 pub use svg_icon::{Icon, SvgIcon};
 pub use table::{
     CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook, CellMenuChosen,
-    CellRange, CellSelectionChanged, CellSummary, ColumnAlign, ColumnResized, ColumnSort,
-    ColumnVisibilityChanged, GroupActionClicked, GroupRowClicked, RowActivated, RowSeparator,
-    RowsMoved, SortChanged, TABLE_CELL_PADDING, TABLE_CHECK_COLUMN, TABLE_HEADER, TABLE_ROW,
-    TableColumn, TableData, TableView,
+    CellRange, CellSelectionChanged, CellSummary, ColumnAlign, ColumnMoved, ColumnResized,
+    ColumnSort, ColumnVisibilityChanged, GroupActionClicked, GroupRowClicked, RowActivated,
+    RowSeparator, RowsMoved, SortChanged, TABLE_CELL_PADDING, TABLE_CHECK_COLUMN, TABLE_HEADER,
+    TABLE_ROW, TableColumn, TableData, TableView,
 };
 pub use terminal::{Terminal, TerminalInput};
 pub use text_area::TextArea;
