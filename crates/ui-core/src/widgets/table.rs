@@ -2602,12 +2602,16 @@ impl TableView {
         // Rows are sorted within their groups; group rows stay where they are. The sort
         // is stable: rows equal in every key keep their order.
         for run in self.all.split_mut(|&id| groups[id]) {
-            run.sort_by(|&a, &b| {
-                keys.iter()
-                    .map(|(values, ascending)| values.compare(a, b, *ascending))
-                    .find(|o| o.is_ne())
-                    .unwrap_or(Ordering::Equal)
-            });
+            match keys.as_slice() {
+                // One key, the common case, without the walk over the keys.
+                [(values, ascending)] => run.sort_by(|&a, &b| values.compare(a, b, *ascending)),
+                _ => run.sort_by(|&a, &b| {
+                    keys.iter()
+                        .map(|(values, ascending)| values.compare(a, b, *ascending))
+                        .find(|o| o.is_ne())
+                        .unwrap_or(Ordering::Equal)
+                }),
+            }
         }
     }
 
