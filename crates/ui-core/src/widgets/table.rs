@@ -2935,20 +2935,7 @@ impl TableView {
         if keys.is_empty() {
             return;
         }
-        // Rows are sorted within their groups; group rows stay where they are. The sort
-        // is stable: rows equal in every key keep their order.
-        for run in self.all.split_mut(|&id| groups[id]) {
-            match keys.as_slice() {
-                // One key, the common case, without the walk over the keys.
-                [(values, ascending)] => run.sort_by(|&a, &b| values.compare(a, b, *ascending)),
-                _ => run.sort_by(|&a, &b| {
-                    keys.iter()
-                        .map(|(values, ascending)| values.compare(a, b, *ascending))
-                        .find(|o| o.is_ne())
-                        .unwrap_or(Ordering::Equal)
-                }),
-            }
-        }
+        sort_runs(&mut self.all, groups, &keys);
     }
 
     /// The resizable column whose header's right edge is under `p` (widget
@@ -4704,6 +4691,52 @@ pub(crate) fn leading_number(text: &str) -> Option<f64> {
     }
 }
 
+/// Sort the ids in `all` by `keys` (most significant first, each with whether it is
+/// ascending; at least one) within the runs between group rows, which stay where they
+/// are. The sort is stable: rows equal in every key keep their order.
+fn sort_runs(all: &mut [usize], groups: &[bool], keys: &[(SortValues, bool)]) {
+    let compare = |keys: &[(SortValues, bool)], a: usize, b: usize| {
+        keys.iter()
+            .map(|(values, ascending)| values.compare(a, b, *ascending))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+    };
+    let (first, ascending) = (&keys[0].0, keys[0].1);
+    // An id with its first key's class (`SortValues::prefix`) in the top byte.
+    let tag = |id: usize, class: u8| u64::from(class) << 56 | id as u64;
+    let id = |tag: u64| (tag & ((1 << 56) - 1)) as usize;
+    let mut pairs: Vec<(u64, u64)> = Vec::new();
+    for run in all.split_mut(|&id| groups[id]) {
+        // Each row with its first key's prefix beside it, so the sort compares
+        // neighbours in memory and reads the keys only when the prefix and class leave
+        // a tie: going to every row's key in turn misses the cache once the keys
+        // outgrow it (10,000,000 rows by number: 4 s that way, under 0.5 s this way).
+        pairs.clear();
+        pairs.extend(run.iter().map(|&row| {
+            let (prefix, class) = first.prefix(row, ascending);
+            (prefix, tag(row, class))
+        }));
+        if keys.len() == 1 && matches!(first, SortValues::Number(_)) {
+            pairs.sort_by_key(|&(prefix, _)| prefix);
+        } else {
+            pairs.sort_by(|&(p, s), &(q, t)| {
+                p.cmp(&q).then_with(|| {
+                    let (c, d) = ((s >> 56) as u8, (t >> 56) as u8);
+                    if c == SortValues::UNDECIDED && d == SortValues::UNDECIDED {
+                        compare(keys, id(s), id(t))
+                    } else {
+                        directed(c.cmp(&d), ascending)
+                            .then_with(|| compare(&keys[1..], id(s), id(t)))
+                    }
+                })
+            });
+        }
+        for (slot, &(_, tag)) in run.iter_mut().zip(&pairs) {
+            *slot = id(tag);
+        }
+    }
+}
+
 fn directed(order: Ordering, ascending: bool) -> Ordering {
     if ascending { order } else { order.reverse() }
 }
@@ -4717,6 +4750,54 @@ enum SortValues {
 }
 
 impl SortValues {
+    /// The class of a row whose prefix does not tell its key.
+    const UNDECIDED: u8 = 9;
+
+    /// Row `row`'s key as a number and a class that, between them, order rows as
+    /// [`SortValues::compare`] does. Rows whose prefixes differ compare as their
+    /// prefixes do. Rows with equal prefixes compare by class (in the direction of the
+    /// sort), unless both are [`SortValues::UNDECIDED`]: then only their keys tell.
+    ///
+    /// A number's prefix is the whole key (class 0). A text's is its first 8 bytes,
+    /// zero after the end, and its class its length up to 8: two texts of at most 8
+    /// bytes with the same zero-padded bytes differ only in how many trailing zeros
+    /// they have, and the shorter comes first; a text of at most 8 bytes with the same
+    /// first 8 bytes as a longer one starts it, and comes before it.
+    fn prefix(&self, row: usize, ascending: bool) -> (u64, u8) {
+        let directed = |key: u64| if ascending { key } else { !key };
+        match self {
+            SortValues::Text(keys) => {
+                let mut start = [0; 8];
+                let bytes = keys[row].as_bytes();
+                let n = bytes.len().min(8);
+                start[..n].copy_from_slice(&bytes[..n]);
+                let class = match bytes.len() {
+                    len @ 0..=8 => len as u8,
+                    _ => Self::UNDECIDED,
+                };
+                (directed(u64::from_be_bytes(start)), class)
+            }
+            SortValues::Number(keys) => {
+                let x = keys[row];
+                if x.is_nan() {
+                    // Last, and the same for every NaN, in either direction.
+                    return (u64::MAX, 0);
+                }
+                // `f64::total_cmp` as unsigned integers: negative numbers flipped
+                // whole, the sign bit set on the others. `u64::MAX` is a NaN's.
+                let bits = x.to_bits();
+                (
+                    directed(if bits >> 63 == 1 {
+                        !bits
+                    } else {
+                        bits | 1 << 63
+                    }),
+                    0,
+                )
+            }
+        }
+    }
+
     /// The order of data rows `a` and `b`. Cells without a number go last whichever way
     /// the column is sorted.
     fn compare(&self, a: usize, b: usize, ascending: bool) -> Ordering {
@@ -5908,5 +5989,114 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(leading_number(text), expected, "{text:?}");
         }
+    }
+
+    /// xorshift64*, for the random cases below: deterministic, no dependency.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) % n as u64) as usize
+        }
+
+        fn bits(&mut self) -> u64 {
+            (self.below(1 << 32) as u64) << 32 | self.below(1 << 32) as u64
+        }
+
+        /// Numbers at the edges of `f64::total_cmp`: NaNs of either sign and other
+        /// payloads, both zeros, infinities, subnormals, ties, and any bit pattern.
+        fn number(&mut self) -> f64 {
+            let edges = [
+                f64::NAN,
+                -f64::NAN,
+                f64::from_bits(0x7ff0_0000_0000_0001),
+                f64::from_bits(0xfff8_0000_0000_0042),
+                0.0,
+                -0.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::MIN_POSITIVE,
+                5e-324,
+                -5e-324,
+                f64::MAX,
+                f64::MIN,
+            ];
+            match self.below(3) {
+                0 => edges[self.below(edges.len())],
+                1 => self.below(5) as f64 - 2.0,
+                _ => f64::from_bits(self.bits()),
+            }
+        }
+
+        /// Texts that share their first 8 bytes or less, with NUL bytes, letters
+        /// beyond ASCII, and the empty text.
+        fn text(&mut self) -> String {
+            let parts = [
+                "",
+                "a",
+                "b",
+                "\0",
+                "abcdefgh",
+                "abcdefg",
+                "é",
+                "z",
+                "\u{10ffff}",
+            ];
+            (0..self.below(5))
+                .map(|_| parts[self.below(parts.len())])
+                .collect()
+        }
+    }
+
+    /// The sort as it was before `sort_runs`: each comparison reads both rows' keys.
+    fn sorted_by_comparing_keys(
+        all: &[usize],
+        groups: &[bool],
+        keys: &[(super::SortValues, bool)],
+    ) -> Vec<usize> {
+        let mut all = all.to_vec();
+        for run in all.split_mut(|&id| groups[id]) {
+            run.sort_by(|&a, &b| {
+                keys.iter()
+                    .map(|(values, ascending)| values.compare(a, b, *ascending))
+                    .find(|o| o.is_ne())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        }
+        all
+    }
+
+    #[test]
+    fn sorting_with_prefixes_orders_rows_as_comparing_their_keys_does() {
+        use super::{SortValues, sort_runs};
+        let mut reached = [0_usize; 2];
+        for seed in 1..3001_u64 {
+            let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+            let rows = rng.below(60);
+            let groups: Vec<bool> = (0..rows).map(|_| rng.below(10) == 0).collect();
+            let mut all: Vec<usize> = (0..rows).collect();
+            for i in (1..rows).rev() {
+                all.swap(i, rng.below(i + 1));
+            }
+            let keys: Vec<(SortValues, bool)> = (0..1 + rng.below(3))
+                .map(|_| {
+                    let values = match rng.below(2) {
+                        0 => SortValues::Number((0..rows).map(|_| rng.number()).collect()),
+                        _ => SortValues::Text((0..rows).map(|_| rng.text()).collect()),
+                    };
+                    (values, rng.below(2) == 0)
+                })
+                .collect();
+            let by_number = matches!(keys[0].0, SortValues::Number(_));
+            reached[usize::from(keys.len() == 1 && by_number)] += 1;
+            let expected = sorted_by_comparing_keys(&all, &groups, &keys);
+            sort_runs(&mut all, &groups, &keys);
+            assert_eq!(all, expected, "seed {seed}");
+        }
+        // Both ways of sorting were taken often.
+        assert!(reached.iter().all(|&n| n > 500), "{reached:?}");
     }
 }

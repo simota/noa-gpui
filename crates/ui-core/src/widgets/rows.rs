@@ -31,15 +31,19 @@ pub struct RowSelectionChanged {
 /// Selected ids (rows of the data, independent of the order they are shown in).
 ///
 /// Positions are indices into the displayed order, passed in as `order` (`order[pos]`
-/// is the id shown at `pos`). Selecting everything or a range touches only those ids,
-/// so it stays cheap with 100,000 rows.
+/// is the id shown at `pos`). Selecting a range touches only those ids, and selecting
+/// every id (Cmd+A with nothing hidden) and clearing that touch none, so both stay
+/// cheap with 10,000,000 rows.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Selection {
     pub mode: SelectionMode,
+    /// An id is selected when its mark differs from `inverted`: marks are the selected
+    /// ids, or, after every id was selected, the ids unselected since.
     marks: Vec<bool>,
+    inverted: bool,
     count: usize,
-    /// Every marked id is in `touched.0..touched.1` (empty: none is), so clearing a
-    /// selection of a few rows of 100,000 does not go through them all.
+    /// Every id marked `true` is in `touched.0..touched.1` (empty: none is), so
+    /// clearing a selection of a few rows of 100,000 does not go through them all.
     touched: (usize, usize),
     /// Where a Shift range starts (an id).
     anchor: Option<usize>,
@@ -62,13 +66,22 @@ impl Selection {
 
     /// Grow or shrink to `len` ids, dropping selected ids past the end.
     pub fn resize(&mut self, len: usize) {
-        if len < self.marks.len() {
+        let old = self.marks.len();
+        if len < old {
             let (start, end) = self.touched;
-            let gone = start.max(len)..end.max(len);
-            self.count -= self.marks[gone].iter().filter(|&&m| m).count();
+            self.count -= if self.inverted {
+                self.marks[len..].iter().filter(|&&m| !m).count()
+            } else {
+                let gone = start.max(len)..end.max(len);
+                self.marks[gone].iter().filter(|&&m| m).count()
+            };
             self.touched = (start.min(len), end.min(len));
         }
-        self.marks.resize(len, false);
+        // New ids come unselected: marked `true` when the marks are inverted.
+        self.marks.resize(len, self.inverted);
+        if self.inverted && len > old {
+            self.touch(old..len);
+        }
         if self.lead.is_some_and(|id| id >= len) {
             self.lead = None;
         }
@@ -78,7 +91,7 @@ impl Selection {
     }
 
     pub fn is_selected(&self, id: usize) -> bool {
-        self.marks.get(id).copied().unwrap_or(false)
+        self.marks.get(id).is_some_and(|&m| m != self.inverted)
     }
 
     pub fn count(&self) -> usize {
@@ -89,6 +102,11 @@ impl Selection {
     pub fn ids(&self) -> Vec<usize> {
         if self.count == 0 {
             return Vec::new();
+        }
+        if self.inverted {
+            return (0..self.marks.len())
+                .filter(|&id| !self.marks[id])
+                .collect();
         }
         let (start, end) = self.touched;
         (start..end).filter(|&id| self.marks[id]).collect()
@@ -102,15 +120,18 @@ impl Selection {
     }
 
     fn mark(&mut self, id: usize, on: bool) {
+        let want = on != self.inverted;
         if let Some(m) = self.marks.get_mut(id)
-            && *m != on
+            && *m != want
         {
-            *m = on;
+            *m = want;
             if on {
                 self.count += 1;
-                self.touch(id..id + 1);
             } else {
                 self.count -= 1;
+            }
+            if want {
+                self.touch(id..id + 1);
             }
         }
     }
@@ -118,6 +139,18 @@ impl Selection {
     /// Mark `ids`, widening the touched span once rather than for each id: to just
     /// those ids when there are a few, to every id otherwise.
     fn mark_all(&mut self, ids: &[usize]) {
+        if self.inverted {
+            // Selecting clears marks: the touched span stays as it is.
+            for &id in ids {
+                if let Some(m) = self.marks.get_mut(id)
+                    && *m
+                {
+                    *m = false;
+                    self.count += 1;
+                }
+            }
+            return;
+        }
         let len = self.marks.len();
         let valid = ids.iter().copied().filter(|&id| id < len);
         match (ids.len() <= 64).then(|| valid.clone().min().zip(valid.max())) {
@@ -151,6 +184,7 @@ impl Selection {
         let ids: Vec<usize> = self.ids().into_iter().filter_map(new).collect();
         let (anchor, lead) = (self.anchor.and_then(new), self.lead.and_then(new));
         self.marks = vec![false; len];
+        self.inverted = false;
         self.count = 0;
         self.touched = (0, 0);
         self.mark_all(&ids);
@@ -166,8 +200,12 @@ impl Selection {
     /// Unselect the ids `keep` refuses, and forget an anchor or lead it refuses.
     pub fn retain(&mut self, keep: impl Fn(usize) -> bool) {
         if self.count > 0 {
-            for id in self.touched.0..self.touched.1 {
-                if self.marks[id] && !keep(id) {
+            let ids = match self.inverted {
+                true => 0..self.marks.len(),
+                false => self.touched.0..self.touched.1,
+            };
+            for id in ids {
+                if self.is_selected(id) && !keep(id) {
                     self.mark(id, false);
                 }
             }
@@ -181,10 +219,11 @@ impl Selection {
     }
 
     pub fn clear(&mut self) {
-        if self.count > 0 {
+        if self.count > 0 || self.inverted {
             let (start, end) = self.touched;
             self.marks[start..end].fill(false);
             self.count = 0;
+            self.inverted = false;
         }
         self.touched = (0, 0);
     }
@@ -319,7 +358,17 @@ impl Selection {
         if self.mode != SelectionMode::Multiple || self.count == order.len() {
             return false;
         }
-        self.mark_all(order);
+        if order.len() == self.marks.len() {
+            // `order` holds each id once, so it is every id: invert the marks instead
+            // of setting one for each.
+            let (start, end) = self.touched;
+            self.marks[start..end].fill(false);
+            self.touched = (0, 0);
+            self.inverted = true;
+            self.count = order.len();
+        } else {
+            self.mark_all(order);
+        }
         if self.anchor.is_none() {
             self.anchor = order.first().copied();
             self.lead = self.anchor;
@@ -658,6 +707,9 @@ impl<K: Hash + Eq + Copy> TextCache<K> {
         self.end(store);
     }
 }
+
+#[cfg(test)]
+mod selection_model;
 
 #[cfg(test)]
 mod tests {
