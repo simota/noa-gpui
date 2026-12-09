@@ -168,6 +168,7 @@ impl Harness {
         self.dispatch(Event::Wheel {
             pos,
             delta: Point::new(0.0, dy),
+            glide: false,
         });
     }
 

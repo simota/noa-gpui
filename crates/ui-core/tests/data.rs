@@ -125,8 +125,14 @@ impl Harness {
     }
 
     fn wheel(&mut self, pos: Point, delta: Point) {
-        self.tree
-            .dispatch(Event::Wheel { pos, delta }, &mut self.text);
+        self.tree.dispatch(
+            Event::Wheel {
+                pos,
+                delta,
+                glide: false,
+            },
+            &mut self.text,
+        );
         self.prepare();
     }
 

@@ -123,8 +123,17 @@ impl Harness {
     }
 
     fn wheel(&mut self, pos: Point, delta: Point) {
+        self.scroll(pos, delta, false);
+    }
+
+    /// Wheel input from a touchpad whose system sends no momentum of its own.
+    fn flick(&mut self, pos: Point, delta: Point) {
+        self.scroll(pos, delta, true);
+    }
+
+    fn scroll(&mut self, pos: Point, delta: Point, glide: bool) {
         self.tree
-            .dispatch(Event::Wheel { pos, delta }, &mut self.text);
+            .dispatch(Event::Wheel { pos, delta, glide }, &mut self.text);
         self.prepare();
     }
 
@@ -1098,7 +1107,7 @@ fn momentum_carries_the_scroll_on_after_the_wheel_stops() {
     // A quick flick: 30 px per 1/60 s.
     for i in 0..3 {
         h.tree.set_now(1.0 + f64::from(i) / 60.0);
-        h.wheel(Point::new(50.0, 50.0), Point::new(0.0, -30.0));
+        h.flick(Point::new(50.0, 50.0), Point::new(0.0, -30.0));
     }
     assert_eq!(y(&h), 90.0);
     h.run(1.0 + 2.0 / 60.0, 0.5);
@@ -1126,10 +1135,30 @@ fn momentum_carries_the_scroll_on_after_the_wheel_stops() {
     let at = h.rect(still);
     for i in 0..3 {
         h.tree.set_now(10.0 + f64::from(i) / 60.0);
-        h.wheel(Point::new(at.x + 10.0, at.y + 10.0), Point::new(0.0, -30.0));
+        h.flick(Point::new(at.x + 10.0, at.y + 10.0), Point::new(0.0, -30.0));
     }
     h.run(10.0 + 2.0 / 60.0, 1.0);
     assert_eq!(h.tree.get::<ScrollView>(still).unwrap().offset(), 90.0);
+}
+
+/// A notched wheel, or a touchpad whose system glides by itself, moves the content by
+/// exactly what it sends: no glide between notches, when a finger rests, or after the
+/// system's own momentum.
+#[test]
+fn wheel_input_that_does_not_ask_to_glide_moves_by_what_it_sends() {
+    let mut h = Harness::new(400.0, 300.0);
+    let (scroll, _) = scroller(&mut h, ScrollerStyle::Overlay, false);
+    let y = |h: &Harness| h.tree.get::<ScrollView>(scroll).unwrap().offset();
+    // Notches 40 px apart every 80 ms, with frames at 60 FPS in between.
+    for notch in 0..4 {
+        let at = 1.0 + f64::from(notch) * 0.08;
+        h.tree.set_now(at);
+        h.wheel(Point::new(50.0, 50.0), Point::new(0.0, -40.0));
+        h.run(at, 0.08);
+        assert_eq!(y(&h), 40.0 * (notch + 1) as f32, "after notch {notch}");
+    }
+    h.run(1.4, 1.0);
+    assert_eq!(y(&h), 160.0);
 }
 
 #[test]

@@ -38,6 +38,8 @@ pub(crate) struct Scroller {
     /// Also request a composite when the offset changes (for views whose children move).
     pub composite: bool,
     velocity: Point,
+    /// Whether the last wheel input asked to glide on ([`Event::Wheel`]'s `glide`).
+    glide: bool,
     last_wheel: f64,
     last_frame: f64,
     animating: bool,
@@ -59,6 +61,7 @@ impl Scroller {
             momentum: true,
             composite: false,
             velocity: Point::default(),
+            glide: false,
             last_wheel: f64::NEG_INFINITY,
             last_frame: 0.0,
             animating: false,
@@ -310,6 +313,7 @@ impl Scroller {
                 self.velocity = Point::default();
                 moving = self.overscroll() != Point::default();
             } else if self.momentum
+                && self.glide
                 && (self.velocity.x.abs() > MIN_SPEED || self.velocity.y.abs() > MIN_SPEED)
             {
                 let x = self.scroll_axis(self.offset.x, self.velocity.x * dt, max.x);
@@ -348,7 +352,8 @@ impl Scroller {
         self.now = cx.now();
         let max = self.max();
         match event {
-            Event::Wheel { delta, .. } => {
+            Event::Wheel { delta, glide, .. } => {
+                self.glide = *glide;
                 // Shift turns the wheel sideways; a horizontal-only view takes it too.
                 let sideways = cx.modifiers().shift || (self.horizontal && !self.vertical);
                 let (dx, dy) = if sideways && delta.x == 0.0 {

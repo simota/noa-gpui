@@ -437,6 +437,7 @@ fn the_wheel_scrolls_back_through_earlier_lines_and_typing_returns() {
         Event::Wheel {
             pos,
             delta: noa_gpui_scene::Point::new(0.0, 200.0),
+            glide: false,
         },
         &mut h.text,
     );
@@ -509,6 +510,7 @@ fn a_selection_follows_its_lines_into_the_scrollback_until_they_change() {
         Event::Wheel {
             pos,
             delta: Point::new(0.0, 200.0),
+            glide: false,
         },
         &mut h.text,
     );
@@ -593,6 +595,7 @@ fn a_selection_ends_when_its_line_leaves_the_scrollback_for_an_identical_one() {
         Event::Wheel {
             pos,
             delta: Point::new(0.0, 200.0),
+            glide: false,
         },
         &mut h.text,
     );
@@ -637,6 +640,7 @@ fn a_drag_ends_when_the_line_it_started_on_leaves_the_scrollback() {
             Event::Wheel {
                 pos,
                 delta: Point::new(0.0, 200.0),
+                glide: false,
             },
             &mut h.text,
         );

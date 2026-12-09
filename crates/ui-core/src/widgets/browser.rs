@@ -344,7 +344,7 @@ impl Widget for BrowserView {
                     column.event(cx, event);
                 }
             }
-            Event::Wheel { pos, delta } => {
+            Event::Wheel { pos, delta, .. } => {
                 let p = cx.local(*pos);
                 let sideways = delta.x.abs() > delta.y.abs() || cx.modifiers().shift;
                 if sideways {

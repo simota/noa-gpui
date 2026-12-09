@@ -242,6 +242,7 @@ fn scrolling_composites_without_layout_or_repainting_content() {
         Event::Wheel {
             pos,
             delta: Point::new(0.0, -45.0),
+            glide: false,
         },
         &mut text,
     );
@@ -257,6 +258,7 @@ fn scrolling_composites_without_layout_or_repainting_content() {
         Event::Wheel {
             pos,
             delta: Point::new(0.0, -10_000.0),
+            glide: false,
         },
         &mut text,
     );

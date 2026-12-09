@@ -194,6 +194,12 @@ fn every_input_event_survives_the_saved_form() {
         Event::Wheel {
             pos: Point::new(10.0, 20.0),
             delta: Point::new(0.0, -12.5),
+            glide: false,
+        },
+        Event::Wheel {
+            pos: Point::new(10.0, 20.0),
+            delta: Point::new(0.0, -12.5),
+            glide: true,
         },
         Event::Magnify {
             pos: Point::new(10.0, 20.0),

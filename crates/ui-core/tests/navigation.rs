@@ -946,6 +946,7 @@ fn scroll_by(h: &mut Harness, scroll: WidgetId, dy: f32) {
     h.dispatch(Event::Wheel {
         pos,
         delta: Point::new(0.0, -dy),
+        glide: false,
     });
 }
 

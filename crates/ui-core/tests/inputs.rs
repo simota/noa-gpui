@@ -718,6 +718,7 @@ fn a_press_where_a_scrolled_away_rename_was_commits_it_and_selects_the_row() {
     let event = Event::Wheel {
         pos: title,
         delta: Point::new(0.0, -220.0),
+        glide: false,
     };
     h.tree.dispatch(event, &mut h.text);
     h.prepare();

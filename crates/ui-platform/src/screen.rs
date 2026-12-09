@@ -594,6 +594,7 @@ mod tests {
             event: Event::Wheel {
                 pos: Point::new(50.0, 50.0),
                 delta: Point::new(0.0, -40.0),
+                glide: true,
             },
         };
         // A flick, then a pause long enough for any momentum to stop.

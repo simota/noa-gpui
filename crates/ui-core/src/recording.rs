@@ -177,11 +177,14 @@ pub fn step_line(step: &Step) -> Option<String> {
             point(&mut line, *pos);
         }
         Event::PointerLeave => line.push_str("leave"),
-        Event::Wheel { pos, delta } => {
+        Event::Wheel { pos, delta, glide } => {
             line.push_str("wheel ");
             point(&mut line, *pos);
             line.push(' ');
             point(&mut line, *delta);
+            if *glide {
+                line.push_str(" glide");
+            }
         }
         Event::Magnify { pos, delta } => {
             line.push_str("magnify ");
@@ -293,6 +296,7 @@ fn parse_step(line: &str) -> Result<Step, String> {
         "wheel" => Event::Wheel {
             pos: point(0)?,
             delta: point(2)?,
+            glide: words.get(4) == Some(&"glide"),
         },
         "magnify" => Event::Magnify {
             pos: point(0)?,

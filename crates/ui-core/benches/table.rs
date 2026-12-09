@@ -155,6 +155,7 @@ fn main() {
             Event::Wheel {
                 pos: on_row(10),
                 delta: Point::new(0.0, -37.0),
+                glide: false,
             },
             text,
         );

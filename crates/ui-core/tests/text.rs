@@ -769,6 +769,7 @@ fn text_views_follow_the_caret_and_scroll_with_the_wheel() {
         Event::Wheel {
             pos,
             delta: Point::new(0.0, 1000.0),
+            glide: false,
         },
         &mut h.text,
     );
@@ -1304,6 +1305,7 @@ fn a_log_view_glides_after_a_flick_unless_momentum_is_off() {
                 Event::Wheel {
                     pos: at,
                     delta: Point::new(0.0, -30.0),
+                    glide: true,
                 },
                 &mut h.text,
             );

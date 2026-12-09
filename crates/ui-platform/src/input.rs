@@ -7,6 +7,14 @@ use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 /// Logical pixels per wheel "line".
 const LINE_HEIGHT: f32 = 40.0;
+/// Touchpads glide in the scroll view only on X11 and Wayland, which send no momentum
+/// of their own. On macOS winit passes the system's momentum on as wheel input;
+/// Windows and the Web are treated the same way.
+const TOUCHPAD_WITHOUT_MOMENTUM: bool = cfg!(all(
+    unix,
+    not(target_vendor = "apple"),
+    not(target_os = "android")
+));
 
 #[derive(Default)]
 pub struct InputState {
@@ -56,16 +64,16 @@ impl InputState {
                 let Some(pos) = self.cursor else {
                     return vec![];
                 };
-                let delta = match delta {
+                let (delta, glide) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
-                        Point::new(x * LINE_HEIGHT, y * LINE_HEIGHT)
+                        (Point::new(x * LINE_HEIGHT, y * LINE_HEIGHT), false)
                     }
                     MouseScrollDelta::PixelDelta(p) => {
                         let p = p.to_logical::<f32>(scale);
-                        Point::new(p.x, p.y)
+                        (Point::new(p.x, p.y), TOUCHPAD_WITHOUT_MOMENTUM)
                     }
                 };
-                vec![Event::Wheel { pos, delta }]
+                vec![Event::Wheel { pos, delta, glide }]
             }
             WindowEvent::PinchGesture { delta, .. } => {
                 magnify(self.cursor, *delta).into_iter().collect()

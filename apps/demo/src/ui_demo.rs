@@ -331,6 +331,7 @@ impl UiDemo {
             Event::Wheel {
                 pos,
                 delta: Point::new(0.0, -7.0),
+                glide: false,
             },
             text,
         );

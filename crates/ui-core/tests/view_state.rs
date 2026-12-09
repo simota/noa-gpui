@@ -624,6 +624,7 @@ fn a_scroll_view_reopens_at_the_place_it_was_scrolled_to_within_its_content() {
     h.dispatch(Event::Wheel {
         pos: Point::new(middle.x + 50.0, middle.y + 50.0),
         delta: Point::new(0.0, -450.0),
+        glide: false,
     });
     let offset = h.tree.get::<ScrollView>(s).unwrap().offset();
     assert!(offset > 0.0);

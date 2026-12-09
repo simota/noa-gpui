@@ -210,6 +210,10 @@ pub enum Event {
     Wheel {
         pos: Point,
         delta: Point,
+        /// Whether scroll views should glide on once this input stops: for a touchpad
+        /// whose system sends no momentum of its own (the platform layer says `true`
+        /// on X11 and Wayland). A notched wheel says `false`.
+        glide: bool,
     },
     /// A pinch on a trackpad at `pos`: the content under it should scale by `1.0 + delta`
     /// (positive zooms in). Routed like `Wheel`. Reported on macOS only (winit 0.30).

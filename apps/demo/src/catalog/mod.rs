@@ -1269,6 +1269,7 @@ impl Catalog {
             Event::Wheel {
                 pos,
                 delta: Point::new(0.0, -7.0),
+                glide: false,
             },
             text,
         );
@@ -2901,6 +2902,7 @@ mod tests {
                 Event::Wheel {
                     pos,
                     delta: Point::new(0.0, -400.0),
+                    glide: true,
                 },
                 &mut text,
             );
