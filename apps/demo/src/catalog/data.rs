@@ -43,7 +43,8 @@ pub const SECTIONS: [SectionSpec; 12] = [
                       cancels. Cmd+C / Cmd+X / Cmd+V copy, cut and paste blocks of cells as \
                       tab-separated text (to and from a spreadsheet; one value fills the \
                       selected range) and Delete clears them. Cmd+D / Cmd+R fill the \
-                      selection down / right from its first row / column. Cmd+Z takes the last change \
+                      selection down / right from its first row / column; the status adds up the \
+                      selected cells. Cmd+Z takes the last change \
                       back, Shift+Cmd+Z does it again. Cmd+F (or Find & Replace…) opens a find \
                       bar over the grid: Return walks the matching cells, and Replace / All \
                       change the editable ones (one step of undo). The region column is frozen and \
@@ -1444,8 +1445,15 @@ impl Demo for GridDemo {
         };
         if let Some(CellSelectionChanged { focus, range }) = message.downcast_ref() {
             let text = if range.len() > 1 {
+                // The figures of the selection, as a spreadsheet's status bar gives them.
+                let summary = cx
+                    .tree
+                    .get::<TableView>(self.grid)
+                    .and_then(TableView::cell_summary)
+                    .map(|s| format!(" · {}", s.describe()))
+                    .unwrap_or_default();
                 format!(
-                    "{} cells selected ({} rows × {} columns)",
+                    "{} cells selected ({} rows × {} columns){summary}",
                     range.len(),
                     range.rows.len(),
                     range.columns.len()

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    CellEdited, CellRange, CellSelectionChanged, Chart, ChartKind, ChartPointActivated,
+    Aggregate, CellEdited, CellRange, CellSelectionChanged, Chart, ChartKind, ChartPointActivated,
     ChartSeries, ChartSeriesToggled, ColorWell, ColumnSort, Container, DescriptionList,
     FileDialogRequested, FileDropZone, FilesDropped, FindAction, FindOptions, FindStatus, Label,
     LogView, NumberInput, PopUpButton, PropertyChanged, PropertyGrid, PropertyValue, RowActivated,
@@ -913,6 +913,92 @@ fn replacing_in_a_table_changes_editable_cells_and_undoes_as_one_step() {
         .update::<TableView, _>(id, |t, _| t.take_find_edits())
         .unwrap();
     assert_eq!(edits[3].text, "3-two");
+}
+
+fn figures() -> Vec<Vec<String>> {
+    [
+        ["North", "120", "1,200"],
+        ["South", "x", ""],
+        ["East", "80.5", "-20"],
+        ["West", "inf", "12 KB"],
+    ]
+    .iter()
+    .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+    .collect()
+}
+
+#[test]
+fn the_selected_cells_add_up_as_in_a_spreadsheet_status_bar() {
+    let mut h = Harness::new();
+    let columns = (0..3)
+        .map(|c| TableColumn::new(format!("C{c}"), 100.0))
+        .collect();
+    let id = h.add(
+        TableView::new(columns, figures())
+            .cell_selection(true)
+            .height(TEN_ROWS),
+    );
+    assert_eq!(table(&h, id).cell_summary(), None, "nothing selected");
+
+    // Rows 0–2 of columns 1–2: six cells, one empty and one with no number.
+    h.click(cell(&h, id, 0, 1));
+    h.modifiers(Modifiers {
+        shift: true,
+        ..Default::default()
+    });
+    h.click(cell(&h, id, 2, 2));
+    h.modifiers(Modifiers::default());
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!((summary.count, summary.numbers), (5, 4));
+    assert_eq!(summary.get(Aggregate::Sum), Some(1380.5));
+    assert_eq!(summary.get(Aggregate::Average), Some(345.125));
+    assert_eq!(summary.get(Aggregate::Min), Some(-20.0));
+    assert_eq!(summary.get(Aggregate::Max), Some(1200.0));
+    assert_eq!(summary.get(Aggregate::Count), Some(5.0));
+    assert_eq!(summary.describe(), "Sum 1,380.5 · Average 345.13 · Count 5");
+
+    // A hidden column is not added; names only are counted; "inf" is no number.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_column_visible(cx, 2, false));
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    );
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!((summary.count, summary.numbers), (8, 2));
+    assert_eq!(summary.get(Aggregate::Sum), Some(200.5));
+    h.click(cell(&h, id, 1, 0));
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!(summary.get(Aggregate::Sum), None);
+    assert_eq!(summary.describe(), "Count 1");
+}
+
+#[test]
+fn the_selected_rows_add_up_one_column() {
+    let mut h = Harness::new();
+    let columns = (0..3)
+        .map(|c| TableColumn::new(format!("C{c}"), 100.0))
+        .collect();
+    let id = h.add(TableView::new(columns, figures()).height(TEN_ROWS));
+    assert_eq!(table(&h, id).rows_summary(2), None);
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_rows(cx, [0, 2, 3]));
+    let summary = table(&h, id).rows_summary(2).unwrap();
+    assert_eq!(
+        summary.get(Aggregate::Sum),
+        Some(1192.0),
+        "12 KB counts as 12"
+    );
+    assert_eq!(summary.count, 3);
+    assert_eq!(table(&h, id).rows_summary(9), None);
+    assert_eq!(table(&h, id).cell_summary(), None, "not a data grid");
+    // Rows the filter hides are not added.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_filter_text(cx, "north"));
+    assert_eq!(table(&h, id).rows_summary(2).map(|s| s.sum), Some(1200.0));
 }
 
 #[test]

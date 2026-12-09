@@ -2027,6 +2027,19 @@ mod tests {
             catalog.tree.get::<TableView>(grid).unwrap().found_cell(),
             None
         );
+
+        // Selecting cells adds them up in the status, as a spreadsheet does.
+        key(&mut catalog, &mut text, Key::Char('a'), true);
+        let status = labels
+            .iter()
+            .filter_map(|&l| catalog.tree.get::<Label>(l))
+            .map(|l| l.text().to_owned())
+            .find(|t| t.starts_with("56 cells selected"))
+            .expect("the status of the selection");
+        assert!(
+            status.contains(" · Sum ") && status.ends_with(" · Count 56"),
+            "{status}"
+        );
     }
 
     #[test]

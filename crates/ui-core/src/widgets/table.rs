@@ -587,6 +587,81 @@ impl TableColumn {
     }
 }
 
+/// Figures for a set of cells, as a spreadsheet's status bar shows them for its
+/// selection ([`TableView::cell_summary`], [`TableView::rows_summary`]). Numbers are
+/// those cells start with ([`TableData::sort_number`]): "12 KB" counts as 12, and a
+/// cell without one is counted but not summed.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellSummary {
+    /// Cells that are not empty.
+    pub count: usize,
+    /// Cells with a number.
+    pub numbers: usize,
+    pub sum: f64,
+    /// `f64::INFINITY` with no number.
+    pub min: f64,
+    /// `f64::NEG_INFINITY` with no number.
+    pub max: f64,
+}
+
+impl CellSummary {
+    fn add(&mut self, text: &str, number: Option<f64>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.count += 1;
+        if let Some(n) = number.filter(|n| n.is_finite()) {
+            self.numbers += 1;
+            self.sum += n;
+            self.min = self.min.min(n);
+            self.max = self.max.max(n);
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+            ..Default::default()
+        }
+    }
+
+    /// The figure `aggregate` asks for: `Count` counts the cells that are not empty,
+    /// the others go over the numbers and are `None` without any.
+    pub fn get(&self, aggregate: super::Aggregate) -> Option<f64> {
+        use super::Aggregate;
+        if aggregate == Aggregate::Count {
+            return Some(self.count as f64);
+        }
+        if self.numbers == 0 {
+            return None;
+        }
+        Some(match aggregate {
+            Aggregate::Count => unreachable!("handled above"),
+            Aggregate::Sum => self.sum,
+            Aggregate::Average => self.sum / self.numbers as f64,
+            Aggregate::Min => self.min,
+            Aggregate::Max => self.max,
+        })
+    }
+
+    /// "Sum 1,700 · Average 283.33 · Count 6", or "Count 2" when no cell has a
+    /// number, with thousands separators and two decimals at most, as group rows
+    /// write their figures. In English: an app in another language builds its own
+    /// from [`CellSummary::get`].
+    pub fn describe(&self) -> String {
+        use super::Aggregate;
+        let mut parts = Vec::new();
+        for (name, aggregate) in [("Sum", Aggregate::Sum), ("Average", Aggregate::Average)] {
+            if let Some(value) = self.get(aggregate) {
+                parts.push(format!("{name} {}", super::grouped::format_number(value)));
+            }
+        }
+        parts.push(format!("Count {}", self.count));
+        parts.join(" · ")
+    }
+}
+
 /// Emitted when a header click sorts the rows (the table has already reordered them):
 /// the column clicked and its order. A Shift+click adds the column to the sort keys
 /// (or reverses it there) instead of sorting by it alone; [`TableView::sort_keys`]
@@ -1242,6 +1317,54 @@ impl TableView {
             rows: a.min(b)..a.max(b) + 1,
             columns: focus.1.min(anchor.1)..focus.1.max(anchor.1) + 1,
         })
+    }
+
+    /// Figures for the selected cells of a data grid (see [`CellSummary`]), over the
+    /// columns shown and the rows that are not group rows. `None` with no cell
+    /// selected or without [`TableView::cell_selection`]. Every selected cell is read.
+    pub fn cell_summary(&self) -> Option<CellSummary> {
+        if !self.cell_mode {
+            return None;
+        }
+        let range = self.selected_cells()?;
+        let columns = self.shown_in(range.columns.clone());
+        let mut summary = CellSummary::empty();
+        for pos in range.rows {
+            let id = self.order[pos];
+            if self.groups[id] {
+                continue;
+            }
+            for &c in &columns {
+                summary.add(&self.data.cell(id, c), self.data.sort_number(id, c));
+            }
+        }
+        Some(summary)
+    }
+
+    /// Figures for `column` over the selected rows that are shown (see
+    /// [`CellSummary`]): the total size of the files selected, say. `None` when no row
+    /// is selected or the column is out of range.
+    pub fn rows_summary(&self, column: usize) -> Option<CellSummary> {
+        if column >= self.columns.len() {
+            return None;
+        }
+        let rows: Vec<usize> = self
+            .selection
+            .ids()
+            .into_iter()
+            .filter(|&id| self.shown_at(id).is_some() && !self.groups[id])
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let mut summary = CellSummary::empty();
+        for id in rows {
+            summary.add(
+                &self.data.cell(id, column),
+                self.data.sort_number(id, column),
+            );
+        }
+        Some(summary)
     }
 
     /// The selection as tab-separated text, as Cmd+C copies it: in a data grid the
