@@ -479,3 +479,30 @@ fn a_hover_rule_sets_the_cursor_while_the_pointer_is_over_the_widget() {
     assert_eq!(h.cursor_at(center(h.rect(card))), Cursor::Grab);
     assert_eq!(h.cursor_at(Point::new(700.0, 550.0)), Cursor::Default);
 }
+
+#[test]
+fn a_column_dragged_by_its_header_shows_a_grabbing_pointer_until_dropped() {
+    let mut h = Harness::new();
+    let table = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 120.0),
+                TableColumn::new("Size", 80.0),
+                TableColumn::new("Kind", 100.0),
+            ],
+            Rows,
+        )
+        .reorderable_columns(true),
+    );
+    let r = h.rect(table);
+    let y = r.y + TABLE_HEADER / 2.0;
+    h.down(Point::new(r.x + 60.0, y));
+    assert_eq!(
+        h.cursor_at(Point::new(r.x + 62.0, y)),
+        Cursor::Default,
+        "not yet a drag"
+    );
+    assert_eq!(h.cursor_at(Point::new(r.x + 150.0, y)), Cursor::Grabbing);
+    h.up(Point::new(r.x + 150.0, y));
+    assert_eq!(h.cursor_at(Point::new(r.x + 150.0, y)), Cursor::Default);
+}

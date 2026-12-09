@@ -4,7 +4,7 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Aggregate, BrowserPathChanged, BrowserView, CellActionClicked, CellButton, CellButtonClicked,
     CellEdited, CellLook, CellMenuChosen, CellSelectionChanged, CollectionItem, CollectionView,
-    ColumnResized, ColumnSort, ColumnVisibilityChanged, Container, GroupActionClicked,
+    ColumnMoved, ColumnResized, ColumnSort, ColumnVisibilityChanged, Container, GroupActionClicked,
     GroupRowClicked, Grouping, ItemExpanded, ItemMenuChosen, ItemsMoved, Menu, MenuItem,
     OutlineItem, OutlineView, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
     RowsMoved, Rule, RuleEditor, RuleField, RuleMatch, RuleOperator, RulesChanged, SelectionMode,
@@ -5540,4 +5540,334 @@ fn an_outline_or_collection_disabled_mid_drag_moves_nothing_on_a_later_release()
     h.up(to);
     assert_eq!(coll_titles(&h, c), before);
     assert!(values::<RowsMoved>(&h.messages()).is_empty());
+}
+
+/// The `columns()` table, with its columns movable.
+fn movable_table(h: &mut Harness, configure: impl FnOnce(TableView) -> TableView) -> WidgetId {
+    h.add(configure(
+        TableView::new(columns(), Generated::new(20))
+            .reorderable_columns(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    ))
+}
+
+/// Window position of the middle of the header at widget `x`.
+fn header(h: &Harness, t: WidgetId, x: f32) -> Point {
+    h.at(t, x, TABLE_HEADER / 2.0)
+}
+
+/// Press the header at widget `from`, move it halfway and then to `to`, and let go.
+fn drag_header(h: &mut Harness, t: WidgetId, from: f32, to: f32) {
+    let (from, to) = (header(h, t, from), header(h, t, to));
+    h.down(from);
+    h.move_to(Point::new(from.x + (to.x - from.x) / 2.0, from.y));
+    h.move_to(to);
+    h.up(to);
+}
+
+#[test]
+fn dragging_a_header_moves_its_column_and_a_click_still_sorts() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t);
+    // Name (1..161) dropped past the middle of Kind (261..381).
+    drag_header(&mut h, t, 60.0, 340.0);
+    assert_eq!(get(&h, t).column_order(), [1, 2, 0]);
+    let messages = h.messages();
+    assert_eq!(
+        values::<ColumnMoved>(&messages),
+        [ColumnMoved {
+            column: 0,
+            from: 0,
+            to: 2
+        }]
+    );
+    assert!(
+        values::<SortChanged>(&messages).is_empty(),
+        "a drag does not sort"
+    );
+    assert_eq!(get(&h, t).sort_column(), None);
+    // The header now on the left is Size's: clicking it sorts by Size.
+    h.click(header(&h, t, 50.0));
+    assert_eq!(
+        values::<SortChanged>(&h.messages()),
+        [SortChanged {
+            column: 1,
+            ascending: true
+        }]
+    );
+    // Name, now last (221..381), dropped before the middle of Size (1..101).
+    drag_header(&mut h, t, 300.0, 30.0);
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    assert_eq!(
+        values::<ColumnMoved>(&h.messages()),
+        [ColumnMoved {
+            column: 0,
+            from: 2,
+            to: 0
+        }]
+    );
+    // A drag that ends where the column was moves nothing.
+    drag_header(&mut h, t, 60.0, 120.0);
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    assert!(values::<ColumnMoved>(&h.messages()).is_empty());
+}
+
+#[test]
+fn a_header_moved_less_than_a_drag_sorts_and_tables_without_moving_columns_keep_them() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t);
+    let at = header(&h, t, 60.0);
+    h.down(at);
+    h.move_to(Point::new(at.x + 2.0, at.y));
+    h.up(Point::new(at.x + 2.0, at.y));
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    assert_eq!(get(&h, t).sort_column(), Some((0, true)));
+
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(20))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    drag_header(&mut h, t, 60.0, 340.0);
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2], "off by default");
+    let messages = h.messages();
+    assert!(values::<ColumnMoved>(&messages).is_empty());
+    assert!(values::<SortChanged>(&messages).is_empty());
+}
+
+#[test]
+fn escape_or_losing_the_pointer_mid_drag_leaves_the_columns_where_they_were() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t);
+    let from = header(&h, t, 60.0);
+    h.down(from);
+    h.move_to(header(&h, t, 340.0));
+    assert!(
+        drawn_texts(&h, t)
+            .iter()
+            .filter(|(text, ..)| text == "Name")
+            .count()
+            >= 2,
+        "the dragged header follows the pointer"
+    );
+    h.key(Key::Escape);
+    h.up(header(&h, t, 340.0));
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    let messages = h.messages();
+    assert!(values::<ColumnMoved>(&messages).is_empty());
+    assert!(values::<SortChanged>(&messages).is_empty());
+
+    h.down(from);
+    h.move_to(header(&h, t, 340.0));
+    h.tree.set_enabled(t, false);
+    h.prepare();
+    h.tree.set_enabled(t, true);
+    h.prepare();
+    h.up(header(&h, t, 340.0));
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    assert!(values::<ColumnMoved>(&h.messages()).is_empty());
+}
+
+#[test]
+fn columns_move_only_among_their_own_frozen_or_scrolling_neighbours() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t.frozen_columns(1));
+    // Kind (261..381) dropped onto the frozen Name stops at the start of the
+    // scrolling columns.
+    drag_header(&mut h, t, 320.0, 20.0);
+    assert_eq!(get(&h, t).column_order(), [0, 2, 1]);
+    // Name, alone in the frozen part, has nowhere to go; the press is not a click
+    // either, as it ends outside the header.
+    drag_header(&mut h, t, 60.0, 340.0);
+    assert_eq!(get(&h, t).column_order(), [0, 2, 1]);
+    assert_eq!(get(&h, t).sort_column(), None);
+    // From code a column may go anywhere; the first place stays frozen.
+    h.tree
+        .update::<TableView, _>(t, |v, cx| assert!(v.move_column(cx, 1, 0)))
+        .unwrap();
+    assert_eq!(get(&h, t).column_order(), [1, 0, 2]);
+    assert!(
+        values::<ColumnMoved>(&h.messages()).len() == 1,
+        "only the drag's"
+    );
+}
+
+#[test]
+fn a_moved_column_leads_copy_export_find_and_the_arrow_keys_in_the_order_shown() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t.cell_selection(true));
+    h.tree
+        .update::<TableView, _>(t, |v, cx| v.move_column(cx, 0, 2))
+        .unwrap();
+    assert_eq!(get(&h, t).visible_columns(), [1, 2, 0]);
+    // The first cell drawn is row 0's Size.
+    h.click(cell(&h, t, 0, 0));
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 1)));
+    h.tree.set_focus(Some(t));
+    h.key(Key::ArrowRight);
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 2)));
+    h.key(Key::ArrowRight);
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 0)));
+    h.key(Key::ArrowRight);
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 0)), "the last column");
+    h.key(Key::Home);
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 1)));
+    h.key(Key::End);
+    assert_eq!(get(&h, t).focused_cell(), Some((0, 0)));
+    // Size to Kind, the first two columns shown, of rows 0 and 1.
+    h.key(Key::Home);
+    h.key_with(Key::ArrowRight, SHIFT);
+    h.key_with(Key::ArrowDown, SHIFT);
+    let range = get(&h, t).selected_cells().unwrap();
+    assert_eq!(range.columns, 0..2, "places, not indices");
+    assert!(get(&h, t).is_cell_selected(1, 2));
+    assert!(!get(&h, t).is_cell_selected(1, 0));
+    assert_eq!(get(&h, t).copy_text().unwrap(), "0\tred\n919\tGreen");
+    let summary = get(&h, t).cell_summary().unwrap();
+    assert_eq!(summary.count, 4);
+    let export = get(&h, t).export_text(TableText::Csv);
+    assert!(
+        export.starts_with("Size,Kind,Name\n0,red,Item 0\n"),
+        "{export}"
+    );
+    // A search goes through each row in the order shown, from the focused cell.
+    h.click(cell(&h, t, 0, 0));
+    h.tree
+        .update::<TableView, _>(t, |v, cx| {
+            v.find(
+                cx,
+                &noa_gpui_core::widgets::FindAction::Search {
+                    query: "e".into(),
+                    options: Default::default(),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(get(&h, t).found_cell(), Some((0, 2)), "red, before Item 0");
+}
+
+#[test]
+fn the_header_menu_moves_the_column_under_the_pointer_and_the_key_the_focused_cells() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t.column_chooser(true).cell_selection(true));
+    let at = header(&h, t, 200.0);
+    right_click(&mut h, at);
+    let items: Vec<String> = menu_items(&h).into_iter().map(|i| i.0).collect();
+    assert_eq!(
+        items,
+        [
+            "Move Column Left",
+            "Move Column Right",
+            "",
+            "Name",
+            "Size",
+            "Kind"
+        ]
+    );
+    choose(&mut h, 0);
+    assert_eq!(get(&h, t).column_order(), [1, 0, 2]);
+    assert_eq!(
+        values::<ColumnMoved>(&h.messages()),
+        [ColumnMoved {
+            column: 1,
+            from: 1,
+            to: 0
+        }]
+    );
+    // The leftmost column cannot go further left; the chooser lists the order shown.
+    let at = header(&h, t, 50.0);
+    right_click(&mut h, at);
+    let items = menu_items(&h);
+    assert!(!items[0].2 && items[1].2, "{items:?}");
+    assert_eq!(items[3].0, "Size");
+    // Hiding Kind from the menu still names Kind.
+    let menu = h.open_menu().unwrap();
+    let r = h.rect(menu);
+    h.click(Point::new(
+        r.x + 30.0,
+        r.y + 5.0 + 2.0 * 24.0 + 9.0 + 2.0 * 24.0 + 12.0,
+    ));
+    assert_eq!(
+        values::<ColumnVisibilityChanged>(&h.messages()),
+        [ColumnVisibilityChanged {
+            column: 2,
+            visible: false
+        }]
+    );
+    // From the keyboard: the focused cell's column (Name, now last of those shown).
+    h.click(cell(&h, t, 2, 1));
+    assert_eq!(get(&h, t).focused_cell(), Some((2, 0)));
+    h.tree.set_focus(Some(t));
+    h.key(Key::ContextMenu);
+    let items = menu_items(&h);
+    assert!(
+        items[0].2 && !items[1].2,
+        "Name can only go left: {items:?}"
+    );
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(get(&h, t).column_order(), [0, 1, 2]);
+    assert_eq!(
+        get(&h, t).focused_cell(),
+        Some((2, 0)),
+        "the cell goes with it"
+    );
+    assert_eq!(
+        values::<ColumnMoved>(&h.messages()),
+        [ColumnMoved {
+            column: 0,
+            from: 1,
+            to: 0
+        }]
+    );
+}
+
+#[test]
+fn a_column_moved_past_a_hidden_one_jumps_over_it() {
+    let mut h = Harness::new();
+    let t = movable_table(&mut h, |t| t);
+    h.tree
+        .update::<TableView, _>(t, |v, cx| v.set_column_visible(cx, 1, false))
+        .unwrap();
+    // Name (1..161) dropped past the middle of Kind (161..281).
+    drag_header(&mut h, t, 60.0, 260.0);
+    assert_eq!(get(&h, t).column_order(), [1, 2, 0]);
+    assert_eq!(get(&h, t).visible_columns(), [2, 0]);
+    // Name (121..281) dropped on its own left half stays, the hidden Size before
+    // Kind or not.
+    drag_header(&mut h, t, 200.0, 130.0);
+    assert_eq!(get(&h, t).column_order(), [1, 2, 0]);
+    assert!(values::<ColumnMoved>(&h.messages()).len() == 1);
+}
+
+#[test]
+fn a_column_dragged_to_the_edge_of_a_narrow_table_scrolls_it() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(20))
+            .reorderable_columns(true)
+            .width(200.0)
+            .height(TEN_ROWS),
+    );
+    let from = header(&h, t, 60.0);
+    h.down(from);
+    h.move_to(header(&h, t, 196.0));
+    for frame in 1..40 {
+        h.tree.animate(f64::from(frame) / 60.0, &mut h.text);
+        h.prepare();
+    }
+    let kind = drawn_texts(&h, t)
+        .into_iter()
+        .find(|(text, r, _)| text == "Kind" && r.y < TABLE_HEADER)
+        .map(|(_, r, _)| r.x);
+    // Unscrolled, Kind's title starts past the table's right edge, at 261 + padding.
+    assert!(kind.is_some_and(|x| x < 150.0), "Kind at {kind:?}");
+    h.up(header(&h, t, 196.0));
+    assert_eq!(
+        get(&h, t).column_order(),
+        [1, 2, 0],
+        "dropped after the last"
+    );
 }

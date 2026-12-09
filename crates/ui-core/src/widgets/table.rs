@@ -687,6 +687,18 @@ pub struct ColumnVisibilityChanged {
     pub visible: bool,
 }
 
+/// Emitted when the person moved a column by dragging its header or from the
+/// header's menu (see [`TableView::reorderable_columns`]); the table has already
+/// moved it. `column` is the column's index (as the [`TableData`] knows it, which a
+/// move never changes); `from` and `to` are its places among all the columns, shown
+/// or hidden, before and after the move (see [`TableView::column_order`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColumnMoved {
+    pub column: usize,
+    pub from: usize,
+    pub to: usize,
+}
+
 /// Emitted after rows were dragged to a new place (see [`TableView::reorderable`]):
 /// `rows` (data rows, in their new order) now start at displayed position `to`.
 ///
@@ -703,7 +715,9 @@ pub struct RowsMoved {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowActivated(pub usize);
 
-/// A rectangle of cells: displayed row positions and columns.
+/// A rectangle of cells: displayed row positions and displayed column places. A
+/// column's place is its index until columns are moved (see
+/// [`TableView::column_order`], [`TableView::column_place`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CellRange {
     pub rows: Range<usize>,
@@ -711,7 +725,8 @@ pub struct CellRange {
 }
 
 impl CellRange {
-    /// Whether the cell at displayed position `pos` and `column` is inside.
+    /// Whether the cell at displayed position `pos` and column place `column` is
+    /// inside.
     pub fn contains(&self, pos: usize, column: usize) -> bool {
         self.rows.contains(&pos) && self.columns.contains(&column)
     }
@@ -799,7 +814,17 @@ impl GridHistory {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Press {
     None,
-    Header(usize),
+    /// Pressing a column's header, at widget `x`: a click sorts, a drag (with
+    /// [`TableView::reorderable_columns`]) moves the column.
+    Header(usize, f32),
+    /// Dragging `column`'s header sideways: the pointer is at widget `x`, and the
+    /// column would be dropped before place `drop` (see [`TableView::column_order`];
+    /// the number of columns for after the last).
+    MoveColumn {
+        column: usize,
+        x: f32,
+        drop: usize,
+    },
     Resize {
         column: usize,
         x: f32,
@@ -889,6 +914,17 @@ pub struct TableView {
     alternating: bool,
     header: bool,
     reorderable: bool,
+    /// Whether the person may move columns by dragging their headers.
+    reorderable_columns: bool,
+    /// Where in its header a dragged column was taken (from its left edge).
+    column_grab: f32,
+    /// The columns in the order shown: `column_order[place]` is a column's index.
+    column_order: Vec<usize>,
+    /// Each column's place (the inverse of `column_order`).
+    column_places: Vec<usize>,
+    /// The column whose header menu is asked for next (set by the context menu key),
+    /// and the column whose header menu is open.
+    header_menu_column: Cell<Option<usize>>,
     width: Dimension,
     /// `None` fills the parent ([`TableView::fill_height`]).
     height: Option<f32>,
@@ -992,6 +1028,11 @@ impl TableView {
             alternating: true,
             header: true,
             reorderable: false,
+            reorderable_columns: false,
+            column_grab: 0.0,
+            column_order: Vec::new(),
+            column_places: Vec::new(),
+            header_menu_column: Cell::new(None),
             width: percent(1.0),
             height: Some(320.0),
             cells: TextCache::default(),
@@ -1017,6 +1058,8 @@ impl TableView {
             menu_cell: Cell::new(None),
             pressed_cell: Cell::new(None),
         };
+        table.column_order = (0..table.columns.len()).collect();
+        table.column_places = table.column_order.clone();
         table.index_groups();
         table
     }
@@ -1211,10 +1254,257 @@ impl TableView {
         self.columns.get(column).is_some_and(|c| !c.hidden)
     }
 
+    /// The columns shown, in the order shown.
     pub fn visible_columns(&self) -> Vec<usize> {
-        (0..self.columns.len())
+        (self.column_order.iter().copied())
             .filter(|&c| !self.columns[c].hidden)
             .collect()
+    }
+
+    /// Let the person move columns by dragging their headers sideways, as
+    /// `NSTableView` does with `allowsColumnReordering`, and from the header's menu
+    /// (right-click, or the context menu key for the focused cell's column, or the
+    /// first column shown without one; with a [`TableView::cell_menu`] the key opens
+    /// that instead): "Move Column Left" and "Move Column Right". Off by default. A column moves
+    /// among its neighbours of the same part of the table: the columns frozen at the
+    /// start ([`TableView::frozen_columns`]), those that scroll, or those frozen at
+    /// the end. A drag that does not move far enough, or Escape during it, leaves the
+    /// order as it was, and a click without a drag still sorts. A move emits
+    /// [`ColumnMoved`]. The order is part of the table's saved state (see
+    /// [`crate::UiTree::set_autosave_name`]).
+    pub fn reorderable_columns(mut self, reorderable: bool) -> Self {
+        self.reorderable_columns = reorderable;
+        self
+    }
+
+    /// Every column's index, shown or hidden, in the order shown: `column_order()[place]`.
+    /// Columns are moved by the person ([`TableView::reorderable_columns`]) or with
+    /// [`TableView::move_column`]; until then this is `0, 1, 2, …`. A column's index
+    /// never changes: [`TableData`], events and the other methods name columns by
+    /// it. Copying, exporting, finding, the arrow keys and the accessibility tree
+    /// follow the order shown.
+    pub fn column_order(&self) -> &[usize] {
+        &self.column_order
+    }
+
+    /// The place of `column` in [`TableView::column_order`] (`None` for a column that
+    /// does not exist). [`CellRange::columns`] counts places.
+    pub fn column_place(&self, column: usize) -> Option<usize> {
+        self.column_places.get(column).copied()
+    }
+
+    /// Move `column` to place `to` (clamped to the last place) of
+    /// [`TableView::column_order`], shifting the columns between. Unlike a drag, it may
+    /// move a column into or out of the frozen parts: the first
+    /// [`TableView::frozen_columns`] places stay frozen, whichever columns are in
+    /// them. Works whether or not the table is [`TableView::reorderable_columns`].
+    /// Returns whether the order changed; nothing is emitted.
+    pub fn move_column(&mut self, cx: &mut UpdateCx, column: usize, to: usize) -> bool {
+        let changed = self.place_column(column, to).is_some();
+        if changed {
+            cx.request_paint();
+        }
+        changed
+    }
+
+    /// Set the whole order (every column's index once). Returns whether it changed;
+    /// an order that is not a permutation of the columns changes nothing.
+    fn set_column_order(&mut self, order: Vec<usize>) -> bool {
+        let n = self.columns.len();
+        let mut seen = vec![false; n];
+        let valid = order.len() == n
+            && order
+                .iter()
+                .all(|&c| c < n && !std::mem::replace(&mut seen[c], true));
+        if !valid || order == self.column_order {
+            return false;
+        }
+        self.column_order = order;
+        self.order_changed();
+        true
+    }
+
+    /// Move `column` to place `to`; the place it left, or `None` when nothing moved.
+    fn place_column(&mut self, column: usize, to: usize) -> Option<usize> {
+        let from = self.column_place(column)?;
+        let to = to.min(self.columns.len() - 1);
+        if from == to {
+            return None;
+        }
+        let c = self.column_order.remove(from);
+        self.column_order.insert(to, c);
+        self.order_changed();
+        Some(from)
+    }
+
+    fn order_changed(&mut self) {
+        for (place, &c) in self.column_order.iter().enumerate() {
+            self.column_places[c] = place;
+        }
+        // The order of the matches goes with the order of the columns.
+        self.find.stale = true;
+        self.sync(self.size);
+    }
+
+    /// The part of the table a place is in: those frozen at the start, those that
+    /// scroll, or those frozen at the end, as a range of places.
+    fn part_of(&self, place: usize) -> Range<usize> {
+        let (frozen, trailing) = (self.frozen_column_count(), self.trailing_start());
+        if place < frozen {
+            0..frozen
+        } else if place >= trailing {
+            trailing..self.columns.len()
+        } else {
+            frozen..trailing
+        }
+    }
+
+    /// The columns at `places`, in order.
+    fn columns_at(&self, places: Range<usize>) -> Vec<usize> {
+        self.column_order[places].to_vec()
+    }
+
+    /// The place `column` would go to when moved one shown column back (`forward`
+    /// false) or on, within its part of the table; `None` at the end of the part.
+    fn step_place(&self, column: usize, forward: bool) -> Option<usize> {
+        let place = self.column_place(column)?;
+        let part = self.part_of(place);
+        let mut places = (part.start..part.end).filter(|&p| p != place);
+        if forward {
+            places.find(|&p| p > place && !self.columns[self.column_order[p]].hidden)
+        } else {
+            places
+                .rev()
+                .find(|&p| p < place && !self.columns[self.column_order[p]].hidden)
+        }
+    }
+
+    /// Move `column` past its shown neighbour (see [`TableView::step_place`]),
+    /// emitting [`ColumnMoved`].
+    fn step_column(&mut self, cx: &mut EventCx, column: usize, forward: bool) {
+        if let Some(to) = self.step_place(column, forward) {
+            self.column_moved(cx, column, to);
+        }
+    }
+
+    /// Whether `column` can be dragged: another column is shown in its part of the
+    /// table.
+    fn movable(&self, column: usize) -> bool {
+        self.step_place(column, false).is_some() || self.step_place(column, true).is_some()
+    }
+
+    /// The place a dragged `column` would be dropped before for a pointer at widget
+    /// `x`: the shown column of its part whose middle is right of `x`, or the end of
+    /// the part.
+    fn column_drop(&self, column: usize, x: f32) -> usize {
+        let part = self.part_of(self.column_places[column]);
+        let spans = self.column_spans();
+        (part.clone())
+            .find(|&p| {
+                let c = self.column_order[p];
+                !self.columns[c].hidden && x < (spans[c].0 + spans[c].1) / 2.0
+            })
+            .unwrap_or(part.end)
+    }
+
+    /// The place `column` goes to when dropped before place `drop`, if that moves it.
+    fn drop_target(&self, column: usize, drop: usize) -> Option<usize> {
+        let from = self.column_places[column];
+        let to = if drop > from { drop - 1 } else { drop };
+        // Hidden columns between the column and the drop do not count.
+        let between = if to > from {
+            from + 1..to + 1
+        } else {
+            to..from
+        };
+        (between.clone())
+            .any(|p| !self.columns[self.column_order[p]].hidden)
+            .then_some(to)
+    }
+
+    /// The dragged header following the pointer, and the line where the column would
+    /// go. `colors` are the header's tint, the ink and the accent.
+    fn paint_column_move(
+        &mut self,
+        cx: &mut PaintCx,
+        (column, x, drop): (usize, f32, usize),
+        (tint, ink, accent): (Color, Color, Color),
+        title_style: TextStyle,
+    ) {
+        let v = self.viewport();
+        let spans = self.column_spans();
+        if self.drop_target(column, drop).is_some() {
+            let part = self.part_of(self.column_places[column]);
+            let edge = if drop < part.end {
+                spans[self.column_order[drop]].0
+            } else {
+                (part.rev())
+                    .map(|p| self.column_order[p])
+                    .find(|&c| !self.columns[c].hidden)
+                    .map_or(v.right(), |c| spans[c].1)
+            };
+            let edge = edge.clamp(v.x + 1.0, v.right() - 1.0);
+            cx.fill_rect(Rect::new(edge - 1.0, 0.0, 2.0, v.bottom()), accent);
+        }
+        let (left, right) = spans[column];
+        let width = right - left;
+        let ghost_x = (x - self.column_grab).clamp(v.x, (v.right() - width).max(v.x));
+        let ghost = Rect::new(ghost_x, 2.0, width, TABLE_HEADER - 4.0);
+        cx.rounded_rect(
+            ghost,
+            4.0,
+            tint,
+            Border {
+                width: 1.0,
+                color: accent,
+            },
+        );
+        let title = &self.columns[column].title;
+        let title = if self.header_uppercase {
+            Cow::Owned(title.to_uppercase())
+        } else {
+            Cow::Borrowed(title.as_str())
+        };
+        let size = self.titles[column].shape(cx.text_store(), &title, title_style, None);
+        if let Some(layout) = self.titles[column].layout() {
+            let room = (width - 2.0 * self.cell_pad).max(0.0);
+            cx.push_clip(Rect::new(ghost.x + self.cell_pad, 0.0, room, TABLE_HEADER));
+            // Where the header draws its title.
+            let x = match self.columns[column].align {
+                ColumnAlign::Leading => ghost.x + self.cell_pad,
+                ColumnAlign::Center => ghost.x + self.cell_pad + (room - size.width) / 2.0,
+                ColumnAlign::Trailing => ghost.right() - self.cell_pad - size.width,
+            };
+            let at = Rect::new(
+                x,
+                (TABLE_HEADER - size.height) / 2.0,
+                size.width,
+                size.height,
+            );
+            cx.text(at, layout, ink);
+            cx.pop_clip();
+        }
+    }
+
+    /// Move `column` to place `to` for the person, emitting [`ColumnMoved`] and the
+    /// changes to the selected range of cells.
+    fn column_moved(&mut self, cx: &mut EventCx, column: usize, to: usize) {
+        let cells = self.selected_cells();
+        let Some(from) = self.place_column(column, to) else {
+            return;
+        };
+        if let Some((id, c)) = self.cell_focus {
+            self.reveal_cell(id, c);
+        }
+        if self.selected_cells() != cells {
+            self.cells_changed(cx);
+        }
+        cx.emit(ColumnMoved {
+            column,
+            from,
+            to: self.column_places[column],
+        });
+        cx.request_paint();
     }
 
     /// Show or hide `column`. A hidden column keeps its place, width and data: it
@@ -1232,19 +1522,39 @@ impl TableView {
         changed
     }
 
-    /// The header's menu: one item per hideable column, checked when it is shown. The
-    /// item of the only column shown is disabled.
-    fn column_menu(&self) -> Vec<MenuItem> {
-        let shown = self.columns.iter().filter(|c| !c.hidden).count();
-        self.columns
-            .iter()
-            .filter(|c| c.hideable)
-            .map(|c| {
+    /// The header's menu for `column` (the one under the pointer): with
+    /// [`TableView::reorderable_columns`], moving it left and right; with
+    /// [`TableView::column_chooser`], one item per hideable column in the order
+    /// shown, checked when it is shown (the item of the only column shown is
+    /// disabled).
+    fn column_menu(&self, column: Option<usize>) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        if let Some(column) = column.filter(|_| self.reorderable_columns) {
+            items.push(
+                MenuItem::new("Move Column Left").enabled(self.step_place(column, false).is_some()),
+            );
+            items.push(
+                MenuItem::new("Move Column Right").enabled(self.step_place(column, true).is_some()),
+            );
+        }
+        if self.column_chooser {
+            if !items.is_empty() {
+                items.push(MenuItem::separator());
+            }
+            let shown = self.columns.iter().filter(|c| !c.hidden).count();
+            items.extend(self.chooser_columns().map(|c| {
+                let c = &self.columns[c];
                 MenuItem::new(c.title.clone())
                     .checked(!c.hidden)
                     .enabled(c.hidden || shown > 1)
-            })
-            .collect()
+            }));
+        }
+        items
+    }
+
+    /// The hideable columns, in the order shown: the column chooser's items.
+    fn chooser_columns(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.column_order.iter().copied()).filter(|&c| self.columns[c].hideable)
     }
 
     fn change_visibility(&mut self, column: usize, visible: bool) -> bool {
@@ -1279,29 +1589,42 @@ impl TableView {
         true
     }
 
-    /// The column shown nearest `column`: itself, else the next one shown, else the
-    /// one before.
+    /// The column shown nearest `column` in the order shown: itself, else the next
+    /// one shown, else the one before.
     fn nearest_visible(&self, column: usize) -> usize {
-        (column..self.columns.len())
-            .chain((0..column).rev())
+        let Some(place) = self.column_place(column) else {
+            return column;
+        };
+        (place..self.columns.len())
+            .chain((0..place).rev())
+            .map(|p| self.column_order[p])
             .find(|&c| !self.columns[c].hidden)
             .unwrap_or(column)
     }
 
-    /// The first column shown from `column` on in the direction of `forward`
-    /// (`column` itself if shown), if there is one.
-    fn visible_from(&self, column: usize, forward: bool) -> Option<usize> {
+    /// The first column shown, if any.
+    fn first_visible(&self) -> Option<usize> {
+        self.visible_from(0, true)
+    }
+
+    /// The first column shown from place `place` on in the direction of `forward`
+    /// (the column at `place` itself if shown), if there is one.
+    fn visible_from(&self, place: usize, forward: bool) -> Option<usize> {
+        let shown = |&c: &usize| !self.columns[c].hidden;
         if forward {
-            (column..self.columns.len()).find(|&c| !self.columns[c].hidden)
+            (self.column_order.get(place..)?.iter().copied()).find(shown)
         } else {
-            (0..=column.min(self.columns.len().saturating_sub(1)))
-                .rev()
-                .find(|&c| !self.columns[c].hidden)
+            let end = (place + 1).min(self.columns.len());
+            (self.column_order[..end].iter().rev().copied()).find(shown)
         }
     }
 
-    fn shown_in(&self, range: Range<usize>) -> Vec<usize> {
-        range.filter(|&c| !self.columns[c].hidden).collect()
+    /// The columns shown at `places`, in the order shown.
+    fn shown_in(&self, places: Range<usize>) -> Vec<usize> {
+        let places = places.start.min(self.columns.len())..places.end.min(self.columns.len());
+        (self.column_order[places].iter().copied())
+            .filter(|&c| !self.columns[c].hidden)
+            .collect()
     }
 
     /// The focused cell as (data row, column), with [`TableView::cell_selection`].
@@ -1313,9 +1636,10 @@ impl TableView {
     pub fn selected_cells(&self) -> Option<CellRange> {
         let (focus, anchor) = (self.cell_focus?, self.cell_anchor.or(self.cell_focus)?);
         let (a, b) = (self.position[focus.0], self.position[anchor.0]);
+        let (c, d) = (self.column_places[focus.1], self.column_places[anchor.1]);
         Some(CellRange {
             rows: a.min(b)..a.max(b) + 1,
-            columns: focus.1.min(anchor.1)..focus.1.max(anchor.1) + 1,
+            columns: c.min(d)..c.max(d) + 1,
         })
     }
 
@@ -1391,8 +1715,10 @@ impl TableView {
     }
 
     /// The whole table as text in `format`, as an "Export…" command saves it: a first
-    /// row of the titles of the columns shown, then every row as shown (sorted, and
-    /// only those the filter lets through), group rows left out.
+    /// row of the titles of the columns shown, in the order shown (see
+    /// [`TableView::column_order`]), then every row as shown (sorted, and only those
+    /// the filter lets through), group rows left out. An app that reads such a file
+    /// back into its columns goes by the titles of the first row.
     /// Spreadsheets open it; [`TableText::read`] reads it back.
     pub fn export_text(&self, format: TableText) -> String {
         let all = self.visible_columns();
@@ -1415,9 +1741,11 @@ impl TableView {
     /// Whether the cell of data row `row` and `column` is in the selected range.
     pub fn is_cell_selected(&self, row: usize, column: usize) -> bool {
         self.selected_cells().is_some_and(|r| {
-            self.position
-                .get(row)
-                .is_some_and(|&pos| r.contains(pos, column) && !self.groups[row])
+            self.position.get(row).is_some_and(|&pos| {
+                self.column_place(column)
+                    .is_some_and(|place| r.contains(pos, place))
+                    && !self.groups[row]
+            })
         })
     }
 
@@ -1646,7 +1974,8 @@ impl TableView {
     /// Where a cell is shown, as (displayed position, column), to compare cells in the
     /// order a search goes through them; `None` for a cell of a hidden row.
     fn shown_cell(&self, (id, column): (usize, usize)) -> Option<(usize, usize)> {
-        self.shown_at(id).map(|pos| (pos, column))
+        self.shown_at(id)
+            .map(|pos| (pos, self.column_places[column]))
     }
 
     /// Go to the next (or previous) match after the current one, wrapping around. When
@@ -1753,7 +2082,8 @@ impl TableView {
         // can be focused.
         let shown = changes.iter().filter_map(|c| {
             let pos = *self.position.get(c.row)?;
-            (pos != HIDDEN && self.is_column_visible(c.column)).then_some((pos, c.column))
+            (pos != HIDDEN && self.is_column_visible(c.column))
+                .then_some((pos, self.column_places[c.column]))
         });
         let Some((top, bottom, left, right)) = shown.fold(None, |acc, (pos, c)| {
             Some(match acc {
@@ -1763,6 +2093,8 @@ impl TableView {
         }) else {
             return false;
         };
+        // Corners of the rectangle in the order shown.
+        let (left, right) = (self.column_order[left], self.column_order[right]);
         let anchor = Some((self.order[top], left));
         let focus = Some((self.order[bottom], right));
         if (self.cell_anchor, self.cell_focus) == (anchor, focus) {
@@ -2631,39 +2963,49 @@ impl TableView {
         let hidden_after = self.trailing_edge() + 0.5;
         // Edges of scrolling columns under the frozen ones are not there.
         (0..spans.len())
-            .find(|&c| {
+            .map(|place| (place, self.column_order[place]))
+            .find(|&(place, c)| {
                 !self.columns[c].hidden
                     && (p.x - spans[c].1).abs() <= RESIZE_GRAB
-                    && (c < frozen
-                        || c >= trailing
+                    && (place < frozen
+                        || place >= trailing
                         || (spans[c].1 > hidden_before + RESIZE_GRAB && spans[c].1 <= hidden_after))
             })
+            .map(|(_, c)| c)
             .filter(|&c| self.columns[c].resizable && !self.columns[c].hidden)
     }
 
-    /// Column edges in widget coordinates, as `(left, right)`: frozen columns in place,
-    /// the others scrolled (and possibly under the frozen ones).
+    /// Column edges in widget coordinates, as `(left, right)`, by column index:
+    /// frozen columns in place, the others scrolled (and possibly under the frozen
+    /// ones).
     fn column_spans(&self) -> Vec<(f32, f32)> {
         let shift = self.trailing_shift();
         let mut prefix = 0.0;
-        self.widths
-            .iter()
-            .enumerate()
-            .map(|(c, &width)| {
-                let left = self.column_left(c, prefix, shift);
-                prefix += width;
-                (left, left + width)
-            })
-            .collect()
+        let mut spans = vec![(0.0, 0.0); self.widths.len()];
+        for (place, &c) in self.column_order.iter().enumerate() {
+            let width = self.widths[c];
+            let left = self.column_left(place, prefix, shift);
+            prefix += width;
+            spans[c] = (left, left + width);
+        }
+        spans
     }
 
-    /// The left edge (widget coordinates) of `column`, which starts `start` into the
-    /// columns, given the [`TableView::trailing_shift`].
-    fn column_left(&self, column: usize, start: f32, shift: f32) -> f32 {
+    /// The total width of the columns at `places`.
+    fn width_of(&self, places: Range<usize>) -> f32 {
+        self.column_order[places]
+            .iter()
+            .map(|&c| self.widths[c])
+            .sum()
+    }
+
+    /// The left edge (widget coordinates) of the column at `place`, which starts
+    /// `start` into the columns, given the [`TableView::trailing_shift`].
+    fn column_left(&self, place: usize, start: f32, shift: f32) -> f32 {
         let first = self.viewport().x + self.content_inset + self.lead_width();
-        if column < self.frozen_column_count() {
+        if place < self.frozen_column_count() {
             first + start
-        } else if column >= self.trailing_start() {
+        } else if place >= self.trailing_start() {
             first - self.scroller.offset.x + start - shift
         } else {
             first - self.scroller.offset.x + start
@@ -2682,7 +3024,7 @@ impl TableView {
         if start == self.columns.len() {
             0.0
         } else {
-            self.content_inset + self.widths[start..].iter().sum::<f32>()
+            self.content_inset + self.width_of(start..self.columns.len())
         }
     }
 
@@ -2695,7 +3037,7 @@ impl TableView {
         }
         let v = self.viewport();
         let natural = v.x + self.content_inset + self.lead_width() - self.scroller.offset.x
-            + self.widths[..start].iter().sum::<f32>();
+            + self.width_of(0..start);
         (natural - (v.right() - self.trailing_reach())).max(0.0)
     }
 
@@ -2707,13 +3049,12 @@ impl TableView {
         if start == self.columns.len() {
             v.right()
         } else {
-            self.column_span(start).0.clamp(v.x, v.right())
+            (self.column_span(self.column_order[start]).0).clamp(v.x, v.right())
         }
     }
 
     fn frozen_width(&self) -> f32 {
-        let frozen = self.frozen_column_count();
-        self.widths[..frozen].iter().sum()
+        self.width_of(0..self.frozen_column_count())
     }
 
     /// How far the part that stays in place reaches from the viewport's left edge: the
@@ -2753,15 +3094,16 @@ impl TableView {
         let edge = v.x + self.frozen_edge();
         let spans = self.column_spans();
         let trailing = self.trailing_start();
-        let range = if x < edge {
+        let places = if x < edge {
             0..frozen
         } else if x >= self.trailing_edge() {
             trailing..spans.len()
         } else {
             frozen..trailing
         };
-        range
-            .into_iter()
+        self.column_order[places]
+            .iter()
+            .copied()
             .find(|&c| x >= spans[c].0 && x < spans[c].1)
     }
 
@@ -2883,9 +3225,9 @@ impl TableView {
         let row = self.order[at];
         self.pressed_cell.set(Some((row, column)));
         if self.cell_mode {
-            let keep = self
-                .selected_cells()
-                .is_some_and(|range| range.len() > 1 && range.contains(at, column));
+            let keep = self.selected_cells().is_some_and(|range| {
+                range.len() > 1 && range.contains(at, self.column_places[column])
+            });
             if !keep {
                 self.focus_cell(cx, at, column, false);
             }
@@ -2959,11 +3301,11 @@ impl TableView {
             self.scroller.offset.x,
             1.0,
         );
-        let (x, width) = if column < self.frozen_column_count() || column >= self.trailing_start() {
+        let place = self.column_places[column];
+        let (x, width) = if place < self.frozen_column_count() || place >= self.trailing_start() {
             (self.scroller.offset.x, 1.0)
         } else {
-            let start =
-                self.content_inset + self.lead_width() + self.widths[..column].iter().sum::<f32>();
+            let start = self.content_inset + self.lead_width() + self.width_of(0..place);
             let frozen = self.frozen_edge();
             (
                 start - frozen,
@@ -3298,7 +3640,10 @@ impl TableView {
         if n == 0 || self.columns.is_empty() {
             return true;
         }
-        let column = self.nearest_visible(self.sort.first().map_or(0, |&(c, _)| c));
+        let column = match self.sort.first() {
+            Some(&(c, _)) => self.nearest_visible(c),
+            None => self.first_visible().unwrap_or(0),
+        };
         let current = self.selection.lead_position(&self.order);
         // A refined search may stay on the current row; a new one moves past it.
         let start = match current {
@@ -3396,14 +3741,17 @@ impl TableView {
                 let (pos, c) = match current {
                     Some((pos, c)) if key == Key::ArrowLeft => (
                         pos,
-                        c.checked_sub(1)
-                            .and_then(|c| self.visible_from(c, false))
+                        (self.column_places[c].checked_sub(1))
+                            .and_then(|place| self.visible_from(place, false))
                             .unwrap_or(c),
                     ),
-                    Some((pos, c)) => (pos, self.visible_from(c + 1, true).unwrap_or(c)),
+                    Some((pos, c)) => (
+                        pos,
+                        (self.visible_from(self.column_places[c] + 1, true)).unwrap_or(c),
+                    ),
                     // Nothing is focused yet: either key starts at the first cell.
                     None => match self.skip_groups(0, true) {
-                        Some(pos) => (pos, self.nearest_visible(0)),
+                        Some(pos) => (pos, self.first_visible().unwrap_or(0)),
                         None => return true,
                     },
                 };
@@ -3415,16 +3763,17 @@ impl TableView {
                     return true;
                 };
                 let c = if key == Key::Home {
-                    self.nearest_visible(0)
+                    self.first_visible().unwrap_or(0)
                 } else {
-                    self.visible_from(columns - 1, false).unwrap_or(columns - 1)
+                    (self.visible_from(columns - 1, false))
+                        .unwrap_or(self.column_order[columns - 1])
                 };
                 self.focus_cell(cx, pos, c, shift);
                 true
             }
             Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
                 let page = (self.viewport().height / self.row_height) as usize;
-                let column = current.map_or_else(|| self.nearest_visible(0), |(_, c)| c);
+                let column = current.map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
                 let down = matches!(key, Key::ArrowDown | Key::PageDown | Key::Home);
                 let target = step(key, current.map(|(pos, _)| pos), n, page).and_then(|pos| {
                     self.skip_groups(pos, down)
@@ -3459,6 +3808,9 @@ impl TableView {
     /// How fast (-1 up to 1 down, of [`AUTOSCROLL_SPEED`]) a drag at `p` scrolls the
     /// rows: only while rows are dragged or cells selected, and near or past an edge.
     fn autoscroll_rate(&self, p: Point) -> f32 {
+        if let Press::MoveColumn { column, .. } = self.press {
+            return self.column_autoscroll_rate(column, p.x);
+        }
         let drags = matches!(self.press, Press::Row { dragging: true, .. } | Press::Cells);
         if !drags {
             return 0.0;
@@ -3501,10 +3853,13 @@ impl TableView {
         // Long frames (or the first one) move at most a 30th of a second's worth.
         let dt = (now - last).clamp(0.0, 1.0 / 30.0) as f32;
         let offset = self.scroller.offset;
-        let target = Point::new(
-            offset.x,
-            offset.y + rate * AUTOSCROLL_SPEED * dt.max(1.0 / 120.0),
-        );
+        let step = rate * AUTOSCROLL_SPEED * dt.max(1.0 / 120.0);
+        // A dragged column scrolls the columns sideways; anything else, the rows.
+        let target = if matches!(self.press, Press::MoveColumn { .. }) {
+            Point::new(offset.x + step, offset.y)
+        } else {
+            Point::new(offset.x, offset.y + step)
+        };
         if rate == 0.0 || !self.scroller.set_offset(target) {
             self.autoscroll = None;
             return;
@@ -3535,11 +3890,42 @@ impl TableView {
                     self.focus_cell(cx, pos, c, true);
                 }
             }
+            Press::MoveColumn { column, x, .. } => {
+                self.press = Press::MoveColumn {
+                    column,
+                    x,
+                    drop: self.column_drop(column, x),
+                };
+            }
             _ => {}
         }
         self.autoscroll = Some((p, now));
         cx.request_paint();
         cx.request_animation_frame();
+    }
+
+    /// How fast (-1 left to 1 right) a column dragged with the pointer at widget `x`
+    /// scrolls the columns: only a column that scrolls, near or past an edge of the
+    /// part of the view where the scrolling columns show.
+    fn column_autoscroll_rate(&self, column: usize, x: f32) -> f32 {
+        let place = self.column_places[column];
+        if place < self.frozen_column_count() || place >= self.trailing_start() {
+            return 0.0;
+        }
+        let area = self.scrolling_area(0.0, 1.0);
+        let edge = AUTOSCROLL_EDGE.min(area.width / 4.0);
+        if edge <= 0.0 {
+            return 0.0;
+        }
+        let left = (area.x + edge - x) / edge;
+        let right = (x - (area.right() - edge)) / edge;
+        if left > 0.0 && self.scroller.offset.x > 0.0 {
+            -left.min(1.0)
+        } else if right > 0.0 && self.scroller.offset.x < self.scroller.max().x {
+            right.min(1.0)
+        } else {
+            0.0
+        }
     }
 
     /// Where dropped rows would go for a pointer at widget `y`.
@@ -3718,7 +4104,7 @@ impl TableView {
         &mut self,
         cx: &mut PaintCx,
         (pos, id, y): (usize, usize, f32),
-        (area, columns): (Rect, Range<usize>),
+        (area, columns): (Rect, Vec<usize>),
         range: Option<&CellRange>,
         colors: &CellColors,
     ) {
@@ -3739,7 +4125,7 @@ impl TableView {
                 right,
                 y,
                 area,
-                in_range: !group && range.is_some_and(|r| r.contains(pos, c)),
+                in_range: !group && range.is_some_and(|r| r.contains(pos, self.column_places[c])),
             };
             let style = self.cell_style(c, group);
             self.paint_cell(cx, &spot, colors, style);
@@ -3748,8 +4134,9 @@ impl TableView {
 
     /// Left and right edge of `column` in widget coordinates.
     fn column_span(&self, column: usize) -> (f32, f32) {
-        let start: f32 = self.widths[..column].iter().sum();
-        let left = self.column_left(column, start, self.trailing_shift());
+        let place = self.column_places[column];
+        let start = self.width_of(0..place);
+        let left = self.column_left(place, start, self.trailing_shift());
         (left, left + self.widths[column])
     }
 
@@ -4393,17 +4780,19 @@ struct CellColors {
 }
 
 impl Widget for TableView {
-    /// The widths of the columns the user resized, the sort keys and the columns
-    /// hidden: `columns:4;widths:0=120,2=88.5;sort:1,desc,0,asc;hidden:3`. Restored only into
-    /// a table with the same number of columns. The hidden columns are recorded only
-    /// when they differ from those the app hid (`hidden:` with none when every column
-    /// is shown).
+    /// The widths of the columns the user resized, the sort keys, the columns
+    /// hidden and the order of the columns:
+    /// `columns:4;widths:0=120,2=88.5;sort:1,desc,0,asc;hidden:3;order:1,0,2,3`.
+    /// Restored only into a table with the same number of columns. The hidden columns
+    /// are recorded only when they differ from those the app hid (`hidden:` with none
+    /// when every column is shown), and the order only once a column was moved.
     fn save_state(&self) -> Option<String> {
         let resized: Vec<usize> = (0..self.columns.len())
             .filter(|&c| self.columns[c].resized)
             .collect();
         let shown_changed = self.columns.iter().any(|c| c.hidden != c.hidden_at_start);
-        if resized.is_empty() && self.sort.is_empty() && !shown_changed {
+        let moved = self.column_order.iter().enumerate().any(|(p, &c)| p != c);
+        if resized.is_empty() && self.sort.is_empty() && !shown_changed && !moved {
             return None;
         }
         let mut out = format!("columns:{}", self.columns.len());
@@ -4435,6 +4824,11 @@ impl Widget for TableView {
                 .collect();
             out.push_str(";hidden:");
             out.push_str(&hidden.join(","));
+        }
+        if moved {
+            let order: Vec<String> = self.column_order.iter().map(usize::to_string).collect();
+            out.push_str(";order:");
+            out.push_str(&order.join(","));
         }
         Some(out)
     }
@@ -4495,6 +4889,18 @@ impl Widget for TableView {
                 self.set_column_visible(cx, c, false);
             }
         }
+        // State saved before columns could be moved has no `order` field, and an
+        // order that does not name every column once is passed over: the columns
+        // stay in the app's order.
+        if let Some(order) = view_state::field(state, "order") {
+            let order: Option<Vec<usize>> =
+                order.split(',').map(|c| c.trim().parse().ok()).collect();
+            if let Some(order) = order
+                && self.set_column_order(order)
+            {
+                cx.request_paint();
+            }
+        }
     }
 
     /// Over a data cell, its [`TableView::cell_menu`] (none while a press in a cell's
@@ -4519,8 +4925,20 @@ impl Widget for TableView {
                 items
             });
         }
-        // From the keyboard the menu is asked for at the table's top left corner.
-        (self.column_chooser && local.y < TABLE_HEADER).then(|| self.column_menu())
+        if local.y >= TABLE_HEADER {
+            return None;
+        }
+        // From the keyboard the menu is asked for at the table's top left corner,
+        // after the key named the column (see `header_menu_column`).
+        let column = (self.header_menu_column.take())
+            .or_else(|| self.column_at(local.x))
+            .filter(|_| self.reorderable_columns);
+        let items = self.column_menu(column);
+        if items.is_empty() {
+            return None;
+        }
+        self.header_menu_column.set(column);
+        Some(items)
     }
 
     /// A cell button's [`CellButton::tooltip`], or the whole text of a cell shown
@@ -4545,6 +4963,9 @@ impl Widget for TableView {
     }
 
     fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        if matches!(self.press, Press::MoveColumn { .. }) {
+            return Some(Cursor::Grabbing);
+        }
         let resizing = matches!(self.press, Press::Resize { .. });
         (resizing || self.resize_edge_at(local).is_some()).then_some(Cursor::ColResize)
     }
@@ -4655,11 +5076,17 @@ impl Widget for TableView {
             },
         };
         let passes = [
-            (self.scrolling_area(v.y, v.height), frozen..trailing),
-            (self.trailing_area(v.y, v.height), trailing..spans.len()),
+            (
+                self.scrolling_area(v.y, v.height),
+                self.columns_at(frozen..trailing),
+            ),
+            (
+                self.trailing_area(v.y, v.height),
+                self.columns_at(trailing..spans.len()),
+            ),
             (
                 Rect::new(v.x, v.y, self.frozen_edge().min(v.width), v.height),
-                0..frozen,
+                self.columns_at(0..frozen),
             ),
         ];
         for (area, columns) in passes.clone() {
@@ -4785,13 +5212,13 @@ impl Widget for TableView {
             let passes = [
                 (
                     self.scrolling_area(header.y, header.height),
-                    frozen..trailing,
+                    self.columns_at(frozen..trailing),
                 ),
                 (
                     self.trailing_area(header.y, header.height),
-                    trailing..spans.len(),
+                    self.columns_at(trailing..spans.len()),
                 ),
-                (frozen_area, 0..frozen),
+                (frozen_area, self.columns_at(0..frozen)),
             ];
             for (area, columns) in passes {
                 if columns.is_empty() || area.width <= 0.0 {
@@ -4803,7 +5230,7 @@ impl Widget for TableView {
                         continue;
                     }
                     let (left, right) = spans[c];
-                    if let Press::Header(p) = self.press
+                    if let Press::Header(p, _) | Press::MoveColumn { column: p, .. } = self.press
                         && p == c
                     {
                         let tint = mix(header_fill, ink, 0.08);
@@ -4914,6 +5341,10 @@ impl Widget for TableView {
                 let pressed = self.press == Press::Check(None);
                 paint_check_box(cx, b, self.header_check_state(), pressed, 1.0);
             }
+            if let Press::MoveColumn { column, x, drop } = self.press {
+                let colors = (mix(header_fill, ink, 0.1), ink, cx.color(Role::Accent));
+                self.paint_column_move(cx, (column, x, drop), colors, title_style);
+            }
         }
         self.scroller.paint(cx);
         if focused {
@@ -4961,7 +5392,7 @@ impl Widget for TableView {
                             width: self.widths[column],
                         };
                     } else if let Some(c) = self.column_at(p.x) {
-                        self.press = Press::Header(c);
+                        self.press = Press::Header(c, p.x);
                         cx.request_paint();
                     }
                     cx.capture_pointer();
@@ -5056,6 +5487,32 @@ impl Widget for TableView {
             Event::PointerMove { pos } => {
                 let p = cx.local(*pos);
                 match self.press {
+                    Press::Header(column, x)
+                        if self.reorderable_columns
+                            && (p.x - x).abs() >= DRAG_START
+                            && self.movable(column) =>
+                    {
+                        let left = self.column_span(column).0;
+                        self.press = Press::MoveColumn {
+                            column,
+                            x: p.x,
+                            drop: self.column_drop(column, p.x),
+                        };
+                        self.column_grab = x - left;
+                        self.track_autoscroll(cx, p);
+                        cx.request_paint();
+                        cx.set_handled();
+                    }
+                    Press::MoveColumn { column, .. } => {
+                        self.press = Press::MoveColumn {
+                            column,
+                            x: p.x,
+                            drop: self.column_drop(column, p.x),
+                        };
+                        self.track_autoscroll(cx, p);
+                        cx.request_paint();
+                        cx.set_handled();
+                    }
                     Press::Resize { column, x, width } => {
                         let col = &mut self.columns[column];
                         let w = (width + p.x - x).max(col.min_width);
@@ -5108,11 +5565,17 @@ impl Widget for TableView {
                 let p = cx.local(*pos);
                 self.autoscroll = None;
                 match std::mem::replace(&mut self.press, Press::None) {
-                    Press::Header(c) => {
+                    Press::Header(c, _) => {
                         cx.request_paint();
                         let spans = self.column_spans();
                         if p.y < TABLE_HEADER && p.x >= spans[c].0 && p.x < spans[c].1 {
                             self.header_click(cx, c);
+                        }
+                    }
+                    Press::MoveColumn { column, drop, .. } => {
+                        cx.request_paint();
+                        if let Some(to) = self.drop_target(column, drop) {
+                            self.column_moved(cx, column, to);
                         }
                     }
                     Press::Resize { column, .. } => {
@@ -5195,6 +5658,16 @@ impl Widget for TableView {
             Event::ContextPress { pos } if self.cell_menu.is_some() => {
                 self.context_press(cx, *pos);
             }
+            Event::KeyDown {
+                key: Key::Escape, ..
+            } if matches!(self.press, Press::MoveColumn { .. }) => {
+                // The column stays where it was.
+                self.press = Press::None;
+                self.autoscroll = None;
+                cx.release_pointer();
+                cx.request_paint();
+                cx.set_handled();
+            }
             Event::KeyDown { key, modifiers }
                 if cx.is_focused()
                     && self.cell_menu.is_some()
@@ -5202,6 +5675,25 @@ impl Widget for TableView {
             {
                 self.open_cell_menu(cx);
                 cx.set_handled();
+            }
+            Event::KeyDown { key, modifiers }
+                if cx.is_focused()
+                    && self.reorderable_columns
+                    && (*key == Key::ContextMenu || (*key == Key::F10 && modifiers.shift)) =>
+            {
+                // Not handled: the tree asks for the header's menu at the table's top
+                // left corner, and gets the menu of the focused cell's column.
+                let column = self
+                    .cell_focus
+                    .map(|(_, c)| c)
+                    .or_else(|| self.first_visible());
+                if let Some(c) = column
+                    && let Some(id) = self.cell_focus.map(|(id, _)| id)
+                    && self.reveal_cell(id, c)
+                {
+                    self.scroller.flash(cx);
+                }
+                self.header_menu_column.set(column);
             }
             Event::KeyDown { key, modifiers } if cx.is_focused() => {
                 let used = if self.cell_mode {
@@ -5241,7 +5733,7 @@ impl Widget for TableView {
                 if pos < self.order.len() && !self.is_group_at(pos) {
                     let column = self
                         .cell_focus
-                        .map_or_else(|| self.nearest_visible(0), |(_, c)| c);
+                        .map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
                     self.focus_cell(cx, pos, column, false);
                 }
             }
@@ -5259,11 +5751,28 @@ impl Widget for TableView {
                 cx.set_handled();
                 cx.request_paint();
             }
-            Event::MenuClosed { chosen: Some(i) } if self.column_chooser => {
-                // The menu lists the hideable columns in order.
-                let column = (0..self.columns.len())
-                    .filter(|&c| self.columns[c].hideable)
-                    .nth(*i);
+            Event::MenuClosed { chosen } if self.column_chooser || self.reorderable_columns => {
+                let target = self.header_menu_column.take();
+                let Some(mut i) = *chosen else {
+                    cx.set_handled();
+                    return;
+                };
+                // Moving the column comes first, then (after a separator) the
+                // hideable columns in the order shown.
+                if let Some(target) = target {
+                    match i {
+                        0 | 1 => {
+                            self.step_column(cx, target, i == 1);
+                            cx.set_handled();
+                            return;
+                        }
+                        _ => i -= if self.column_chooser { 3 } else { 2 },
+                    }
+                }
+                let column = self
+                    .chooser_columns()
+                    .nth(i)
+                    .filter(|_| self.column_chooser);
                 if let Some(column) = column {
                     let visible = self.columns[column].hidden;
                     if self.change_visibility(column, visible) {
