@@ -161,7 +161,7 @@ A widget that calls `EventCx::capture_pointer()` and does not release it itself 
 ### Styling, View State, and Inspection
 
 - **Noa Style:** Typed CSS subset (`crates/ui-core/src/styling.rs`, [styling.md](styling.md)); custom widgets that paint their own styled box return `true` from `Widget::paints_style_box` and read `PaintCx::styling`.
-- **View State:** `UiTree::set_autosave_name` + `Widget::save_state` / `restore_state` serialize user layout state (table columns, `SplitView`, `TabView`, `DisclosureGroup`, `OutlineView`, `ScrollView`, and `InnerWindow` position, size, and maximization) to `ViewState`.
+- **View State:** `UiTree::set_autosave_name` + `Widget::save_state` / `restore_state` serialize user layout state (table column widths, sort, visibility and order, `SplitView`, `TabView`, `DisclosureGroup`, `OutlineView`, `ScrollView`, and `InnerWindow` position, size, and maximization) to `ViewState`.
 - **Inspector & Recording:** `App::inspector(true)` (⇧⌘I / Ctrl+Shift+I) renders a separate overlay `UiTree` via `UiTree::inspect` and `StyleSheet::matching_rules`. `UiTree::start_recording` / `noa_gpui_platform::replay` / `check_golden` record, replay, and pixel-diff sessions.
 
 ### Other Enforced Conventions (`crates/ui-core/tests/conventions.rs`)

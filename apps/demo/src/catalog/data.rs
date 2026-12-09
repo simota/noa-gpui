@@ -5,7 +5,7 @@ use noa_gpui_core::widgets::{
     Aggregate, Alert, AlertResponse, AlertStyle, BrowserPathChanged, BrowserView, Button,
     ButtonClicked, CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook,
     CellSelectionChanged, Chart, ChartPointActivated, ChartSeries, CollectionItem, CollectionView,
-    ColumnAlign, ColumnSort, ColumnVisibilityChanged, Container, DescriptionList,
+    ColumnAlign, ColumnMoved, ColumnSort, ColumnVisibilityChanged, Container, DescriptionList,
     DescriptionListParts, FindBar, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded,
     ItemRenamed, ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest,
     PropertyGrid, PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
@@ -48,7 +48,10 @@ pub const SECTIONS: [SectionSpec; 12] = [
                       back, Shift+Cmd+Z does it again. Cmd+F (or Find & Replace…) opens a find \
                       bar over the grid: Return walks the matching cells, and Replace / All \
                       change the editable ones (one step of undo). The region column is frozen and \
-                      stays put while the months scroll sideways under it. The chart follows \
+                      stays put while the months scroll sideways under it. Drag a month's \
+                      header sideways to move its column (Escape cancels), or right-click it \
+                      (or press the context menu key on a cell) for Move Column Left / Right; \
+                      the arrows, copying, finding and Export CSV… follow the new order. The chart follows \
                       the focused region and every edit; click a month on it to go to its cell. \
                       Export CSV… saves the grid for a spreadsheet (a download on the Web) and \
                       Import CSV… loads a CSV or TSV file back (a header row is skipped).",
@@ -1343,12 +1346,38 @@ fn grid_rows_from_table_text(
     format: noa_gpui_core::widgets::TableText,
 ) -> Result<Vec<Vec<String>>, String> {
     let mut rows = format.read(text);
-    if rows
-        .first()
-        .and_then(|r| r.first())
-        .is_some_and(|c| c.trim().eq_ignore_ascii_case("region"))
+    // A header row names the columns: the grid exports them in the order shown,
+    // which the person may have changed by dragging the headers. Values go back to
+    // the columns their titles name; a header that does not name each column once
+    // only marks a row to skip, and the values are taken in order.
+    let titles = |title: &str| {
+        let title = title.trim();
+        if title.eq_ignore_ascii_case("region") {
+            Some(0)
+        } else {
+            MONTHS
+                .iter()
+                .position(|m| m.eq_ignore_ascii_case(title))
+                .map(|m| m + 1)
+        }
+    };
+    let mut columns: Option<Vec<usize>> = None;
+    if let Some(header) = rows.first()
+        && header.iter().any(|c| titles(c).is_some())
     {
+        let named: Option<Vec<usize>> = header.iter().map(|c| titles(c)).collect();
+        let mut seen = vec![false; MONTHS.len() + 1];
+        columns = named.filter(|n| n.iter().all(|&c| !std::mem::replace(&mut seen[c], true)));
         rows.remove(0);
+    }
+    if let Some(columns) = columns {
+        for row in &mut rows {
+            let mut ordered = vec![String::new(); MONTHS.len() + 1];
+            for (value, &c) in row.drain(..).zip(&columns) {
+                ordered[c] = value;
+            }
+            *row = ordered;
+        }
     }
     rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
     if rows.is_empty() {
@@ -1475,6 +1504,14 @@ impl Demo for GridDemo {
                 self.show_region(cx, focus.0);
             }
         }
+        if let Some(ColumnMoved { column: c, to, .. }) = message.downcast_ref() {
+            let total = cx
+                .tree
+                .get::<TableView>(self.grid)
+                .map_or(0, |t| t.column_order().len());
+            let status = format!("{} moved to column {} of {total}", column(*c), to + 1);
+            set_status(cx, self.status, status);
+        }
         if let Some(CellEdited {
             row,
             column: c,
@@ -1548,8 +1585,8 @@ impl Demo for GridDemo {
 
 fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        ".cell_selection(true) · .frozen_columns(1) · TableColumn::editable(true) · Chart · \
-         .export_text(TableText::Csv)",
+        ".cell_selection(true) · .frozen_columns(1) · .reorderable_columns(true) · \
+         TableColumn::editable(true) · Chart · .export_text(TableText::Csv)",
         520.0,
     );
     let mut columns = vec![TableColumn::new("Region", 104.0)];
@@ -1575,6 +1612,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
         TableView::new(columns, rows.clone())
             .cell_selection(true)
             .frozen_columns(1)
+            .reorderable_columns(true)
             .height(230.0),
     );
     kit.tree.set_accessible_label(grid, "Figures by region");

@@ -2248,6 +2248,133 @@ mod tests {
     }
 
     #[test]
+    fn a_month_dragged_in_the_data_grid_exports_in_its_place_and_imports_back_by_title() {
+        use noa_gpui_core::widgets::{Button, Label, TABLE_HEADER, TableText, TableView};
+        use noa_gpui_core::{Event, PointerButton};
+        use noa_gpui_platform::{FileTransfer, FileTransferResult, OpenedFile};
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let index = catalog.section_index("Data grid").unwrap();
+        catalog.scroll_to(index);
+        settle(&mut catalog, &mut text, viewport);
+        let mut ids = vec![catalog.tree.root().unwrap()];
+        let (mut grid, mut buttons, mut labels) = (None, Vec::new(), Vec::new());
+        while let Some(id) = ids.pop() {
+            if catalog.tree.accessible_label(id) == Some("Figures by region") {
+                grid = Some(id);
+            }
+            if let Some(b) = catalog.tree.get::<Button>(id) {
+                buttons.push((b.label().to_owned(), id));
+            }
+            if catalog.tree.get::<Label>(id).is_some() {
+                labels.push(id);
+            }
+            ids.extend_from_slice(catalog.tree.children(id));
+        }
+        let grid = grid.expect("the data grid");
+        let shows = |c: &Catalog, wanted: &str| {
+            labels
+                .iter()
+                .any(|&l| c.tree.get::<Label>(l).is_some_and(|l| l.text() == wanted))
+        };
+        let csv = |c: &Catalog| {
+            c.tree
+                .get::<TableView>(grid)
+                .unwrap()
+                .export_text(TableText::Csv)
+        };
+        let before = csv(&catalog);
+        let send = |catalog: &mut Catalog, text: &mut TextStore, event: Event| {
+            catalog.dispatch(event, text);
+            for message in catalog.tree.take_messages() {
+                catalog.handle(message, text);
+            }
+            Screen::prepare(catalog, viewport, text);
+        };
+
+        // Mar's header (Region 104 wide, then 80 a month) dragged onto Jan's left half.
+        let r = catalog.tree.window_rect(grid).unwrap();
+        let y = r.y + TABLE_HEADER / 2.0;
+        let (mar, jan) = (r.x + 1.0 + 104.0 + 160.0 + 40.0, r.x + 1.0 + 104.0 + 20.0);
+        let button = PointerButton::Primary;
+        let pos = noa_gpui_scene::Point::new(mar, y);
+        send(&mut catalog, &mut text, Event::PointerDown { pos, button });
+        for x in [mar - 60.0, jan] {
+            let pos = noa_gpui_scene::Point::new(x, y);
+            send(&mut catalog, &mut text, Event::PointerMove { pos });
+        }
+        let pos = noa_gpui_scene::Point::new(jan, y);
+        send(&mut catalog, &mut text, Event::PointerUp { pos, button });
+        assert_eq!(
+            catalog.tree.get::<TableView>(grid).unwrap().column_order(),
+            [0, 3, 1, 2, 4, 5, 6]
+        );
+        assert!(shows(&catalog, "Mar moved to column 2 of 7"));
+
+        // Export writes what is shown; importing it puts each month back in its column.
+        let click = |catalog: &mut Catalog, text: &mut TextStore, name: &str| {
+            use noa_gpui_core::accesskit;
+            let id = buttons.iter().find(|(n, _)| n == name).unwrap().1;
+            let request = accesskit::ActionRequest {
+                action: accesskit::Action::Click,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node: noa_gpui_core::access_id(id),
+                data: None,
+            };
+            catalog.tree.accessibility_action(&request, text);
+            for message in catalog.tree.take_messages() {
+                catalog.handle(message, text);
+            }
+            catalog.tree.prepare(viewport, text);
+            catalog.take_file_transfers()
+        };
+        let transfers = click(&mut catalog, &mut text, "Export CSV…");
+        let [FileTransfer::Save { contents, .. }] = transfers.as_slice() else {
+            panic!("one save: {transfers:?}");
+        };
+        let exported = String::from_utf8(contents.clone()).unwrap();
+        assert!(exported.starts_with("Region,Mar,Jan,Feb,Apr"), "{exported}");
+        catalog.file_transfer_finished(
+            FileTransferResult::Saved {
+                name: "moved.csv".into(),
+                path: None,
+            },
+            &mut text,
+        );
+        click(&mut catalog, &mut text, "Import CSV…");
+        catalog.file_transfer_finished(
+            FileTransferResult::Opened(vec![OpenedFile {
+                name: "moved.csv".into(),
+                path: None,
+                contents: exported.clone().into_bytes(),
+            }]),
+            &mut text,
+        );
+        assert!(shows(&catalog, "imported 8 regions from moved.csv"));
+        assert_eq!(
+            csv(&catalog) + "\n",
+            exported,
+            "the same figures in the same places"
+        );
+        // With the columns back in their first order, the figures are the first ones.
+        catalog
+            .tree
+            .update::<TableView, _>(grid, |t, cx| t.move_column(cx, 3, 3))
+            .unwrap();
+        assert_eq!(csv(&catalog), before);
+    }
+
+    #[test]
     fn export_as_pdf_saves_the_window_with_its_images_and_says_where() {
         use noa_gpui_core::widgets::Toast;
         use noa_gpui_platform::{FileTransfer, FileTransferResult};
