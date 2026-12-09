@@ -824,6 +824,24 @@ fn walking_matches_follows_rows_and_cells_changed_since_the_search() {
 }
 
 #[test]
+fn replace_leaves_the_current_match_alone_once_its_column_is_hidden() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 3, 0);
+    find_in(&mut h, id, search("c2", FindOptions::default()));
+    assert_eq!(table(&h, id).found_cell(), Some((0, 2)));
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_column_visible(cx, 2, false));
+    let status = find_in(&mut h, id, FindAction::Replace("X".into()));
+    assert_eq!(status.total, 0);
+    let edits = h
+        .tree
+        .update::<TableView, _>(id, |t, _| t.take_find_edits())
+        .unwrap();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert!(!table(&h, id).can_undo());
+}
+
+#[test]
 fn find_in_a_table_of_rows_selects_the_row_of_the_match() {
     let mut h = Harness::new();
     let columns = vec![TableColumn::new("A", 100.0), TableColumn::new("B", 100.0)];

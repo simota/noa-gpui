@@ -1541,9 +1541,12 @@ impl TableView {
             FindAction::Next => self.step_found(true),
             FindAction::Previous => self.step_found(false),
             FindAction::Replace(replacement) => {
+                // Only a cell still shown: its row may have been filtered out or its
+                // column hidden since the search went to it.
                 if let Some((id, c)) = self.find.current
                     && let Some((re, options)) = &self.find.search
                     && self.shown_at(id).is_some()
+                    && !self.columns[c].hidden
                 {
                     let (text, count) =
                         regex_replace(&self.data.cell(id, c), re, *options, replacement);
