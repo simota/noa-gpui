@@ -318,6 +318,125 @@ fn header_clicks_sort_and_reverse_and_unsortable_columns_ignore_them() {
     assert_eq!(get(&h, t).displayed_rows(), [2, 1, 0]);
 }
 
+/// Kind, size and name of files, with kinds and sizes repeated so later keys matter.
+fn shelf() -> Vec<Vec<String>> {
+    [
+        ("doc", "30", "b"),
+        ("img", "10", "c"),
+        ("doc", "10", "d"),
+        ("img", "10", "a"),
+        ("doc", "20", "e"),
+    ]
+    .iter()
+    .map(|&(k, s, n)| vec![k.to_owned(), s.to_owned(), n.to_owned()])
+    .collect()
+}
+
+fn shelf_columns() -> Vec<TableColumn> {
+    vec![
+        TableColumn::new("Kind", 100.0).sort(ColumnSort::Text),
+        TableColumn::new("Size", 100.0).sort(ColumnSort::Number),
+        TableColumn::new("Name", 100.0).sort(ColumnSort::Text),
+        TableColumn::new("Note", 100.0),
+    ]
+}
+
+#[test]
+fn shift_clicking_headers_sorts_by_several_columns_and_numbers_them() {
+    let mut h = Harness::new();
+    let rows: Vec<Vec<String>> = shelf()
+        .into_iter()
+        .map(|mut r| {
+            r.push(String::new());
+            r
+        })
+        .collect();
+    let t = h.add(
+        TableView::new(shelf_columns(), rows)
+            .width(420.0)
+            .height(TEN_ROWS),
+    );
+    let header = |h: &Harness, column: usize| h.at(t, 1.0 + column as f32 * 100.0 + 30.0, 12.0);
+
+    h.click(header(&h, 0));
+    assert_eq!(get(&h, t).sort_keys(), [(0, true)]);
+    // Equal kinds keep the data's order.
+    assert_eq!(get(&h, t).displayed_rows(), [0, 2, 4, 1, 3]);
+    h.messages();
+
+    h.click_with(header(&h, 1), SHIFT);
+    assert_eq!(
+        values::<SortChanged>(&h.messages()),
+        [SortChanged {
+            column: 1,
+            ascending: true
+        }]
+    );
+    assert_eq!(get(&h, t).sort_keys(), [(0, true), (1, true)]);
+    assert_eq!(get(&h, t).sort_column(), Some((0, true)));
+    assert_eq!(get(&h, t).displayed_rows(), [2, 4, 0, 1, 3]);
+
+    // A third key breaks the tie between the two images of size 10.
+    h.click_with(header(&h, 2), SHIFT);
+    assert_eq!(get(&h, t).displayed_rows(), [2, 4, 0, 3, 1]);
+
+    // Shift+click on a key reverses it where it is.
+    h.click_with(header(&h, 1), SHIFT);
+    assert_eq!(get(&h, t).sort_keys(), [(0, true), (1, false), (2, true)]);
+    assert_eq!(get(&h, t).displayed_rows(), [0, 4, 2, 3, 1]);
+
+    // Each sorted column says which key it is.
+    let texts: Vec<String> = drawn_texts(&h, t)
+        .into_iter()
+        .filter(|(_, rect, _)| rect.y < TABLE_HEADER)
+        .map(|(text, _, _)| text)
+        .collect();
+    for rank in ["1", "2", "3"] {
+        assert!(texts.iter().any(|t| t == rank), "{texts:?}");
+    }
+
+    // Shift+click on a column that does not sort changes nothing.
+    h.messages();
+    h.click_with(header(&h, 3), SHIFT);
+    assert!(values::<SortChanged>(&h.messages()).is_empty());
+    assert_eq!(get(&h, t).sort_keys().len(), 3);
+
+    // A plain click sorts by that column alone again, and the ranks go.
+    h.click(header(&h, 2));
+    assert_eq!(get(&h, t).sort_keys(), [(2, true)]);
+    assert_eq!(get(&h, t).displayed_rows(), [3, 0, 1, 2, 4]);
+    let texts: Vec<String> = drawn_texts(&h, t)
+        .into_iter()
+        .filter(|(_, rect, _)| rect.y < TABLE_HEADER)
+        .map(|(text, _, _)| text)
+        .collect();
+    assert!(!texts.iter().any(|t| t == "1"), "{texts:?}");
+}
+
+#[test]
+fn sort_by_keys_drops_keys_that_cannot_sort_and_none_restores_the_data_order() {
+    let mut h = Harness::new();
+    let t = h.add(TableView::new(shelf_columns(), shelf()).height(TEN_ROWS));
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.sort_by_keys(cx, [(3, true), (9, true), (1, false), (0, true), (1, true)]);
+    });
+    h.prepare();
+    assert_eq!(get(&h, t).sort_keys(), [(1, false), (0, true)]);
+    assert_eq!(get(&h, t).displayed_rows(), [0, 4, 2, 1, 3]);
+    assert!(h.messages().is_empty(), "set by the app: nothing emitted");
+
+    // Replacing the data keeps every key.
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, shelf()));
+    assert_eq!(get(&h, t).displayed_rows(), [0, 4, 2, 1, 3]);
+
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.sort_by_keys(cx, []));
+    assert!(get(&h, t).sort_keys().is_empty());
+    assert_eq!(get(&h, t).sort_column(), None);
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2, 3, 4]);
+}
+
 /// Sizes shown with their unit, sorted by the bytes behind them.
 struct Sizes(Vec<(&'static str, Option<f64>)>);
 

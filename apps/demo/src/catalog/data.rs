@@ -6,13 +6,13 @@ use noa_gpui_core::widgets::{
     ButtonClicked, CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook,
     CellSelectionChanged, Chart, ChartPointActivated, ChartSeries, CollectionItem, CollectionView,
     ColumnAlign, ColumnSort, ColumnVisibilityChanged, Container, DescriptionList,
-    DescriptionListParts, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded, ItemRenamed,
-    ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest, PropertyGrid,
-    PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator, RowsMoved,
-    RuleEditor, RuleField, RulesChanged, ScrollView, SearchField, SortChanged, TableColumn,
-    TableData, TableView, TextChanged, Tone, from_hsv, hex_string,
+    DescriptionListParts, FindBar, GroupActionClicked, GroupRowClicked, Grouping, ItemExpanded,
+    ItemRenamed, ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest,
+    PropertyGrid, PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
+    RowsMoved, RuleEditor, RuleField, RulesChanged, ScrollView, SearchField, SortChanged,
+    TableColumn, TableData, TableView, TextChanged, Tone, drive_find, from_hsv, hex_string,
 };
-use noa_gpui_core::{Message, Role, Style, UiTree, WidgetId};
+use noa_gpui_core::{Message, Role, ShortcutPressed, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
 
 use super::kit::{Kit, fluid_width, gap, row_style};
@@ -43,8 +43,11 @@ pub const SECTIONS: [SectionSpec; 12] = [
                       cancels. Cmd+C / Cmd+X / Cmd+V copy, cut and paste blocks of cells as \
                       tab-separated text (to and from a spreadsheet; one value fills the \
                       selected range) and Delete clears them. Cmd+D / Cmd+R fill the \
-                      selection down / right from its first row / column. Cmd+Z takes the last change \
-                      back, Shift+Cmd+Z does it again. The region column is frozen and \
+                      selection down / right from its first row / column; the status adds up the \
+                      selected cells. Cmd+Z takes the last change \
+                      back, Shift+Cmd+Z does it again. Cmd+F (or Find & Replace…) opens a find \
+                      bar over the grid: Return walks the matching cells, and Replace / All \
+                      change the editable ones (one step of undo). The region column is frozen and \
                       stays put while the months scroll sideways under it. The chart follows \
                       the focused region and every edit; click a month on it to go to its cell. \
                       Export CSV… saves the grid for a spreadsheet (a download on the Web) and \
@@ -502,13 +505,19 @@ struct TableDemo {
 impl TableDemo {
     fn describe(&self, cx: &DemoCx) -> String {
         let table = cx.tree.get::<TableView>(self.table).unwrap();
-        let sort = match table.sort_column() {
-            Some((c, asc)) => format!(
-                " · sorted by {} {}",
-                table.columns()[c].title(),
-                if asc { "↑" } else { "↓" }
-            ),
-            None => String::new(),
+        // Every sort key: a Shift+click on a header adds one.
+        let keys: Vec<String> = table
+            .sort_keys()
+            .iter()
+            .map(|&(c, asc)| {
+                let arrow = if asc { "↑" } else { "↓" };
+                format!("{} {arrow}", table.columns()[c].title())
+            })
+            .collect();
+        let sort = if keys.is_empty() {
+            String::new()
+        } else {
+            format!(" · sorted by {}", keys.join(", then "))
         };
         let rows = if table.is_filtered() {
             format!(
@@ -611,7 +620,8 @@ impl Demo for TableDemo {
 fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "TableView::new(columns, data) · TableColumn::new(..).sort(ColumnSort::Number) · \
-         .set_filter_text(query) · .column_chooser(true): right-click the header",
+         Shift+click a header to sort by it too (.sort_keys()) · .set_filter_text(query) · \
+         .column_chooser(true): right-click the header",
         720.0,
     );
     let search = kit.tree.insert(
@@ -1304,6 +1314,10 @@ const REGIONS: [&str; 8] = [
 
 struct GridDemo {
     grid: WidgetId,
+    /// Holds the find bar and the grid, and says when ⌘F is pressed in them.
+    scope: WidgetId,
+    /// The find bar (hidden until ⌘F or Find & Replace…) and its button.
+    find: (WidgetId, WidgetId),
     chart: WidgetId,
     status: WidgetId,
     /// Export CSV… and Import CSV… buttons: the OS's file panels on the desktop, a
@@ -1366,6 +1380,45 @@ impl GridDemo {
 
 impl Demo for GridDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        let (bar, show) = self.find;
+        let shortcut =
+            message.source == self.scope && message.downcast_ref::<ShortcutPressed>().is_some();
+        let button = message.source == show && message.downcast_ref::<ButtonClicked>().is_some();
+        if shortcut || button {
+            cx.tree.set_hidden(bar, false);
+            cx.tree.set_focus(Some(bar));
+            return true;
+        }
+        if drive_find(cx.tree, bar, self.grid, message) {
+            // Replacements are edits of the grid: keep the copy behind the chart in step.
+            let edits = cx
+                .tree
+                .update::<TableView, _>(self.grid, |t, _| t.take_find_edits())
+                .unwrap_or_default();
+            for edit in &edits {
+                self.rows[edit.row][edit.column].clone_from(&edit.text);
+            }
+            // Going to a match moves the focus without CellSelectionChanged: the chart
+            // follows the region of the cell found.
+            let focused = cx
+                .tree
+                .get::<TableView>(self.grid)
+                .and_then(TableView::focused_cell)
+                .map(|(row, _)| row);
+            let region = focused.unwrap_or(self.region);
+            if !edits.is_empty() || region != self.region {
+                self.show_region(cx, region);
+            }
+            if !edits.is_empty() {
+                let cells = if edits.len() == 1 { "cell" } else { "cells" };
+                set_status(
+                    cx,
+                    self.status,
+                    format!("replaced in {} {cells}", edits.len()),
+                );
+            }
+            return true;
+        }
         let (export, import) = self.files;
         if message.source == export || message.source == import {
             if message.downcast_ref::<ButtonClicked>().is_some() {
@@ -1401,8 +1454,15 @@ impl Demo for GridDemo {
         };
         if let Some(CellSelectionChanged { focus, range }) = message.downcast_ref() {
             let text = if range.len() > 1 {
+                // The figures of the selection, as a spreadsheet's status bar gives them.
+                let summary = cx
+                    .tree
+                    .get::<TableView>(self.grid)
+                    .and_then(TableView::cell_summary)
+                    .map(|s| format!(" · {}", s.describe()))
+                    .unwrap_or_default();
                 format!(
-                    "{} cells selected ({} rows × {} columns)",
+                    "{} cells selected ({} rows × {} columns){summary}",
                     range.len(),
                     range.rows.len(),
                     range.columns.len()
@@ -1507,8 +1567,11 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
             row
         })
         .collect();
+    let scope = kit.tree.insert(Some(card), super::inputs::FindScope);
+    let bar = kit.tree.insert(Some(scope), FindBar::new().replacing(true));
+    kit.tree.set_hidden(bar, true);
     let grid = kit.tree.insert(
-        Some(card),
+        Some(scope),
         TableView::new(columns, rows.clone())
             .cell_selection(true)
             .frozen_columns(1)
@@ -1536,9 +1599,14 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let buttons = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let export = kit.tree.insert(Some(buttons), Button::new("Export CSV…"));
     let import = kit.tree.insert(Some(buttons), Button::new("Import CSV…"));
+    let show = kit
+        .tree
+        .insert(Some(buttons), Button::new("Find & Replace… (⌘F)"));
     let status = status_label(kit, card, "Click a cell");
     Box::new(GridDemo {
         grid,
+        scope,
+        find: (bar, show),
         chart,
         status,
         files: (export, import),

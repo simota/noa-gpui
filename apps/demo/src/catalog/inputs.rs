@@ -387,7 +387,8 @@ const FIND_TEXT: &str = "The find bar searches this text view. Type in its field
                          \"find\" until you turn on case or whole words. With .* on, \
                          try \\bf\\w+ or (\\w+)ing and replace with $1.";
 
-struct FindScope;
+/// Says when ⌘F (Ctrl+F) is pressed inside it, with [`ShortcutPressed`].
+pub(super) struct FindScope;
 
 impl Widget for FindScope {
     fn style(&self) -> Style {
@@ -726,16 +727,20 @@ mod tests {
             },
         };
         let ids = all_ids(&catalog.tree);
-        let bar = ids
-            .iter()
-            .copied()
-            .find(|&id| catalog.tree.get::<FindBar>(id).is_some())
-            .expect("find bar");
         let doc = ids
             .iter()
             .copied()
             .find(|&id| catalog.tree.accessible_label(id) == Some("Document"))
             .expect("find document");
+        // The Find bar demo's own bar, beside its document (the data grid has one too).
+        let bar = ids
+            .iter()
+            .copied()
+            .find(|&id| {
+                catalog.tree.get::<FindBar>(id).is_some()
+                    && catalog.tree.parent(id) == catalog.tree.parent(doc)
+            })
+            .expect("find bar");
         let show = ids
             .iter()
             .copied()

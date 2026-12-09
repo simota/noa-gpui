@@ -63,8 +63,9 @@ impl Aggregate {
 }
 
 /// Whole numbers without a fraction, others to two places at most, with thousands
-/// separators: `3,400`, `283.33`.
-fn format_number(value: f64) -> String {
+/// separators: `3,400`, `283.33`. How group rows and [`super::CellSummary::describe`]
+/// write their figures.
+pub(crate) fn format_number(value: f64) -> String {
     // `+ 0.0` turns a negative zero (a small negative value rounded away) into zero.
     let rounded = (value * 100.0).round() / 100.0 + 0.0;
     let text = if rounded.fract() == 0.0 {

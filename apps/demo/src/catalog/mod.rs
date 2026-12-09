@@ -1926,6 +1926,168 @@ mod tests {
     }
 
     #[test]
+    fn the_data_grid_finds_and_replaces_through_its_find_bar() {
+        use noa_gpui_core::widgets::{Chart, FindBar, Label, TableText, TableView};
+        use noa_gpui_core::{Key, Modifiers};
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        let index = catalog.section_index("Data grid").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        let mut ids = vec![catalog.tree.root().unwrap()];
+        let (mut grid, mut labels) = (None, Vec::new());
+        while let Some(id) = ids.pop() {
+            if catalog.tree.accessible_label(id) == Some("Figures by region") {
+                grid = Some(id);
+            }
+            if catalog.tree.get::<Label>(id).is_some() {
+                labels.push(id);
+            }
+            ids.extend_from_slice(catalog.tree.children(id));
+        }
+        let grid = grid.expect("the data grid");
+        let bar = catalog
+            .tree
+            .children(catalog.tree.parent(grid).unwrap())
+            .iter()
+            .copied()
+            .find(|&id| catalog.tree.get::<FindBar>(id).is_some())
+            .expect("the grid's find bar");
+        assert!(catalog.tree.is_hidden(bar));
+        let key = |catalog: &mut Catalog, text: &mut TextStore, key: Key, command: bool| {
+            let modifiers = Modifiers {
+                command,
+                ..Default::default()
+            };
+            catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+            catalog.tree.prepare(viewport, text);
+        };
+
+        // ⌘F in the grid opens its find bar; the query goes to the matching cell.
+        catalog.tree.set_focus(Some(grid));
+        key(&mut catalog, &mut text, Key::Char('f'), true);
+        assert!(!catalog.tree.is_hidden(bar));
+        assert_eq!(catalog.tree.focused(), Some(bar));
+        catalog.dispatch(Event::Text("120".into()), &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        let status = catalog.tree.get::<FindBar>(bar).unwrap().status().clone();
+        assert_eq!((status.total, status.current), (1, Some(0)));
+        let table = catalog.tree.get::<TableView>(grid).unwrap();
+        assert_eq!(table.focused_cell(), Some((0, 1)));
+
+        // Return in the replace field replaces it: the grid, the app's copy and the
+        // status all see the edit, and it can be undone.
+        key(&mut catalog, &mut text, Key::Tab, false);
+        catalog.dispatch(Event::Text("999".into()), &mut text);
+        key(&mut catalog, &mut text, Key::Enter, false);
+        let table = catalog.tree.get::<TableView>(grid).unwrap();
+        assert!(
+            table.export_text(TableText::Csv).contains("\nNorth,999,"),
+            "{}",
+            table.export_text(TableText::Csv)
+        );
+        assert!(table.can_undo());
+        assert!(
+            labels.iter().any(|&l| catalog
+                .tree
+                .get::<Label>(l)
+                .is_some_and(|l| l.text() == "replaced in 1 cell")),
+            "the status says what changed"
+        );
+        // The chart is drawn from the app's copy of the rows: it shows the new value.
+        let chart = catalog
+            .tree
+            .children(
+                catalog
+                    .tree
+                    .parent(catalog.tree.parent(grid).unwrap())
+                    .unwrap(),
+            )
+            .iter()
+            .copied()
+            .find(|&id| catalog.tree.get::<Chart>(id).is_some())
+            .expect("the grid's chart");
+        let series = &catalog.tree.get::<Chart>(chart).unwrap().series_list()[0];
+        assert_eq!(series.values[0], 999.0);
+
+        // A match in another region takes the chart there.
+        let north = catalog.tree.get::<Chart>(chart).unwrap().series_list()[0]
+            .name
+            .clone();
+        // Back to the find field, and a query for another region.
+        let shift_tab = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Tab,
+                modifiers: shift_tab,
+            },
+            &mut text,
+        );
+        let select_all = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Char('a'),
+                modifiers: select_all,
+            },
+            &mut text,
+        );
+        catalog.dispatch(Event::Text("South".into()), &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        let table = catalog.tree.get::<TableView>(grid).unwrap();
+        let (row, _) = table.focused_cell().unwrap();
+        let series = &catalog.tree.get::<Chart>(chart).unwrap().series_list()[0];
+        assert_ne!(series.name, north);
+        assert_eq!(
+            series.name,
+            table
+                .export_text(TableText::Csv)
+                .lines()
+                .nth(row + 1)
+                .unwrap()
+                .split(',')
+                .next()
+                .unwrap()
+        );
+
+        // Escape closes the bar and gives the grid the focus back, marks cleared.
+        key(&mut catalog, &mut text, Key::Escape, false);
+        assert!(catalog.tree.is_hidden(bar));
+        assert_eq!(catalog.tree.focused(), Some(grid));
+        assert_eq!(
+            catalog.tree.get::<TableView>(grid).unwrap().found_cell(),
+            None
+        );
+
+        // Selecting cells adds them up in the status, as a spreadsheet does.
+        key(&mut catalog, &mut text, Key::Char('a'), true);
+        let status = labels
+            .iter()
+            .filter_map(|&l| catalog.tree.get::<Label>(l))
+            .map(|l| l.text().to_owned())
+            .find(|t| t.starts_with("56 cells selected"))
+            .expect("the status of the selection");
+        assert!(
+            status.contains(" · Sum ") && status.ends_with(" · Count 56"),
+            "{status}"
+        );
+    }
+
+    #[test]
     fn the_data_grid_exports_and_imports_csv_through_file_transfers() {
         use noa_gpui_core::widgets::{Button, Label, TableText, TableView};
         use noa_gpui_platform::{FileTransfer, FileTransferResult, OpenedFile};

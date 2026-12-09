@@ -2,10 +2,10 @@ use std::path::PathBuf;
 
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    CellEdited, CellRange, CellSelectionChanged, Chart, ChartKind, ChartPointActivated,
+    Aggregate, CellEdited, CellRange, CellSelectionChanged, Chart, ChartKind, ChartPointActivated,
     ChartSeries, ChartSeriesToggled, ColorWell, ColumnSort, Container, DescriptionList,
-    FileDialogRequested, FileDropZone, FilesDropped, FindAction, FindOptions, Label, LogView,
-    NumberInput, PopUpButton, PropertyChanged, PropertyGrid, PropertyValue, RowActivated,
+    FileDialogRequested, FileDropZone, FilesDropped, FindAction, FindOptions, FindStatus, Label,
+    LogView, NumberInput, PopUpButton, PropertyChanged, PropertyGrid, PropertyValue, RowActivated,
     ScrollView, Switch, TABLE_HEADER, TABLE_ROW, TableColumn, TableView, ValueChanged,
 };
 use noa_gpui_core::{
@@ -706,6 +706,317 @@ fn cell(h: &Harness, id: WidgetId, pos: usize, column: usize) -> Point {
         1.0 + column as f32 * 100.0 + 50.0,
         TABLE_HEADER + pos as f32 * TABLE_ROW + TABLE_ROW / 2.0,
     )
+}
+
+fn find_in(h: &mut Harness, id: WidgetId, action: FindAction) -> FindStatus {
+    let status = h
+        .tree
+        .update::<TableView, _>(id, |t, cx| t.find(cx, &action))
+        .unwrap();
+    h.prepare();
+    status
+}
+
+fn search(query: &str, options: FindOptions) -> FindAction {
+    FindAction::Search {
+        query: query.into(),
+        options,
+    }
+}
+
+/// Quads drawn in the color of the current find match.
+fn current_marks(h: &Harness) -> usize {
+    h.tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter(|c| matches!(c, DrawCommand::Quad { color, .. } if color.r > 0.9 && color.g > 0.7 && color.g < 0.8 && color.b < 0.1))
+        .count()
+}
+
+#[test]
+fn find_in_a_table_walks_the_matching_cells_in_the_order_shown_and_wraps() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 30, 0);
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_cell(cx, 5, 0));
+    let status = find_in(&mut h, id, search("c2", FindOptions::default()));
+    assert_eq!(
+        (status.total, status.current),
+        (30, Some(5)),
+        "from the focused cell"
+    );
+    assert_eq!(table(&h, id).found_cell(), Some((5, 2)));
+    assert_eq!(table(&h, id).focused_cell(), Some((5, 2)));
+    assert!(current_marks(&h) > 0, "the current match is marked");
+
+    assert_eq!(find_in(&mut h, id, FindAction::Next).current, Some(6));
+    find_in(&mut h, id, FindAction::Previous);
+    assert_eq!(find_in(&mut h, id, FindAction::Previous).current, Some(4));
+
+    // From the last cell nothing follows: the search starts over at the top, and
+    // Previous wraps to the last match, scrolled into view.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_cell(cx, 29, 3));
+    assert_eq!(
+        find_in(&mut h, id, search("c2", FindOptions::default())).current,
+        Some(0)
+    );
+    assert_eq!(find_in(&mut h, id, FindAction::Previous).current, Some(29));
+    assert!(table(&h, id).visible_rows().contains(&29));
+
+    // Only rows and columns shown are searched.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_filter_text(cx, "r1"));
+    assert_eq!(
+        find_in(&mut h, id, search("c1", FindOptions::default())).total,
+        11
+    );
+    h.tree.update::<TableView, _>(id, |t, cx| {
+        t.clear_filter(cx);
+        t.set_column_visible(cx, 2, false);
+    });
+    assert_eq!(
+        find_in(&mut h, id, search("c2", FindOptions::default())).total,
+        0
+    );
+
+    let regex = FindOptions {
+        regex: true,
+        ..Default::default()
+    };
+    let status = find_in(&mut h, id, search("(", regex));
+    assert!(status.error.is_some());
+    assert_eq!(status.total, 0);
+
+    find_in(&mut h, id, search("c1", FindOptions::default()));
+    let status = find_in(&mut h, id, FindAction::Close);
+    assert_eq!(status.total, 0);
+    assert_eq!(table(&h, id).found_cell(), None);
+    assert_eq!(current_marks(&h), 0);
+}
+
+#[test]
+fn walking_matches_follows_rows_and_cells_changed_since_the_search() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 30, 0);
+    assert_eq!(
+        find_in(&mut h, id, search("c1", FindOptions::default())).total,
+        30
+    );
+    // Filtered after the search: Next walks only the rows left.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_filter_text(cx, "r2"));
+    let status = find_in(&mut h, id, FindAction::Next);
+    assert_eq!(status.total, 11);
+    assert_eq!(table(&h, id).found_cell(), Some((2, 1)));
+    // A cell edited so it no longer matches drops out of the count.
+    h.tree.set_focus(Some(id));
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_cell(cx, 20, 1));
+    // Typing replaces the focused cell's text; Return keeps it.
+    h.type_text("x");
+    h.key(Key::Enter);
+    assert_eq!(values::<CellEdited>(&h.messages()).len(), 1);
+    let status = find_in(&mut h, id, FindAction::Next);
+    assert_eq!(status.total, 10);
+    assert_eq!(table(&h, id).found_cell(), Some((21, 1)));
+}
+
+#[test]
+fn replace_leaves_the_current_match_alone_once_its_column_is_hidden() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 3, 0);
+    find_in(&mut h, id, search("c2", FindOptions::default()));
+    assert_eq!(table(&h, id).found_cell(), Some((0, 2)));
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_column_visible(cx, 2, false));
+    let status = find_in(&mut h, id, FindAction::Replace("X".into()));
+    assert_eq!(status.total, 0);
+    let edits = h
+        .tree
+        .update::<TableView, _>(id, |t, _| t.take_find_edits())
+        .unwrap();
+    assert!(edits.is_empty(), "{edits:?}");
+    assert!(!table(&h, id).can_undo());
+}
+
+#[test]
+fn find_in_a_table_of_rows_selects_the_row_of_the_match() {
+    let mut h = Harness::new();
+    let columns = vec![TableColumn::new("A", 100.0), TableColumn::new("B", 100.0)];
+    let id = h.add(TableView::new(columns, grid_rows(30)).height(TEN_ROWS));
+    let status = find_in(&mut h, id, search("R12C1", FindOptions::default()));
+    assert_eq!(status.total, 1, "letter case is ignored by default");
+    assert_eq!(table(&h, id).selected_rows(), [12]);
+    assert_eq!(table(&h, id).focused_cell(), None);
+    let case = FindOptions {
+        case_sensitive: true,
+        ..Default::default()
+    };
+    assert_eq!(find_in(&mut h, id, search("R12C1", case)).total, 0);
+}
+
+#[test]
+fn replacing_in_a_table_changes_editable_cells_and_undoes_as_one_step() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 30, 0);
+    find_in(&mut h, id, search("c1", FindOptions::default()));
+    assert_eq!(table(&h, id).found_cell(), Some((0, 1)));
+    let status = find_in(&mut h, id, FindAction::Replace("X".into()));
+    assert_eq!(
+        table(&h, id).found_cell(),
+        Some((1, 1)),
+        "moves to the next match"
+    );
+    assert_eq!((status.total, status.current), (29, Some(0)));
+    let edits = h
+        .tree
+        .update::<TableView, _>(id, |t, _| t.take_find_edits())
+        .unwrap();
+    assert_eq!(
+        edits,
+        [CellEdited {
+            row: 0,
+            column: 1,
+            text: "r0X".into(),
+            stored: true,
+        }]
+    );
+
+    let status = find_in(&mut h, id, FindAction::ReplaceAll("Y".into()));
+    assert_eq!(status.replaced, Some(29));
+    assert_eq!(status.total, 0);
+    let edits = h
+        .tree
+        .update::<TableView, _>(id, |t, _| t.take_find_edits())
+        .unwrap();
+    assert_eq!(edits.len(), 29);
+    assert_eq!(edits[0].text, "r1Y");
+
+    // Replace All is one step of undo; the single Replace before it is another.
+    let undone = h
+        .tree
+        .update::<TableView, _>(id, |t, cx| t.undo(cx))
+        .unwrap();
+    assert_eq!(undone.len(), 29);
+    assert_eq!(
+        find_in(&mut h, id, search("c1", FindOptions::default())).total,
+        29
+    );
+
+    // A column that is not editable is only gone to.
+    find_in(&mut h, id, search("c0", FindOptions::default()));
+    let status = find_in(&mut h, id, FindAction::ReplaceAll("Z".into()));
+    assert_eq!((status.replaced, status.total), (Some(0), 30));
+    find_in(&mut h, id, FindAction::Replace("Z".into()));
+    assert_eq!(table(&h, id).found_cell(), Some((1, 0)));
+    assert!(
+        h.tree
+            .update::<TableView, _>(id, |t, _| t.take_find_edits())
+            .unwrap()
+            .is_empty()
+    );
+
+    // Regular expressions replace with their groups.
+    let regex = FindOptions {
+        regex: true,
+        ..Default::default()
+    };
+    find_in(&mut h, id, search(r"r(\d+)c2", regex));
+    let status = find_in(&mut h, id, FindAction::ReplaceAll("$1-two".into()));
+    assert_eq!(status.replaced, Some(30));
+    let edits = h
+        .tree
+        .update::<TableView, _>(id, |t, _| t.take_find_edits())
+        .unwrap();
+    assert_eq!(edits[3].text, "3-two");
+}
+
+fn figures() -> Vec<Vec<String>> {
+    [
+        ["North", "120", "1,200"],
+        ["South", "x", ""],
+        ["East", "80.5", "-20"],
+        ["West", "inf", "12 KB"],
+    ]
+    .iter()
+    .map(|r| r.iter().map(|c| (*c).to_owned()).collect())
+    .collect()
+}
+
+#[test]
+fn the_selected_cells_add_up_as_in_a_spreadsheet_status_bar() {
+    let mut h = Harness::new();
+    let columns = (0..3)
+        .map(|c| TableColumn::new(format!("C{c}"), 100.0))
+        .collect();
+    let id = h.add(
+        TableView::new(columns, figures())
+            .cell_selection(true)
+            .height(TEN_ROWS),
+    );
+    assert_eq!(table(&h, id).cell_summary(), None, "nothing selected");
+
+    // Rows 0–2 of columns 1–2: six cells, one empty and one with no number.
+    h.click(cell(&h, id, 0, 1));
+    h.modifiers(Modifiers {
+        shift: true,
+        ..Default::default()
+    });
+    h.click(cell(&h, id, 2, 2));
+    h.modifiers(Modifiers::default());
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!((summary.count, summary.numbers), (5, 4));
+    assert_eq!(summary.get(Aggregate::Sum), Some(1380.5));
+    assert_eq!(summary.get(Aggregate::Average), Some(345.125));
+    assert_eq!(summary.get(Aggregate::Min), Some(-20.0));
+    assert_eq!(summary.get(Aggregate::Max), Some(1200.0));
+    assert_eq!(summary.get(Aggregate::Count), Some(5.0));
+    assert_eq!(summary.describe(), "Sum 1,380.5 · Average 345.13 · Count 5");
+
+    // A hidden column is not added; names only are counted; "inf" is no number.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_column_visible(cx, 2, false));
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    );
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!((summary.count, summary.numbers), (8, 2));
+    assert_eq!(summary.get(Aggregate::Sum), Some(200.5));
+    h.click(cell(&h, id, 1, 0));
+    let summary = table(&h, id).cell_summary().unwrap();
+    assert_eq!(summary.get(Aggregate::Sum), None);
+    assert_eq!(summary.describe(), "Count 1");
+}
+
+#[test]
+fn the_selected_rows_add_up_one_column() {
+    let mut h = Harness::new();
+    let columns = (0..3)
+        .map(|c| TableColumn::new(format!("C{c}"), 100.0))
+        .collect();
+    let id = h.add(TableView::new(columns, figures()).height(TEN_ROWS));
+    assert_eq!(table(&h, id).rows_summary(2), None);
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_rows(cx, [0, 2, 3]));
+    let summary = table(&h, id).rows_summary(2).unwrap();
+    assert_eq!(
+        summary.get(Aggregate::Sum),
+        Some(1192.0),
+        "12 KB counts as 12"
+    );
+    assert_eq!(summary.count, 3);
+    assert_eq!(table(&h, id).rows_summary(9), None);
+    assert_eq!(table(&h, id).cell_summary(), None, "not a data grid");
+    // Rows the filter hides are not added.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_filter_text(cx, "north"));
+    assert_eq!(table(&h, id).rows_summary(2).map(|s| s.sum), Some(1200.0));
 }
 
 #[test]

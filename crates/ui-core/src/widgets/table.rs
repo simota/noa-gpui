@@ -10,6 +10,8 @@ use noa_gpui_layout::style::{Dimension, Size as LayoutSize, length, percent};
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{FontFamily, TextStore, TextStyle};
 
+use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, FindStatus};
+use super::find::{compile, regex_found, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
     Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, pinned_group,
@@ -326,6 +328,22 @@ type RowCondition = Box<dyn Fn(&dyn TableData, usize) -> bool>;
 /// Builds a [`TableView::cell_menu`] for (data row, column).
 type CellMenu = Box<dyn Fn(usize, usize) -> Vec<MenuItem>>;
 
+/// The state of [`TableView::find`].
+#[derive(Default)]
+struct CellFind {
+    search: Option<(regex::Regex, FindOptions)>,
+    /// Why the query is not a regular expression.
+    error: Option<String>,
+    /// The cell of the current match, as (data row, column).
+    current: Option<(usize, usize)>,
+    /// The matching cells as last counted ([`TableView::found_cells`]).
+    found: Vec<(usize, usize)>,
+    /// The rows, columns or cells changed since `found` was counted.
+    stale: bool,
+    /// Edits made by replacing, for [`TableView::take_find_edits`].
+    edits: Vec<CellEdited>,
+}
+
 #[derive(Default)]
 struct RowFilter {
     /// A row is shown when each word of the query is in one of its cells.
@@ -569,7 +587,85 @@ impl TableColumn {
     }
 }
 
-/// Emitted when a header click sorts the rows (the table has already reordered them).
+/// Figures for a set of cells, as a spreadsheet's status bar shows them for its
+/// selection ([`TableView::cell_summary`], [`TableView::rows_summary`]). Numbers are
+/// those cells start with ([`TableData::sort_number`]): "12 KB" counts as 12, and a
+/// cell without one is counted but not summed.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellSummary {
+    /// Cells that are not empty.
+    pub count: usize,
+    /// Cells with a number.
+    pub numbers: usize,
+    pub sum: f64,
+    /// `f64::INFINITY` with no number.
+    pub min: f64,
+    /// `f64::NEG_INFINITY` with no number.
+    pub max: f64,
+}
+
+impl CellSummary {
+    fn add(&mut self, text: &str, number: Option<f64>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.count += 1;
+        if let Some(n) = number.filter(|n| n.is_finite()) {
+            self.numbers += 1;
+            self.sum += n;
+            self.min = self.min.min(n);
+            self.max = self.max.max(n);
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            min: f64::INFINITY,
+            max: f64::NEG_INFINITY,
+            ..Default::default()
+        }
+    }
+
+    /// The figure `aggregate` asks for: `Count` counts the cells that are not empty,
+    /// the others go over the numbers and are `None` without any.
+    pub fn get(&self, aggregate: super::Aggregate) -> Option<f64> {
+        use super::Aggregate;
+        if aggregate == Aggregate::Count {
+            return Some(self.count as f64);
+        }
+        if self.numbers == 0 {
+            return None;
+        }
+        Some(match aggregate {
+            Aggregate::Count => unreachable!("handled above"),
+            Aggregate::Sum => self.sum,
+            Aggregate::Average => self.sum / self.numbers as f64,
+            Aggregate::Min => self.min,
+            Aggregate::Max => self.max,
+        })
+    }
+
+    /// "Sum 1,700 · Average 283.33 · Count 6", or "Count 2" when no cell has a
+    /// number, with thousands separators and two decimals at most, as group rows
+    /// write their figures. In English: an app in another language builds its own
+    /// from [`CellSummary::get`].
+    pub fn describe(&self) -> String {
+        use super::Aggregate;
+        let mut parts = Vec::new();
+        for (name, aggregate) in [("Sum", Aggregate::Sum), ("Average", Aggregate::Average)] {
+            if let Some(value) = self.get(aggregate) {
+                parts.push(format!("{name} {}", super::grouped::format_number(value)));
+            }
+        }
+        parts.push(format!("Count {}", self.count));
+        parts.join(" · ")
+    }
+}
+
+/// Emitted when a header click sorts the rows (the table has already reordered them):
+/// the column clicked and its order. A Shift+click adds the column to the sort keys
+/// (or reverses it there) instead of sorting by it alone; [`TableView::sort_keys`]
+/// gives every key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SortChanged {
     pub column: usize,
@@ -779,7 +875,8 @@ pub struct TableView {
     /// Displayed positions of the group rows, ascending.
     group_at: Vec<usize>,
     floats_group_rows: bool,
-    sort: Option<(usize, bool)>,
+    /// The sort keys, most significant first: (column, ascending).
+    sort: Vec<(usize, bool)>,
     /// Whether the table orders the rows itself when sorted (see
     /// [`TableView::sorts_rows`]).
     sorts_rows: bool,
@@ -804,6 +901,10 @@ pub struct TableView {
     /// the pointer (widget coordinates) and the time of the last scroll step.
     autoscroll: Option<(Point, f64)>,
     titles: Vec<CachedText>,
+    /// Each column's place among several sort keys ("2"), drawn by its arrow.
+    sort_ranks: Vec<CachedText>,
+    /// What a [`super::FindBar`] looks for in the cells ([`TableView::find`]).
+    find: CellFind,
     press: Press,
     last_click: Option<(f64, usize)>,
     size: Size,
@@ -853,6 +954,8 @@ impl TableView {
         let mut table = Self {
             data: Box::new(data),
             titles: (0..columns.len()).map(|_| CachedText::default()).collect(),
+            sort_ranks: (0..columns.len()).map(|_| CachedText::default()).collect(),
+            find: CellFind::default(),
             widths: columns.iter().map(|c| c.width).collect(),
             columns,
             families: None,
@@ -878,7 +981,7 @@ impl TableView {
             groups,
             group_at: Vec::new(),
             floats_group_rows: true,
-            sort: None,
+            sort: Vec::new(),
             sorts_rows: true,
             selection: Selection::new(SelectionMode::Multiple, rows),
             checkboxes: false,
@@ -1145,6 +1248,7 @@ impl TableView {
     }
 
     fn change_visibility(&mut self, column: usize, visible: bool) -> bool {
+        self.find.stale = true;
         let Some(col) = self.columns.get(column) else {
             return false;
         };
@@ -1213,6 +1317,54 @@ impl TableView {
             rows: a.min(b)..a.max(b) + 1,
             columns: focus.1.min(anchor.1)..focus.1.max(anchor.1) + 1,
         })
+    }
+
+    /// Figures for the selected cells of a data grid (see [`CellSummary`]), over the
+    /// columns shown and the rows that are not group rows. `None` with no cell
+    /// selected or without [`TableView::cell_selection`]. Every selected cell is read.
+    pub fn cell_summary(&self) -> Option<CellSummary> {
+        if !self.cell_mode {
+            return None;
+        }
+        let range = self.selected_cells()?;
+        let columns = self.shown_in(range.columns.clone());
+        let mut summary = CellSummary::empty();
+        for pos in range.rows {
+            let id = self.order[pos];
+            if self.groups[id] {
+                continue;
+            }
+            for &c in &columns {
+                summary.add(&self.data.cell(id, c), self.data.sort_number(id, c));
+            }
+        }
+        Some(summary)
+    }
+
+    /// Figures for `column` over the selected rows that are shown (see
+    /// [`CellSummary`]): the total size of the files selected, say. `None` when no row
+    /// is selected or the column is out of range.
+    pub fn rows_summary(&self, column: usize) -> Option<CellSummary> {
+        if column >= self.columns.len() {
+            return None;
+        }
+        let rows: Vec<usize> = self
+            .selection
+            .ids()
+            .into_iter()
+            .filter(|&id| self.shown_at(id).is_some() && !self.groups[id])
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        let mut summary = CellSummary::empty();
+        for id in rows {
+            summary.add(
+                &self.data.cell(id, column),
+                self.data.sort_number(id, column),
+            );
+        }
+        Some(summary)
     }
 
     /// The selection as tab-separated text, as Cmd+C copies it: in a data grid the
@@ -1341,7 +1493,219 @@ impl TableView {
         self.history.clear();
     }
 
+    /// Carry out what a [`super::FindBar`] asks (see [`super::drive_find`]): look for
+    /// the query in the text of the cells shown, row by row in the order shown and
+    /// across the columns shown, and go to a match by focusing its cell (selecting its
+    /// row without [`TableView::cell_selection`]) and scrolling it into view. Every
+    /// match is marked in the cells, the current one more strongly. A search starts at
+    /// the focused cell or the lead row; Next and Previous wrap around.
+    ///
+    /// Replace changes every match in the current cell and moves on; Replace All
+    /// changes every match in the cells shown, as one step of [`TableView::undo`]. Only
+    /// cells of [`TableColumn::editable`] columns change (others are only gone to), a
+    /// cell being edited in place is left as it was before, and the edits are kept for
+    /// [`TableView::take_find_edits`]. The status counts matching cells; `replaced`
+    /// counts the matches replaced.
+    pub fn find(&mut self, cx: &mut UpdateCx, action: &FindAction) -> FindStatus {
+        let mut replaced = None;
+        match action {
+            FindAction::Search { query, options } => {
+                self.find.search = None;
+                self.find.error = None;
+                self.find.current = None;
+                if !query.is_empty() {
+                    match compile(query, *options) {
+                        Ok(re) => self.find.search = Some((re, *options)),
+                        Err(FindError(message)) => self.find.error = Some(message),
+                    }
+                }
+                self.find.found = self.found_cells();
+                let found = &self.find.found;
+                let start = match (self.cell_mode, self.cell_focus) {
+                    (true, Some((id, c))) => self.shown_at(id).map(|pos| (pos, c)),
+                    _ => self
+                        .selection
+                        .lead_position(&self.order)
+                        .map(|pos| (pos, 0)),
+                };
+                let first = start
+                    .and_then(|start| {
+                        found
+                            .iter()
+                            .find(|&&cell| self.shown_cell(cell) >= Some(start))
+                    })
+                    .or(found.first())
+                    .copied();
+                self.go_to_found(first);
+            }
+            FindAction::Next => self.step_found(true),
+            FindAction::Previous => self.step_found(false),
+            FindAction::Replace(replacement) => {
+                // Only a cell still shown: its row may have been filtered out or its
+                // column hidden since the search went to it.
+                if let Some((id, c)) = self.find.current
+                    && let Some((re, options)) = &self.find.search
+                    && self.shown_at(id).is_some()
+                    && !self.columns[c].hidden
+                {
+                    let (text, count) =
+                        regex_replace(&self.data.cell(id, c), re, *options, replacement);
+                    if count > 0 {
+                        self.editor.cancel();
+                        if let Some(edit) = self.change_cell(id, c, &text) {
+                            self.find.edits.push(edit);
+                        }
+                        self.history.commit();
+                    }
+                }
+                self.step_found(true);
+            }
+            FindAction::ReplaceAll(replacement) => {
+                let mut count = 0;
+                if let Some((re, options)) = self.find.search.clone() {
+                    self.editor.cancel();
+                    for (id, c) in self.found_cells() {
+                        let (text, n) =
+                            regex_replace(&self.data.cell(id, c), &re, options, replacement);
+                        if let Some(edit) = self.change_cell(id, c, &text) {
+                            self.find.edits.push(edit);
+                            count += n;
+                        }
+                    }
+                    self.history.commit();
+                }
+                replaced = Some(count);
+                // Stay on the current cell if it still matches.
+                self.find.found = self.found_cells();
+                let found = &self.find.found;
+                self.find.current = self.find.current.filter(|cell| found.contains(cell));
+            }
+            FindAction::Close => {
+                self.find.search = None;
+                self.find.error = None;
+                self.find.current = None;
+                self.find.found.clear();
+            }
+        }
+        cx.request_paint();
+        let found = &self.find.found;
+        FindStatus {
+            total: found.len(),
+            current: self
+                .find
+                .current
+                .and_then(|cell| found.iter().position(|&f| f == cell)),
+            error: self.find.error.clone(),
+            replaced,
+        }
+    }
+
+    /// The cell of the current match of [`TableView::find`], as (data row, column).
+    pub fn found_cell(&self) -> Option<(usize, usize)> {
+        self.find.current
+    }
+
+    /// The cells [`TableView::find`] has changed since this was last called, in the
+    /// order changed: for an app that keeps its own copy of the data, as
+    /// [`TableView::undo`] returns the edits it made.
+    pub fn take_find_edits(&mut self) -> Vec<CellEdited> {
+        std::mem::take(&mut self.find.edits)
+    }
+
+    /// The cells shown that the find query matches, in the order shown. Clears
+    /// [`CellFind::stale`] as the list it gives is current.
+    fn found_cells(&mut self) -> Vec<(usize, usize)> {
+        self.find.stale = false;
+        let Some((re, _)) = &self.find.search else {
+            return Vec::new();
+        };
+        let columns = self.visible_columns();
+        let mut found = Vec::new();
+        for &id in &self.order {
+            if self.groups[id] {
+                continue;
+            }
+            for &c in &columns {
+                if self.cell_found(re, id, c) {
+                    found.push((id, c));
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether the find query matches the text of a cell that shows text.
+    fn cell_found(&self, re: &regex::Regex, id: usize, column: usize) -> bool {
+        let look = self.data.cell_look(id, column);
+        if matches!(look, CellLook::Buttons | CellLook::Loading) {
+            return false;
+        }
+        regex_found(&self.data.cell(id, column), re)
+    }
+
+    /// Where a cell is shown, as (displayed position, column), to compare cells in the
+    /// order a search goes through them; `None` for a cell of a hidden row.
+    fn shown_cell(&self, (id, column): (usize, usize)) -> Option<(usize, usize)> {
+        self.shown_at(id).map(|pos| (pos, column))
+    }
+
+    /// Go to the next (or previous) match after the current one, wrapping around. When
+    /// the current cell no longer matches, the match after where it is.
+    fn step_found(&mut self, forward: bool) {
+        // Counted again only when something changed since: walking stays quick in a
+        // table of many rows.
+        if self.find.stale {
+            self.find.found = self.found_cells();
+        }
+        let found = std::mem::take(&mut self.find.found);
+        self.step_in(&found, forward);
+        self.find.found = found;
+    }
+
+    fn step_in(&mut self, found: &[(usize, usize)], forward: bool) {
+        if found.is_empty() {
+            self.find.current = None;
+            return;
+        }
+        let n = found.len();
+        let at = self.find.current.and_then(|cell| {
+            let key = self.shown_cell(cell)?;
+            Some(match found.iter().position(|&f| f == cell) {
+                Some(i) if forward => (i + 1) % n,
+                Some(i) => (i + n - 1) % n,
+                None if forward => found
+                    .iter()
+                    .position(|&f| self.shown_cell(f) > Some(key))
+                    .unwrap_or(0),
+                None => found
+                    .iter()
+                    .rposition(|&f| self.shown_cell(f) < Some(key))
+                    .unwrap_or(n - 1),
+            })
+        });
+        let at = at.unwrap_or(if forward { 0 } else { n - 1 });
+        self.go_to_found(Some(found[at]));
+    }
+
+    fn go_to_found(&mut self, cell: Option<(usize, usize)>) {
+        self.find.current = cell;
+        let Some((id, column)) = cell else {
+            return;
+        };
+        if self.cell_mode {
+            self.cell_focus = Some((id, column));
+            self.cell_anchor = Some((id, column));
+        } else {
+            self.selection.set(Some(id));
+        }
+        if let Some(pos) = self.shown_at(id) {
+            self.reveal(pos);
+        }
+        self.reveal_cell(id, column);
+    }
+
     fn step_history(&mut self, redo: bool) -> Vec<CellEdited> {
+        self.find.stale = true;
         let entry = if redo {
             self.history.redo.pop()
         } else {
@@ -1519,9 +1883,17 @@ impl TableView {
         &self.order
     }
 
-    /// The sorted column and whether it is ascending.
+    /// The sorted column and whether it is ascending: the first of
+    /// [`TableView::sort_keys`].
     pub fn sort_column(&self) -> Option<(usize, bool)> {
-        self.sort
+        self.sort.first().copied()
+    }
+
+    /// The columns the rows are sorted by, most significant first, each with whether it
+    /// is ascending. Rows equal in the first are ordered by the second, and so on. A
+    /// header click sorts by one column; a Shift+click adds one (see [`SortChanged`]).
+    pub fn sort_keys(&self) -> &[(usize, bool)] {
+        &self.sort
     }
 
     /// Selected data rows, ascending.
@@ -1594,6 +1966,7 @@ impl TableView {
     /// undo history, as an edit the data stored itself does. When the row count or the
     /// group rows differ, the rows are not the same and it is [`TableView::set_data`].
     pub fn update_data(&mut self, cx: &mut UpdateCx, data: impl TableData + 'static) {
+        self.find.stale = true;
         let rows = data.row_count();
         let same = rows == self.data.row_count()
             && (0..rows).all(|r| data.is_group_row(r) == self.is_group_row(r));
@@ -1652,7 +2025,6 @@ impl TableView {
         }
     }
 
-    /// Sort by `column` as a header click would, without emitting [`SortChanged`].
     /// Whether a click on a sortable header orders the rows (the default). Off, the
     /// header still shows the sort and [`SortChanged`] is emitted, but the rows stay in
     /// the data's order: for data sorted elsewhere, such as rows a server returns in
@@ -1668,6 +2040,7 @@ impl TableView {
     /// group rows changed, the rows are taken again as by [`TableView::set_data`],
     /// keeping the scroll position as far as the rows allow.
     pub fn data_changed(&mut self, cx: &mut UpdateCx) {
+        self.find.stale = true;
         let rows = self.data.row_count();
         let same = rows == self.groups.len()
             && (0..rows).all(|r| self.data.is_group_row(r) == self.groups[r]);
@@ -1688,14 +2061,55 @@ impl TableView {
         cx.request_paint();
     }
 
+    /// Sort by `column` alone as a header click would, without emitting
+    /// [`SortChanged`].
     pub fn sort_by(&mut self, cx: &mut UpdateCx, column: usize, ascending: bool) {
         if column < self.columns.len() {
-            self.sort = Some((column, ascending));
-            self.apply_sort();
-            self.refilter();
-            self.cells_reordered();
+            self.sort = vec![(column, ascending)];
+            self.resort();
             cx.request_paint();
         }
+    }
+
+    /// Sort by several columns, most significant first, each with whether it is
+    /// ascending, without emitting [`SortChanged`]. Columns out of range or that do not
+    /// sort ([`ColumnSort::None`]), and a column given again, are left out. With no key
+    /// left the table is no longer sorted and the rows go back to the data's order.
+    pub fn sort_by_keys(
+        &mut self,
+        cx: &mut UpdateCx,
+        keys: impl IntoIterator<Item = (usize, bool)>,
+    ) {
+        let mut sort: Vec<(usize, bool)> = Vec::new();
+        for (column, ascending) in keys {
+            let sortable = self
+                .columns
+                .get(column)
+                .is_some_and(|c| c.sort != ColumnSort::None);
+            if sortable && sort.iter().all(|&(c, _)| c != column) {
+                sort.push((column, ascending));
+            }
+        }
+        if sort.is_empty() {
+            if self.sort.is_empty() {
+                return;
+            }
+            self.sort.clear();
+            if self.sorts_rows {
+                self.all = (0..self.data.row_count()).collect();
+            }
+        } else {
+            self.sort = sort;
+        }
+        self.resort();
+        cx.request_paint();
+    }
+
+    /// Order the rows by the sort keys again and show them as the filter allows.
+    fn resort(&mut self) {
+        self.apply_sort();
+        self.refilter();
+        self.cells_reordered();
     }
 
     /// Show only the rows that contain each word of `query` (separated by spaces), in
@@ -1789,6 +2203,7 @@ impl TableView {
     /// Show the rows of `all` that the filter lets through, with the group rows over
     /// them, and forget the selection, focused cell and edit of rows now hidden.
     fn refilter(&mut self) {
+        self.find.stale = true;
         if self.filter.is_active() {
             let (data, groups) = (&*self.data, &self.groups);
             let mut searched = self.filter.searched(self.columns.len());
@@ -2157,41 +2572,48 @@ impl TableView {
     }
 
     fn apply_sort(&mut self) {
-        let Some((column, ascending)) = self.sort else {
-            return;
-        };
-        if !self.sorts_rows {
+        if self.sort.is_empty() || !self.sorts_rows {
             return;
         }
         let data = &*self.data;
         let groups = &self.groups;
-        // Rows are sorted within their groups; group rows stay where they are.
-        let runs = self.all.split_mut(|&id| groups[id]);
-        match self.columns[column].sort {
-            ColumnSort::None => {}
-            ColumnSort::Text => {
-                let keys: Vec<String> = (0..data.row_count())
-                    .map(|r| data.cell(r, column).to_lowercase())
-                    .collect();
-                for run in runs {
-                    run.sort_by(|&a, &b| directed(keys[a].cmp(&keys[b]), ascending));
-                }
-            }
-            ColumnSort::Number => {
-                let keys: Vec<f64> = (0..data.row_count())
-                    .map(|r| data.sort_number(r, column).unwrap_or(f64::NAN))
-                    .collect();
-                for run in runs {
-                    run.sort_by(|&a, &b| {
-                        let (x, y) = (keys[a], keys[b]);
-                        match (x.is_nan(), y.is_nan()) {
-                            (true, true) => Ordering::Equal,
-                            (true, false) => Ordering::Greater,
-                            (false, true) => Ordering::Less,
-                            _ => directed(x.total_cmp(&y), ascending),
-                        }
-                    });
-                }
+        let rows = data.row_count();
+        // Each key's values, read once per row.
+        let keys: Vec<(SortValues, bool)> = self
+            .sort
+            .iter()
+            .filter_map(|&(column, ascending)| {
+                let values = match self.columns[column].sort {
+                    ColumnSort::None => return None,
+                    ColumnSort::Text => SortValues::Text(
+                        (0..rows)
+                            .map(|r| data.cell(r, column).to_lowercase())
+                            .collect(),
+                    ),
+                    ColumnSort::Number => SortValues::Number(
+                        (0..rows)
+                            .map(|r| data.sort_number(r, column).unwrap_or(f64::NAN))
+                            .collect(),
+                    ),
+                };
+                Some((values, ascending))
+            })
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        // Rows are sorted within their groups; group rows stay where they are. The sort
+        // is stable: rows equal in every key keep their order.
+        for run in self.all.split_mut(|&id| groups[id]) {
+            match keys.as_slice() {
+                // One key, the common case, without the walk over the keys.
+                [(values, ascending)] => run.sort_by(|&a, &b| values.compare(a, b, *ascending)),
+                _ => run.sort_by(|&a, &b| {
+                    keys.iter()
+                        .map(|(values, ascending)| values.compare(a, b, *ascending))
+                        .find(|o| o.is_ne())
+                        .unwrap_or(Ordering::Equal)
+                }),
             }
         }
     }
@@ -2603,6 +3025,7 @@ impl TableView {
                         after: text.clone(),
                     });
                     self.history.commit();
+                    self.find.stale = true;
                     let stored = self.data.set_cell(item, column, &text);
                     cx.emit(CellEdited {
                         row: item,
@@ -2670,8 +3093,20 @@ impl TableView {
     /// editable and the text differs, emitting [`CellEdited`]. Returns whether it
     /// changed.
     fn replace_cell(&mut self, cx: &mut EventCx, id: usize, column: usize, text: &str) -> bool {
+        match self.change_cell(id, column, text) {
+            Some(edit) => {
+                cx.emit(edit);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// As [`TableView::replace_cell`], returning the edit instead of emitting it. The
+    /// change joins the pending undo step.
+    fn change_cell(&mut self, id: usize, column: usize, text: &str) -> Option<CellEdited> {
         if !self.columns[column].editable || self.groups[id] || self.data.cell(id, column) == text {
-            return false;
+            return None;
         }
         self.history.pending.push(CellChange {
             row: id,
@@ -2679,14 +3114,14 @@ impl TableView {
             before: self.data.cell(id, column).into_owned(),
             after: text.to_owned(),
         });
+        self.find.stale = true;
         let stored = self.data.set_cell(id, column, text);
-        cx.emit(CellEdited {
+        Some(CellEdited {
             row: id,
             column,
             text: text.to_owned(),
             stored,
-        });
-        true
+        })
     }
 
     fn clear_cells(&mut self, cx: &mut EventCx) {
@@ -2863,7 +3298,7 @@ impl TableView {
         if n == 0 || self.columns.is_empty() {
             return true;
         }
-        let column = self.nearest_visible(self.sort.map_or(0, |(c, _)| c));
+        let column = self.nearest_visible(self.sort.first().map_or(0, |&(c, _)| c));
         let current = self.selection.lead_position(&self.order);
         // A refined search may stay on the current row; a new one moves past it.
         let start = match current {
@@ -3189,7 +3624,7 @@ impl TableView {
         self.all = rest;
         self.refilter();
         // A dragged order is no longer sorted by a column.
-        self.sort = None;
+        self.sort.clear();
         cx.emit(RowsMoved {
             rows: moving,
             to: at,
@@ -3201,12 +3636,27 @@ impl TableView {
         if self.columns[column].sort == ColumnSort::None {
             return;
         }
-        let ascending = match self.sort {
-            Some((c, asc)) if c == column => !asc,
-            _ => true,
+        let ascending = if cx.modifiers().shift {
+            // Add the column as the least significant key, or reverse it where it is.
+            match self.sort.iter_mut().find(|(c, _)| *c == column) {
+                Some(key) => {
+                    key.1 = !key.1;
+                    key.1
+                }
+                None => {
+                    self.sort.push((column, true));
+                    true
+                }
+            }
+        } else {
+            let ascending = match self.sort.as_slice() {
+                [(c, asc)] if *c == column => !asc,
+                _ => true,
+            };
+            self.sort = vec![(column, ascending)];
+            ascending
         };
         let cells = self.selected_cells();
-        self.sort = Some((column, ascending));
         self.apply_sort();
         self.refilter();
         if let Some(pos) = self.selection.lead_position(&self.order) {
@@ -3549,6 +3999,36 @@ impl TableView {
                 }
             }
         }
+        if plain && let Some((re, _)) = &self.find.search {
+            let current = self.find.current == Some((id, c));
+            let mark = if current { FOUND_CURRENT } else { FOUND };
+            let ranges = regex_matches(&text, re);
+            if shortened && !ranges.is_empty() {
+                // The match may be in the part cut off: mark the whole cell.
+                cx.rounded_rect(
+                    Rect::new(
+                        cell.x + 2.0,
+                        cell.y + 2.0,
+                        cell.width - 4.0,
+                        cell.height - 4.0,
+                    ),
+                    3.0,
+                    mark.with_alpha(mark.a * 0.6),
+                    Border::default(),
+                );
+            } else {
+                for range in ranges {
+                    let spans = cx
+                        .text_store()
+                        .selection_rects(layout, range.start, range.end);
+                    for r in spans {
+                        let r =
+                            Rect::new(rect.x + r.x, rect.y + r.y + 1.0, r.width, r.height - 2.0);
+                        cx.rounded_rect(r, 3.0, mark, Border::default());
+                    }
+                }
+            }
+        }
         let clip = width - 2.0 * inset < size.width;
         if clip {
             let shown = (width - 2.0 * inset).max(0.0);
@@ -3840,6 +4320,33 @@ fn directed(order: Ordering, ascending: bool) -> Ordering {
     if ascending { order } else { order.reverse() }
 }
 
+/// One sort key's values for every data row.
+enum SortValues {
+    /// Lowercased cell texts.
+    Text(Vec<String>),
+    /// [`TableData::sort_number`]s, NaN for cells without one.
+    Number(Vec<f64>),
+}
+
+impl SortValues {
+    /// The order of data rows `a` and `b`. Cells without a number go last whichever way
+    /// the column is sorted.
+    fn compare(&self, a: usize, b: usize, ascending: bool) -> Ordering {
+        match self {
+            SortValues::Text(keys) => directed(keys[a].cmp(&keys[b]), ascending),
+            SortValues::Number(keys) => {
+                let (x, y) = (keys[a], keys[b]);
+                match (x.is_nan(), y.is_nan()) {
+                    (true, true) => Ordering::Equal,
+                    (true, false) => Ordering::Greater,
+                    (false, true) => Ordering::Less,
+                    _ => directed(x.total_cmp(&y), ascending),
+                }
+            }
+        }
+    }
+}
+
 /// Background of a selected row: the accent while the view has focus, gray otherwise.
 pub(crate) fn selection_fill(cx: &PaintCx, focused: bool) -> (noa_gpui_scene::Color, Role) {
     if focused {
@@ -3886,8 +4393,8 @@ struct CellColors {
 }
 
 impl Widget for TableView {
-    /// The widths of the columns the user resized, the sort order and the columns
-    /// hidden: `columns:4;widths:0=120,2=88.5;sort:1,desc;hidden:3`. Restored only into
+    /// The widths of the columns the user resized, the sort keys and the columns
+    /// hidden: `columns:4;widths:0=120,2=88.5;sort:1,desc,0,asc;hidden:3`. Restored only into
     /// a table with the same number of columns. The hidden columns are recorded only
     /// when they differ from those the app hid (`hidden:` with none when every column
     /// is shown).
@@ -3896,7 +4403,7 @@ impl Widget for TableView {
             .filter(|&c| self.columns[c].resized)
             .collect();
         let shown_changed = self.columns.iter().any(|c| c.hidden != c.hidden_at_start);
-        if resized.is_empty() && self.sort.is_none() && !shown_changed {
+        if resized.is_empty() && self.sort.is_empty() && !shown_changed {
             return None;
         }
         let mut out = format!("columns:{}", self.columns.len());
@@ -3910,9 +4417,16 @@ impl Widget for TableView {
                 view_state::push_number(&mut out, self.columns[c].width);
             }
         }
-        if let Some((column, ascending)) = self.sort {
-            let order = if ascending { "asc" } else { "desc" };
-            out.push_str(&format!(";sort:{column},{order}"));
+        if !self.sort.is_empty() {
+            let keys: Vec<String> = self
+                .sort
+                .iter()
+                .map(|&(column, ascending)| {
+                    format!("{column},{}", if ascending { "asc" } else { "desc" })
+                })
+                .collect();
+            out.push_str(";sort:");
+            out.push_str(&keys.join(","));
         }
         if shown_changed {
             let hidden: Vec<String> = (0..self.columns.len())
@@ -3946,18 +4460,22 @@ impl Widget for TableView {
                 }
             }
         }
-        if let Some((column, order)) =
-            view_state::field(state, "sort").and_then(|s| s.split_once(','))
-            && let Ok(column) = column.trim().parse::<usize>()
-            && self
-                .columns
-                .get(column)
-                .is_some_and(|c| c.sort != ColumnSort::None)
-        {
-            match order.trim() {
-                "asc" => self.sort_by(cx, column, true),
-                "desc" => self.sort_by(cx, column, false),
-                _ => {}
+        if let Some(sort) = view_state::field(state, "sort") {
+            // Pairs of column and order; a pair that does not read is passed over.
+            let parts: Vec<&str> = sort.split(',').map(str::trim).collect();
+            let keys: Vec<(usize, bool)> = parts
+                .chunks(2)
+                .filter_map(|pair| {
+                    let column = pair.first()?.parse::<usize>().ok()?;
+                    match *pair.get(1)? {
+                        "asc" => Some((column, true)),
+                        "desc" => Some((column, false)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            if !keys.is_empty() {
+                self.sort_by_keys(cx, keys);
             }
         }
         // State saved before columns could be hidden has no `hidden` field: the
@@ -4298,8 +4816,23 @@ impl Widget for TableView {
                         Cow::Borrowed(title.as_str())
                     };
                     let size = self.titles[c].shape(cx.text_store(), &title, title_style, None);
-                    let sorted = self.sort.filter(|&(s, _)| s == c);
-                    let arrow = if sorted.is_some() { 14.0 } else { 0.0 };
+                    let rank = self.sort.iter().position(|&(s, _)| s == c);
+                    let sorted = rank.map(|r| self.sort[r]);
+                    // With several keys, each sorted column says which key it is.
+                    let rank_size = match rank.filter(|_| self.sort.len() > 1) {
+                        Some(r) => {
+                            let style = TextStyle::new(9.0).weight(600);
+                            let label = (r + 1).to_string();
+                            Some(self.sort_ranks[c].shape(cx.text_store(), &label, style, None))
+                        }
+                        None => None,
+                    };
+                    let rank_width = rank_size.map_or(0.0, |s| s.width + 2.0);
+                    let arrow = if sorted.is_some() {
+                        14.0 + rank_width
+                    } else {
+                        0.0
+                    };
                     let room = right - left - 2.0 * self.cell_pad - arrow;
                     let x = match self.columns[c].align {
                         ColumnAlign::Leading => left + self.cell_pad,
@@ -4338,6 +4871,16 @@ impl Widget for TableView {
                             Direction::Down
                         };
                         cx.chevron(r, direction, 1.5, muted);
+                        if let (Some(size), Some(layout)) = (rank_size, self.sort_ranks[c].layout())
+                        {
+                            let at = Rect::new(
+                                r.x - 2.0 - size.width,
+                                (TABLE_HEADER - size.height) / 2.0,
+                                size.width,
+                                size.height,
+                            );
+                            cx.text(at, layout, muted);
+                        }
                     }
                     cx.fill_rect(Rect::new(right - 0.5, 6.0, 1.0, TABLE_HEADER - 12.0), line);
                 }
@@ -4826,7 +5369,7 @@ impl Widget for TableView {
         self.editor.removed(text);
         self.cells.release(text);
         self.number_mark.release(text);
-        for title in &mut self.titles {
+        for title in self.titles.iter_mut().chain(&mut self.sort_ranks) {
             title.release(text);
         }
     }

@@ -23,8 +23,8 @@
 //!
 //! Sorting and filtering read every row, so leave them to the source: turn the
 //! table's own sorting off ([`super::TableView::sorts_rows`]), and on
-//! [`super::SortChanged`] or a new search ask the source again and call
-//! [`RemoteRows::reset`].
+//! [`super::SortChanged`] or a new search ask the source again, in the order of
+//! [`super::TableView::sort_keys`], and call [`RemoteRows::reset`].
 
 use std::borrow::Cow;
 use std::cell::RefCell;
