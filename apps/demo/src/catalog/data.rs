@@ -1362,13 +1362,15 @@ fn grid_rows_from_table_text(
         }
     };
     let mut columns: Option<Vec<usize>> = None;
-    if let Some(header) = rows.first()
-        && header.iter().any(|c| titles(c).is_some())
-    {
+    if let Some(header) = rows.first() {
         let named: Option<Vec<usize>> = header.iter().map(|c| titles(c)).collect();
         let mut seen = vec![false; MONTHS.len() + 1];
         columns = named.filter(|n| n.iter().all(|&c| !std::mem::replace(&mut seen[c], true)));
-        rows.remove(0);
+        // A data row (a region named "May", say) is kept: only a row whose every cell
+        // names a column once, or that starts with "Region", is a header.
+        if columns.is_some() || header.first().and_then(|c| titles(c)) == Some(0) {
+            rows.remove(0);
+        }
     }
     if let Some(columns) = columns {
         for row in &mut rows {
@@ -2030,6 +2032,17 @@ mod tests {
         assert_eq!(rows[1], ["South", "7", "", "", "", "", ""]);
         assert!(grid_rows_from_csv("Region,Jan\n").is_err());
         assert!(grid_rows_from_csv("").is_err());
+    }
+
+    #[test]
+    fn a_header_puts_moved_months_back_and_a_row_named_like_a_month_is_data() {
+        let rows =
+            grid_rows_from_csv("Region,Mar,Jan,Feb,Apr,May,Jun\nNorth,3,1,2,4,5,6\n").unwrap();
+        assert_eq!(rows, [["North", "1", "2", "3", "4", "5", "6"]]);
+        // Headerless rows whose first cell happens to be a month's name are kept.
+        let rows = grid_rows_from_csv("May,1,2,3,4,5,6\nJun,7\n").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], ["May", "1", "2", "3", "4", "5", "6"]);
     }
 }
 

@@ -1850,7 +1850,8 @@ impl TableView {
                 self.find.found = self.found_cells();
                 let found = &self.find.found;
                 let start = match (self.cell_mode, self.cell_focus) {
-                    (true, Some((id, c))) => self.shown_at(id).map(|pos| (pos, c)),
+                    // Compared with the matches by displayed place, not column index.
+                    (true, Some(cell)) => self.shown_cell(cell),
                     _ => self
                         .selection
                         .lead_position(&self.order)

@@ -5746,6 +5746,26 @@ fn a_moved_column_leads_copy_export_find_and_the_arrow_keys_in_the_order_shown()
         })
         .unwrap();
     assert_eq!(get(&h, t).found_cell(), Some((0, 2)), "red, before Item 0");
+    // Searching from a focused cell that matches stays on it: row 1's Kind ("Green",
+    // displayed second) is found, not the Item 1 after it.
+    h.click(cell(&h, t, 1, 1));
+    assert_eq!(get(&h, t).focused_cell(), Some((1, 2)));
+    h.tree
+        .update::<TableView, _>(t, |v, cx| {
+            v.find(
+                cx,
+                &noa_gpui_core::widgets::FindAction::Search {
+                    query: "n".into(),
+                    options: Default::default(),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        get(&h, t).found_cell(),
+        Some((1, 2)),
+        "Green, where the focus is"
+    );
 }
 
 #[test]
