@@ -62,6 +62,14 @@ pub(crate) fn regex_matches(text: &str, re: &regex::Regex) -> Vec<Range<usize>> 
         .collect()
 }
 
+/// Whether a compiled query matches `text` anywhere, as [`regex_matches`] would.
+pub(crate) fn regex_found(text: &str, re: &regex::Regex) -> bool {
+    re.find_iter(text).any(|m| {
+        let r = m.range();
+        !r.is_empty() && is_grapheme_boundary(text, r.start) && is_grapheme_boundary(text, r.end)
+    })
+}
+
 /// `text` with every match of a compiled query replaced, and how many there were.
 pub(crate) fn regex_replace(
     text: &str,

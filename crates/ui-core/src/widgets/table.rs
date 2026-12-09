@@ -11,7 +11,7 @@ use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{FontFamily, TextStore, TextStyle};
 
 use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, FindStatus};
-use super::find::{compile, regex_matches, regex_replace};
+use super::find::{compile, regex_found, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
     Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, pinned_group,
@@ -336,6 +336,10 @@ struct CellFind {
     error: Option<String>,
     /// The cell of the current match, as (data row, column).
     current: Option<(usize, usize)>,
+    /// The matching cells as last counted ([`TableView::found_cells`]).
+    found: Vec<(usize, usize)>,
+    /// The rows, columns or cells changed since `found` was counted.
+    stale: bool,
     /// Edits made by replacing, for [`TableView::take_find_edits`].
     edits: Vec<CellEdited>,
 }
@@ -1169,6 +1173,7 @@ impl TableView {
     }
 
     fn change_visibility(&mut self, column: usize, visible: bool) -> bool {
+        self.find.stale = true;
         let Some(col) = self.columns.get(column) else {
             return false;
         };
@@ -1391,7 +1396,8 @@ impl TableView {
                         Err(FindError(message)) => self.find.error = Some(message),
                     }
                 }
-                let found = self.found_cells();
+                self.find.found = self.found_cells();
+                let found = &self.find.found;
                 let start = match (self.cell_mode, self.cell_focus) {
                     (true, Some((id, c))) => self.shown_at(id).map(|pos| (pos, c)),
                     _ => self
@@ -1444,18 +1450,19 @@ impl TableView {
                 }
                 replaced = Some(count);
                 // Stay on the current cell if it still matches.
-                let found = self.found_cells();
-                let current = self.find.current.filter(|cell| found.contains(cell));
-                self.find.current = current;
+                self.find.found = self.found_cells();
+                let found = &self.find.found;
+                self.find.current = self.find.current.filter(|cell| found.contains(cell));
             }
             FindAction::Close => {
                 self.find.search = None;
                 self.find.error = None;
                 self.find.current = None;
+                self.find.found.clear();
             }
         }
         cx.request_paint();
-        let found = self.found_cells();
+        let found = &self.find.found;
         FindStatus {
             total: found.len(),
             current: self
@@ -1479,8 +1486,10 @@ impl TableView {
         std::mem::take(&mut self.find.edits)
     }
 
-    /// The cells shown that the find query matches, in the order shown.
-    fn found_cells(&self) -> Vec<(usize, usize)> {
+    /// The cells shown that the find query matches, in the order shown. Clears
+    /// [`CellFind::stale`] as the list it gives is current.
+    fn found_cells(&mut self) -> Vec<(usize, usize)> {
+        self.find.stale = false;
         let Some((re, _)) = &self.find.search else {
             return Vec::new();
         };
@@ -1505,7 +1514,7 @@ impl TableView {
         if matches!(look, CellLook::Buttons | CellLook::Loading) {
             return false;
         }
-        !regex_matches(&self.data.cell(id, column), re).is_empty()
+        regex_found(&self.data.cell(id, column), re)
     }
 
     /// Where a cell is shown, as (displayed position, column), to compare cells in the
@@ -1517,7 +1526,17 @@ impl TableView {
     /// Go to the next (or previous) match after the current one, wrapping around. When
     /// the current cell no longer matches, the match after where it is.
     fn step_found(&mut self, forward: bool) {
-        let found = self.found_cells();
+        // Counted again only when something changed since: walking stays quick in a
+        // table of many rows.
+        if self.find.stale {
+            self.find.found = self.found_cells();
+        }
+        let found = std::mem::take(&mut self.find.found);
+        self.step_in(&found, forward);
+        self.find.found = found;
+    }
+
+    fn step_in(&mut self, found: &[(usize, usize)], forward: bool) {
         if found.is_empty() {
             self.find.current = None;
             return;
@@ -1560,6 +1579,7 @@ impl TableView {
     }
 
     fn step_history(&mut self, redo: bool) -> Vec<CellEdited> {
+        self.find.stale = true;
         let entry = if redo {
             self.history.redo.pop()
         } else {
@@ -1820,6 +1840,7 @@ impl TableView {
     /// undo history, as an edit the data stored itself does. When the row count or the
     /// group rows differ, the rows are not the same and it is [`TableView::set_data`].
     pub fn update_data(&mut self, cx: &mut UpdateCx, data: impl TableData + 'static) {
+        self.find.stale = true;
         let rows = data.row_count();
         let same = rows == self.data.row_count()
             && (0..rows).all(|r| data.is_group_row(r) == self.is_group_row(r));
@@ -1893,6 +1914,7 @@ impl TableView {
     /// group rows changed, the rows are taken again as by [`TableView::set_data`],
     /// keeping the scroll position as far as the rows allow.
     pub fn data_changed(&mut self, cx: &mut UpdateCx) {
+        self.find.stale = true;
         let rows = self.data.row_count();
         let same = rows == self.groups.len()
             && (0..rows).all(|r| self.data.is_group_row(r) == self.groups[r]);
@@ -2055,6 +2077,7 @@ impl TableView {
     /// Show the rows of `all` that the filter lets through, with the group rows over
     /// them, and forget the selection, focused cell and edit of rows now hidden.
     fn refilter(&mut self) {
+        self.find.stale = true;
         if self.filter.is_active() {
             let (data, groups) = (&*self.data, &self.groups);
             let mut searched = self.filter.searched(self.columns.len());
@@ -2872,6 +2895,7 @@ impl TableView {
                         after: text.clone(),
                     });
                     self.history.commit();
+                    self.find.stale = true;
                     let stored = self.data.set_cell(item, column, &text);
                     cx.emit(CellEdited {
                         row: item,
@@ -2960,6 +2984,7 @@ impl TableView {
             before: self.data.cell(id, column).into_owned(),
             after: text.to_owned(),
         });
+        self.find.stale = true;
         let stored = self.data.set_cell(id, column, text);
         Some(CellEdited {
             row: id,

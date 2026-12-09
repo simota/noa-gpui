@@ -797,6 +797,33 @@ fn find_in_a_table_walks_the_matching_cells_in_the_order_shown_and_wraps() {
 }
 
 #[test]
+fn walking_matches_follows_rows_and_cells_changed_since_the_search() {
+    let mut h = Harness::new();
+    let id = data_grid(&mut h, 30, 0);
+    assert_eq!(
+        find_in(&mut h, id, search("c1", FindOptions::default())).total,
+        30
+    );
+    // Filtered after the search: Next walks only the rows left.
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.set_filter_text(cx, "r2"));
+    let status = find_in(&mut h, id, FindAction::Next);
+    assert_eq!(status.total, 11);
+    assert_eq!(table(&h, id).found_cell(), Some((2, 1)));
+    // A cell edited so it no longer matches drops out of the count.
+    h.tree.set_focus(Some(id));
+    h.tree
+        .update::<TableView, _>(id, |t, cx| t.select_cell(cx, 20, 1));
+    // Typing replaces the focused cell's text; Return keeps it.
+    h.type_text("x");
+    h.key(Key::Enter);
+    assert_eq!(values::<CellEdited>(&h.messages()).len(), 1);
+    let status = find_in(&mut h, id, FindAction::Next);
+    assert_eq!(status.total, 10);
+    assert_eq!(table(&h, id).found_cell(), Some((21, 1)));
+}
+
+#[test]
 fn find_in_a_table_of_rows_selects_the_row_of_the_match() {
     let mut h = Harness::new();
     let columns = vec![TableColumn::new("A", 100.0), TableColumn::new("B", 100.0)];
