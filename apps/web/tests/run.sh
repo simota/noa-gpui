@@ -34,8 +34,9 @@ run() {
 
 run "render (webgpu against webgl2)" node --test "$tests/render.e2e.mjs"
 for backend in webgpu webgl2; do
-  run "clipboard, files, view state ($backend)" env NOA_WEB_BACKEND="$backend" \
-    node --test "$tests/clipboard.e2e.mjs" "$tests/files.e2e.mjs" "$tests/view-state.e2e.mjs"
+  run "clipboard, files, view state, demos ($backend)" env NOA_WEB_BACKEND="$backend" \
+    node --test "$tests/clipboard.e2e.mjs" "$tests/files.e2e.mjs" "$tests/view-state.e2e.mjs" \
+    "$tests/demos.e2e.mjs"
 done
 
 if [ ${#failed[@]} -gt 0 ]; then
