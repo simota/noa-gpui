@@ -207,8 +207,10 @@ impl AnchorNav {
     }
 
     /// Scrolls to the top of the scroll view, less the [`AnchorNav::scroll_margin`].
-    /// A control of the page that had the focus loses it, and Tab goes on from the
-    /// section ([`UiTree::continue_tab_from`]).
+    /// A control of the page that had the focus loses it, an open overlay does not
+    /// return the focus to one when it closes, and Tab goes on from the section
+    /// ([`UiTree::continue_tab_from`]). The nav and what holds it keep the focus, also
+    /// inside the page the nav scrolls.
     pub fn scroll_to(tree: &mut UiTree, nav: WidgetId, index: usize) {
         let Some(this) = tree.get::<AnchorNav>(nav) else {
             return;
@@ -232,12 +234,10 @@ impl AnchorNav {
             n.set_active(cx, Some(index));
         });
         Self::reveal_highlighted(tree, nav);
-        let left_behind = tree
-            .focused()
-            .filter(|&focused| tree.ancestors(focused).any(|a| a == scroll));
-        if left_behind.is_some() {
-            tree.set_focus(None);
-        }
+        let holds_the_nav: Vec<WidgetId> = tree.ancestors(nav).collect();
+        tree.take_focus_from(|tree, widget| {
+            tree.ancestors(widget).any(|a| a == scroll) && !holds_the_nav.contains(&widget)
+        });
         tree.continue_tab_from(target);
     }
 

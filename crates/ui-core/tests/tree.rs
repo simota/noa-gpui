@@ -339,7 +339,7 @@ fn tab_goes_on_from_the_place_the_reader_was_taken_to() {
 }
 
 #[test]
-fn an_overlay_does_not_return_the_focus_to_a_place_the_reader_was_taken_from() {
+fn an_overlay_returns_the_focus_when_it_closes_and_tab_still_goes_on_from_the_place() {
     let mut text = text_store();
     let (mut tree, ok, _field, cancel) = form(&mut text);
     for taken_elsewhere in [false, true] {
@@ -355,8 +355,50 @@ fn an_overlay_does_not_return_the_focus_to_a_place_the_reader_was_taken_from() {
             tree.continue_tab_from(cancel);
         }
         tree.close_overlay(overlay, &mut text);
-        assert_eq!(tree.focused(), (!taken_elsewhere).then_some(ok));
+        assert_eq!(tree.focused(), Some(ok));
     }
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(tree.focused(), Some(cancel));
+}
+
+#[test]
+fn moving_the_focus_from_code_forgets_the_place_tab_was_to_go_on_from() {
+    let mut text = text_store();
+    let (mut tree, ok, field, cancel) = form(&mut text);
+    tree.continue_tab_from(cancel);
+    tree.set_focus(Some(ok));
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(
+        tree.focused(),
+        Some(field),
+        "Tab left from the place the reader was taken to before the focus moved"
+    );
+
+    tree.continue_tab_from(cancel);
+    tree.set_focus(None);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(
+        tree.focused(),
+        Some(cancel),
+        "taking the focus from everything took the place too"
+    );
+}
+
+#[test]
+fn the_focus_going_into_an_overlay_and_back_keeps_the_place_tab_goes_on_from() {
+    let mut text = text_store();
+    let (mut tree, ok, _field, cancel) = form(&mut text);
+    tree.set_focus(Some(ok));
+    tree.continue_tab_from(cancel);
+    let overlay = tree.open_overlay(
+        Container::new(column()),
+        Placement::Sheet { top: 10.0 },
+        OverlayOptions::MENU,
+    );
+    let inside = tree.insert(Some(overlay), Button::new("Go"));
+    tree.set_focus(Some(inside));
+    tree.close_overlay(overlay, &mut text);
+    assert_eq!(tree.focused(), Some(ok));
     key(&mut tree, &mut text, Key::Tab, false);
     assert_eq!(tree.focused(), Some(cancel));
 }

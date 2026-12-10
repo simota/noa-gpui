@@ -186,6 +186,7 @@ pub struct Catalog {
     /// column.
     cards: Vec<(WidgetId, f32)>,
     guides: Vec<FoldingGuide>,
+    guides_fold_for: Option<f32>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
     /// The sidebar has just been shown again: after the next layout, scroll it to the
@@ -407,6 +408,7 @@ impl Catalog {
             shortcuts_sheet: None,
             cards,
             guides,
+            guides_fold_for: None,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
             keywords,
@@ -672,7 +674,11 @@ impl Catalog {
                 menu.title.clone(),
                 item.label().to_owned(),
             ));
-            commands.push(command);
+            commands.push(if DemoScene::from_command(item.label()).is_some() {
+                command.title_ranks_as_keyword()
+            } else {
+                command
+            });
         }
         let top = self.content_top() + 12.0;
         self.palette_commands = commands.clone();
@@ -761,7 +767,7 @@ impl Catalog {
         }
     }
 
-    fn room_for_guides(&self, viewport: Size) -> Size {
+    fn room_for_guides(&self, window_width: f32) -> f32 {
         let sidebar = if self.tree.is_hidden(self.sidebar) {
             0.0
         } else {
@@ -772,27 +778,21 @@ impl Catalog {
         } else {
             CONTENT_PAD
         };
-        Size::new(viewport.width - sidebar - 2.0 * pad, viewport.height)
+        window_width - sidebar - 2.0 * pad
     }
 
-    fn fold_guides(&mut self, viewport: Size) {
-        let room = self.room_for_guides(viewport);
-        for guide in &mut self.guides {
-            fold_guide(&mut self.tree, guide, guide.folds_in(room));
+    fn fold_guides(&mut self, window_width: f32) {
+        let room = self.room_for_guides(window_width);
+        if self.guides_fold_for == Some(room) {
+            return;
         }
-    }
-
-    fn fold_guides_that_push_their_first_card_too_low(&mut self, viewport: Size) -> bool {
-        let room = self.room_for_guides(viewport);
-        let section_top = self.content_top() + CONTENT_PAD;
-        let mut folded = false;
+        self.guides_fold_for = Some(room);
+        let on_a_fold = self.tree.focused();
         for guide in &mut self.guides {
-            if guide.pushes_the_first_card_too_low(&self.tree, section_top, room) {
-                fold_guide(&mut self.tree, guide, true);
-                folded = true;
-            }
+            let keeps_the_focus = guide.is_folded() && on_a_fold == Some(guide.fold);
+            let folded = guide.folds_in(room) || keeps_the_focus;
+            fold_guide(&mut self.tree, guide, folded);
         }
-        folded
     }
 
     fn apply_width(&mut self) {
@@ -816,7 +816,7 @@ impl Catalog {
             fit_card(&mut self.tree, card, (!self.compact).then_some(width));
         }
         if let Some(viewport) = self.tree.viewport() {
-            self.fold_guides(viewport);
+            self.fold_guides(viewport.width);
         }
         self.sync_sidebar_button();
         if !self.narrow
@@ -1341,12 +1341,8 @@ impl Screen for Catalog {
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         self.fit_to(viewport.width);
-        self.fold_guides(viewport);
+        self.fold_guides(viewport.width);
         let mut changed = self.tree.prepare(viewport, text).is_some();
-        if self.fold_guides_that_push_their_first_card_too_low(viewport) {
-            self.tree.prepare(viewport, text);
-            changed = true;
-        }
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
@@ -3187,6 +3183,46 @@ mod tests {
     }
 
     #[test]
+    fn the_palette_finds_first_the_section_a_query_names_whole() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, first) in [
+            ("text box", "Text field"),
+            ("button group", "Segmented control"),
+            ("series", "Charts"),
+            ("panes", "Split view"),
+            ("status item", "Menu bar extra"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(first), "{query}");
+        }
+        let series = palette_finds(&mut catalog, &mut text, "series");
+        for scattered in ["Secure field", "Search field"] {
+            assert!(
+                !series.iter().any(|t| t == scattered),
+                "series: {scattered} holds only the letters of \"serie\", apart"
+            );
+        }
+    }
+
+    #[test]
+    fn the_palette_finds_a_section_before_the_demos_a_query_names_as_well() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        let titles = palette_finds(&mut catalog, &mut text, "open");
+        assert_eq!(titles.first().map(String::as_str), Some("Standard panels"));
+        for demo in ["Open Benchmark", "Open Mini OS"] {
+            assert!(titles.iter().any(|t| t == demo), "no {demo} in {titles:?}");
+        }
+        for (query, first) in [
+            ("open mini", "Open Mini OS"),
+            ("benchmark", "Open Benchmark"),
+            ("mini os", "Open Mini OS"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(first), "{query}");
+        }
+    }
+
+    #[test]
     fn the_palette_finds_a_section_by_the_types_and_events_its_lead_and_guide_name() {
         let (mut catalog, mut text, _) = catalog_at(1280.0);
         for (query, section) in [
@@ -3312,6 +3348,8 @@ mod tests {
         }
     }
 
+    const FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW: f32 = 0.6;
+
     #[test]
     fn every_section_opens_with_a_lead_and_shows_its_first_card_in_the_window() {
         for viewport in [
@@ -3336,8 +3374,7 @@ mod tests {
                     .tree
                     .window_rect(cards_of(&catalog, spec.title)[0])
                     .unwrap();
-                let lowest =
-                    kit::FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW * viewport.height;
+                let lowest = FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW * viewport.height;
                 assert!(
                     card.y >= view.y && card.y <= lowest,
                     "{} at {viewport:?}: its first card starts at {}, its section at {:?}",
@@ -3419,12 +3456,12 @@ mod tests {
         Screen::prepare(&mut catalog, compact, &mut text);
         assert!(
             !folded(&catalog, "Web view"),
-            "3 entries that leave the first card in the upper part of the window fold"
+            "3 entries fold in a column 358 pt wide"
         );
         Screen::prepare(&mut catalog, small, &mut text);
         assert!(
             folded(&catalog, "Web view"),
-            "3 entries show open and push the first card below 60% of a 640 pt window"
+            "3 entries show open in a column 288 pt wide, where they wrap to more lines"
         );
 
         Screen::prepare(&mut catalog, compact, &mut text);
@@ -3486,6 +3523,7 @@ mod tests {
         catalog.tree.set_focus(Some(context_menu));
         let (key, modifiers) = (noa_gpui_core::Key::Enter, Default::default());
         catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        catalog.tree.set_focus(None);
         for (size, in_a_fold) in [(compact, true), (wide, false), (compact, true)] {
             Screen::prepare(&mut catalog, size, &mut text);
             assert_eq!(folded(&catalog, "Context menu"), in_a_fold, "{size:?}");
@@ -3494,6 +3532,125 @@ mod tests {
                 "{size:?}: the guide the reader opened closed"
             );
         }
+    }
+
+    #[test]
+    fn a_guide_folds_by_the_width_of_the_window_whatever_its_height() {
+        let (mut catalog, mut text, _) = catalog_at(390.0);
+        let titles: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|(_, specs)| specs.iter())
+            .filter(|spec| !spec.guide.is_empty())
+            .map(|spec| spec.title)
+            .collect();
+        for width in [1280.0, 900.0, 700.0, 560.0, 390.0, 320.0] {
+            let folds = |catalog: &mut Catalog, text: &mut TextStore, height: f32| {
+                Screen::prepare(catalog, Size::new(width, height), text);
+                let folds: Vec<bool> = titles.iter().map(|t| folded(catalog, t)).collect();
+                folds
+            };
+            let at_800 = folds(&mut catalog, &mut text, 800.0);
+            for height in [300.0, 420.0, 640.0, 1000.0, 1600.0] {
+                let at_height = folds(&mut catalog, &mut text, height);
+                let differ: Vec<&str> = (titles.iter().zip(&at_height).zip(&at_800))
+                    .filter(|((_, a), b)| a != b)
+                    .map(|((title, _), _)| *title)
+                    .collect();
+                assert!(
+                    differ.is_empty(),
+                    "{width} wide: at {height} high these fold otherwise than at 800: {differ:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_guide_keeps_the_page_in_place_when_only_the_height_of_the_window_changes() {
+        for (from, to) in [
+            (Size::new(390.0, 640.0), Size::new(390.0, 780.0)),
+            (Size::new(390.0, 780.0), Size::new(390.0, 420.0)),
+            (Size::new(1280.0, 800.0), Size::new(1280.0, 500.0)),
+            (Size::new(900.0, 700.0), Size::new(900.0, 400.0)),
+        ] {
+            let (mut catalog, mut text, _) = catalog_at(from.width);
+            catalog.tree.set_reduce_motion(true);
+            Screen::prepare(&mut catalog, from, &mut text);
+            let theme = catalog.section_index("Theme").unwrap();
+            catalog.scroll_to(theme);
+            settle(&mut catalog, &mut text, from);
+            let top = |catalog: &Catalog| {
+                let section = section_of(catalog, "Theme");
+                catalog.tree.window_rect(section).unwrap().y
+            };
+            let before = top(&catalog);
+            settle(&mut catalog, &mut text, to);
+            assert_eq!(
+                top(&catalog),
+                before,
+                "{from:?} to {to:?}: the section the reader was at moved"
+            );
+        }
+    }
+
+    #[test]
+    fn a_guide_is_not_re_attached_while_the_window_grows_taller() {
+        let (mut catalog, mut text, _) = catalog_at(390.0);
+        Screen::prepare(&mut catalog, Size::new(390.0, 400.0), &mut text);
+        let attached = |catalog: &Catalog| -> Vec<WidgetId> {
+            catalog.guides.iter().map(|guide| guide.entries).collect()
+        };
+        let at_first = attached(&catalog);
+        for frame in 1..=60 {
+            let viewport = Size::new(390.0, 400.0 + 10.0 * frame as f32);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            assert_eq!(
+                attached(&catalog),
+                at_first,
+                "{viewport:?}: a guide's entries were taken out and put back"
+            );
+        }
+    }
+
+    #[test]
+    fn a_guide_stays_folded_while_the_keyboard_is_on_its_fold_and_the_window_widens() {
+        let (compact, wide) = (Size::new(390.0, 780.0), Size::new(1280.0, 800.0));
+        let (mut catalog, mut text, _) = catalog_at(compact.width);
+        Screen::prepare(&mut catalog, compact, &mut text);
+        assert!(folded(&catalog, "Context menu") && folded(&catalog, "Button"));
+        let fold = guide_of(&catalog, "Context menu").fold;
+        catalog.tree.set_focus(Some(fold));
+        settle(&mut catalog, &mut text, wide);
+        assert!(
+            !folded(&catalog, "Button"),
+            "a guide of 4 entries stayed folded in 3 columns"
+        );
+        assert_eq!(
+            catalog.tree.focused(),
+            Some(fold),
+            "the fold the keyboard was on went away with the focus"
+        );
+        assert!(folded(&catalog, "Context menu"));
+
+        let modifiers = Default::default();
+        let key = noa_gpui_core::Key::Tab;
+        catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        let section = section_of(&catalog, "Context menu");
+        settle(&mut catalog, &mut text, wide);
+        let focused = catalog.tree.focused().unwrap();
+        assert!(
+            catalog.tree.ancestors(focused).any(|a| a == section),
+            "Tab left the section of the fold it was on"
+        );
+        assert!(
+            folded(&catalog, "Context menu"),
+            "the guide opened under the reader when the focus left its fold"
+        );
+
+        Screen::prepare(&mut catalog, Size::new(1290.0, 800.0), &mut text);
+        assert!(
+            !folded(&catalog, "Context menu"),
+            "6 entries stay folded in 3 columns after the focus left and the width changed"
+        );
     }
 
     #[test]
