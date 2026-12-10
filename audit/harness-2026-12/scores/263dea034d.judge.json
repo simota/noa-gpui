@@ -1,0 +1,7 @@
+{
+ "J1": 3,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix sits mostly at its source. A new `Widget::presence` hook is backed by `Appear::shown`, which is 0 before the first frame, and the shade rect comes from the overlay placement where the scrim is emitted. However, the hidden and style-opacity checks are recomputed inline in the scrim code rather than reusing whatever effective-visibility logic the tree already applies when emitting nodes, which is mild duplication. J2: The diff is minimal and focused, with no lint suppressions and no deleted or disabled tests. New doc comments describe the presence and shown semantics. J3: The tests sit in `tests/presentation.rs` next to the existing scrim helper and check through the display list. They cover hidden, opacity 0 and the first frame, shade growth and fade as sheets and drawers slide, and the shade starting at `top` for a sheet, a drawer and an alert sheet.",
+ "total": 9
+}

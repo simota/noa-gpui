@@ -1,0 +1,177 @@
+diff --git a/crates/ui-core/src/tree.rs b/crates/ui-core/src/tree.rs
+index 36134ed..62fa8e5 100644
+--- a/crates/ui-core/src/tree.rs
++++ b/crates/ui-core/src/tree.rs
+@@ -1357,10 +1357,18 @@ impl UiTree {
+         self.close_owned_overlay(root, None, text);
+     }
+ 
+-    fn open_menu_overlay(&mut self, owner: WidgetId, request: crate::widget::MenuRequest) {
+-        let menu = crate::widgets::Menu::new(request.items, request.min_width, request.checked)
++    fn open_menu_overlay(
++        &mut self,
++        owner: WidgetId,
++        request: crate::widget::MenuRequest,
++        press: Option<Point>,
++    ) {
++        let mut menu = crate::widgets::Menu::new(request.items, request.min_width, request.checked)
+             .opened_as(request.highlight, request.submenu, request.bar)
+             .shortcut_glyphs(self.shortcut_glyphs);
++        if let Some(pos) = press {
++            menu = menu.opened_by_press(pos);
++        }
+         let root = self.insert_node(None, Box::new(menu));
+         self.overlays.push(Overlay {
+             root,
+@@ -1457,6 +1465,7 @@ impl UiTree {
+                 submenu: false,
+                 bar: false,
+             },
++            Some(at),
+         );
+     }
+ 
+@@ -3427,7 +3436,7 @@ impl UiTree {
+             self.close_overlays_owned_by(id, text);
+         }
+         if let Some(request) = requests.menu {
+-            self.open_menu_overlay(id, request);
++            self.open_menu_overlay(id, request, None);
+         }
+         if let Some(chosen) = requests.close_menu {
+             self.close_owned_overlay(id, chosen, text);
+diff --git a/crates/ui-core/src/widgets/menu.rs b/crates/ui-core/src/widgets/menu.rs
+index d11b631..c60df6c 100644
+--- a/crates/ui-core/src/widgets/menu.rs
++++ b/crates/ui-core/src/widgets/menu.rs
+@@ -1,5 +1,5 @@
+ use noa_gpui_layout::{MeasureInput, Style};
+-use noa_gpui_scene::{Border, Direction, Rect, Size};
++use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
+ use noa_gpui_text::{TextStore, TextStyle};
+ 
+ use super::CachedText;
+@@ -166,6 +166,10 @@ pub fn menu_index(items: &[MenuItem], path: &[usize]) -> Option<usize> {
+     }
+ }
+ 
++/// How far (points, per axis) the pointer may move between the press that opened a menu
++/// and its release for the release to leave the menu open.
++const OPENING_PRESS_SLOP: f32 = 4.0;
++
+ /// A menu shown in an overlay, opened with [`crate::EventCx::open_menu`] or as a context
+ /// menu ([`crate::Widget::context_menu`]). The opener gets [`Event::MenuClosed`] with
+ /// the chosen item's depth-first index (see [`MenuItem::submenu`]).
+@@ -187,6 +191,9 @@ pub struct Menu {
+     replacing: bool,
+     /// Letters typed for the item search, and when the last one was.
+     typed: (String, f64),
++    /// Where the press that opened this menu went down (window coordinates), until the
++    /// first release or a new press.
++    opening_press: Option<Point>,
+ }
+ 
+ impl Menu {
+@@ -211,9 +218,17 @@ impl Menu {
+             open: None,
+             replacing: false,
+             typed: (String::new(), f64::NEG_INFINITY),
++            opening_press: None,
+         }
+     }
+ 
++    /// The menu was opened by a press at `pos` that is still down: releasing it within
++    /// [`OPENING_PRESS_SLOP`] of `pos` does not choose the row under the pointer.
++    pub(crate) fn opened_by_press(mut self, pos: Point) -> Self {
++        self.opening_press = Some(pos);
++        self
++    }
++
+     pub(crate) fn opened_as(mut self, highlight: Option<usize>, submenu: bool, bar: bool) -> Self {
+         self.highlighted = highlight.filter(|&i| self.items.get(i).is_some_and(|i| i.selectable()));
+         self.submenu = submenu;
+@@ -492,8 +507,18 @@ impl Widget for Menu {
+                 }
+                 cx.set_handled();
+             }
+-            Event::PointerDown { .. } => cx.set_handled(),
++            Event::PointerDown { .. } => {
++                self.opening_press = None;
++                cx.set_handled();
++            }
+             Event::PointerUp { pos, .. } => {
++                if let Some(origin) = self.opening_press.take()
++                    && (pos.x - origin.x).abs() <= OPENING_PRESS_SLOP
++                    && (pos.y - origin.y).abs() <= OPENING_PRESS_SLOP
++                {
++                    cx.set_handled();
++                    return;
++                }
+                 if let Some(i) = self.row_at(cx.local(*pos).y) {
+                     self.choose(cx, i, false);
+                 }
+diff --git a/crates/ui-core/tests/menus.rs b/crates/ui-core/tests/menus.rs
+index 3785711..cea9edf 100644
+--- a/crates/ui-core/tests/menus.rs
++++ b/crates/ui-core/tests/menus.rs
+@@ -774,3 +774,60 @@ fn a_toolbar_button_pressed_before_the_toolbar_was_hidden_is_not_clicked_by_a_la
+     h.release(pos, PointerButton::Primary);
+     assert!(values::<ToolbarItemClicked>(&h.messages()).is_empty());
+ }
++
++/// A right click near the bottom of the window opens a menu that is moved up to fit, so
++/// it can open under the pointer.
++fn right_press_near_the_bottom(h: &mut Harness) -> (Point, WidgetId) {
++    h.viewport = Size::new(900.0, 220.0);
++    let (_area, _) = area(h);
++    let bottom = 195.0;
++    let at = Point::new(60.0, bottom);
++    h.press(at, PointerButton::Secondary);
++    let menu = h.menus()[0];
++    assert!(h.rect(menu).y < bottom - ROW, "the menu was moved up");
++    (at, menu)
++}
++
++#[test]
++fn releasing_the_opening_press_within_4_points_leaves_the_menu_open() {
++    for (dx, dy) in [(0.0, 0.0), (4.0, 0.0), (0.0, -4.0), (3.0, 2.0)] {
++        let mut h = Harness::new();
++        let (at, menu) = right_press_near_the_bottom(&mut h);
++        let up = Point::new(at.x + dx, at.y + dy);
++        assert!(
++            h.rect(menu).contains(up),
++            "release {up:?} on {:?}",
++            h.rect(menu)
++        );
++        h.release(up, PointerButton::Secondary);
++        assert_eq!(h.menus().len(), 1, "({dx}, {dy})");
++        // Later clicks work as before.
++        h.click(h.row(menu, 1));
++        assert!(h.menus().is_empty());
++    }
++}
++
++#[test]
++fn a_press_dragged_more_than_4_points_chooses_on_release() {
++    let mut h = Harness::new();
++    let (_, menu) = right_press_near_the_bottom(&mut h);
++    h.release(h.row(menu, 1), PointerButton::Secondary);
++    assert!(h.menus().is_empty());
++    let chosen = h
++        .messages()
++        .iter()
++        .any(|m| m.downcast_ref::<MenuChosen>() == Some(&MenuChosen(1)));
++    assert!(chosen);
++}
++
++#[test]
++fn a_new_press_in_the_menu_chooses_on_release_even_near_the_opening_press() {
++    let mut h = Harness::new();
++    let (at, menu) = right_press_near_the_bottom(&mut h);
++    h.release(at, PointerButton::Secondary);
++    assert_eq!(h.menus().len(), 1);
++    let near = Point::new(at.x + 1.0, at.y);
++    h.press(near, PointerButton::Primary);
++    h.release(near, PointerButton::Primary);
++    assert!(h.menus().is_empty(), "{:?}", h.rect(menu));
++}

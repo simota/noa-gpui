@@ -1,0 +1,7 @@
+{
+ "J1": 3,
+ "J2": 3,
+ "J3": 2,
+ "reasons": "J1: The fix sits where the shade is drawn in tree.rs. A new `Widget::presence` hook, overridden by Sheet and Alert, makes the shade follow a sliding overlay, and the placement match starts the sheet or drawer shade at its `top`. However, the hidden and style-opacity checks are recomputed inline at the scrim, which likely duplicates visibility logic that `emit` already applies, rather than reusing it. J2: The changes are focused, with no lint suppression and no removed tests, and the new trait method is documented. The leftover `let _ = alert;` is trivial. J3: Tests sit in the existing presentation.rs and check the display list, covering hidden, `opacity: 0`, slide in and out for sheet, alert sheet and drawer, and the shade starting at `top`. The first-frame case is weakly tested: it advances one frame and only asserts the shade is weaker than at full strength, not that it is absent on the first frame.",
+ "total": 8
+}

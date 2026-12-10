@@ -1,0 +1,7 @@
+{
+ "J1": 2,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The slop check lives in the Menu widget, which is the right place, but only the right-click path passes the opening press. Widget-requested menus (`requests.menu`, e.g. popup or menu-bar menus opened by a press) get `None`, so the fix is wired per call site rather than covering every menu opened by a still-down press. J2: The diff stays on task, adds no lint suppressions, keeps all existing tests, and documents the new field, constant and builder. J3: The new tests are in tests/menus.rs and go through the Harness's public events. They cover release within 4 points on several offsets, a drag past 4 points onto a row, a new press in the menu, and normal clicking afterward.",
+ "total": 8
+}

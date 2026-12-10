@@ -1,0 +1,1 @@
+A:e2,B:e1,D:e1,B:e1,A:e1,C:e1,D:e1,D:e2,B:e2,D:e2,C:e1,D:e1,C:e2,A:e1,A:e2,B:e2,B:e1,A:e2,C:e2,B:e2,D:e2,A:e1,C:e1,C:e2

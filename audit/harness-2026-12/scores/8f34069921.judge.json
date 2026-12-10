@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The Menu widget now records where its opening press went down and ignores a release within 4 points on either axis; a new PointerDown clears that record. So the decision is made in the menu's own PointerUp handling. Call sites only report whether a press opened the menu (true for right click, false for keyboard), with no duplicated logic or symptom hiding. J2: The diff adds only the `press` field, its plumbing through MenuRequest and Menu, and the release check, with a doc comment on the new field. There is no lint suppression and no test is removed or disabled. J3: New tests in crates/ui-core/tests/menus.rs use the harness's public press/release/messages API. They cover a release near the opening press, including the exact 4-point boundary, a drag of more than 4 points onto a row choosing it, a new press in the menu choosing, and later row clicks still working.",
+ "total": 10
+}

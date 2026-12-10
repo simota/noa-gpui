@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix lives where the shade is drawn in tree.rs, which now accounts for hidden state, style opacity and sheet/drawer placement top. A new `Widget::presence` hook (defaulting to opacity, overridden via `Appear::entered` in Sheet and Alert) lets sliding overlays report how far they have come in without call-site special cases. J2: The diff is limited to what the task needs, with no suppressions or removed tests, and the new trait method and helper carry doc comments describing the behavior. J3: The new tests sit in tests/presentation.rs next to the existing shade test and check the display list through the public UiTree API. They cover all three problems: hidden, opacity 0 and first frame; growing and fading while sliding; and starting at the top for sheet, drawer and alert-as-sheet.",
+ "total": 10
+}

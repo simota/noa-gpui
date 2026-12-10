@@ -1,0 +1,4 @@
+ crates/ui-core/src/tree.rs               | 12 +++--
+ crates/ui-core/src/widgets/anchor_nav.rs |  2 +
+ crates/ui-core/tests/navigation.rs       | 79 ++++++++++++++++++++++++++++++++
+ 3 files changed, 89 insertions(+), 4 deletions(-)

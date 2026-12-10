@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix sits in Menu's PointerUp handler, where the choice on release is decided. The opening press position is passed in through MenuRequest/opened_by_press, and the slop check is in one place with one constant. The opening-press state is cleared on any new press in the menu, with no call-site special cases or duplicated logic. J2: Changes are limited to passing the press point through and applying the slop check. Other MenuRequest constructors only gain `opened_by: None`. New fields and the constant have doc comments, and there are no lint suppressions or removed tests. J3: New tests are in crates/ui-core/tests/menus.rs next to the existing context-menu tests and use the Harness press/release and messages API. They cover release within 4 points (boundary included), drags past 4 points on each axis, and a new press in the menu choosing on release.",
+ "total": 10
+}

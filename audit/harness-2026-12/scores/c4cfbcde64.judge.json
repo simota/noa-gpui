@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The release decision is made inside `Menu`'s own PointerDown/PointerUp handling: it stores the opening press, applies a 4-point per-axis slop check, and clears the press on any new press. The only call-site change passes the press position to the context-menu path, which the tree needs to supply; nothing is duplicated and the symptom is not just masked. J2: The diff is minimal, with no lint suppressions and no tests removed, and the new field, constructor and constant have doc comments describing the behavior. J3: The regression tests are in `crates/ui-core/tests/menus.rs` and drive the public Harness/UiTree API. They cover a release within 4 points on each axis, a press dragged onto a row choosing it, a new press choosing even near the origin, and later clicks still working.",
+ "total": 10
+}

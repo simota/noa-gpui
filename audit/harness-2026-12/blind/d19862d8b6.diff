@@ -1,0 +1,222 @@
+diff --git a/crates/ui-core/src/tree.rs b/crates/ui-core/src/tree.rs
+index 57112b5..2aabf62 100644
+--- a/crates/ui-core/src/tree.rs
++++ b/crates/ui-core/src/tree.rs
+@@ -2421,10 +2421,26 @@ impl UiTree {
+         let modal = self.modal_overlay();
+         for overlay in &self.overlays {
+             if Some(overlay.root) == modal {
+-                let shown = node_at(&self.slots, overlay.root).widget.opacity();
+-                let scrim = modal_scrim(&self.theme);
+-                self.list
+-                    .fill_rect(window, scrim.with_alpha(scrim.a * shown));
++                let node = node_at(&self.slots, overlay.root);
++                let shown = if node.is_hidden() {
++                    0.0
++                } else {
++                    (node.widget.shade() * node.style().opacity.unwrap_or(1.0)).clamp(0.0, 1.0)
++                };
++                if shown > 0.0 {
++                    // Sheets and drawers hang from `top`: the chrome above stays live.
++                    let top = match overlay.placement {
++                        Placement::Sheet { top } | Placement::Drawer { top, .. } => {
++                            top.clamp(0.0, window.height)
++                        }
++                        _ => 0.0,
++                    };
++                    let scrim = modal_scrim(&self.theme);
++                    self.list.fill_rect(
++                        Rect::new(0.0, top, window.width, window.height - top),
++                        scrim.with_alpha(scrim.a * shown),
++                    );
++                }
+             }
+             emit(
+                 &self.slots,
+diff --git a/crates/ui-core/src/widget.rs b/crates/ui-core/src/widget.rs
+index 0800c42..653b4fe 100644
+--- a/crates/ui-core/src/widget.rs
++++ b/crates/ui-core/src/widget.rs
+@@ -128,6 +128,12 @@ pub trait Widget: Any {
+         1.0
+     }
+ 
++    /// 0 to 1: how far a modal overlay has come in, which sets the strength of the shade
++    /// behind it. Follows [`Widget::opacity`] unless the overlay slides instead of fading.
++    fn shade(&self) -> f32 {
++        self.opacity()
++    }
++
+     /// `local` is in widget coordinates. Also given to assistive technology as the widget's
+     /// description.
+     fn tooltip(&self, _local: Point) -> Option<String> {
+diff --git a/crates/ui-core/src/widgets/alert.rs b/crates/ui-core/src/widgets/alert.rs
+index 61e032c..743d225 100644
+--- a/crates/ui-core/src/widgets/alert.rs
++++ b/crates/ui-core/src/widgets/alert.rs
+@@ -619,6 +619,10 @@ impl Widget for Alert {
+         if self.sheet { 1.0 } else { self.appear.value() }
+     }
+ 
++    fn shade(&self) -> f32 {
++        self.appear.progress()
++    }
++
+     fn focusable(&self) -> bool {
+         true
+     }
+diff --git a/crates/ui-core/src/widgets/appear.rs b/crates/ui-core/src/widgets/appear.rs
+index 1357aad..2b36711 100644
+--- a/crates/ui-core/src/widgets/appear.rs
++++ b/crates/ui-core/src/widgets/appear.rs
+@@ -29,6 +29,12 @@ impl Appear {
+         if self.started { self.shown } else { 1.0 }
+     }
+ 
++    /// Eased, 0 to 1, but 0 until the first frame: how far in the overlay has come, for
++    /// what is drawn behind it (the shade).
++    pub fn progress(&self) -> f32 {
++        if self.started { self.shown } else { 0.0 }
++    }
++
+     pub fn is_closing(&self) -> bool {
+         self.closing
+     }
+diff --git a/crates/ui-core/src/widgets/command_palette.rs b/crates/ui-core/src/widgets/command_palette.rs
+index 1511957..79b17c0 100644
+--- a/crates/ui-core/src/widgets/command_palette.rs
++++ b/crates/ui-core/src/widgets/command_palette.rs
+@@ -1033,6 +1033,10 @@ impl Widget for CommandPalette {
+         self.appear.value()
+     }
+ 
++    fn shade(&self) -> f32 {
++        self.appear.progress()
++    }
++
+     fn text_input_area(&self) -> Option<Rect> {
+         Some(self.line.edit.input_area(self.text_origin()))
+     }
+diff --git a/crates/ui-core/src/widgets/sheet.rs b/crates/ui-core/src/widgets/sheet.rs
+index 6db510f..cbd8344 100644
+--- a/crates/ui-core/src/widgets/sheet.rs
++++ b/crates/ui-core/src/widgets/sheet.rs
+@@ -223,6 +223,10 @@ impl Widget for Sheet {
+         self.in_window.is_some()
+     }
+ 
++    fn shade(&self) -> f32 {
++        self.appear.progress()
++    }
++
+     fn child_offset(&self) -> Point {
+         self.hidden()
+     }
+diff --git a/crates/ui-core/tests/presentation.rs b/crates/ui-core/tests/presentation.rs
+index 20e4b0b..efa75c1 100644
+--- a/crates/ui-core/tests/presentation.rs
++++ b/crates/ui-core/tests/presentation.rs
+@@ -1250,3 +1250,103 @@ fn a_press_outside_a_drawer_closes_it_but_not_a_sheet() {
+     h.run(0.5);
+     assert!(h.tree.contains(sheet), "a sheet waits for its answer");
+ }
++
++/// The shade quad(s) behind a modal overlay: translucent black quads reaching the
++/// window's right and bottom edges.
++fn shades(tree: &UiTree) -> Vec<(Rect, f32)> {
++    tree.display_list()
++        .commands()
++        .iter()
++        .filter_map(|c| match c {
++            DrawCommand::Quad { rect, color, .. }
++                if color.a > 0.0
++                    && color.a < 1.0
++                    && rect.x == 0.0
++                    && rect.width == VIEWPORT.width
++                    && rect.bottom() == VIEWPORT.height
++                    && color.r == 0.0 =>
++            {
++                Some((*rect, color.a))
++            }
++            _ => None,
++        })
++        .collect()
++}
++
++#[test]
++fn no_shade_while_the_modal_overlay_is_hidden_transparent_or_not_yet_started() {
++    for alert in [false, true] {
++        let mut h = Harness::new();
++        let id = if alert {
++            Alert::new("Wait").open(&mut h.tree)
++        } else {
++            Sheet::new(300.0).open(&mut h.tree, 40.0)
++        };
++        h.prepare();
++        assert!(shades(&h.tree).is_empty(), "first frame, alert={alert}");
++        h.run(0.5);
++        assert_eq!(shades(&h.tree).len(), 1, "shown, alert={alert}");
++
++        h.tree.set_hidden(id, true);
++        h.prepare();
++        assert!(shades(&h.tree).is_empty(), "hidden, alert={alert}");
++        h.tree.set_hidden(id, false);
++        h.prepare();
++        assert_eq!(shades(&h.tree).len(), 1, "shown again, alert={alert}");
++
++        h.tree
++            .set_inline_style(id, noa_gpui_core::StylePatch::parse("opacity: 0;").unwrap());
++        h.prepare();
++        assert!(shades(&h.tree).is_empty(), "opacity 0, alert={alert}");
++    }
++}
++
++#[test]
++fn the_shade_follows_a_sheet_sliding_in_and_out_and_starts_at_its_top() {
++    let mut h = Harness::new();
++    let sheet = Sheet::new(300.0).open(&mut h.tree, 40.0);
++    h.prepare();
++    let mut last = 0.0;
++    let mut first = None;
++    for _ in 0..40 {
++        h.run(FRAME);
++        let s = shades(&h.tree);
++        if let Some(&(rect, a)) = s.first() {
++            assert_eq!(rect.y, 40.0, "below the chrome");
++            assert!(a >= last - 1e-6, "grows while sliding in");
++            first.get_or_insert(a);
++            last = a;
++        }
++    }
++    let full = last;
++    assert!(first.unwrap() < full, "starts weaker than it ends");
++    assert!(full > 0.1);
++
++    Sheet::close(&mut h.tree, sheet);
++    h.run(FRAME * 4.0);
++    let mid = shades(&h.tree).first().map(|s| s.1).expect("still closing");
++    assert!(mid < full, "fades as it slides out: {mid} vs {full}");
++
++    // A drawer starts at its top too.
++    let mut h = Harness::new();
++    Sheet::drawer(Edge::Left, 200.0).open(&mut h.tree, 25.0);
++    h.prepare();
++    h.run(0.5);
++    assert_eq!(shades(&h.tree)[0].0.y, 25.0);
++}
++
++#[test]
++fn an_alert_opened_as_a_sheet_shades_below_its_top_and_grows_with_it() {
++    let mut h = Harness::new();
++    Alert::new("Sheet").open_as_sheet(&mut h.tree, 30.0);
++    h.prepare();
++    assert!(shades(&h.tree).is_empty());
++    h.run(FRAME * 3.0);
++    let early = shades(&h.tree).first().copied();
++    h.run(0.5);
++    let (rect, full) = shades(&h.tree)[0];
++    assert_eq!(rect.y, 30.0);
++    if let Some((_, a)) = early {
++        assert!(a < full, "partial while sliding in: {a} vs {full}");
++    }
++}

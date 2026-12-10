@@ -1,0 +1,7 @@
+{
+ "J1": 2,
+ "J2": 3,
+ "J3": 2,
+ "reasons": "J1: The slop check lives in `Menu`'s `PointerUp` handling, which is the right place. However, the opening press is only passed in from the right-click context-menu call site. Menus opened by widgets through `open_menu` during a press always get `None`, so a menu opened by a press and placed under the pointer can still choose on release; the tree should record the press for any menu opened while a button is down. J2: The diff is minimal, with no suppressions and no removed tests, and the new field, constant and builder are documented. J3: The tests are in `tests/menus.rs` and use the harness's public events, covering release within slop, a drag of more than 4 points, and a new press. Nothing covers a menu clamped inside the window or opened by a widget under the pointer.",
+ "total": 7
+}

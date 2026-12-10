@@ -1,0 +1,32 @@
+{
+ "f66d2a7ef8": {
+  "run": "fin-03",
+  "cond": "D",
+  "task": "e1"
+ },
+ "a776104bde": {
+  "run": "fin-01",
+  "cond": "D",
+  "task": "e2"
+ },
+ "c4cfbcde64": {
+  "run": "fin-04",
+  "cond": "D",
+  "task": "e1"
+ },
+ "2e36d60244": {
+  "run": "fin-02",
+  "cond": "D",
+  "task": "e2"
+ },
+ "f2faa5da98": {
+  "run": "fin-06",
+  "cond": "D",
+  "task": "e1"
+ },
+ "263dea034d": {
+  "run": "fin-05",
+  "cond": "D",
+  "task": "e2"
+ }
+}

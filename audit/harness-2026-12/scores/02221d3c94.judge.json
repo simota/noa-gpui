@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: All three problems are fixed where the shade is drawn in tree.rs. The hidden check, the style-opacity factor and the placement-based area all live there. A new `Widget::presence` hook (defaulting to opacity) is backed by `Appear::progress`, which handles the first frame and the slide, so there are no call-site special cases. The Alert and Sheet overrides are one-line delegations, not duplicated logic. J2: The diff contains only what the task needs. There is no lint suppression and no test is touched. The new hook and `Appear::progress` get doc comments, and the scrim drawing code carries a comment about the chrome staying live. J3: The tests sit in the existing presentation.rs and work through the display list and public tree APIs (`set_hidden`, `set_inline_style`, `open`/`close`). They cover hidden, opacity 0, the first frame, slide in and out, and starting at `top` for a sheet, a drawer and an alert sheet. The drawer assertion (`y == 30.0 || y == 40.0`) is loose but still exercises the behavior.",
+ "total": 10
+}

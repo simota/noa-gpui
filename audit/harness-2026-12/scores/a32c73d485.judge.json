@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix is made in the scrim-drawing code in tree.rs, where the shade is decided. It checks hidden state, style opacity and a new `presence()` widget hook, and computes the top from the overlay's Placement. Sheet and Alert override `presence()` with their appear animation, so there are no call-site special cases or duplicated logic. J2: The diff is minimal and focused, with no lint suppressions and no test changes beyond additions. The new trait method carries a doc comment describing the behavior. J3: Three tests sit in tests/presentation.rs next to the existing sheet and drawer tests and check the display list through the harness. They cover hidden, opacity 0 and the first frame; growing and fading while sliding for a sheet, a drawer and an alert opened as a sheet; and the shade starting at the overlay's top.",
+ "total": 10
+}

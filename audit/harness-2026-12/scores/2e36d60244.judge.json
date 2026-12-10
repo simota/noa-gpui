@@ -1,0 +1,7 @@
+{
+ "J1": 3,
+ "J2": 3,
+ "J3": 2,
+ "reasons": "J1: The fix is made where the shade is decided (the scrim emission in tree.rs). A new `Widget::shade` hook driven by `Appear::progress` handles both first-frame and slide-in, and the shade rect starts at the placement's `top`. The visibility check (`is_hidden` plus style opacity) partly re-derives logic the tree likely already has, and Alert and Sheet repeat the same one-line override, so this is not quite a single-source fix. J2: The diff is tightly scoped, has no suppressions, and leaves existing tests intact. The new trait method and `progress` have doc comments describing the behavior. J3: The tests sit next to the existing shade test in tests/presentation.rs and use the display list and UiTree API. They cover first-frame, hidden, sliding in and out, and top for sheet, drawer and alert-sheet. The `opacity: 0` case from problem 1 is not tested.",
+ "total": 8
+}

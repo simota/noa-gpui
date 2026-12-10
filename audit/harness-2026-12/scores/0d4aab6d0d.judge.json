@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix sits in the scrim-drawing code in tree.rs, which is where the shade is decided. Visibility (hidden, style opacity, a new `presence()`) and the start at a sheet's or drawer's `top` are handled there. The new `presence()` trait method is overridden in Alert and Sheet so the shade follows slide-in as well as fade, with no call-site special cases. J2: The changes are limited to what the task needs, the new trait method has a doc comment describing the behavior, and there is no lint suppression and no test removal. J3: New tests in tests/presentation.rs, next to the existing sheet/drawer/alert tests, go through the public API and the display list. They cover hidden, opacity 0, the first frame, a sheet sliding in and out, and the shade starting at `top` for a sheet, a drawer and an alert sheet.",
+ "total": 10
+}

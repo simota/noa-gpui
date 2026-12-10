@@ -1,0 +1,7 @@
+{
+ "J1": 4,
+ "J2": 3,
+ "J3": 3,
+ "reasons": "J1: The fix is made where the shade is emitted in tree.rs. That code now checks hidden state and style opacity, follows a new `Widget::presence` hook that Alert and Sheet override with their appear progress, and uses the placement's `top` for sheets and drawers. There are no call-site special cases or duplicated logic. J2: The changes are limited to what the task needs, the new trait method is documented, and there is no lint suppression and no removed test. J3: The new tests sit next to the existing shade test in tests/presentation.rs and work through the public display list and UiTree API. They cover hidden, opacity 0, the first frame, a sheet's shade growing and fading, the top for both sheet and drawer, and an alert opened as a sheet.",
+ "total": 10
+}
