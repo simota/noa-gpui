@@ -23,7 +23,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-async function harness({ query = "?scene=catalog", gpu = false, backends = {}, rejects = {}, width = 1280, height = 800, dpr = 2 } = {}) {
+async function harness({ query = "?scene=catalog", origin = "https://demo.example", pathname = "/demo/", gpu = false, backends = {}, rejects = {}, width = 1280, height = 800, dpr = 2 } = {}) {
   const events = { imports: [], starts: [], canvases: [], info: [], warnings: [], fetched: [], reloads: 0, probes: 0, devicesDestroyed: 0 };
   const elements = new Map();
   const document = { documentElement: { dataset: {} }, activeElement: null };
@@ -60,7 +60,7 @@ async function harness({ query = "?scene=catalog", gpu = false, backends = {}, r
     if (tag === "canvas") events.canvases.push(node);
     return node;
   };
-  const location = { search: query, pathname: "/demo/", reload() { events.reloads++; } };
+  const location = { origin, search: query, pathname, reload() { events.reloads++; } };
   const navigator = gpu ? {
     gpu: {
       async requestAdapter() {
@@ -89,7 +89,7 @@ async function harness({ query = "?scene=catalog", gpu = false, backends = {}, r
     events.imports.push(specifier);
     const behavior = backends[specifier] ?? {};
     if (behavior.importError) throw new Error(behavior.importError);
-    return {
+    const mod = {
       async default() {
         if (behavior.load) await behavior.load;
         if (behavior.loadError) throw new Error(behavior.loadError);
@@ -98,14 +98,22 @@ async function harness({ query = "?scene=catalog", gpu = false, backends = {}, r
         events.starts.push({ specifier, canvas, query: passedQuery, font });
         if (behavior.startError) throw new Error(behavior.startError);
       },
-      rejected_parameter(passedQuery) {
-        for (const option of passedQuery.replace(/^\?/, "").split("&")) {
-          const [parameter, ...value] = option.replace(/^-+/, "").split("=");
-          if (rejects[parameter]) return { parameter, value: value.join("="), expected: rejects[parameter] };
+    };
+    if (!behavior.stale) {
+      mod.rejected_parameter = (passedQuery) => {
+        for (const option of passedQuery.replace(/^\?+/, "").split("&").filter(Boolean)) {
+          const trimmed = option.replace(/^-+/, "");
+          const eq = trimmed.indexOf("=");
+          const parameter = eq === -1 ? trimmed : trimmed.slice(0, eq);
+          const value = eq === -1 ? "" : trimmed.slice(eq + 1);
+          const rule = rejects[parameter];
+          const expected = typeof rule === "function" ? rule(value) : rule;
+          if (expected) return { parameter, value, expected };
         }
         return undefined;
-      },
-    };
+      };
+    }
+    return mod;
   };
   const completed = loader.runInContext(context);
   // Let the module reach an asynchronous backend boundary without a timing delay.
@@ -286,13 +294,13 @@ test("a scene the demo does not have is named with the scenes it has, and no oth
   const h = await harness({ query: "?scene=nope&count=7&backend=webgpu", gpu: true, rejects: { scene: scenes } });
   await h.completed;
   assert.deepEqual(h.events.imports, ["./webgpu.js"]);
-  const open = assertAsksForAnotherAddress(h, `“scene=nope” isn’t understood: ${scenes}.`, "?count=7&backend=webgpu");
+  const open = assertAsksForAnotherAddress(h, `“scene=nope” isn’t understood: ${scenes}.`, "https://demo.example/demo/?count=7&backend=webgpu");
   assert.equal(open.textContent, "Open the demo without scene=nope");
 
   const fallback = await harness({ query: "?scene=nope", gpu: true, rejects: { scene: scenes } });
   await fallback.completed;
   assert.deepEqual(fallback.events.imports, ["./webgpu.js"], "WebGL2 would refuse it too");
-  assertAsksForAnotherAddress(fallback, `“scene=nope” isn’t understood: ${scenes}.`, "/demo/");
+  assertAsksForAnotherAddress(fallback, `“scene=nope” isn’t understood: ${scenes}.`, "https://demo.example/demo/");
 });
 
 test("a backend that is neither build is a rejected option, not a graphics failure", async () => {
@@ -302,7 +310,7 @@ test("a backend that is neither build is a rejected option, not a graphics failu
   const open = assertAsksForAnotherAddress(
     h,
     "“backend=nope” isn’t understood: backend can be webgpu or webgl2.",
-    "?scene=minios&view-state=off",
+    "https://demo.example/demo/?scene=minios&view-state=off",
   );
   assert.equal(open.textContent, "Open the demo without backend=nope");
 });
@@ -318,10 +326,112 @@ test("every rejected option is named at once and the way out keeps the others as
     h,
     "“backend=nope” isn’t understood: backend can be webgpu or webgl2.\n"
       + `“scene=nope” isn’t understood: ${scenes}.\n`
-      + `“foo=1” isn’t understood: ${options}.`,
-    "?count=7&view-state=my%20desk",
+      + `“foo=1” isn’t understood: ${options}.\n`
+      + `“foo=2” isn’t understood: ${options}.`,
+    "https://demo.example/demo/?count=7&view-state=my%20desk",
   );
-  assert.equal(open.textContent, "Open the demo without backend=nope and scene=nope and foo=1");
+  assert.equal(open.textContent, "Open the demo without backend=nope and scene=nope and foo=1 and foo=2");
+});
+
+test("the way out is built from location.origin and can never leave the site", async () => {
+  const h = await harness({
+    origin: "https://demo.example",
+    pathname: "//evil.example/",
+    query: "?backend=nope",
+  });
+  await h.completed;
+  const open = assertAsksForAnotherAddress(
+    h,
+    "“backend=nope” isn’t understood: backend can be webgpu or webgl2.",
+    "https://demo.example//evil.example/",
+  );
+  assert.equal(new URL(open.getAttribute("href"), "https://demo.example").origin, "https://demo.example");
+
+  const opaque = await harness({
+    origin: "null",
+    pathname: "//evil.example/",
+    query: "?backend=nope",
+  });
+  await opaque.completed;
+  const opaqueOpen = assertAsksForAnotherAddress(
+    opaque,
+    "“backend=nope” isn’t understood: backend can be webgpu or webgl2.",
+    "/evil.example/",
+  );
+  assert.ok(!opaqueOpen.getAttribute("href").startsWith("//"), "opaque origin never produces a protocol-relative href");
+});
+
+test("extra leading question marks and repeated options keep valid values so the link matches its text", async () => {
+  const validScene = v => (["ui", "catalog", "minios", "showcase", "stress"].includes(v) ? undefined : scenes);
+
+  const doubleQ = await harness({ query: "??scene=nope", rejects: { scene: validScene } });
+  await doubleQ.completed;
+  const doubleQOpen = assertAsksForAnotherAddress(
+    doubleQ,
+    `“scene=nope” isn’t understood: ${scenes}.`,
+    "https://demo.example/demo/",
+  );
+  assert.equal(doubleQOpen.textContent, "Open the demo without scene=nope");
+
+  const repeatedScene = await harness({
+    query: "?scene=catalog&scene=nope",
+    rejects: { scene: validScene },
+  });
+  await repeatedScene.completed;
+  const repeatedSceneOpen = assertAsksForAnotherAddress(
+    repeatedScene,
+    `“scene=nope” isn’t understood: ${scenes}.`,
+    "https://demo.example/demo/?scene=catalog",
+  );
+  assert.equal(repeatedSceneOpen.textContent, "Open the demo without scene=nope");
+
+  const repeatedBackend = await harness({
+    query: "?backend=webgl2&backend=nope&scene=minios",
+  });
+  await repeatedBackend.completed;
+  const repeatedBackendOpen = assertAsksForAnotherAddress(
+    repeatedBackend,
+    "“backend=nope” isn’t understood: backend can be webgpu or webgl2.",
+    "https://demo.example/demo/?backend=webgl2&scene=minios",
+  );
+  assert.equal(repeatedBackendOpen.textContent, "Open the demo without backend=nope");
+
+  const bareViewState = await harness({
+    query: "?view-state&scene=catalog",
+    rejects: {
+      "view-state": v => (v ? undefined : "view-state is off or a name, such as desk"),
+    },
+  });
+  await bareViewState.completed;
+  const bareOpen = assertAsksForAnotherAddress(
+    bareViewState,
+    "“view-state” isn’t understood: view-state is off or a name, such as desk.",
+    "https://demo.example/demo/?scene=catalog",
+  );
+  assert.equal(bareOpen.textContent, "Open the demo without view-state");
+});
+
+test("a stale cached build without rejected_parameter starts instead of reporting a graphics failure", async () => {
+  const h = await harness({
+    query: "?scene=catalog",
+    backends: { "./webgl2.js": { stale: true } },
+  });
+  await h.completed;
+  assert.equal(h.events.starts.length, 1);
+  assert.equal(h.document.documentElement.dataset.backend, "webgl2");
+  assert.equal(h.elements.get("startup").hidden, true);
+  assert.equal(h.events.warnings.length, 0);
+
+  const badBackend = await harness({
+    query: "?backend=nope&scene=catalog",
+    backends: { "./webgl2.js": { stale: true } },
+  });
+  await badBackend.completed;
+  assertAsksForAnotherAddress(
+    badBackend,
+    "“backend=nope” isn’t understood: backend can be webgpu or webgl2.",
+    "https://demo.example/demo/?scene=catalog",
+  );
 });
 
 test("a graphics failure keeps its own text and Try again, without the way out of a rejected option", async () => {

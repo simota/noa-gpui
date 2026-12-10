@@ -251,3 +251,46 @@ for (const { option, query, expected, understood, demo } of refused) {
     await page.context().close();
   });
 }
+
+test("repeated scene options, extra question marks and bare view-state open the demo their way-out link promises", async () => {
+  for (const { query, summary, wayOut, understood, demo } of [
+    {
+      query: `?scene=catalog&scene=nope&backend=${backend}`,
+      summary: "“scene=nope” isn’t understood: scene can be ui, catalog, minios, showcase or stress.",
+      wayOut: "Open the demo without scene=nope",
+      understood: `?scene=catalog&backend=${backend}`,
+      demo: "UI Catalog",
+    },
+    {
+      query: `??scene=nope&backend=${backend}`,
+      summary: "“scene=nope” isn’t understood: scene can be ui, catalog, minios, showcase or stress.",
+      wayOut: "Open the demo without scene=nope",
+      understood: `?backend=${backend}`,
+      demo: "Benchmark",
+    },
+    {
+      query: `?view-state&scene=minios&backend=${backend}`,
+      summary: "“view-state” isn’t understood: view-state is off or a name, such as desk.",
+      wayOut: "Open the demo without view-state",
+      understood: `?scene=minios&backend=${backend}`,
+      demo: "Mini OS",
+    },
+  ]) {
+    const page = await pageInNewProfile();
+    await page.goto(`${origin}/${query}`);
+    await page.waitForFunction(() => !document.getElementById("recovery").hidden, null, { timeout: 120_000 });
+    const card = await page.evaluate(() => ({
+      summary: document.getElementById("error-summary").textContent,
+      wayOut: document.getElementById("open-understood").textContent,
+      href: document.getElementById("open-understood").getAttribute("href"),
+    }));
+    assert.equal(card.summary, summary, query);
+    assert.equal(card.wayOut, wayOut, query);
+    assert.equal(new URL(card.href).origin, origin, query);
+
+    await page.keyboard.press("Enter");
+    await arrivesAt(page, understood);
+    await showsDemoWithItsHeaderMark(page, demo);
+    await page.context().close();
+  }
+});

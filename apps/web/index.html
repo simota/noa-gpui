@@ -127,21 +127,47 @@
       });
 
     function optionsAsWritten(search) {
-      return search.replace(/^\?/, "").split("&").filter(Boolean);
+      return search.replace(/^\?+/, "").split("&").filter(Boolean);
     }
-    function nameTheDemoReads(option) {
-      return option.replace(/^-+/, "").split("=")[0];
+    function optionKeyValue(option) {
+      const trimmed = option.replace(/^-+/, "");
+      const eq = trimmed.indexOf("=");
+      return eq === -1 ? [trimmed, ""] : [trimmed.slice(0, eq), trimmed.slice(eq + 1)];
     }
-    function without(search, names) {
-      const kept = optionsAsWritten(search).filter((option) => !names.includes(nameTheDemoReads(option)));
+    function withoutOptions(search, entries) {
+      const kept = optionsAsWritten(search).filter((option) => {
+        const [name, value] = optionKeyValue(option);
+        return !entries.some((entry) => entry.parameter === name && entry.value === value);
+      });
       return kept.length ? `?${kept.join("&")}` : "";
+    }
+    function writtenForm(search, parameter, value) {
+      const raw = optionsAsWritten(search).find((option) => {
+        const [name, val] = optionKeyValue(option);
+        return name === parameter && val === value;
+      });
+      return raw && !raw.includes("=") && value === "" ? parameter : `${parameter}=${value}`;
+    }
+    function wayOutHref(understood) {
+      const path = location.pathname.startsWith("/") ? location.pathname : `/${location.pathname}`;
+      const base = location.origin && location.origin !== "null"
+        ? `${location.origin}${path}`
+        : `/${path.replace(/^\/+/, "")}`;
+      return `${base}${understood}`;
     }
 
     function everyOptionRefusedBy(wasm, search) {
+      if (typeof wasm.rejected_parameter !== "function") return [];
       const rejected = [];
       for (let found; (found = wasm.rejected_parameter(search)); ) {
-        rejected.push({ parameter: found.parameter, value: found.value, expected: found.expected });
-        const rest = without(search, [found.parameter]);
+        const entry = {
+          parameter: found.parameter,
+          value: found.value,
+          written: writtenForm(search, found.parameter, found.value),
+          expected: found.expected,
+        };
+        rejected.push(entry);
+        const rest = withoutOptions(search, [entry]);
         if (rest === search) break;
         search = rest;
       }
@@ -149,11 +175,21 @@
     }
 
     const builds = ["webgpu", "webgl2"];
-    const backendOption = optionsAsWritten(location.search).find((option) => nameTheDemoReads(option) === "backend");
-    const forced = backendOption?.split("=").slice(1).join("=");
+    let forced;
     const rejected = [];
-    if (forced && !builds.includes(forced)) {
-      rejected.push({ parameter: "backend", value: forced, expected: "backend can be webgpu or webgl2" });
+    for (const option of optionsAsWritten(location.search)) {
+      const [name, value] = optionKeyValue(option);
+      if (name !== "backend") continue;
+      if (builds.includes(value)) {
+        forced = value;
+      } else if (!rejected.some((r) => r.parameter === "backend" && r.value === value)) {
+        rejected.push({
+          parameter: "backend",
+          value,
+          written: option.includes("=") ? `backend=${value}` : "backend",
+          expected: "backend can be webgpu or webgl2",
+        });
+      }
     }
     const order = forced && !rejected.length ? [forced] : (await webgpuUsable()) ? builds : ["webgl2"];
     const errors = [];
@@ -179,7 +215,7 @@
       }
     }
     if (rejected.length) {
-      const written = rejected.map(({ parameter, value }) => `${parameter}=${value}`);
+      const written = rejected.map((entry) => entry.written);
       app.removeAttribute("aria-busy");
       document.getElementById("startup-title").textContent = "The demo doesn’t understand this address";
       status.hidden = true;
@@ -191,8 +227,8 @@
       document.getElementById("details").hidden = true;
       retry.hidden = true;
       const open = document.getElementById("open-understood");
-      const understood = without(location.search, rejected.map(({ parameter }) => parameter));
-      open.setAttribute("href", understood || location.pathname);
+      const understood = withoutOptions(location.search, rejected);
+      open.setAttribute("href", wayOutHref(understood));
       open.textContent = `Open the demo without ${written.join(" and ")}`;
       open.hidden = false;
       open.focus();
