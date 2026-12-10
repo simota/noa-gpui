@@ -3,7 +3,7 @@ use noa_gpui_core::style::{
     RepetitionCount, Size as LayoutSize, auto, fr, length, minmax, percent, repeat,
 };
 use noa_gpui_core::widgets::{
-    Container, DisclosureGroup, GroupBox, Kbd, Label, ScrollView, Separator,
+    Container, DisclosureGroup, GroupBox, Kbd, Label, ScrollView, ScrollerStyle, Separator,
 };
 use noa_gpui_core::{
     Event, EventCx, Key, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Shortcut,
@@ -54,6 +54,13 @@ impl Kit<'_> {
     /// card instead of pushing the card (and the page) wider than the window.
     pub fn scrolling_card(&mut self, caption: &str, width: f32) -> WidgetId {
         let card = self.wide_card(caption, width);
+        self.scrolling_box(card)
+    }
+
+    /// A horizontal scroll strip inside an existing card: wide content scrolls sideways
+    /// with a visible bar when the card narrows, while siblings (such as a result line)
+    /// stay pinned to the card's width below it.
+    pub fn scrolling_box(&mut self, card: WidgetId) -> WidgetId {
         // A flex basis of nothing, grown to the row, keeps the scrolling content from
         // setting the card's least width.
         let row = self.tree.insert(
@@ -81,7 +88,8 @@ impl Kit<'_> {
                 ..Default::default()
             })
             .horizontal(true)
-            .vertical(false),
+            .vertical(false)
+            .scroller_style(ScrollerStyle::Legacy),
         );
         self.tree.insert(
             Some(scroll),
@@ -93,6 +101,23 @@ impl Kit<'_> {
             }),
         )
     }
+}
+
+/// A muted, wrapping line reporting an example's latest event or state (`label: value`).
+pub fn result_label(tree: &mut UiTree, parent: WidgetId, label: &str, value: &str) -> WidgetId {
+    tree.insert(
+        Some(parent),
+        Label::new(format!("{label}: {value}"))
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
+    )
+}
+
+/// Updates a [`result_label`] keeping its `label:` prefix.
+pub fn set_result(tree: &mut UiTree, id: WidgetId, label: &str, value: impl std::fmt::Display) {
+    let text = format!("{label}: {value}");
+    tree.update::<Label, _>(id, |l, cx| l.set_text(cx, text));
 }
 
 /// Makes `widget`'s width a maximum of `max` points: it is as wide as its row, up to

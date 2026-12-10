@@ -13,7 +13,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{Message, Paint, Role, Style, WidgetId};
 use noa_gpui_scene::{Color, Size};
 
-use super::kit::{Kit, gap, row_style, swatch};
+use super::kit::{Kit, fluid_width, gap, result_label, row_style, set_result, swatch};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 10] = [
@@ -175,6 +175,7 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
             ..row_style(6.0)
         }),
     );
+    fluid_width(kit.tree, 240.0, row);
     for grow in [1.0, 2.0, 1.0] {
         kit.tree.insert(
             Some(row),
@@ -255,6 +256,7 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
             ..Default::default()
         }),
     );
+    fluid_width(kit.tree, 260.0, inner);
     for i in 0..40 {
         let row = kit.tree.insert(
             Some(inner),
@@ -296,6 +298,7 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
         .horizontal(true)
         .scroller_style(ScrollerStyle::Legacy),
     );
+    fluid_width(kit.tree, 260.0, inner);
     let tiles = kit.tree.insert(
         Some(inner),
         GridView::new((0..8).map(|_| GridTrack::Fixed(60.0)))
@@ -306,9 +309,18 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
         let hue = (i * 37 % 360) as f32;
         let tile = kit.tree.insert(
             Some(tiles),
-            swatch(60.0, 40.0)
-                .background(from_hsv(hue, 0.45, 0.9))
-                .radius(6.0),
+            Container::new(Style {
+                justify_content: JustifyContent::CENTER,
+                align_items: AlignItems::CENTER,
+                size: LayoutSize {
+                    width: length(60.0),
+                    height: length(40.0),
+                },
+                flex_shrink: 0.0,
+                ..Default::default()
+            })
+            .background(from_hsv(hue, 0.45, 0.9))
+            .radius(6.0),
         );
         kit.tree.insert(
             Some(tile),
@@ -330,6 +342,7 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
         .elastic(false)
         .momentum(false),
     );
+    fluid_width(kit.tree, 260.0, inner);
     for i in 0..20 {
         kit.tree.insert(
             Some(inner),
@@ -459,6 +472,7 @@ fn grids(kit: &mut Kit) -> Box<dyn Demo> {
     let name = kit
         .tree
         .insert(Some(grid), TextField::new("Full name", 220.0));
+    fluid_width(kit.tree, 220.0, name);
     kit.tree.set_accessible_label(name, "Name");
     kit.tree.insert(Some(grid), Label::new("Theme"));
     let theme = kit
@@ -531,19 +545,18 @@ fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 struct SplitDemo {
-    split: WidgetId,
-    label: WidgetId,
+    splits: [(WidgetId, WidgetId); 2],
 }
 
 impl Demo for SplitDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        if message.source != self.split {
+        let Some(&(_, label)) = self.splits.iter().find(|(s, _)| *s == message.source) else {
             return false;
-        }
+        };
         let Some(PanesChanged(sizes)) = message.downcast_ref() else {
             return false;
         };
-        let text = format!(
+        let value = format!(
             "PanesChanged({})",
             sizes
                 .iter()
@@ -551,8 +564,7 @@ impl Demo for SplitDemo {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        cx.tree
-            .update::<Label, _>(self.label, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, label, "Last event", value);
         true
     }
 }
@@ -578,12 +590,12 @@ fn pane(kit: &mut Kit, parent: WidgetId, title: &str, role: Role) {
     );
 }
 
-fn framed(kit: &mut Kit, parent: WidgetId, height: f32) -> WidgetId {
+fn framed(kit: &mut Kit, parent: WidgetId, width: Option<f32>, height: f32) -> WidgetId {
     kit.tree.insert(
         Some(parent),
         Container::new(Style {
             size: LayoutSize {
-                width: percent(1.0),
+                width: width.map_or_else(|| percent(1.0), length),
                 height: length(height),
             },
             ..Default::default()
@@ -594,12 +606,13 @@ fn framed(kit: &mut Kit, parent: WidgetId, height: f32) -> WidgetId {
 }
 
 fn splits(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card(
+    let card = kit.wide_card(
         "SplitView::horizontal() — sidebar fixed(120).min(80).collapsible, content flexible, \
          inspector fixed(110).min(80)",
         560.0,
     );
-    let frame = framed(kit, card, 180.0);
+    let strip = kit.scrolling_box(card);
+    let frame = framed(kit, strip, Some(524.0), 180.0);
     let split = kit.tree.insert(
         Some(frame),
         SplitView::horizontal()
@@ -611,11 +624,9 @@ fn splits(kit: &mut Kit) -> Box<dyn Demo> {
     pane(kit, split, "Sidebar", Role::SurfaceAlt);
     pane(kit, split, "Content", Role::Surface);
     pane(kit, split, "Inspector", Role::SurfaceAlt);
-    let label = kit
-        .tree
-        .insert(Some(card), Label::new("PanesChanged(…)").color(Role::Muted));
+    let label = result_label(kit.tree, card, "Last event", "—");
     let card = kit.card("SplitView::vertical()");
-    let frame = framed(kit, card, 180.0);
+    let frame = framed(kit, card, None, 180.0);
     let vertical = kit.tree.insert(
         Some(frame),
         SplitView::vertical()
@@ -626,7 +637,10 @@ fn splits(kit: &mut Kit) -> Box<dyn Demo> {
         .set_autosave_name(vertical, "catalog.split.vertical");
     pane(kit, vertical, "Top", Role::SurfaceAlt);
     pane(kit, vertical, "Bottom", Role::Surface);
-    Box::new(SplitDemo { split, label })
+    let vertical_label = result_label(kit.tree, card, "Last event", "—");
+    Box::new(SplitDemo {
+        splits: [(split, label), (vertical, vertical_label)],
+    })
 }
 
 fn tabs(kit: &mut Kit) -> Box<dyn Demo> {
@@ -681,11 +695,11 @@ fn tabs(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(documents, "Documents");
     let mut demo = DocumentsDemo {
         tabs: documents,
-        status: kit.tree.insert(
-            Some(card),
-            Label::new("Temporary documents — this demo does not save changes.")
-                .color(Role::Muted)
-                .wrap(true),
+        status: result_label(
+            kit.tree,
+            card,
+            "Status",
+            "temporary documents — this demo does not save changes.",
         ),
         opened: 0,
         closing: None,
@@ -727,8 +741,7 @@ impl DocumentsDemo {
     }
 
     fn status(&self, cx: &mut DemoCx, text: String) {
-        cx.tree
-            .update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, self.status, "Status", text);
     }
 
     fn close(&mut self, cx: &mut DemoCx, tab: usize) {
@@ -898,9 +911,7 @@ fn resizable_boxes(kit: &mut Kit) -> Box<dyn Demo> {
             .color(Role::Muted)
             .wrap(true),
     );
-    let size = kit
-        .tree
-        .insert(Some(card), Label::new("240 × 120").color(Role::Muted));
+    let size = result_label(kit.tree, card, "Size", "240 × 120");
     Box::new(ResizableDemo { resizable, size })
 }
 
@@ -917,9 +928,12 @@ impl Demo for ResizableDemo {
         let Some(BoxResized(size)) = message.downcast_ref() else {
             return false;
         };
-        let text = format!("BoxResized({:.0} × {:.0})", size.width, size.height);
-        cx.tree
-            .update::<Label, _>(self.size, |l, cx| l.set_text(cx, text));
+        set_result(
+            cx.tree,
+            self.size,
+            "Size",
+            format!("{:.0} × {:.0}", size.width, size.height),
+        );
         true
     }
 }
@@ -1071,5 +1085,80 @@ mod tests {
         assert_eq!(tags.len(), 9);
         assert!(tags.contains(&"Rust".to_owned()));
         assert!(tags.contains(&"Themes".to_owned()));
+    }
+
+    #[test]
+    fn layout_cards_fit_at_320px_and_label_their_readouts() {
+        use noa_gpui_platform::Screen;
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let layout_sections = catalog.tree.children(catalog.scroll)[..SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&layout_sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right()
+                    );
+                    if catalog.tree.get::<ScrollView>(id).is_none() {
+                        walk.extend_from_slice(catalog.tree.children(id));
+                    }
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = layout_sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            !labels.iter().any(|t| t == "PanesChanged(…)"),
+            "split view readout should be labelled"
+        );
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|t| t.as_str() == "Last event: —")
+                .count(),
+            2,
+            "both horizontal and vertical split views should label their event readout"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Size: 240 × 120"),
+            "resizable box readout should be labelled"
+        );
     }
 }

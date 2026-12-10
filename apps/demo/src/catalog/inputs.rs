@@ -12,7 +12,7 @@ use noa_gpui_core::{
 };
 use noa_gpui_scene::Color;
 
-use super::kit::{Kit, fluid_width, gap, row_style};
+use super::kit::{Kit, fluid_width, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 use noa_gpui_core::widgets::{Container, Label};
 
@@ -144,9 +144,7 @@ struct Echo {
 
 impl Echo {
     fn watch(&mut self, kit: &mut Kit, parent: WidgetId, source: WidgetId) {
-        let label = kit
-            .tree
-            .insert(Some(parent), Label::new("—").color(Role::Muted).wrap(true));
+        let label = result_label(kit.tree, parent, "Last event", "—");
         self.items.push((source, label));
     }
 
@@ -187,8 +185,7 @@ impl Demo for Echo {
         let Some(text) = Self::describe(message) else {
             return false;
         };
-        cx.tree
-            .update::<Label, _>(label, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, label, "Last event", text);
         true
     }
 }
@@ -276,8 +273,7 @@ impl Demo for FormDemo {
                     .is_some_and(|f| f.error().is_some())
             });
             if !any_error {
-                cx.tree
-                    .update::<Label, _>(self.result, |l, cx| l.set_text(cx, "—"));
+                set_result(cx.tree, self.result, "Result", "—");
             }
             return true;
         }
@@ -322,8 +318,7 @@ impl Demo for FormDemo {
             1 => "Check the field marked in red.",
             _ => "Check the fields marked in red.",
         };
-        cx.tree
-            .update::<Label, _>(self.result, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, self.result, "Result", text);
         true
     }
 }
@@ -349,9 +344,7 @@ fn forms(kit: &mut Kit) -> Box<dyn Demo> {
         .tree
         .insert(Some(password_form), SecureTextField::new("", 240.0));
     let submit = kit.tree.insert(Some(card), Button::new("Sign Up"));
-    let result = kit
-        .tree
-        .insert(Some(card), Label::new("—").color(Role::Muted));
+    let result = result_label(kit.tree, card, "Result", "—");
 
     let card = kit.card(".label_position(LabelPosition::Leading(80))");
     for (label, control) in [("Name", "Ada Lovelace"), ("Company", "")] {
@@ -407,6 +400,7 @@ fn inline(kit: &mut Kit) -> Box<dyn Demo> {
         .width(260.0)
         .height(110.0),
     );
+    fluid_width(kit.tree, 260.0, outline);
     kit.tree.set_accessible_label(outline, "Projects");
     echo.watch(kit, card, outline);
 
@@ -425,6 +419,7 @@ fn inline(kit: &mut Kit) -> Box<dyn Demo> {
             .width(260.0)
             .height(120.0),
     );
+    fluid_width(kit.tree, 260.0, collection);
     kit.tree.set_accessible_label(collection, "Themes");
     echo.watch(kit, card, collection);
     Box::new(echo)
@@ -549,12 +544,14 @@ fn ranges(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn affixes(kit: &mut Kit) -> Box<dyn Demo> {
+    let mut echo = Echo::default();
     let card = kit.card("TextField::new(…).prefix(\"https://\")");
     let website = kit.tree.insert(
         Some(card),
         TextField::new("example.com", 240.0).prefix("https://"),
     );
     kit.tree.set_accessible_label(website, "Website");
+    echo.watch(kit, card, website);
     let card = kit.card(".suffix(\"kg\")  ·  .prefix(\"$\").suffix(\"USD\")");
     let weight = kit
         .tree
@@ -565,13 +562,17 @@ fn affixes(kit: &mut Kit) -> Box<dyn Demo> {
         TextField::new("0.00", 160.0).prefix("$").suffix("USD"),
     );
     kit.tree.set_accessible_label(price, "Price");
+    let units_readout = result_label(kit.tree, card, "Last event", "—");
+    echo.items.push((weight, units_readout));
+    echo.items.push((price, units_readout));
     let card = kit.card(".suffix(\"@example.com\")");
     let email = kit.tree.insert(
         Some(card),
         TextField::new("username", 240.0).suffix("@example.com"),
     );
     kit.tree.set_accessible_label(email, "Email");
-    Box::new(())
+    echo.watch(kit, card, email);
+    Box::new(echo)
 }
 
 const FRUITS: [&str; 12] = [
@@ -607,6 +608,7 @@ fn completions(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         TokenField::new("Fruit", 260.0).completions(FRUITS),
     );
+    fluid_width(kit.tree, 260.0, tokens);
     kit.tree.set_accessible_label(tokens, "Fruits");
     echo.watch(kit, card, tokens);
 
@@ -631,6 +633,7 @@ fn completions(kit: &mut Kit) -> Box<dyn Demo> {
             })
             .multiple_completions(true),
     );
+    fluid_width(kit.tree, 260.0, tokens);
     kit.tree.set_accessible_label(tokens, "To");
     echo.watch(kit, card, tokens);
 
@@ -642,6 +645,7 @@ fn completions(kit: &mut Kit) -> Box<dyn Demo> {
             .multiple(true)
             .placeholder("Favorite fruits"),
     );
+    fluid_width(kit.tree, 260.0, combo);
     kit.tree.set_accessible_label(combo, "Favorite fruits");
     echo.watch(kit, card, combo);
     Box::new(echo)
@@ -907,7 +911,7 @@ mod tests {
         assert_eq!(catalog.tree.focused(), Some(email));
         assert_eq!(
             catalog.tree.get::<Label>(result).unwrap().text(),
-            "Check the fields marked in red."
+            "Result: Check the fields marked in red."
         );
 
         catalog.dispatch(Event::Text("ada@example.com".into()), &mut text);
@@ -932,7 +936,7 @@ mod tests {
         assert_eq!(catalog.tree.focused(), Some(password));
         assert_eq!(
             catalog.tree.get::<Label>(result).unwrap().text(),
-            "Check the field marked in red."
+            "Result: Check the field marked in red."
         );
 
         catalog.dispatch(Event::Text("secret123".into()), &mut text);
@@ -944,12 +948,15 @@ mod tests {
                 .error()
                 .is_none()
         );
-        assert_eq!(catalog.tree.get::<Label>(result).unwrap().text(), "—");
+        assert_eq!(
+            catalog.tree.get::<Label>(result).unwrap().text(),
+            "Result: —"
+        );
 
         click(&mut catalog, &mut text, submit, viewport);
         assert_eq!(
             catalog.tree.get::<Label>(result).unwrap().text(),
-            "Signed up."
+            "Result: Signed up."
         );
     }
 
@@ -972,6 +979,73 @@ mod tests {
             rect.height >= 118.0,
             "collection height {} too short",
             rect.height
+        );
+    }
+
+    #[test]
+    fn inputs_cards_fit_at_320px_and_label_every_readout() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right()
+                    );
+                    if catalog.tree.get::<ScrollView>(id).is_none() {
+                        walk.extend_from_slice(catalog.tree.children(id));
+                    }
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            !labels.iter().any(|t| t == "—"),
+            "input cards should not show bare unlabelled dashes"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Result: —"),
+            "form field should label its result line"
         );
     }
 }

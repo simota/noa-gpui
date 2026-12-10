@@ -9,7 +9,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{Message, Role, Shortcut, Style, WidgetId};
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 9] = [
@@ -113,32 +113,26 @@ pub const SECTIONS: [SectionSpec; 9] = [
     },
 ];
 
+#[derive(Default)]
 struct EventLog {
-    label: WidgetId,
-    sources: Vec<(WidgetId, &'static str)>,
+    sources: Vec<(WidgetId, &'static str, WidgetId)>,
 }
 
 impl EventLog {
-    fn new(kit: &mut Kit, parent: WidgetId) -> Self {
-        let label = kit.tree.insert(
-            Some(parent),
-            Label::new("Last event: —").color(Role::Muted).wrap(true),
-        );
-        Self {
-            label,
-            sources: Vec::new(),
-        }
+    fn readout(kit: &mut Kit, parent: WidgetId) -> WidgetId {
+        result_label(kit.tree, parent, "Last event", "—")
     }
 
-    fn watch(&mut self, id: WidgetId, name: &'static str) -> WidgetId {
-        self.sources.push((id, name));
+    fn watch(&mut self, id: WidgetId, name: &'static str, label: WidgetId) -> WidgetId {
+        self.sources.push((id, name, label));
         id
     }
 }
 
 impl Demo for EventLog {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        let Some(&(_, name)) = self.sources.iter().find(|(id, _)| *id == message.source) else {
+        let Some(&(_, name, label)) = self.sources.iter().find(|(id, _, _)| *id == message.source)
+        else {
             return false;
         };
         let what = if message.downcast_ref::<ButtonClicked>().is_some() {
@@ -158,9 +152,7 @@ impl Demo for EventLog {
         } else {
             return false;
         };
-        let text = format!("Last event: {name} → {what}");
-        cx.tree
-            .update::<Label, _>(self.label, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, label, "Last event", format!("{name} → {what}"));
         true
     }
 }
@@ -182,16 +174,38 @@ fn column(kit: &mut Kit, parent: WidgetId, gap_y: f32) -> WidgetId {
     )
 }
 
+struct ButtonDemo {
+    log: EventLog,
+    selectable: Vec<WidgetId>,
+}
+
+impl Demo for ButtonDemo {
+    fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if message.downcast_ref::<ButtonClicked>().is_some()
+            && self.selectable.contains(&message.source)
+        {
+            for &id in &self.selectable {
+                let selected = id == message.source;
+                cx.tree
+                    .update::<Button, _>(id, |b, cx| b.set_selected(cx, selected));
+            }
+        }
+        self.log.handle(cx, message)
+    }
+}
+
 fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
+    let mut log = EventLog::default();
+
     let styles = kit.card("ButtonStyle: Push, Gradient, Recessed, Inline, RoundedRect, Textured");
-    let mut log_target = Vec::new();
     let r = row(kit, styles);
+    let mut style_buttons = Vec::new();
     for (name, style) in [
         ("Push", ButtonStyle::Push),
         ("Recessed", ButtonStyle::Recessed),
         ("Inline", ButtonStyle::Inline),
     ] {
-        log_target.push((
+        style_buttons.push((
             kit.tree.insert(Some(r), Button::new(name).style(style)),
             name,
         ));
@@ -203,27 +217,36 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
         ("+", ButtonStyle::Gradient),
         ("−", ButtonStyle::Gradient),
     ] {
-        log_target.push((
+        style_buttons.push((
             kit.tree.insert(Some(r), Button::new(name).style(style)),
             name,
         ));
+    }
+    let styles_readout = EventLog::readout(kit, styles);
+    for (id, name) in style_buttons {
+        log.watch(id, name, styles_readout);
     }
 
     let details =
         kit.card(".detail(\"12\") · .detail_font_family(\"monospace\") · .selected(true)");
     let r = row(kit, details);
+    let mut selectable = Vec::new();
+    let mut detail_buttons = Vec::new();
     for (name, count) in [("Containers", "12"), ("Images", "48"), ("Volumes", "3")] {
-        log_target.push((
-            kit.tree.insert(
-                Some(r),
-                Button::new(name)
-                    .style(ButtonStyle::Recessed)
-                    .detail(count)
-                    .detail_font_family("monospace")
-                    .selected(name == "Containers"),
-            ),
-            name,
-        ));
+        let id = kit.tree.insert(
+            Some(r),
+            Button::new(name)
+                .style(ButtonStyle::Recessed)
+                .detail(count)
+                .detail_font_family("monospace")
+                .selected(name == "Containers"),
+        );
+        selectable.push(id);
+        detail_buttons.push((id, name));
+    }
+    let details_readout = EventLog::readout(kit, details);
+    for (id, name) in detail_buttons {
+        log.watch(id, name, details_readout);
     }
 
     let pressable = kit.card(
@@ -262,56 +285,90 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree
         .insert(Some(engine), Label::new("▾").color(Role::Muted));
-    log_target.push((engine, "engine"));
+    let pressable_readout = EventLog::readout(kit, pressable);
+    log.watch(engine, "engine", pressable_readout);
 
     let icons = kit.card(".icon(id) · Button::icon_only(id) · Circular · Button::help()");
     let r = row(kit, icons);
-    log_target.push((
-        kit.tree
-            .insert(Some(r), Button::new("Favorite").icon(kit.assets.icons[0])),
-        "Favorite",
-    ));
+    let favorite = kit
+        .tree
+        .insert(Some(r), Button::new("Favorite").icon(kit.assets.icons[0]));
     let ring = kit
         .tree
         .insert(Some(r), Button::icon_only(kit.assets.icons[1]));
     kit.tree.set_accessible_label(ring, "Ring");
-    log_target.push((ring, "icon only"));
     let gradient = kit.tree.insert(
         Some(r),
         Button::icon_only(kit.assets.icons[3]).style(ButtonStyle::Circular),
     );
     kit.tree.set_accessible_label(gradient, "Gradient");
-    log_target.push((gradient, "circular"));
-    log_target.push((kit.tree.insert(Some(r), Button::help()), "help"));
+    let help = kit.tree.insert(Some(r), Button::help());
+    let icons_readout = EventLog::readout(kit, icons);
+    log.watch(favorite, "Favorite", icons_readout);
+    log.watch(ring, "icon only", icons_readout);
+    log.watch(gradient, "circular", icons_readout);
+    log.watch(help, "help", icons_readout);
 
     let dialog = kit.card(
         "default_button (Return) · cancel_button (Escape) · shortcut(Cmd/Ctrl+D) — try the keys",
     );
     let r = row(kit, dialog);
-    log_target.push((
-        kit.tree.insert(
-            Some(r),
-            Button::new("Don't Save").shortcut(Shortcut::command('d')),
-        ),
-        "Don't Save",
-    ));
-    log_target.push((
-        kit.tree
-            .insert(Some(r), Button::new("Cancel").cancel_button(true)),
-        "Cancel",
-    ));
-    log_target.push((
-        kit.tree
-            .insert(Some(r), Button::new("Save").default_button(true)),
-        "Save",
-    ));
+    let dont_save = kit.tree.insert(
+        Some(r),
+        Button::new("Don't Save").shortcut(Shortcut::command('d')),
+    );
+    let cancel = kit
+        .tree
+        .insert(Some(r), Button::new("Cancel").cancel_button(true));
+    let save = kit
+        .tree
+        .insert(Some(r), Button::new("Save").default_button(true));
     let disabled = kit.tree.insert(Some(dialog), Button::new("Disabled"));
     kit.tree.set_enabled(disabled, false);
-    let mut log = EventLog::new(kit, dialog);
-    for (id, name) in log_target {
-        log.watch(id, name);
+    let dialog_readout = EventLog::readout(kit, dialog);
+    log.watch(dont_save, "Don't Save", dialog_readout);
+    log.watch(cancel, "Cancel", dialog_readout);
+    log.watch(save, "Save", dialog_readout);
+    Box::new(ButtonDemo { log, selectable })
+}
+
+struct CheckboxDemo {
+    log: EventLog,
+    all: WidgetId,
+    children: [WidgetId; 2],
+}
+
+impl Demo for CheckboxDemo {
+    fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if let Some(&CheckboxChanged(state)) = message.downcast_ref() {
+            if message.source == self.all {
+                for id in self.children {
+                    cx.tree
+                        .update::<Checkbox, _>(id, |c, cx| c.set_state(cx, state));
+                }
+            } else if self.children.contains(&message.source) {
+                let on = self
+                    .children
+                    .iter()
+                    .filter(|&&id| {
+                        cx.tree
+                            .get::<Checkbox>(id)
+                            .is_some_and(|c| c.state() == CheckState::On)
+                    })
+                    .count();
+                let next = if on == 0 {
+                    CheckState::Off
+                } else if on == self.children.len() {
+                    CheckState::On
+                } else {
+                    CheckState::Mixed
+                };
+                cx.tree
+                    .update::<Checkbox, _>(self.all, |c, cx| c.set_state(cx, next));
+            }
+        }
+        self.log.handle(cx, message)
     }
-    Box::new(log)
 }
 
 fn checkboxes(kit: &mut Kit) -> Box<dyn Demo> {
@@ -342,29 +399,36 @@ fn checkboxes(kit: &mut Kit) -> Box<dyn Demo> {
         .tree
         .insert(Some(list), Checkbox::new("Disabled option").checked(true));
     kit.tree.set_enabled(off, false);
-    let mut log = EventLog::new(kit, card);
-    log.watch(all, "All formats");
-    log.watch(png, "PNG");
-    log.watch(jpeg, "JPEG");
-    Box::new(log)
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(all, "All formats", readout);
+    log.watch(png, "PNG", readout);
+    log.watch(jpeg, "JPEG", readout);
+    Box::new(CheckboxDemo {
+        log,
+        all,
+        children: [png, jpeg],
+    })
 }
 
 fn radios(kit: &mut Kit) -> Box<dyn Demo> {
+    let mut log = EventLog::default();
     let vertical = kit.card("RadioGroup::new([...])");
     let size = kit.tree.insert(
         Some(vertical),
         RadioGroup::new(["Small", "Medium", "Large"]).selected_index(1),
     );
     kit.tree.set_accessible_label(size, "Size");
-    let mut log = EventLog::new(kit, vertical);
-    log.watch(size, "size");
+    let vertical_readout = EventLog::readout(kit, vertical);
+    log.watch(size, "size", vertical_readout);
     let horizontal = kit.card(".horizontal(true)");
     let align = kit.tree.insert(
         Some(horizontal),
         RadioGroup::new(["Left", "Center", "Right"]).horizontal(true),
     );
     kit.tree.set_accessible_label(align, "Alignment");
-    log.watch(align, "alignment");
+    let horizontal_readout = EventLog::readout(kit, horizontal);
+    log.watch(align, "alignment", horizontal_readout);
     Box::new(log)
 }
 
@@ -400,10 +464,30 @@ fn switches(kit: &mut Kit) -> Box<dyn Demo> {
     let airdrop = labeled(kit, list, "AirDrop (disabled)", Switch::new(false));
     kit.tree.set_accessible_label(airdrop, "AirDrop");
     kit.tree.set_enabled(airdrop, false);
-    let mut log = EventLog::new(kit, card);
-    log.watch(wifi, "Wi-Fi");
-    log.watch(bluetooth, "Bluetooth");
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(wifi, "Wi-Fi", readout);
+    log.watch(bluetooth, "Bluetooth", readout);
     Box::new(log)
+}
+
+fn disclosure_details_style(expanded: bool) -> Style {
+    Style {
+        display: if expanded {
+            noa_gpui_core::style::Display::Flex
+        } else {
+            noa_gpui_core::style::Display::None
+        },
+        flex_direction: FlexDirection::Column,
+        gap: gap(0.0, 4.0),
+        padding: LayoutRect {
+            left: length(18.0),
+            right: length(0.0),
+            top: length(0.0),
+            bottom: length(0.0),
+        },
+        ..Default::default()
+    }
 }
 
 struct DisclosureDemo {
@@ -417,22 +501,7 @@ impl Demo for DisclosureDemo {
         if message.source == self.triangle
             && let Some(Toggled(expanded)) = message.downcast_ref()
         {
-            let style = Style {
-                display: if *expanded {
-                    noa_gpui_core::style::Display::Flex
-                } else {
-                    noa_gpui_core::style::Display::None
-                },
-                flex_direction: FlexDirection::Column,
-                gap: gap(0.0, 4.0),
-                padding: LayoutRect {
-                    left: length(18.0),
-                    right: length(0.0),
-                    top: length(0.0),
-                    bottom: length(0.0),
-                },
-                ..Default::default()
-            };
+            let style = disclosure_details_style(*expanded);
             cx.tree
                 .update::<Container, _>(self.details, |c, cx| c.set_style(cx, style));
         }
@@ -442,16 +511,13 @@ impl Demo for DisclosureDemo {
 
 fn disclosures(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card("Disclosure::triangle(label) · Disclosure::button()");
-    let triangle = kit
-        .tree
-        .insert(Some(card), Disclosure::triangle("Advanced options"));
-    let details = kit.tree.insert(
+    let triangle = kit.tree.insert(
         Some(card),
-        Container::new(Style {
-            display: noa_gpui_core::style::Display::None,
-            ..Default::default()
-        }),
+        Disclosure::triangle("Advanced options").expanded(true),
     );
+    let details = kit
+        .tree
+        .insert(Some(card), Container::new(disclosure_details_style(true)));
     kit.tree
         .insert(Some(details), Label::new("Proxy: none").color(Role::Muted));
     kit.tree.insert(
@@ -463,9 +529,10 @@ fn disclosures(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(button, "Details");
     kit.tree
         .insert(Some(r), Label::new("Disclosure button").color(Role::Muted));
-    let mut log = EventLog::new(kit, card);
-    log.watch(triangle, "triangle");
-    log.watch(button, "button");
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(triangle, "triangle", readout);
+    log.watch(button, "button", readout);
     Box::new(DisclosureDemo {
         log,
         triangle,
@@ -482,8 +549,9 @@ fn pop_ups(kit: &mut Kit) -> Box<dyn Demo> {
         PopUpButton::new(["Name", "Date Modified", "Size", "Kind"]).selected_index(1),
     );
     kit.tree.set_accessible_label(sort, "Sort by");
-    let mut log = EventLog::new(kit, card);
-    log.watch(sort, "Sort by");
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(sort, "Sort by", readout);
     Box::new(log)
 }
 
@@ -513,9 +581,10 @@ fn pull_downs(kit: &mut Kit) -> Box<dyn Demo> {
             ],
         ),
     );
-    let mut log = EventLog::new(kit, card);
-    log.watch(pull, "Actions");
-    log.watch(combo, "Share");
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(pull, "Actions", readout);
+    log.watch(combo, "Share", readout);
     Box::new(log)
 }
 
@@ -546,11 +615,12 @@ fn segmented(kit: &mut Kit) -> Box<dyn Demo> {
             .style(SegmentStyle::Underline),
     );
     kit.tree.set_accessible_label(tabs, "Container details");
-    let mut log = EventLog::new(kit, card);
-    log.watch(tabs, "tabs");
-    log.watch(view, "view");
-    log.watch(style, "style");
-    log.watch(nav, "navigation");
+    let mut log = EventLog::default();
+    let readout = EventLog::readout(kit, card);
+    log.watch(tabs, "tabs", readout);
+    log.watch(view, "view", readout);
+    log.watch(style, "style", readout);
+    log.watch(nav, "navigation", readout);
     Box::new(log)
 }
 
@@ -589,4 +659,139 @@ fn control_sizes(kit: &mut Kit) -> Box<dyn Demo> {
             .set_accessible_label(page, format!("Page, {size_name}"));
     }
     Box::new(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::{Event, PointerButton};
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::{ImageId, Point, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    fn make_catalog(width: f32, height: f32) -> (Catalog, TextStore, Size) {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(width, height);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        (catalog, text, viewport)
+    }
+
+    fn click(catalog: &mut Catalog, text: &mut TextStore, id: WidgetId, viewport: Size) {
+        let r = catalog.tree.window_rect(id).unwrap();
+        let pos = Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        let button = PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        Screen::prepare(catalog, viewport, text);
+    }
+
+    #[test]
+    fn controls_cards_fit_at_320px_and_report_events_on_their_own_card() {
+        let (catalog, _, _) = make_catalog(320.0, 640.0);
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right()
+                    );
+                    walk.extend_from_slice(catalog.tree.children(id));
+                }
+            }
+        }
+
+        let count_readouts = |section_idx: usize| {
+            let mut count = 0;
+            let mut stack = vec![sections[section_idx]];
+            while let Some(id) = stack.pop() {
+                if catalog
+                    .tree
+                    .get::<Label>(id)
+                    .is_some_and(|l| l.text() == "Last event: —")
+                {
+                    count += 1;
+                }
+                stack.extend_from_slice(catalog.tree.children(id));
+            }
+            count
+        };
+        assert_eq!(count_readouts(0), 5, "every Button card has a readout");
+        assert_eq!(count_readouts(2), 2, "every Radio group card has a readout");
+    }
+
+    #[test]
+    fn mixed_checkbox_syncs_parent_and_children() {
+        let (mut catalog, mut text, viewport) = make_catalog(1280.0, 800.0);
+        let index = catalog.section_index("Checkbox").unwrap();
+        catalog.scroll_to(index);
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let section = catalog.tree.children(catalog.scroll)[index];
+        let mut checkboxes = Vec::new();
+        let mut stack = vec![section];
+        while let Some(id) = stack.pop() {
+            if catalog.tree.get::<Checkbox>(id).is_some() {
+                checkboxes.push(id);
+            }
+            for &child in catalog.tree.children(id).iter().rev() {
+                stack.push(child);
+            }
+        }
+        let (all, png, jpeg) = (checkboxes[0], checkboxes[1], checkboxes[2]);
+        assert_eq!(
+            catalog.tree.get::<Checkbox>(all).unwrap().state(),
+            CheckState::Mixed
+        );
+
+        click(&mut catalog, &mut text, all, viewport);
+        assert_eq!(
+            catalog.tree.get::<Checkbox>(all).unwrap().state(),
+            CheckState::On
+        );
+        assert_eq!(
+            catalog.tree.get::<Checkbox>(png).unwrap().state(),
+            CheckState::On
+        );
+        assert_eq!(
+            catalog.tree.get::<Checkbox>(jpeg).unwrap().state(),
+            CheckState::On
+        );
+
+        click(&mut catalog, &mut text, jpeg, viewport);
+        assert_eq!(
+            catalog.tree.get::<Checkbox>(all).unwrap().state(),
+            CheckState::Mixed
+        );
+    }
 }
