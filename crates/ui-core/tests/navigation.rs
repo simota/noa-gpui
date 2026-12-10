@@ -436,6 +436,90 @@ fn a_title_holding_the_query_as_typed_outranks_a_keyword_spelt_without_its_space
     assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(2)]);
 }
 
+fn retype(h: &mut Harness, query: &str) {
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    h.type_text(query);
+}
+
+#[test]
+fn a_word_finds_what_holds_its_singular_or_plural() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Table view").keywords("list rows"),
+        PaletteCommand::new("Theme").keywords("dark appearance"),
+        PaletteCommand::new("Alert").keywords("modal dialog"),
+        PaletteCommand::new("Inspector").keywords("properties"),
+        PaletteCommand::new("Box & separator").keywords("divider"),
+        PaletteCommand::new("Tabs").keywords("tabbar"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("tables", 0),
+        ("themes", 1),
+        ("dialogs", 2),
+        ("property", 3),
+        ("boxes", 4),
+        ("dividers", 4),
+        ("row", 0),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), [found], "{query}");
+    }
+    // The title holding the query as typed stays above the one holding its singular.
+    retype(&mut h, "tabs");
+    assert_eq!(palette(&h, id).matches(), [5, 0]);
+    // Too short to be a plural: "als" does not ask for "al".
+    retype(&mut h, "als");
+    assert!(palette(&h, id).matches().is_empty());
+}
+
+#[test]
+fn several_words_find_a_command_when_each_starts_a_word_of_its_title_or_keywords() {
+    use noa_gpui_core::access_item_id;
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Theme").keywords("dark light mode appearance"),
+        PaletteCommand::new("Dark Appearance").detail("View"),
+        PaletteCommand::new("Data grid").keywords("TableView spreadsheet"),
+        PaletteCommand::new("Table view").keywords("DATA rows"),
+        PaletteCommand::new("Command palette").keywords("commodity"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("dark mode", &[0][..]),
+        ("mode dark", &[0]),
+        ("dark modes", &[0]),
+        ("dark zzz", &[]),
+        ("data table", &[2, 3]),
+        ("data tables", &[2, 3]),
+        // A title holding the query as typed stays first.
+        ("table view", &[3, 2]),
+        // "mode" starts no word of "Command palette" or "commodity".
+        ("command mode", &[]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+
+    retype(&mut h, "dark mode");
+    let update = h.tree.accessibility_update(1.0);
+    let row = update
+        .nodes
+        .iter()
+        .find(|(n, _)| *n == access_item_id(id, 0))
+        .unwrap();
+    assert_eq!(row.1.description(), Some(r#"matches "dark mode""#));
+}
+
 #[test]
 fn a_row_listed_for_a_keyword_shows_it_under_the_title_and_tells_screen_readers() {
     use noa_gpui_core::access_item_id;

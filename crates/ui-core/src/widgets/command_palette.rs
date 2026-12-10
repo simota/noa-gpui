@@ -56,9 +56,9 @@ impl PaletteCommand {
     }
 
     /// Searched, and shown under the title only when one explains why the command is
-    /// listed (screen readers hear `matches "tree"`). Separate words with spaces: a
-    /// query matches one keyword at a time, so a long list does not match letters
-    /// scattered across its words.
+    /// listed (screen readers hear `matches "tree"`). Separate words with spaces: each
+    /// word of a query matches one keyword at a time, so a long list does not match
+    /// letters scattered across its words.
     pub fn keywords(mut self, keywords: impl Into<String>) -> Self {
         self.keywords = keywords.into();
         self
@@ -276,6 +276,8 @@ const TITLE_LITERAL: i32 = 20;
 /// Taken from a keyword match that is not at the keyword's start, which ranks below
 /// every title match.
 const KEYWORD_LOOSE: i32 = 100;
+const OTHER_NUMBER: i32 = 1;
+const SHORTEST_WORD_WITH_A_NUMBER: usize = 4;
 
 /// Most recent first. Keep it between palettes, as the palette closes after a choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,6 +379,155 @@ struct Found {
 impl Found {
     fn reason(&self) -> Option<String> {
         self.keyword.as_ref().map(|k| format!("matches \"{k}\""))
+    }
+}
+
+struct QueryMatch {
+    score: i32,
+    ranges: Vec<Range<usize>>,
+    keyword: Option<String>,
+}
+
+fn better(best: QueryMatch, other: QueryMatch) -> QueryMatch {
+    if other.score > best.score {
+        other
+    } else {
+        best
+    }
+}
+
+fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
+    let typed = query.trim().to_lowercase();
+    let title = fuzzy_match(query, &c.title).map(|m| {
+        let gaps = m.ranges.len().saturating_sub(1) as i32;
+        // A title holding the query as typed, spaces and all ("outline
+        // view" in "Outline view"), is what was asked for: the matcher
+        // drops spaces, so the title's own spaces would count as gaps and
+        // let a keyword spelt without them ("OutlineView") win.
+        let literal = !typed.is_empty() && c.title.to_lowercase().contains(&typed);
+        let bonus = if literal { TITLE_LITERAL } else { 0 };
+        (m.score - TITLE_GAP * gaps + bonus, m.ranges)
+    });
+    let keyword = c
+        .keywords
+        .split_whitespace()
+        .filter_map(|k| {
+            let m = fuzzy_match(query, k)?;
+            let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
+            let penalty = if prefix {
+                KEYWORD_PREFIX
+            } else {
+                KEYWORD_LOOSE
+            };
+            Some((m.score - penalty, m.ranges, k))
+        })
+        .reduce(|best, k| if k.0 > best.0 { k } else { best });
+    let (score, ranges, keyword) = match (title, keyword) {
+        (Some((t, _)), Some((k, ranges, word))) if k > t => (k, ranges, Some(word)),
+        (Some((t, ranges)), _) => (t, ranges, None),
+        (None, Some((k, ranges, word))) => (k, ranges, Some(word)),
+        (None, None) => return None,
+    };
+    Some(QueryMatch {
+        score,
+        ranges,
+        keyword: keyword.map(str::to_owned),
+    })
+}
+
+fn other_numbers(word: &str) -> Vec<String> {
+    let word = word.to_lowercase();
+    if word.chars().count() < SHORTEST_WORD_WITH_A_NUMBER {
+        return Vec::new();
+    }
+    let mut forms = Vec::new();
+    if let Some(stem) = word.strip_suffix("ies") {
+        forms.push(format!("{stem}y"));
+    }
+    if let Some(stem) = word.strip_suffix("es")
+        && ["s", "x", "z", "ch", "sh"]
+            .iter()
+            .any(|sibilant| stem.ends_with(sibilant))
+    {
+        forms.push(stem.to_owned());
+    }
+    if let Some(stem) = word.strip_suffix('s')
+        && !stem.ends_with('s')
+    {
+        forms.push(stem.to_owned());
+    }
+    if let Some(stem) = word.strip_suffix('y') {
+        forms.push(format!("{stem}ies"));
+    }
+    forms
+}
+
+fn starts_a_word(word: &str, text: &str) -> Option<(i32, Range<usize>)> {
+    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let starts_word = |i: usize| {
+        i == 0 || {
+            let (prev, c) = (chars[i - 1].1, chars[i].1);
+            !prev.is_alphanumeric() || (prev.is_lowercase() && c.is_uppercase())
+        }
+    };
+    let length = word.chars().count();
+    (0..chars.len()).filter(|&i| starts_word(i)).find_map(|i| {
+        let held = chars.get(i..i + length)?;
+        let same = held
+            .iter()
+            .map(|&(_, c)| fold(c))
+            .eq(word.chars().map(fold));
+        let start = chars[i].0;
+        let end = chars.get(i + length).map_or(text.len(), |&(at, _)| at);
+        same.then(|| {
+            (
+                fuzzy_match(word, &text[start..end]).map_or(0, |m| m.score),
+                start..end,
+            )
+        })
+    })
+}
+
+fn match_each_word(words: &[&str], c: &PaletteCommand) -> Option<QueryMatch> {
+    let mut score = 0;
+    let mut in_title: Vec<Range<usize>> = Vec::new();
+    let mut keywords = String::new();
+    let mut in_keywords: Vec<Range<usize>> = Vec::new();
+    for word in words {
+        let forms: Vec<String> = std::iter::once((*word).to_owned())
+            .chain(other_numbers(word))
+            .collect();
+        if let Some((points, range)) = forms.iter().find_map(|f| starts_a_word(f, &c.title)) {
+            score += points;
+            in_title.push(range);
+            continue;
+        }
+        let (points, range, keyword) = forms.iter().find_map(|f| {
+            c.keywords
+                .split_whitespace()
+                .find_map(|k| starts_a_word(f, k).map(|(points, range)| (points, range, k)))
+        })?;
+        score += points - KEYWORD_PREFIX;
+        if !keywords.is_empty() {
+            keywords.push(' ');
+        }
+        in_keywords.push(keywords.len() + range.start..keywords.len() + range.end);
+        keywords.push_str(keyword);
+    }
+    if keywords.is_empty() {
+        in_title.sort_by_key(|r| r.start);
+        Some(QueryMatch {
+            score,
+            ranges: in_title,
+            keyword: None,
+        })
+    } else {
+        Some(QueryMatch {
+            score,
+            ranges: in_keywords,
+            keyword: Some(keywords),
+        })
     }
 }
 
@@ -532,46 +683,36 @@ impl CommandPalette {
 
     /// Best first; ties keep their order. A title the query starts comes first, then
     /// one of whose words it starts, then a keyword it starts and a title with the
-    /// query's letters in a few runs, then a keyword holding them anywhere.
+    /// query's letters in a few runs, then a keyword holding them anywhere. A word also
+    /// finds what holds its singular or plural ("tables" finds "Table view"), and a
+    /// query of several words finds a command when each of them starts a word of its
+    /// title or one of its keywords ("dark mode").
     fn filter(&mut self) {
         let query = self.line.edit.editor.text().to_owned();
-        let typed = query.trim().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
         let mut found: Vec<(i32, Found)> = self
             .commands
             .iter()
             .enumerate()
             .filter_map(|(command, c)| {
-                let title = fuzzy_match(&query, &c.title).map(|m| {
-                    let gaps = m.ranges.len().saturating_sub(1) as i32;
-                    // A title holding the query as typed, spaces and all ("outline
-                    // view" in "Outline view"), is what was asked for: the matcher
-                    // drops spaces, so the title's own spaces would count as gaps and
-                    // let a keyword spelt without them ("OutlineView") win.
-                    let literal = !typed.is_empty() && c.title.to_lowercase().contains(&typed);
-                    let bonus = if literal { TITLE_LITERAL } else { 0 };
-                    (m.score - TITLE_GAP * gaps + bonus, m.ranges)
-                });
-                let keyword = c
-                    .keywords
-                    .split_whitespace()
-                    .filter_map(|k| {
-                        let m = fuzzy_match(&query, k)?;
-                        let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
-                        let penalty = if prefix {
-                            KEYWORD_PREFIX
-                        } else {
-                            KEYWORD_LOOSE
-                        };
-                        Some((m.score - penalty, m.ranges, k))
-                    })
-                    .reduce(|best, k| if k.0 > best.0 { k } else { best });
-                let (score, ranges, keyword) = match (title, keyword) {
-                    (Some((t, _)), Some((k, ranges, word))) if k > t => (k, ranges, Some(word)),
-                    (Some((t, ranges)), _) => (t, ranges, None),
-                    (None, Some((k, ranges, word))) => (k, ranges, Some(word)),
-                    (None, None) => return None,
+                let as_typed = match_query(&query, c);
+                let other = match words.as_slice() {
+                    [word] => other_numbers(word)
+                        .iter()
+                        .filter_map(|form| match_query(form, c))
+                        .map(|m| QueryMatch {
+                            score: m.score - OTHER_NUMBER,
+                            ..m
+                        })
+                        .reduce(better),
+                    [_, _, ..] => match_each_word(&words, c),
+                    [] => None,
                 };
-                let keyword = keyword.map(str::to_owned);
+                let QueryMatch {
+                    score,
+                    ranges,
+                    keyword,
+                } = [as_typed, other].into_iter().flatten().reduce(better)?;
                 Some((
                     score,
                     Found {
