@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The decision is made in the Menu widget's PointerUp handling, using a press origin recorded when the menu opens. That is the right place, and there is no call-site special-casing or duplicated logic. However, only the right-click context-menu path passes a press point; any other menu opened by a still-held press via `open_menu_overlay` gets `None`, so the fix may not cover every press-opened menu. J2: The changes are confined to what the task needs: an `OPEN_SLOP` constant, a `press` field with a doc comment, and threading the press point through `open_context_menu`. There is no lint suppression and no tests were removed. J3: The new tests are in `crates/ui-core/tests/menus.rs` and drive the public Harness/UiTree event API. They cover releases within 4 points on both axes, drags beyond 4 points, a new press in the menu, and later clicks on rows still choosing.",
- "total": 9
-}

@@ -1,7 +1,0 @@
-{
- "J1": 2,
- "J2": 3,
- "J3": 2,
- "reasons": "J1: The release decision is made in `Menu`'s PointerUp handler, using the opening press position recorded at the source, which is the right place. But only pointer-opened context menus record that position. Menus opened by a press through `EventCx::open_menu` (pop-up buttons positioned over the checked item) and the menu bar pass `None`, so the general 'press that opened a menu' rule is only partly fixed. J2: The changes are confined to plumbing the opening press and the slop check, with doc comments added and no suppressions or removed tests. The empty `if stays {}` branch and `let _ = menu;` are only cosmetic. J3: The tests sit in `tests/menus.rs` and use the public Harness/UiTree events. They cover in-slop release, release past 4 points, later clicks, and a new press. Press-opened menus other than context menus are not covered.",
- "total": 7
-}

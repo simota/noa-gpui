@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 2,
- "reasons": "J1: All three problems are fixed where the shade is drawn in tree.rs, and the new `Widget::presence` hook (overridden in Alert and Sheet) is a clean, source-level way to make the shade follow a slide. However, the shade recomputes style opacity (`style().opacity.unwrap_or(1.0)`) and the hidden check itself rather than reusing the tree's existing visibility/opacity resolution, which is mild duplication. J2: The diff is focused, has no lint suppression and no disabled or deleted tests, and the new trait method has a doc comment describing the behavior. J3: Tests sit in tests/presentation.rs and work through the display list, covering set_hidden, the first frame, slide-in growth and the top offset for a sheet, a drawer and `open_as_sheet`. The `opacity: 0` case is not tested, and the slide-out check sits inside an `if let Some`, so it passes vacuously when no shade is drawn.",
- "total": 8
-}

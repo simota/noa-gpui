@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix lives in the tree's shade drawing, which is where the shade is decided. A `presence()` hook lets Alert and Sheet report how far they have come in whether they fade or slide, and the same spot checks hidden state, styled opacity and the sheet or drawer `top`. No call site gets a special case. J2: The changes are scoped to the task, with no lint suppressions and no tests removed, and the new trait method is documented. The leftover `let _ = drawer;` in a test is trivial. J3: The new tests sit beside the existing shade test in tests/presentation.rs and check the display list. They cover hidden, `opacity: 0`, the first frame, the shade growing and fading with the slide, and the shade starting at `top` for a sheet, a drawer and an alert opened as a sheet.",
- "total": 10
-}

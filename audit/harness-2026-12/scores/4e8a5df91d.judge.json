@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix is in the shade-drawing code in tree.rs, with a `presented()` hook overridden by Alert and Sheet, a first-frame-aware `Appear::progress`, and the sheet/drawer top taken from the overlay's placement, so every problem is fixed where the shade is decided. A small deduction because the hidden and style-opacity checks are recomputed inline at the shade instead of reusing whatever effective-visibility logic emit already applies. J2: The diff is focused, with no lint suppression and no removed tests, and the new trait method is documented; a stray `let _ = drawer;` in the test is cosmetic only. J3: The tests sit in tests/presentation.rs next to the existing modal-shade test and check the display list through the public API. They cover the first frame, `set_hidden`, `opacity: 0`, the sheet growing as it slides in and fading as it slides out, and the top offset for sheet, drawer and `open_as_sheet`.",
- "total": 9
-}

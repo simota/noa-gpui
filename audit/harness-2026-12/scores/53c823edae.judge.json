@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The decision is made in `Menu`'s PointerUp handler, which is where choose-on-release is decided, and a new press clears the stored origin. That is the right source. However, only the context-menu path passes the opening press. Widget-requested menus still go through `open_menu_overlay(id, request, None)`, so a menu opened by a press via that path is not protected. A drag past 4 points that returns within 4 points also still leaves the menu open. J2: The changes are confined to the task, with no suppressions and no removed tests, and the new field and constant carry doc comments describing the behavior. J3: The tests are in `crates/ui-core/tests/menus.rs` and drive the `Harness`/`UiTree`. They cover a release within the slop on both axes, a drag beyond 4 points onto a row, and a new press in the open menu.",
- "total": 9
-}

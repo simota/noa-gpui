@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The slop check is in `Menu`'s PointerUp handler, where release-to-choose is decided, and `MenuRequest` carries the opening press location to it, so there is no call-site special-casing. Only the right-click context-menu path supplies the press, though; menus opened by `EventCx::open_menu` and the menu bar pass `None`, so other press-opened menus that land under the pointer would still choose on release. J2: The changes are limited to what the fix needs, the new field and constant have doc comments describing the behavior, and nothing is suppressed or removed; the test-only `row > 0` assertion is a trivial oddity. J3: The new tests are in `crates/ui-core/tests/menus.rs` and use the Harness public event path. They cover release within slop on both axes, release past slop choosing, a new press choosing, and row clicks still working afterward.",
- "total": 9
-}

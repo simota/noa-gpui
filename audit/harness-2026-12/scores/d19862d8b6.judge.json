@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The shade decision in tree.rs now handles hidden state, style opacity, and the sheet/drawer top from the placement. A new `Widget::shade` hook, backed by `Appear::progress`, gives each overlay's appear progress (0 before the first frame). The three widget overrides are one-line uses of that shared hook, not duplicated logic or call-site special cases. J2: The diff stays within the task, with no lint suppression and no removed tests. New doc comments describe the new `shade`/`progress` behavior, and the CommandPalette override is justified because it is also a modal overlay with the same first-frame issue. J3: The tests sit in the existing tests/presentation.rs next to the other modal/sheet tests and work only through the public API (display list, `set_hidden`, `set_inline_style`, open/close). They cover the hidden, opacity-0 and first-frame cases, the shade growing and fading with the slide, and the top offset for sheet, drawer and open_as_sheet. One partial-strength check is conditional and therefore weak, but every problem is still covered.",
- "total": 10
-}

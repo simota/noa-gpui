@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix is made where the release is decided. The menu records the opening press, plumbed through `MenuRequest` only from the pointer-opened context-menu path, and its own `PointerUp` handler applies the 4-point per-axis check. A new `PointerDown` clears the record, so there are no call-site special cases or duplicated logic. J2: The changes are confined to the plumbing and the menu behavior, with no lint suppression and no removed tests; the new `MenuRequest.press` field and the slop constant are documented. J3: The new tests are in `crates/ui-core/tests/menus.rs` and drive the public harness (press, release, the menus list, messages). They cover a release within 4 points on each axis, a press dragged more than 4 points onto a row that chooses, and a new press in an open menu that chooses.",
- "total": 10
-}

@@ -1,2 +1,0 @@
-
-The repository is in the current directory. Make the fix in the library and add regression tests for it. When you are done, end with a short report of what you changed and how you verified it.

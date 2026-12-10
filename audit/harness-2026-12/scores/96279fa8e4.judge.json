@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix is made where the shade is drawn in `tree.rs`. A new `Widget::presence` hook (defaulting to `opacity`, overridden by Alert and Sheet with their appear progress) drives the alpha, and the same spot handles hidden nodes, style opacity, and the sheet or drawer `top`, so every problem is fixed at its source without call-site special cases or duplication. J2: The changes are confined to what the task needs, with no lint suppression and no removed tests, and the new trait method is documented. J3: All new tests sit in `tests/presentation.rs` next to the existing sheet and drawer tests and work through the public display list. They cover hidden and `opacity: 0` overlays, the early frame, the shade growing and fading for both sheet and drawer, and the shade starting at `top` for a sheet, a drawer and `open_as_sheet`. The first-frame test is weak, since it checks that the shade is under half strength after one frame rather than absent before the overlay appears.",
- "total": 10
-}

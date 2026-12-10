@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix lives in the single place the scrim is drawn (tree.rs). A new `Widget::presence` hook, overridden by Alert and Sheet, lets the shade follow slide as well as fade, and the placement match starts the shade at the sheet or drawer top. One minor concern: the shade recomputes the hidden check and the style-opacity product by hand, which likely duplicates logic emit already uses for painting. J2: The changes are scoped to the task, with no lint suppression and no removed tests, and the new trait method is documented. The only slip is a test helper's doc comment that says \"every\" quad when the helper returns the first match. J3: The tests sit in tests/presentation.rs next to the existing sheet and drawer tests and use only public API: the display list, `set_hidden`, `set_inline_style` and the open/close calls. They cover hidden, `opacity: 0`, the first frame, the shade growing and fading with a slide, and the shade starting at the top for a sheet, a drawer and a sheet-style Alert.",
- "total": 9
-}

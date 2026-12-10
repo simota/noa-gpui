@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: The fix is at the source. The menu records the opening press location (passed from the context-menu open path in tree.rs). Its own PointerUp handler applies the 4-point per-axis slop, and a new PointerDown clears the record. There is no call-site special-casing or duplicated logic. J2: The changes are scoped to the task, with no suppressions and no deleted tests. However, the new const and its doc were inserted between the `Menu` struct's doc comment and the struct, so that doc now attaches to the const and the struct loses its documentation. J3: The tests are in crates/ui-core/tests/menus.rs and use the public harness (press/release/click, menus(), MenuChosen messages). They cover release within the slop, drags beyond 4 points, a new press near the origin, and later clicks still working.",
- "total": 9
-}

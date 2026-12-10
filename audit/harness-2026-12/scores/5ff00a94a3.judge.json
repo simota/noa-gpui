@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix sits where the shade is drawn in tree.rs, plus a `presence()` hook on Widget and Appear that Sheet and Alert override, so sliding overlays drive the shade and nothing appears before the first frame; `top` from the placement starts the shade under the chrome. The tree re-derives hidden and style opacity inline rather than reusing an existing effective-visibility/opacity resolution, which may duplicate logic. J2: The changes are confined to the task, with no lint suppression and no disabled or deleted tests; the new trait and Appear methods carry doc comments describing the behavior. J3: New tests sit in tests/presentation.rs next to the existing shade test and check the display list through public UiTree APIs. They cover the unseen cases (hidden, opacity 0, first frame), the shade growing and fading with slide progress for sheet, alert-as-sheet and drawer, and the shade starting at `top`.",
- "total": 9
-}

@@ -1,4 +1,0 @@
- crates/ui-core/src/tree.rs         | 15 ++++++++---
- crates/ui-core/src/widgets/menu.rs | 25 +++++++++++++++---
- crates/ui-core/tests/menus.rs      | 53 ++++++++++++++++++++++++++++++++++++++
- 3 files changed, 87 insertions(+), 6 deletions(-)

@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The decision is made in `Menu`'s PointerUp handler, using the per-axis 4-point slop and clearing it on a new PointerDown, so the fix sits where release is decided. However, `open_menu_overlay` passes `None` for every widget-requested menu, so menus opened by a press on a popup or menu button that land under the pointer don't get the same treatment. J2: The diff only threads the press point through and adds the field, constant and builder. Doc comments describe the new behavior, and there are no lint suppressions or removed tests. J3: New tests in `tests/menus.rs` use the Harness public event API. They cover a release within 4 points on each axis, a drag beyond 4 points, a new press next to the opening point, and that later clicks still choose.",
- "total": 9
-}

@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The fix sits where release-to-choose is decided, in `Menu::event`: the menu tracks the opening press, clears it on a move beyond 4 points or on a new press, and skips choosing on a release within the slop. The `MenuRequest` plumbing is clean, but only the context-menu path passes `pressed_at`; menus opened by a press through `EventCx` (e.g. popup buttons) get `None`, so the general rule is not applied to every menu opened by a press. J2: The diff is limited to what the fix needs, with no lint suppression and no test removals, and the new field, constant and method carry doc comments describing the new behavior. J3: Four new tests in `crates/ui-core/tests/menus.rs` drive the harness's public event path. They cover release within the slop, drag onto a row choosing, drag out and back, and a menu moved up so it opens under the pointer, and they check that clicking rows of an open menu still chooses.",
- "total": 9
-}

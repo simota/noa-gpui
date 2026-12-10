@@ -1,7 +1,0 @@
-{
- "J1": 3,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: The grace logic sits in `Menu`'s own PointerDown/PointerUp handling, where the choose-on-release decision is made, with no call-site special cases. The context-menu path passes the press point. Menus opened through `EventCx::open_menu` from a press (`requests.menu`) always get `None`, so those menus, which can also open under the pointer, are not covered. J2: The changes stay on task with no suppressions or deleted tests. However, `OPENING_PRESS_SLOP` and its doc were inserted between `Menu`'s doc comment and the struct, so the struct's public doc now attaches to the private const. The public docs for context menus and `open_menu` were also not updated to describe the new release behavior. J3: The tests are in `tests/menus.rs` and drive the public `Harness`/UiTree path. They cover: the opening press released within 4 points (including the boundary) on a menu kept inside the window, a press dragged more than 4 points that chooses, a new press in the menu that chooses, and row clicks afterwards still working. The new-press test does not check that the row is actually near the opening point.",
- "total": 8
-}
