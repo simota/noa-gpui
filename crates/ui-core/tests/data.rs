@@ -3238,6 +3238,23 @@ fn browsers_list_the_children_of_the_selection_in_the_next_column() {
     assert_eq!(values::<RowActivated>(&h.messages()), [RowActivated(5)]);
 }
 
+#[test]
+fn browser_set_path_before_first_paint_keeps_columns_in_view() {
+    let mut h = Harness::new();
+    let b = h.tree.insert(
+        h.tree.root(),
+        BrowserView::new(tree_items())
+            .width(500.0)
+            .column_width(150.0),
+    );
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![0, 1]));
+    h.prepare();
+    // All 3 columns (450 px) fit inside 500 px, so column 0 stays visible at the left edge.
+    h.click(h.at(b, 40.0, 1.0 + 22.0 + 11.0));
+    assert_eq!(browser(&h, b).path(), [6]);
+}
+
 fn fields() -> Vec<RuleField> {
     vec![RuleField::text("Name"), RuleField::number("Size")]
 }
