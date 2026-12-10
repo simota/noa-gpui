@@ -15,61 +15,100 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 9] = [
     SectionSpec {
         title: "Button",
-        description: "Push buttons in the macOS bezel styles, with text, an icon or both. Space \
-                      presses the focused button; Return presses the default button and Escape \
-                      the cancel button wherever focus is. A selected button is filled and \
-                      framed; a Pressable is one button over whatever it holds. Emits \
-                      ButtonClicked.",
+        lead: "Push buttons in the macOS bezel styles, with text, an icon or both. A selected \
+               button is filled and framed; a Pressable is one button over whatever it holds.",
+        guide: &[
+            ("[Space]", "Presses the focused button."),
+            ("[Return]", "Presses the default button, wherever focus is."),
+            ("[Escape]", "Presses the cancel button, wherever focus is."),
+            ("Emits", "ButtonClicked."),
+        ],
         build: buttons,
     },
     SectionSpec {
         title: "Checkbox",
-        description: "On, off and mixed. Clicking the box or its label, Space and assistive \
-                      technology toggle it; a mixed box turns on. Emits CheckboxChanged.",
+        lead: "A box that is on, off or mixed.",
+        guide: &[
+            (
+                "Click the box or its label, or [Space]",
+                "Toggles it, as assistive technology does; a mixed box turns on.",
+            ),
+            ("Emits", "CheckboxChanged."),
+        ],
         build: checkboxes,
     },
     SectionSpec {
         title: "Radio group",
-        description: "Exactly one option is selected. Arrow keys move the selection, wrapping \
-                      at the ends. Emits SelectionChanged.",
+        lead: "Options of which exactly one is selected.",
+        guide: &[
+            (
+                "[Left] [Right] [Up] [Down]",
+                "Move the selection, wrapping at the ends.",
+            ),
+            ("Emits", "SelectionChanged."),
+        ],
         build: radios,
     },
     SectionSpec {
         title: "Switch",
-        description: "An on / off switch whose knob slides over 150 ms. Click or Space. Emits \
-                      Toggled.",
+        lead: "An on / off switch whose knob slides over 150 ms.",
+        guide: &[
+            ("Click or [Space]", "Turns it on or off."),
+            ("Emits", "Toggled."),
+        ],
         build: switches,
     },
     SectionSpec {
         title: "Disclosure",
-        description: "A triangle (with a label) or a button that shows and hides content. \
-                      Click, Space, or Right / Left. Emits Toggled with the expanded state.",
+        lead: "A triangle (with a label) or a button that shows and hides content.",
+        guide: &[
+            ("Click or [Space]", "Shows or hides the content."),
+            ("[Right] / [Left]", "Show / hide it."),
+            ("Emits", "Toggled with the expanded state."),
+        ],
         build: disclosures,
     },
     SectionSpec {
         title: "Pop-up button",
-        description: "Shows the chosen option and opens a menu with it checked. Up / Down change \
-                      the option without opening the menu; in the menu, Up / Down and Return \
-                      choose, Escape or a click outside cancels. Emits SelectionChanged.",
+        lead: "Shows the chosen option and opens a menu with it checked.",
+        guide: &[
+            (
+                "[Up] / [Down]",
+                "Change the option without opening the menu.",
+            ),
+            (
+                "In the menu: [Up] / [Down] then [Return]",
+                "Choose an option.",
+            ),
+            ("[Escape] or a click outside", "Cancels the menu."),
+            ("Emits", "SelectionChanged."),
+        ],
         build: pop_ups,
     },
     SectionSpec {
         title: "Pull-down & combo",
-        description: "A pull-down button opens a menu of actions under a fixed title. A combo \
-                      button splits a primary action from a menu of related ones. Emit \
-                      MenuChosen (and ButtonClicked for the combo's main part).",
+        lead: "A pull-down button opens a menu of actions under a fixed title. A combo button \
+               splits a primary action from a menu of related ones.",
+        guide: &[(
+            "Emits",
+            "MenuChosen, and ButtonClicked for the combo's main part.",
+        )],
         build: pull_downs,
     },
     SectionSpec {
         title: "Segmented control",
-        description: "Select one, select any, or momentary (button-like) segments. Left / Right \
-                      move between segments, Space activates.",
+        lead: "Segments that select one, select any, or are momentary (button-like).",
+        guide: &[
+            ("[Left] / [Right]", "Move between segments."),
+            ("[Space]", "Activates the segment."),
+        ],
         build: segmented,
     },
     SectionSpec {
         title: "Control size",
-        description: "Every control takes control_size(ControlSize::Mini | Small | Regular | \
-                      Large), scaling its metrics and text from the regular size.",
+        lead: "Every control takes control_size(ControlSize::Mini | Small | Regular | Large), \
+               scaling its metrics and text from the regular size.",
+        guide: &[],
         build: control_sizes,
     },
 ];

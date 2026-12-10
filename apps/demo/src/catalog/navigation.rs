@@ -16,36 +16,54 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 4] = [
     SectionSpec {
         title: "Command palette",
-        description: "A search over the app's commands, opened with ⌘K or ⇧⌘P (Ctrl+K and \
-                      Ctrl+Shift+P elsewhere) — try it anywhere in the catalog to jump to a \
-                      section or change the appearance. Typing filters by fuzzy match and \
-                      marks the matched letters; Up / Down and Return choose, Escape or a click \
-                      outside closes. Shortcuts show as keycaps. The commands chosen lately \
-                      come first the next time it opens (RecentCommands).",
+        lead: "A search over the app's commands. Shortcuts show as keycaps, and the commands \
+               chosen lately come first the next time it opens (RecentCommands).",
+        guide: &[
+            (
+                "[Cmd+K] or [Cmd+Shift+P]",
+                "Opens it (Ctrl+K and Ctrl+Shift+P off Apple platforms): try it anywhere in the \
+                 catalog to jump to a section or change the appearance.",
+            ),
+            (
+                "Type",
+                "Filters by fuzzy match and marks the matched letters; a plural finds its \
+                 singular, and several words find what each of them starts a word of.",
+            ),
+            ("[Up] / [Down] then [Return]", "Choose a command."),
+            ("[Escape] or a click outside", "Closes it."),
+        ],
         build: palettes,
     },
     SectionSpec {
         title: "Breadcrumbs",
-        description: "PathControl for any hierarchy, not only file paths: components with \
-                      icons, separated by chevrons or slashes. When the row is too narrow, the \
-                      components after the first collapse into “…”, whose menu lists them; \
-                      choosing a component here shortens the trail to it.",
+        lead: "PathControl for any hierarchy, not only file paths: components with icons, \
+               separated by chevrons or slashes.",
+        guide: &[
+            (
+                "Narrow the row",
+                "The components after the first collapse into “…”, whose menu lists them.",
+            ),
+            ("Choose a component", "Here it shortens the trail to it."),
+        ],
         build: breadcrumbs,
     },
     SectionSpec {
         title: "Anchor navigation",
-        description: "Links to the sections of a scrolling page that highlight the one being \
-                      read as the page scrolls (a scroll spy). The catalog's own sidebar is \
-                      one; so is the list beside this small page. Click a link to scroll its \
-                      section to the top.",
+        lead: "Links to the sections of a scrolling page that highlight the one being read as the \
+               page scrolls (a scroll spy). The catalog's own sidebar is one; so is the list \
+               beside this small page.",
+        guide: &[("Click a link", "Scrolls its section to the top.")],
         build: anchors,
     },
     SectionSpec {
         title: "Navigation rail",
-        description: "A split view pane that collapses to a rail of icons instead of hiding, \
-                      with an animation, and an outline sidebar that turns into the rail: \
-                      headings become separators, badges dots, and titles move to tooltips. \
-                      Double-click the divider or use the button.",
+        lead: "A split view pane that collapses to a rail of icons instead of hiding, with an \
+               animation, and an outline sidebar that turns into the rail: headings become \
+               separators, badges dots, and titles move to tooltips.",
+        guide: &[(
+            "Double-click the divider, or use the button",
+            "Collapses the pane to its rail and back.",
+        )],
         build: rail,
     },
 ];

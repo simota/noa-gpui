@@ -19,72 +19,119 @@ use noa_gpui_core::widgets::{Container, Label};
 pub const SECTIONS: [SectionSpec; 9] = [
     SectionSpec {
         title: "Number input",
-        description: "A number typed into a field, read when committed (Return, Tab, \
-                      leaving) and clamped to its range; text that is not a number goes \
-                      back. The stepper inside and Up / Down step it (Shift: ten steps). \
-                      Drag across the field before editing it to scrub the value. Emits \
-                      ValueChanged.",
+        lead: "A number typed into a field and clamped to its range; text that is not a number \
+               goes back.",
+        guide: &[
+            (
+                "[Return] / [Tab] or leaving the field",
+                "Commits: the number is read and clamped.",
+            ),
+            ("The stepper inside, or [Up] / [Down]", "Steps the value."),
+            ("[Shift] with a step", "Ten steps."),
+            (
+                "Drag across the field before editing it",
+                "Scrubs the value.",
+            ),
+            ("Emits", "ValueChanged."),
+        ],
         build: numbers,
     },
     SectionSpec {
         title: "Shortcut recorder",
-        description: "Click (or press Space) and type a shortcut: a key with ⌘ or ⌥ (and \
-                      Shift) is recorded and shown as keycaps. Escape cancels, Backspace or \
-                      the clear button removes it. Emits ShortcutChanged.",
+        lead: "Records a shortcut typed into it and shows it as keycaps.",
+        guide: &[
+            (
+                "Click or [Space], then a key with [Cmd] or [Option] and optionally [Shift]",
+                "Records the shortcut.",
+            ),
+            ("[Escape]", "Cancels."),
+            ("[Backspace] or the clear button", "Removes the shortcut."),
+            ("Emits", "ShortcutChanged."),
+        ],
         build: shortcuts,
     },
     SectionSpec {
         title: "Form field",
-        description: "A control with its label, a red mark when required, help text and an \
-                      error message that takes the help's place, spaced alike in every form. \
-                      Labels go above the control or beside it in an aligned column.",
+        lead: "A control with its label, a red mark when required, help text and an error message \
+               that takes the help's place, spaced alike in every form. Labels go above the \
+               control or beside it in an aligned column.",
+        guide: &[],
         build: forms,
     },
     SectionSpec {
         title: "Inline editing",
-        description: "InlineEditableLabel: double-click or Return to rename in place; Return \
-                      or leaving keeps the name, Escape cancels. Outline and collection views \
-                      rename their items the same way with renamable(true). Emits LabelEdited \
-                      and ItemRenamed.",
+        lead: "InlineEditableLabel renames a label in place. Outline and collection views rename \
+               their items the same way with renamable(true).",
+        guide: &[
+            ("Double-click or [Return]", "Renames in place."),
+            ("[Return] or leaving", "Keeps the name."),
+            ("[Escape]", "Cancels."),
+            ("Emits", "LabelEdited and ItemRenamed."),
+        ],
         build: inline,
     },
     SectionSpec {
         title: "Find bar",
-        description: "Find and replace in a text view, like NSTextFinder: matches are \
-                      highlighted as you type, Return / ⇧Return (or ⌘G / ⇧⌘G) walk them, \
-                      with toggles for case, whole words and regular expressions, and a \
-                      replace row. ⌘F shows the bar while focused here, Escape hides it.",
+        lead: "Find and replace in a text view, like NSTextFinder, with toggles for case, whole \
+               words and regular expressions, and a replace row.",
+        guide: &[
+            ("Type", "Matches are highlighted as you type."),
+            (
+                "[Return] / [Shift+Return] or [Cmd+G] / [Cmd+Shift+G]",
+                "Walk the matches.",
+            ),
+            ("[Cmd+F]", "Shows the bar while focused here."),
+            ("[Escape]", "Hides it."),
+        ],
         build: find,
     },
     SectionSpec {
         title: "Ranges",
-        description: "A slider with two knobs picking a range (Tab moves to the other knob), \
-                      and a calendar picking a range of days: drag across them, Shift-click \
-                      or Shift+arrows to extend. Emit RangeChanged and DateRangeChanged.",
+        lead: "A slider with two knobs picking a range, and a calendar picking a range of days.",
+        guide: &[
+            ("[Tab]", "Moves to the slider's other knob."),
+            (
+                "Drag across days, [Shift] click, or [Shift] with [Left] [Right] [Up] [Down]",
+                "Extends the range of days.",
+            ),
+            ("Emits", "RangeChanged and DateRangeChanged."),
+        ],
         build: ranges,
     },
     SectionSpec {
         title: "Field affixes",
-        description: "Fixed text before or after a text field's input, such as a scheme or \
-                      a unit. It is not part of the text, and clicking it puts the caret at \
-                      that end.",
+        lead: "Fixed text before or after a text field's input, such as a scheme or a unit. It is \
+               not part of the text.",
+        guide: &[("Click an affix", "Puts the caret at that end.")],
         build: affixes,
     },
     SectionSpec {
         title: "Completions",
-        description: "Token fields and combo boxes list completions while typing, best \
-                      matches first with the matched letters marked. Candidates can come \
-                      from a fixed list or be fetched for each query; with multiple \
-                      selection, ⌘Return or the check boxes pick several.",
+        lead: "Token fields and combo boxes list completions while typing, best matches first \
+               with the matched letters marked. Candidates can come from a fixed list or be \
+               fetched for each query.",
+        guide: &[(
+            "[Cmd+Return] or the check boxes",
+            "Pick several, with multiple selection.",
+        )],
         build: completions,
     },
     SectionSpec {
         title: "Furigana",
-        description: "A name field captures the reading typed into the IME before each \
-                      conversion and fills the furigana field in katakana as you type \
-                      (type a name with a Japanese input method). The code field \
-                      normalizes widths: full-width letters and digits become half-width, \
-                      half-width katakana become full-width. Emits ReadingChanged.",
+        lead: "A name field captures the reading typed into the IME before each conversion and \
+               fills the furigana field in katakana as you type.",
+        guide: &[
+            (
+                "Type a name with a Japanese input method",
+                "Fills the furigana field.",
+            ),
+            (
+                "Type in the code field",
+                "Normalizes widths: full-width letters and digits become half-width, half-width \
+                 katakana become full-width.",
+            ),
+            ("Emits", "ReadingChanged."),
+        ],
         build: furigana,
     },
 ];

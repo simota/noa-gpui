@@ -16,87 +16,137 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 11] = [
     SectionSpec {
         title: "Label",
-        description: "Static text. Single-line by default; wrap(true) wraps at the available \
-                      width and max_lines limits it. A single line that does not fit can be \
-                      truncated at the end, middle or start; selectable labels can be \
-                      selected and copied.",
+        lead: "Static text, single-line by default: wrap(true) wraps at the available width and \
+               max_lines limits it. A single line that does not fit can be truncated at the end, \
+               middle or start; selectable labels can be selected and copied.",
+        guide: &[],
         build: label,
     },
     SectionSpec {
         title: "Text field",
-        description: "Single-line input with IME composition, grapheme-aware editing, \
-                      selection, undo and the clipboard; long text scrolls sideways. Can be \
-                      read-only or disabled. Emits TextChanged, and TextSubmitted on Return.",
+        lead: "Single-line input with IME composition, grapheme-aware editing, selection, undo \
+               and the clipboard; long text scrolls sideways. Can be read-only or disabled.",
+        guide: &[
+            ("[Return]", "Emits TextSubmitted."),
+            ("Emits", "TextChanged."),
+        ],
         build: text_field,
     },
     SectionSpec {
         title: "Secure field",
-        description: "Password input: a bullet per character, no copy or cut, and the IME \
-                      kept off as with macOS secure input.",
+        lead: "Password input: a bullet per character, no copy or cut, and the IME kept off as \
+               with macOS secure input.",
+        guide: &[],
         build: secure,
     },
     SectionSpec {
         title: "Search field",
-        description: "A magnifying glass with recent searches, and a clear button. Typing \
-                      emits TextChanged; Return emits SearchSubmitted and remembers it; \
-                      Escape clears.",
+        lead: "A magnifying glass with recent searches, and a clear button.",
+        guide: &[
+            ("Type", "Emits TextChanged."),
+            (
+                "[Return]",
+                "Emits SearchSubmitted and remembers the search.",
+            ),
+            ("[Escape]", "Clears the field."),
+        ],
         build: search,
     },
     SectionSpec {
         title: "Token field",
-        description: "Return or a comma turns the text into a token. Backspace or Left at \
-                      the start selects the last token; Backspace / Delete remove it. Emits \
-                      TokensChanged.",
+        lead: "A text field whose text turns into tokens.",
+        guide: &[
+            ("[Return] or [,]", "Turns the text into a token."),
+            (
+                "[Backspace] or [Left] at the start",
+                "Selects the last token.",
+            ),
+            ("[Backspace] / [Delete]", "Remove the selected token."),
+            ("Emits", "TokensChanged."),
+        ],
         build: tokens,
     },
     SectionSpec {
         title: "Combo box",
-        description: "Free text with a list of suggestions: typing completes a matching item, \
-                      the arrow or Down opens the list. Emits TextChanged and \
-                      SelectionChanged.",
+        lead: "Free text with a list of suggestions.",
+        guide: &[
+            ("Type", "Completes a matching item."),
+            ("The arrow, or [Down]", "Opens the list."),
+            ("Emits", "TextChanged and SelectionChanged."),
+        ],
         build: combo,
     },
     SectionSpec {
         title: "Text view",
-        description: "Multi-line plain-text editing with a fixed height: wraps, follows the \
-                      caret and scrolls with the wheel.",
+        lead: "Multi-line plain-text editing with a fixed height: wraps, follows the caret and \
+               scrolls with the wheel.",
+        guide: &[],
         build: text_view,
     },
     SectionSpec {
         title: "Rich text",
-        description: "One layout with spans of their own color, weight, slant, background \
-                      and underline (TextStore::create_rich), drawn with PaintCx::rich_text: \
-                      a line of highlighted code shaped once.",
+        lead: "One layout with spans of their own color, weight, slant, background and underline \
+               (TextStore::create_rich), drawn with PaintCx::rich_text: a line of highlighted \
+               code shaped once.",
+        guide: &[],
         build: rich_text,
     },
     SectionSpec {
         title: "Log view",
-        description: "Many monospaced lines that keep coming, laid out only while on screen. \
-                      Stays at the bottom as lines arrive unless scrolled up; lines can have \
-                      their own color and background. A FindBar searches it through \
-                      drive_find; click, Shift+click or drag selects lines, ⌘C copies them.",
+        lead: "Many monospaced lines that keep coming, laid out only while on screen; lines can \
+               have their own color and background. A FindBar searches it through drive_find.",
+        guide: &[
+            (
+                "Scroll up",
+                "Stops following; otherwise it stays at the bottom as lines arrive.",
+            ),
+            ("Click, [Shift] click or drag", "Selects lines."),
+            ("[Cmd+C]", "Copies them."),
+        ],
         build: log_view,
     },
     SectionSpec {
         title: "Terminal",
-        description: "A VT100 / xterm screen for a program in a pseudo-terminal (on desktop, \
-                      noa_gpui_platform::Pty): colors, cursor movement, the alternate screen of \
-                      full-screen programs and a scrollback the wheel scrolls. Keys become the \
-                      bytes a program reads (TerminalInput). Drag to select, Cmd+C \
-                      (Ctrl+Shift+C) to copy and Cmd+V (Ctrl+Shift+V) to paste. Here a tiny line editor answers \
-                      instead of a shell.",
+        lead: "A VT100 / xterm screen for a program in a pseudo-terminal (on desktop, \
+               noa_gpui_platform::Pty): colors, cursor movement and the alternate screen of \
+               full-screen programs. Here a tiny line editor answers instead of a shell.",
+        guide: &[
+            (
+                "Type",
+                "Keys become the bytes a program reads (TerminalInput).",
+            ),
+            ("Wheel", "Scrolls the scrollback."),
+            ("Drag", "Selects."),
+            (
+                "[Cmd+C|Ctrl+Shift+C]",
+                "Copies: Cmd+C on a Mac, Ctrl+Shift+C elsewhere.",
+            ),
+            (
+                "[Cmd+V|Ctrl+Shift+V]",
+                "Pastes: Cmd+V on a Mac, Ctrl+Shift+V elsewhere.",
+            ),
+        ],
         build: terminal,
     },
     SectionSpec {
         title: "Web view",
-        description: "A web page in the OS's web view (WKWebView on macOS, WebView2 on \
-                      Windows, WebKitGTK on Linux X11 with the webview-linux feature) or an \
-                      <iframe> on the Web. The platform layer places the native view over \
-                      the part of the WebView widget that shows and keeps it there as the \
-                      catalog scrolls, hides it with the widget and destroys it when the widget \
-                      goes; the widget itself paints only a placeholder. The page sits above \
-                      everything the window draws, menus included. Navigation and title \
-                      changes arrive as WebViewEvent.",
+        lead: "A web page in the OS's web view or an <iframe> on the Web. The page sits above \
+               everything the window draws, menus included.",
+        guide: &[
+            (
+                "OS web view",
+                "WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux X11 with the \
+                 webview-linux feature.",
+            ),
+            (
+                "Placement",
+                "The platform layer places the native view over the part of the WebView widget \
+                 that shows and keeps it there as the catalog scrolls, hides it with the widget \
+                 and destroys it when the widget goes; the widget itself paints only a \
+                 placeholder.",
+            ),
+            ("Emits", "WebViewEvent for navigation and title changes."),
+        ],
         build: web_view,
     },
 ];

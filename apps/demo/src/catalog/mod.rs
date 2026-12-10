@@ -35,8 +35,8 @@ use noa_gpui_text::TextStore;
 use crate::assets::Assets;
 use crate::bench::{Meter, center_of};
 use kit::{
-    CARD_GAP, CARD_WIDTH, DIVIDER, HeaderButton, HeaderButtonClicked, HeaderButtonKind, Kit,
-    fit_card, gap, zero,
+    CARD_GAP, CARD_WIDTH, DIVIDER, FoldingGuide, GuideEntry, HeaderButton, HeaderButtonClicked,
+    HeaderButtonKind, Kit, fit_card, fold_guide, gap, words_of_action, zero,
 };
 #[cfg(feature = "native")]
 use noa_gpui_platform::{
@@ -65,7 +65,8 @@ const TOP_SHORTCUT: Shortcut = Shortcut {
 
 pub struct SectionSpec {
     pub title: &'static str,
-    pub description: &'static str,
+    pub lead: &'static str,
+    pub guide: &'static [GuideEntry],
     pub build: fn(&mut Kit) -> Box<dyn Demo>,
 }
 
@@ -182,6 +183,7 @@ pub struct Catalog {
     /// Every card, with the widest it grows to in a window with room for more than one
     /// column.
     cards: Vec<(WidgetId, f32)>,
+    guides: Vec<FoldingGuide>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
     /// The sidebar has just been shown again: after the next layout, scroll it to the
@@ -394,26 +396,23 @@ impl Catalog {
         let mut demos = Vec::new();
         let mut keywords = Vec::new();
         let mut cards = Vec::new();
+        let mut guides = Vec::new();
         for (group, specs) in GROUPS {
             nav = nav.heading(group);
             for spec in specs {
-                let (section, grid) = kit::section(&mut tree, scroll, spec.title, spec.description);
-                nav = nav.anchor(spec.title, section);
+                let made = kit::section(&mut tree, scroll, spec.title, spec.lead, spec.guide);
+                nav = nav.anchor(spec.title, made.section);
+                guides.extend(made.guide);
                 let mut kit = Kit {
                     tree: &mut tree,
                     assets,
-                    grid,
+                    grid: made.grid,
                     waker: waker.clone(),
                     captions: Vec::new(),
                     cards: Vec::new(),
                 };
                 demos.push((spec.build)(&mut kit));
-                keywords.push(section_keywords(
-                    group,
-                    spec.title,
-                    spec.description,
-                    &kit.captions,
-                ));
+                keywords.push(section_keywords(group, spec, &kit.captions));
                 cards.append(&mut kit.cards);
             }
         }
@@ -451,6 +450,7 @@ impl Catalog {
             nav_drawer: None,
             shortcuts_sheet: None,
             cards,
+            guides,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
             keywords,
@@ -794,6 +794,25 @@ impl Catalog {
             // View › Show Sidebar is checked only while the sidebar shows.
             self.refresh_menus();
         }
+        self.fold_guides(width);
+    }
+
+    fn fold_guides(&mut self, window_width: f32) {
+        let sidebar = if self.tree.is_hidden(self.sidebar) {
+            0.0
+        } else {
+            SIDEBAR_WIDTH
+        };
+        let pad = if self.compact {
+            COMPACT_PAD
+        } else {
+            CONTENT_PAD
+        };
+        let width = window_width - sidebar - 2.0 * pad;
+        for guide in &mut self.guides {
+            let folded = !guide.fits_before_the_first_card(width, self.compact);
+            fold_guide(&mut self.tree, guide, folded);
+        }
     }
 
     fn apply_width(&mut self) {
@@ -814,6 +833,9 @@ impl Catalog {
         self.tree.set_inline_style(self.scroll, padding);
         for &(card, width) in &self.cards {
             fit_card(&mut self.tree, card, (!self.compact).then_some(width));
+        }
+        if let Some(viewport) = self.tree.viewport() {
+            self.fold_guides(viewport.width);
         }
         self.sync_sidebar_button();
         if !self.narrow
@@ -1229,10 +1251,16 @@ const PLUMBING: &[&str] = &[
 
 /// What the command palette also finds a section by: its group, other names for what
 /// it shows ([`SYNONYMS`]) and the API it shows, so "table" finds the data grid and
-/// "kbd" the keycaps. The type and event names in its description (`TableView`,
+/// "kbd" the keycaps. The type and event names in its lead and guide (`TableView`,
 /// `ValueChanged`) and the types its cards' captions call (`Slider::new(…)`), without
-/// plain words, which would match almost any query, or [`PLUMBING`].
-fn section_keywords(group: &str, title: &str, description: &str, captions: &[String]) -> String {
+/// plain words, which would match almost any query, the keys a guide's action is
+/// pressed with, or [`PLUMBING`].
+fn section_keywords(group: &str, spec: &SectionSpec, captions: &[String]) -> String {
+    let title = spec.title;
+    let mut text = spec.lead.to_owned();
+    for (action, effect) in spec.guide {
+        text = format!("{text} {} {effect}", words_of_action(action));
+    }
     let mut words: Vec<String> = vec![group.to_owned()];
     let mut add = |word: &str| {
         if !word.is_empty() && !PLUMBING.contains(&word) && !words.iter().any(|w| w == word) {
@@ -1250,7 +1278,7 @@ fn section_keywords(group: &str, title: &str, description: &str, captions: &[Str
             .collect()
     };
     let camel = |word: &str| word.chars().skip(1).any(char::is_uppercase);
-    for word in split(description) {
+    for word in split(&text) {
         let word = word.trim_matches(':');
         // `UiTree::set_theme` names the type `UiTree`, as a caption's call does.
         let word = word.split_once("::").map_or(word, |(ty, _)| ty);
@@ -3074,6 +3102,243 @@ mod tests {
         for nothing_like_it in ["avatar", "carousel", "lightbox", "wizard", "kanban"] {
             let titles = palette_finds(&mut catalog, &mut text, nothing_like_it);
             assert!(titles.is_empty(), "{nothing_like_it}: {titles:?}");
+        }
+    }
+
+    #[test]
+    fn the_palette_finds_a_section_by_the_types_and_events_its_lead_and_guide_name() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, section) in [
+            ("ItemExpanded", "Outline view"),
+            ("PanesChanged", "Split view"),
+            ("WebViewEvent", "Web view"),
+            ("RecentCommands", "Command palette"),
+            ("TerminalInput", "Terminal"),
+            ("DescriptionList", "Inspector"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(section), "{query}");
+        }
+        let sections = GROUPS.iter().flat_map(|(_, specs)| specs.iter());
+        for (spec, keywords) in sections.zip(&catalog.keywords) {
+            for key in ["PageUp", "PageDown"] {
+                assert!(
+                    !keywords.split_whitespace().any(|k| k == key),
+                    "{}: the key {key} is a keyword",
+                    spec.title
+                );
+            }
+        }
+    }
+
+    fn section_of(catalog: &Catalog, title: &str) -> WidgetId {
+        let index = catalog.section_index(title).unwrap();
+        let nav = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap();
+        nav.target(index).unwrap()
+    }
+
+    fn guide_of<'a>(catalog: &'a Catalog, title: &str) -> Option<&'a FoldingGuide> {
+        let section = section_of(catalog, title);
+        catalog
+            .guides
+            .iter()
+            .find(|g| catalog.tree.ancestors(g.fold).any(|a| a == section))
+    }
+
+    #[test]
+    fn every_section_opens_with_a_lead_and_shows_its_first_card_in_the_window() {
+        for viewport in [
+            Size::new(1280.0, 800.0),
+            Size::new(900.0, 700.0),
+            Size::new(700.0, 700.0),
+            Size::new(560.0, 700.0),
+            Size::new(390.0, 780.0),
+            Size::new(320.0, 640.0),
+        ] {
+            let (mut catalog, mut text, _) = catalog_at(viewport.width);
+            catalog.tree.set_reduce_motion(true);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            let sections = GROUPS.iter().flat_map(|(_, specs)| specs.iter());
+            for (index, spec) in sections.enumerate() {
+                assert!(!spec.lead.trim().is_empty(), "{}: no lead", spec.title);
+                catalog.scroll_to(index);
+                settle(&mut catalog, &mut text, viewport);
+                let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+                let section = catalog.tree.window_rect(section_of(&catalog, spec.title));
+                let card = catalog
+                    .tree
+                    .window_rect(cards_of(&catalog, spec.title)[0])
+                    .unwrap();
+                assert!(
+                    card.y >= view.y && card.y + 100.0 <= viewport.height,
+                    "{} at {viewport:?}: its first card starts at {}, its section at {:?}",
+                    spec.title,
+                    card.y,
+                    section.map(|s| s.y)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_guide_too_long_for_the_window_folds_and_stays_as_the_reader_left_it() {
+        use noa_gpui_core::widgets::DisclosureGroup;
+        let compact = Size::new(390.0, 780.0);
+        let wide = Size::new(1280.0, 800.0);
+        let (mut catalog, mut text, _) = catalog_at(compact.width);
+        Screen::prepare(&mut catalog, compact, &mut text);
+        let entries_shown = |catalog: &Catalog| {
+            let guide = guide_of(catalog, "Data grid").unwrap();
+            !catalog.tree.is_hidden(guide.entries)
+        };
+        let fold = guide_of(&catalog, "Data grid").unwrap().fold;
+        let opened = |catalog: &Catalog| {
+            let fold = guide_of(catalog, "Data grid").unwrap().fold;
+            let group = catalog.tree.get::<DisclosureGroup>(fold).unwrap();
+            group.is_expanded()
+        };
+        assert!(!catalog.tree.is_hidden(fold) && !opened(&catalog));
+        assert!(!entries_shown(&catalog));
+        let says_how_many = catalog
+            .tree
+            .accessibility_update(1.0)
+            .nodes
+            .iter()
+            .any(|(_, n)| {
+                n.label() == Some("Guide · 21 entries") && n.is_expanded() == Some(false)
+            });
+        assert!(says_how_many, "the fold does not say what it holds");
+        assert!(
+            guide_of(&catalog, "Button").is_none(),
+            "a guide of four entries folds"
+        );
+
+        catalog.tree.set_focus(Some(fold));
+        for (key, open) in [
+            (noa_gpui_core::Key::Enter, true),
+            (noa_gpui_core::Key::Enter, false),
+            (noa_gpui_core::Key::Space, true),
+        ] {
+            let modifiers = Default::default();
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            Screen::prepare(&mut catalog, compact, &mut text);
+            assert_eq!(opened(&catalog), open, "{key:?}");
+            assert_eq!(entries_shown(&catalog), open, "{key:?}");
+        }
+        let header = catalog.tree.window_rect(fold).unwrap();
+        let pos = Point::new(header.x + 30.0, header.y + 10.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+        catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+        Screen::prepare(&mut catalog, compact, &mut text);
+        assert!(!opened(&catalog) && !entries_shown(&catalog), "a click");
+
+        for mid in [Size::new(900.0, 700.0), Size::new(700.0, 700.0)] {
+            Screen::prepare(&mut catalog, mid, &mut text);
+            let guide = guide_of(&catalog, "Data grid").unwrap();
+            assert!(
+                !catalog.tree.is_hidden(guide.fold) && !entries_shown(&catalog),
+                "{mid:?}: two columns show 21 entries above the first card"
+            );
+            let table = guide_of(&catalog, "Table view").unwrap();
+            assert!(
+                catalog.tree.is_hidden(table.fold) && !catalog.tree.is_hidden(table.entries),
+                "{mid:?}: two columns fold the 11 entries of the table view"
+            );
+        }
+        Screen::prepare(&mut catalog, compact, &mut text);
+
+        for left_open in [false, true] {
+            if left_open {
+                catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+                catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+            }
+            Screen::prepare(&mut catalog, wide, &mut text);
+            let guide = guide_of(&catalog, "Data grid").unwrap();
+            assert!(
+                catalog.tree.is_hidden(guide.fold) && entries_shown(&catalog),
+                "a wide window folds the guide"
+            );
+            let entries = catalog.tree.children(guide.entries);
+            assert_eq!(entries.len(), 21);
+            let top = catalog.tree.window_rect(entries[0]).unwrap().y;
+            let columns = entries
+                .iter()
+                .filter(|&&e| catalog.tree.window_rect(e).unwrap().y == top)
+                .count();
+            assert_eq!(columns, 3, "as many columns as fit");
+            Screen::prepare(&mut catalog, compact, &mut text);
+            let guide = guide_of(&catalog, "Data grid").unwrap();
+            assert!(!catalog.tree.is_hidden(guide.fold));
+            assert_eq!(opened(&catalog), left_open, "resizing moved the fold");
+            assert_eq!(entries_shown(&catalog), left_open);
+        }
+    }
+
+    #[test]
+    fn a_guide_draws_keys_as_keycaps_the_way_the_platforms_menus_write_them() {
+        use kit::shortcut_written;
+        let redo = shortcut_written("Cmd+Shift+Z", true).unwrap();
+        assert_eq!(redo, Shortcut::command('z').with_shift());
+        assert_eq!(redo.keys(true), ["⇧", "⌘", "Z"]);
+        assert_eq!(redo.keys(false), ["Ctrl", "Shift", "Z"]);
+        let extend = shortcut_written("Shift", true).unwrap();
+        assert_eq!(
+            (extend.keys(true), extend.keys(false)),
+            (vec!["⇧".to_owned()], vec!["Shift".to_owned()])
+        );
+        assert_eq!(
+            shortcut_written("Shift+F10", false).unwrap().keys(false),
+            ["Shift", "F10"]
+        );
+        assert_eq!(
+            shortcut_written("PageDown", false),
+            Some(Shortcut::key(Key::PageDown))
+        );
+        let copy = "Cmd+C|Ctrl+Shift+C";
+        assert_eq!(shortcut_written(copy, true).unwrap().keys(true), ["⌘", "C"]);
+        assert_eq!(
+            shortcut_written(copy, false).unwrap().keys(false),
+            ["Ctrl", "Shift", "C"]
+        );
+        assert_eq!(shortcut_written("Cmd+Enter", true), None);
+
+        for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
+            for (action, effect) in spec.guide {
+                assert!(
+                    !effect.trim().is_empty(),
+                    "{}: {action} does nothing",
+                    spec.title
+                );
+                for keys in action.split(['[', ']']).skip(1).step_by(2) {
+                    for glyphs in [true, false] {
+                        let shortcut = shortcut_written(keys, glyphs);
+                        assert!(
+                            shortcut.is_some_and(|s| !s.keys(glyphs).is_empty()),
+                            "{}: [{keys}] is no key",
+                            spec.title
+                        );
+                    }
+                }
+            }
+        }
+
+        let (catalog, _, _) = catalog_at(1280.0);
+        let glyphs = catalog.tree.shortcut_glyphs();
+        let mut stack = vec![section_of(&catalog, "Data grid")];
+        let mut keycaps = Vec::new();
+        while let Some(id) = stack.pop() {
+            if let Some(kbd) = catalog.tree.get::<Kbd>(id) {
+                keycaps.push(kbd.keys().to_vec());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        for shortcut in [
+            Shortcut::command('c'),
+            Shortcut::command('z').with_shift(),
+            Shortcut::key(Key::Enter),
+        ] {
+            assert!(keycaps.contains(&shortcut.keys(glyphs)), "{shortcut:?}");
         }
     }
 
