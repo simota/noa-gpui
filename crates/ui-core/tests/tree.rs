@@ -295,6 +295,72 @@ fn hit_testing_respects_clip_and_scroll() {
     assert_eq!(tree.hit_test(Point::new(10.0, 5.0)), Some(items[10]));
 }
 
+#[test]
+fn tab_goes_on_from_the_place_the_reader_was_taken_to() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let first = tree.insert(Some(root), Container::new(column()));
+    let ok = tree.insert(Some(first), Button::new("OK"));
+    let second = tree.insert(Some(root), Container::new(column()));
+    let field = tree.insert(Some(second), TextField::new("name", 160.0));
+    let cancel = tree.insert(Some(second), Button::new("Cancel"));
+    let last = tree.insert(Some(root), Container::new(column()));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+
+    tree.set_focus(Some(cancel));
+    tree.continue_tab_from(second);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(tree.focused(), Some(field), "the first stop of the place");
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(tree.focused(), Some(cancel), "the place is used once");
+
+    tree.continue_tab_from(second);
+    key(&mut tree, &mut text, Key::Tab, true);
+    assert_eq!(
+        tree.focused(),
+        Some(ok),
+        "backwards: the last stop before it"
+    );
+
+    tree.continue_tab_from(last);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(tree.focused(), Some(ok), "nothing after the place: around");
+
+    tree.continue_tab_from(second);
+    let empty = Point::new(VIEWPORT.width - 5.0, VIEWPORT.height - 5.0);
+    click(&mut tree, &mut text, empty);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(
+        tree.focused(),
+        Some(ok),
+        "a click on nothing took the focus and the place: Tab starts over"
+    );
+}
+
+#[test]
+fn an_overlay_does_not_return_the_focus_to_a_place_the_reader_was_taken_from() {
+    let mut text = text_store();
+    let (mut tree, ok, _field, cancel) = form(&mut text);
+    for taken_elsewhere in [false, true] {
+        tree.set_focus(Some(ok));
+        let overlay = tree.open_overlay(
+            Container::new(column()),
+            Placement::Sheet { top: 10.0 },
+            OverlayOptions::MENU,
+        );
+        let inside = tree.insert(Some(overlay), Button::new("Go"));
+        tree.set_focus(Some(inside));
+        if taken_elsewhere {
+            tree.continue_tab_from(cancel);
+        }
+        tree.close_overlay(overlay, &mut text);
+        assert_eq!(tree.focused(), (!taken_elsewhere).then_some(ok));
+    }
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(tree.focused(), Some(cancel));
+}
+
 fn form(text: &mut TextStore) -> (UiTree, WidgetId, WidgetId, WidgetId) {
     let mut tree = UiTree::new();
     let root = tree.insert(None, Container::new(column()));
