@@ -687,7 +687,7 @@ fn welcome_body(glyphs: bool) -> &'static str {
 
 /// The menus as they are while `chrome` holds: the Window menu's commands are enabled
 /// only with a window to act on, and each shows its shortcut.
-fn menus(chrome: Chrome, glyphs: bool) -> Vec<MenuBarMenu> {
+fn menus(chrome: Chrome, glyphs: bool, bench: bool) -> Vec<MenuBarMenu> {
     let active = chrome.active;
     let shown = chrome.open > chrome.minimized;
     let switch = if glyphs { "⌥Tab" } else { "Ctrl+Tab" };
@@ -700,7 +700,7 @@ fn menus(chrome: Chrome, glyphs: bool) -> Vec<MenuBarMenu> {
             MenuItem::new("New Notes Window"),
         ])
         .collect();
-    vec![
+    let mut items = vec![
         MenuBarMenu::new(
             "noa",
             vec![
@@ -734,14 +734,17 @@ fn menus(chrome: Chrome, glyphs: bool) -> Vec<MenuBarMenu> {
                 MenuItem::new("Focus Next Area").shortcut(NEXT_AREA.label(glyphs)),
             ],
         ),
-        MenuBarMenu::new(
+    ];
+    if !bench {
+        items.push(MenuBarMenu::new(
             "Demos",
             DemoScene::ALL
                 .into_iter()
                 .map(|demo| MenuItem::new(demo.name()).checked(demo == DemoScene::MiniOs))
                 .collect(),
-        ),
-    ]
+        ));
+    }
+    items
 }
 
 impl MiniOs {
@@ -765,7 +768,7 @@ impl MiniOs {
             open: 0,
             minimized: 0,
         };
-        let menus = menus(chrome, tree.shortcut_glyphs());
+        let menus = menus(chrome, tree.shortcut_glyphs(), false);
         let menu_bar = tree.insert(Some(root), MenuBar::new(menus.clone()));
         tree.set_accessible_label(menu_bar, "App menus");
         let manager = WindowManager::new(
@@ -1429,7 +1432,7 @@ impl MiniOs {
             return;
         }
         self.chrome = Some(chrome);
-        self.menus = menus(chrome, self.tree.shortcut_glyphs());
+        self.menus = menus(chrome, self.tree.shortcut_glyphs(), self.meter.bench());
         let menus = self.menus.clone();
         self.tree
             .update::<MenuBar, _>(self.menu_bar, |m, cx| m.set_menus(cx, menus));
@@ -2149,12 +2152,8 @@ impl MiniOs {
                         && bar.y < cand.bottom()
                 })
             };
-            let y = if !hits_bar(bottom_y) {
-                bottom_y
-            } else if !hits_bar(top_y) {
+            let y = if hits_bar(bottom_y) && !hits_bar(top_y) {
                 top_y
-            } else if let Some(bar) = active_bar {
-                (bar.bottom() + 8.0).min((bottom_limit - rect.height).max(top_limit))
             } else {
                 bottom_y
             };
@@ -2207,6 +2206,10 @@ fn show_calculator(tree: &mut UiTree, display: WidgetId, calc: &Calculator) {
 impl MiniOs {
     pub fn metered(mut self, meter: Meter) -> Self {
         self.meter = meter;
+        if self.meter.bench() {
+            self.chrome = None;
+            self.sync_chrome();
+        }
         self
     }
 
@@ -3280,6 +3283,27 @@ mod tests {
             panic!("Settings opened last");
         };
         let (designs, appearance, green) = (*designs, *appearance, accents[5]);
+        let click_point = |os: &mut MiniOs, text: &mut TextStore, pos: Point| {
+            let button = PointerButton::Primary;
+            send(os, text, Event::PointerDown { pos, button });
+            send(os, text, Event::PointerUp { pos, button });
+        };
+        // Clicking the Appearance segments switches between Dark and Light.
+        let app_rect = os.tree.window_rect(appearance).unwrap();
+        let light_pos = Point::new(
+            app_rect.x + app_rect.width * 0.25,
+            app_rect.y + app_rect.height * 0.5,
+        );
+        let dark_pos = Point::new(
+            app_rect.x + app_rect.width * 0.75,
+            app_rect.y + app_rect.height * 0.5,
+        );
+        click_point(&mut os, &mut text, dark_pos);
+        assert_eq!(os.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(chosen_settings(&os), [design.as_str(), "Dark", "Default"]);
+        click_point(&mut os, &mut text, light_pos);
+        assert_eq!(os.tree.theme().appearance, Appearance::Light);
+        assert_eq!(chosen_settings(&os), [design.as_str(), "Light", "Default"]);
         // Keyboard toggles Appearance from Light to Dark.
         os.tree.set_focus(Some(appearance));
         key(&mut os, &mut text, Key::ArrowRight, Modifiers::default());
@@ -3288,21 +3312,29 @@ mod tests {
         // Clicking the Green accent swatch selects it.
         click(&mut os, &mut text, green);
         assert_eq!(os.tree.theme().accent, Color::hex(ACCENTS[4].1));
-        // Keyboard selects the next style in the RadioGroup.
+        // Clicking a named Style row (Aero, distinct from every platform's default) selects it.
+        let style_rect = os.tree.window_rect(designs).unwrap();
+        let row_h = style_rect.height / Design::ALL.len() as f32;
+        let aero_index = Design::ALL
+            .iter()
+            .position(|&d| d == Design::Aero)
+            .expect("Aero in Design::ALL");
+        let aero_pos = Point::new(
+            style_rect.x + 24.0,
+            style_rect.y + (aero_index as f32 + 0.5) * row_h,
+        );
+        click_point(&mut os, &mut text, aero_pos);
+        assert_eq!(os.tree.theme().design, Design::Aero);
+        assert_eq!(chosen_settings(&os), [Design::Aero.name(), "Dark", "Green"]);
+        // Keyboard ArrowDown advances to the next exact design in the RadioGroup.
         os.tree.set_focus(Some(designs));
         key(&mut os, &mut text, Key::ArrowDown, Modifiers::default());
-        let expected_design = os.tree.theme().design.name().to_owned();
-        assert_ne!(expected_design, design);
-        assert_eq!(
-            chosen_settings(&os),
-            [expected_design.as_str(), "Dark", "Green"]
-        );
+        let next_design = Design::ALL[aero_index + 1];
+        assert_eq!(os.tree.theme().design, next_design);
+        assert_eq!(chosen_settings(&os), [next_design.name(), "Dark", "Green"]);
         // External appearance change stays in sync.
         os.set_system_appearance(Appearance::Light);
-        assert_eq!(
-            chosen_settings(&os),
-            [expected_design.as_str(), "Light", "Green"]
-        );
+        assert_eq!(chosen_settings(&os), [next_design.name(), "Light", "Green"]);
         // Every choice is in reach without scrolling: the last style lies inside the window.
         let window = os.apps.last().unwrap().0;
         let frame = os.tree.window_rect(window).unwrap();
@@ -3661,7 +3693,7 @@ mod tests {
             "new window {second_finder:?} should stay clear of panel {panel:?}"
         );
 
-        // When a window fills the desktop, new windows cascade instead of stacking at one point.
+        // When a window fills the desktop, new windows cascade diagonally by one step.
         os.notifications.close(&mut os.tree, &mut text);
         os.manager.zoom(&mut os.tree, os.apps[0].0);
         os.prepare(viewport, &mut text);
@@ -3671,10 +3703,17 @@ mod tests {
         os.launch("Notes");
         os.prepare(viewport, &mut text);
         let second = os.tree.window_rect(os.apps.last().unwrap().0).unwrap();
-        assert_ne!(
-            (first.x, first.y),
-            (second.x, second.y),
-            "cascading windows should not share the same origin"
+        assert_eq!(
+            (second.x - first.x, second.y - first.y),
+            (28.0, 28.0),
+            "cascading windows should step diagonally: {first:?} -> {second:?}"
+        );
+        assert!(
+            second.x >= desktop.x
+                && second.right() <= desktop.right()
+                && second.y >= desktop.y
+                && second.bottom() <= desktop.bottom() - DESKTOP_DOCK,
+            "cascaded window {second:?} stays inside desktop {desktop:?}"
         );
     }
 
@@ -3816,14 +3855,58 @@ mod tests {
         key(&mut os, &mut text, Key::ArrowUp, Modifiers::default());
         assert_eq!(notes(&os).1, Some(0));
 
-        // Restoring legacy TableView saved state under `minios.Notes.list` does not panic.
-        let legacy = ViewState::from_iter([(
-            "minios.Notes.list".into(),
-            "columns:1;widths:0=180;sort:0,asc".into(),
-        )]);
+        // Restoring a legacy ViewState with TableView data under `minios.Notes.list`
+        // ignores the obsolete table entry cleanly while restoring the saved window frame
+        // and Finder table state alongside it.
+        let notes_win = os.apps[1].0;
+        let (_, _, _, files_table) = finder(&os);
+        let desk = os.desktop_rect();
+        let before_notes = os.tree.window_rect(notes_win).unwrap();
+        assert_ne!(
+            (
+                before_notes.x - desk.x,
+                before_notes.y - desk.y,
+                before_notes.width,
+                before_notes.height
+            ),
+            (260.0, 150.0, 490.0, 320.0)
+        );
+        assert_eq!(
+            os.tree.get::<TableView>(files_table).unwrap().columns()[0].width(),
+            170.0
+        );
+        let legacy = ViewState::from_iter([
+            (
+                "minios.Notes.list".into(),
+                "columns:1;widths:0=180;sort:0,asc".into(),
+            ),
+            (
+                "minios.Notes".into(),
+                "placement:frame;frame:260,150,490,320".into(),
+            ),
+            (
+                "minios.Finder.files".into(),
+                "columns:4;widths:0=210".into(),
+            ),
+        ]);
         os.tree.restore_view_state(legacy);
         os.prepare(VIEWPORT, &mut text);
         assert_eq!(note_list(&os), ["Welcome", "Groceries", "Ideas"]);
+        assert_eq!(notes(&os).1, Some(0));
+        let restored_notes = os.tree.window_rect(notes_win).unwrap();
+        assert_eq!(
+            (
+                restored_notes.x - desk.x,
+                restored_notes.y - desk.y,
+                restored_notes.width,
+                restored_notes.height
+            ),
+            (260.0, 150.0, 490.0, 320.0)
+        );
+        assert_eq!(
+            os.tree.get::<TableView>(files_table).unwrap().columns()[0].width(),
+            210.0
+        );
     }
 
     #[test]
@@ -3885,6 +3968,7 @@ mod tests {
         for viewport in [Size::new(390.0, 780.0), Size::new(320.0, 640.0)] {
             let mut os = MiniOs::new();
             os.prepare(viewport, &mut text);
+            let desktop = os.desktop_rect();
             let toast = os.notifications.toasts().next().unwrap();
             let toast_rect = os.tree.window_rect(toast).unwrap();
             let active = os.manager.active().unwrap();
@@ -3896,11 +3980,32 @@ mod tests {
                 "toast {toast_rect:?} covers active title bar {title_bar:?} at {viewport:?}"
             );
             assert!(
-                toast_rect.x >= 0.0
-                    && toast_rect.right() <= viewport.width
-                    && toast_rect.y >= 0.0
-                    && toast_rect.bottom() <= viewport.height,
-                "toast {toast_rect:?} outside {viewport:?}"
+                toast_rect.x >= desktop.x
+                    && toast_rect.right() <= desktop.right()
+                    && toast_rect.y >= desktop.y
+                    && toast_rect.bottom() <= desktop.bottom() - DESKTOP_DOCK,
+                "toast {toast_rect:?} must stay inside desktop above the minimized shelf ({desktop:?})"
+            );
+
+            // Moving the active window down so its title bar occupies the bottom toast
+            // slot moves the toast up to the top of the desktop, clear of the title bar.
+            let low_y = (desktop.height - DESKTOP_DOCK - 84.0).max(0.0);
+            let low_frame = Rect::new(8.0, low_y, (desktop.width - 16.0).max(160.0), 80.0);
+            os.tree.update::<InnerWindow, _>(active, |w, cx| {
+                w.set_placement(cx, WindowPlacement::Frame(low_frame));
+            });
+            os.prepare(viewport, &mut text);
+            let moved_toast = os.tree.window_rect(toast).unwrap();
+            let moved_win = os.tree.window_rect(active).unwrap();
+            let moved_bar = Rect::new(moved_win.x, moved_win.y, moved_win.width, WINDOW_TITLE_BAR);
+            assert_eq!(
+                overlap_area(moved_toast, moved_bar),
+                0.0,
+                "toast {moved_toast:?} should move clear of low title bar {moved_bar:?} at {viewport:?}"
+            );
+            assert!(
+                moved_toast.bottom() <= moved_bar.y && moved_toast.y >= desktop.y,
+                "toast {moved_toast:?} should sit above low title bar {moved_bar:?}"
             );
         }
     }

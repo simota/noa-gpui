@@ -229,6 +229,140 @@ fn demo_screen(config: Config, assets: &Assets, waker: Option<Waker>) -> Box<dyn
     }
 }
 
+#[cfg(feature = "native")]
+struct SecondaryScreen {
+    inner: Box<dyn Screen>,
+    return_to_catalog: std::rc::Rc<std::cell::Cell<bool>>,
+    closed_by_os: bool,
+}
+
+#[cfg(feature = "native")]
+impl Screen for SecondaryScreen {
+    fn tree(&self) -> &UiTree {
+        self.inner.tree()
+    }
+
+    fn tree_mut(&mut self) -> &mut UiTree {
+        self.inner.tree_mut()
+    }
+
+    fn handle(&mut self, message: Message, text: &mut TextStore) {
+        self.inner.handle(message, text);
+    }
+
+    fn set_system_appearance(&mut self, appearance: Appearance) {
+        self.inner.set_system_appearance(appearance);
+    }
+
+    fn before_frame(&mut self, text: &mut TextStore) {
+        self.inner.before_frame(text);
+    }
+
+    fn frame_presented(&mut self, report: &FrameReport<'_>) {
+        self.inner.frame_presented(report);
+    }
+
+    fn continuous(&self) -> bool {
+        self.inner.continuous()
+    }
+
+    fn background(&self) -> Color {
+        self.inner.background()
+    }
+
+    fn take_window_drags(&mut self) -> Vec<noa_gpui_platform::WindowDrag> {
+        self.inner.take_window_drags()
+    }
+
+    fn take_detached(&mut self) -> Option<noa_gpui_platform::Detached> {
+        let detached = self.inner.take_detached()?;
+        if !self.closed_by_os {
+            self.return_to_catalog.set(true);
+        }
+        Some(detached)
+    }
+
+    fn close_requested(&mut self) {
+        self.closed_by_os = true;
+        self.inner.close_requested();
+    }
+
+    fn wants_close(&self) -> bool {
+        self.inner.wants_close()
+    }
+
+    fn after_input(&mut self) {
+        self.inner.after_input();
+    }
+
+    fn dispatch(&mut self, event: Event, text: &mut TextStore) {
+        self.inner.dispatch(event, text);
+    }
+
+    fn animate(&mut self, now: f64, text: &mut TextStore) {
+        self.inner.animate(now, text);
+    }
+
+    fn needs_update(&self, viewport: Size) -> bool {
+        self.inner.needs_update(viewport)
+    }
+
+    fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
+        self.inner.prepare(viewport, text)
+    }
+
+    fn display_list(&self) -> &DisplayList {
+        self.inner.display_list()
+    }
+
+    fn text_input_area(&self) -> Option<Rect> {
+        self.inner.text_input_area()
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<noa_gpui_core::ImeContext> {
+        self.inner.ime_context(text)
+    }
+
+    fn widget_count(&self) -> usize {
+        self.inner.widget_count()
+    }
+}
+
+fn find_switcher_widgets(tree: &UiTree) -> Vec<noa_gpui_core::WidgetId> {
+    let update = tree.accessibility_update(1.0);
+    let tab_node = update.nodes.iter().find_map(|(nid, node)| {
+        let label = node.label()?;
+        DemoScene::ALL
+            .iter()
+            .any(|d| label == format!("{} demo", d.name()))
+            .then_some(*nid)
+    });
+    let Some(tab_node) = tab_node else {
+        return Vec::new();
+    };
+    let mut stack: Vec<_> = tree.root().into_iter().collect();
+    while let Some(id) = stack.pop() {
+        if noa_gpui_core::access_id(id) == tab_node {
+            let Some(tabs) = tree.parent(id) else {
+                return Vec::new();
+            };
+            let mut found = vec![tabs];
+            if let Some(header) = tree.parent(tabs) {
+                let children = tree.children(header);
+                if let Some(pos) = children.iter().position(|&c| c == tabs)
+                    && let Some(&menu) = children.get(pos + 1)
+                    && tree.is_hidden(menu)
+                {
+                    found.push(menu);
+                }
+            }
+            return found;
+        }
+        stack.extend(tree.children(id));
+    }
+    Vec::new()
+}
+
 struct Shell {
     config: Config,
     assets: Assets,
@@ -237,6 +371,11 @@ struct Shell {
     asked_for: Option<DemoScene>,
     open_scene_address: Option<Box<dyn Fn(&'static str)>>,
     system_appearance: Option<Appearance>,
+    bench_switch_widgets: Vec<noa_gpui_core::WidgetId>,
+    #[cfg(feature = "native")]
+    pending_detached: Vec<noa_gpui_platform::Detached>,
+    #[cfg(feature = "native")]
+    return_to_catalog: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(all(feature = "native", target_os = "macos"))]
     uses_system_menu_bar: bool,
     #[cfg(all(
@@ -248,14 +387,29 @@ struct Shell {
 
 impl Shell {
     fn new(config: Config, assets: Assets, waker: Option<Waker>) -> Self {
+        let mut demo = demo_screen(config, &assets, waker.clone());
+        let bench_switch_widgets = if config.bench_frames.is_some() {
+            let widgets = find_switcher_widgets(demo.tree());
+            for &id in &widgets {
+                demo.tree_mut().set_enabled(id, false);
+            }
+            widgets
+        } else {
+            Vec::new()
+        };
         Self {
-            demo: demo_screen(config, &assets, waker.clone()),
+            demo,
             config,
             assets,
             waker,
             asked_for: None,
             open_scene_address: None,
             system_appearance: None,
+            bench_switch_widgets,
+            #[cfg(feature = "native")]
+            pending_detached: Vec::new(),
+            #[cfg(feature = "native")]
+            return_to_catalog: std::rc::Rc::new(std::cell::Cell::new(false)),
             #[cfg(all(feature = "native", target_os = "macos"))]
             uses_system_menu_bar: false,
             #[cfg(all(
@@ -263,6 +417,12 @@ impl Shell {
                 any(target_os = "macos", target_os = "windows", target_os = "linux")
             ))]
             system_menus_changed: false,
+        }
+    }
+
+    fn remove_bench_switcher(&mut self, text: &mut TextStore) {
+        for id in std::mem::take(&mut self.bench_switch_widgets) {
+            self.demo.tree_mut().remove(id, text);
         }
     }
 
@@ -279,13 +439,16 @@ impl Shell {
         let Some(demo) = self.demo.take_demo_switch() else {
             return;
         };
+        if self.config.bench_frames.is_some() {
+            return;
+        }
         match &self.open_scene_address {
             Some(open_scene_address) => open_scene_address(demo.parameter()),
             None => self.asked_for = Some(demo),
         }
     }
 
-    fn show_demo_asked_for(&mut self) {
+    fn show_demo_asked_for(&mut self, text: &mut TextStore) {
         let Some(demo) = self.asked_for.take() else {
             return;
         };
@@ -304,11 +467,21 @@ impl Shell {
         tree.set_clipboard(old.take_clipboard());
         tree.set_stylesheet(old.stylesheet().clone());
         tree.restore_view_state(old.view_state());
+        let roots: Vec<_> = old.root().into_iter().chain(old.overlays()).collect();
+        for id in roots {
+            old.remove(id, text);
+        }
         if let Some(system) = self.system_appearance {
             next.set_system_appearance(system);
         }
         if next.tree().theme().appearance != appearance {
             next.keep_appearance(appearance);
+        }
+        #[cfg(feature = "native")]
+        if self.config.scene == SceneKind::Catalog {
+            for detached in std::mem::take(&mut self.pending_detached) {
+                next.adopt(detached, text);
+            }
         }
         #[cfg(all(feature = "native", target_os = "macos"))]
         if self.uses_system_menu_bar {
@@ -327,6 +500,9 @@ impl Shell {
     #[cfg(all(feature = "native", target_os = "macos"))]
     fn demos_menu(&self) -> Option<noa_gpui_core::widgets::MenuBarMenu> {
         use noa_gpui_core::widgets::{MenuBarMenu, MenuItem};
+        if self.config.bench_frames.is_some() {
+            return None;
+        }
         let shown = DemoScene::of(self.config.scene)?;
         let items = DemoScene::ALL
             .into_iter()
@@ -355,7 +531,8 @@ impl Screen for Shell {
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
-        self.show_demo_asked_for();
+        self.remove_bench_switcher(text);
+        self.show_demo_asked_for(text);
         self.demo.before_frame(text);
         self.note_demo_asked_for();
     }
@@ -374,7 +551,18 @@ impl Screen for Shell {
 
     #[cfg(feature = "native")]
     fn take_window_requests(&mut self) -> Vec<noa_gpui_platform::WindowRequest> {
-        self.demo.take_window_requests()
+        self.demo
+            .take_window_requests()
+            .into_iter()
+            .map(|mut request| {
+                request.screen = Box::new(SecondaryScreen {
+                    inner: request.screen,
+                    return_to_catalog: self.return_to_catalog.clone(),
+                    closed_by_os: false,
+                });
+                request
+            })
+            .collect()
     }
 
     #[cfg(feature = "native")]
@@ -425,7 +613,15 @@ impl Screen for Shell {
 
     #[cfg(feature = "native")]
     fn adopt(&mut self, detached: noa_gpui_platform::Detached, text: &mut TextStore) {
-        self.demo.adopt(detached, text);
+        let return_requested = self.return_to_catalog.replace(false);
+        if self.config.scene == SceneKind::Catalog {
+            self.demo.adopt(detached, text);
+        } else {
+            self.pending_detached.push(detached);
+            if return_requested && self.config.bench_frames.is_none() {
+                self.asked_for = Some(DemoScene::Catalog);
+            }
+        }
     }
 
     #[cfg(feature = "native")]
@@ -466,7 +662,8 @@ impl Screen for Shell {
         if menu < self.demo.app_menus().len() {
             self.demo.app_menu_chosen(menu, item, text);
             self.note_demo_asked_for();
-        } else if let Some(&demo) = DemoScene::ALL.get(item)
+        } else if self.config.bench_frames.is_none()
+            && let Some(&demo) = DemoScene::ALL.get(item)
             && DemoScene::of(self.config.scene) != Some(demo)
         {
             self.asked_for = Some(demo);
@@ -515,7 +712,7 @@ impl Screen for Shell {
     }
 
     fn animate(&mut self, now: f64, text: &mut TextStore) {
-        self.show_demo_asked_for();
+        self.show_demo_asked_for(text);
         self.demo.animate(now, text);
         self.note_demo_asked_for();
     }
@@ -525,7 +722,8 @@ impl Screen for Shell {
     }
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
-        self.show_demo_asked_for();
+        self.remove_bench_switcher(text);
+        self.show_demo_asked_for(text);
         self.demo.prepare(viewport, text)
     }
 
@@ -1041,5 +1239,358 @@ mod tests {
         load_stylesheet(&path).unwrap();
         let missing = load_stylesheet(std::path::Path::new("no/such/file.noa.css"));
         assert!(missing.unwrap_err().contains("no/such/file.noa.css"));
+    }
+
+    #[test]
+    fn switching_demos_frees_the_replaced_demos_text_layouts() {
+        let (mut shell, mut text) = shell_at(&[], WIDE);
+        let benchmark_layouts = text.layouts().len();
+        assert!(benchmark_layouts > 0);
+
+        click_without_the_next_frame(&mut shell, &mut text, "UI Catalog demo");
+        shell.prepare(WIDE, &mut text);
+        let catalog_layouts = text.layouts().len();
+
+        click_without_the_next_frame(&mut shell, &mut text, "Mini OS demo");
+        shell.prepare(WIDE, &mut text);
+        let minios_layouts = text.layouts().len();
+
+        for _ in 0..4 {
+            press_as_assistive_technology(&mut shell, &mut text, WIDE, "Demos");
+            press_as_assistive_technology(&mut shell, &mut text, WIDE, "Benchmark");
+            assert_eq!(text.layouts().len(), benchmark_layouts);
+
+            click_without_the_next_frame(&mut shell, &mut text, "UI Catalog demo");
+            shell.prepare(WIDE, &mut text);
+            assert_eq!(text.layouts().len(), catalog_layouts);
+
+            click_without_the_next_frame(&mut shell, &mut text, "Mini OS demo");
+            shell.prepare(WIDE, &mut text);
+            assert_eq!(text.layouts().len(), minios_layouts);
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn catalog_os_windows_stay_working_and_detached_windows_survive_demo_switches() {
+        use noa_gpui_core::widgets::{InnerWindow, Switch, TextArea, TextField};
+
+        fn open_via_palette(shell: &mut Shell, text: &mut TextStore, query: &str) {
+            let command = Modifiers {
+                command: true,
+                meta: true,
+                command_is_meta: true,
+                ..Default::default()
+            };
+            for event in [
+                Event::KeyDown {
+                    key: Key::Char('k'),
+                    modifiers: command,
+                },
+                Event::Text(query.into()),
+                Event::KeyDown {
+                    key: Key::Enter,
+                    modifiers: Modifiers::default(),
+                },
+            ] {
+                shell.dispatch(event, text);
+                shell.prepare(WIDE, text);
+            }
+            noa_gpui_platform::advance(shell, text, WIDE, 1.0);
+        }
+
+        fn tear_off_inner_window(
+            shell: &mut Shell,
+            text: &mut TextStore,
+            title: &str,
+        ) -> noa_gpui_platform::WindowRequest {
+            open_via_palette(shell, text, "Inner windows");
+            let mut stack = shell.tree().root().into_iter().collect::<Vec<_>>();
+            let mut win = None;
+            while let Some(id) = stack.pop() {
+                if shell
+                    .tree()
+                    .get::<InnerWindow>(id)
+                    .is_some_and(|w| w.title() == title)
+                {
+                    win = Some(id);
+                    break;
+                }
+                stack.extend(shell.tree().children(id));
+            }
+            let win = win.expect("inner window present");
+            let r = shell.tree().window_rect(win).unwrap();
+            let from = Point::new(r.x + 80.0, r.y + 12.0);
+            let outside = Point::new(r.x - 400.0, r.y + 12.0);
+            let button = PointerButton::Primary;
+            shell.dispatch(Event::PointerMove { pos: from }, text);
+            shell.dispatch(Event::PointerDown { pos: from, button }, text);
+            shell.dispatch(Event::PointerMove { pos: outside }, text);
+            shell.dispatch(
+                Event::PointerUp {
+                    pos: outside,
+                    button,
+                },
+                text,
+            );
+            shell.prepare(WIDE, text);
+            shell
+                .take_window_requests()
+                .pop()
+                .expect("torn-off window requested")
+        }
+
+        fn has_text_field_with(tree: &UiTree, needle: &str) -> bool {
+            let mut stack = tree.root().into_iter().collect::<Vec<_>>();
+            while let Some(id) = stack.pop() {
+                if tree
+                    .get::<TextField>(id)
+                    .is_some_and(|f| f.text().contains(needle))
+                {
+                    return true;
+                }
+                stack.extend(tree.children(id));
+            }
+            false
+        }
+
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+
+        // 1. Open a Note window, write in it, switch demos: note stays usable and intact.
+        open_via_palette(&mut shell, &mut text, "New Note Window");
+        let mut note = shell
+            .take_window_requests()
+            .pop()
+            .expect("note window requested");
+        assert!(!note.floating);
+        let note_size = Size::new(note.size.0 as f32, note.size.1 as f32);
+        note.screen.prepare(note_size, &mut text);
+        note.screen
+            .dispatch(Event::Text("my note".into()), &mut text);
+
+        // 2. Open the floating Inspector panel.
+        open_via_palette(&mut shell, &mut text, "Panel");
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Inspector Window");
+        let mut panel = shell
+            .take_window_requests()
+            .pop()
+            .expect("floating panel requested");
+        assert!(panel.floating);
+        let panel_size = Size::new(panel.size.0 as f32, panel.size.1 as f32);
+        panel.screen.prepare(panel_size, &mut text);
+
+        // 3. Tear off Window 2 and edit its TextField.
+        let mut torn = tear_off_inner_window(&mut shell, &mut text, "Window 2");
+        let torn_size = Size::new(torn.size.0 as f32, torn.size.1 as f32);
+        torn.screen.prepare(torn_size, &mut text);
+        let field = control_named(torn.screen.tree(), "Sample text");
+        torn.screen.tree_mut().set_focus(Some(field));
+        torn.screen
+            .dispatch(Event::Text("keep my edit".into()), &mut text);
+
+        // Switch the main window to Mini OS.
+        click_without_the_next_frame(&mut shell, &mut text, "Mini OS demo");
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::MiniOs));
+
+        // Note window kept its text and its Close window button still works.
+        let area = control_named(note.screen.tree(), "Note 1");
+        assert_eq!(
+            note.screen.tree().get::<TextArea>(area).unwrap().text(),
+            "my note"
+        );
+        press_as_assistive_technology(note.screen.as_mut(), &mut text, note_size, "Close window");
+        assert!(note.screen.wants_close());
+
+        // Floating panel controls still work.
+        let snap = control_named(panel.screen.tree(), "Snap to grid");
+        let before = panel.screen.tree().get::<Switch>(snap).unwrap().is_on();
+        press_as_assistive_technology(panel.screen.as_mut(), &mut text, panel_size, "Snap to grid");
+        assert_ne!(
+            panel.screen.tree().get::<Switch>(snap).unwrap().is_on(),
+            before
+        );
+
+        // Clicking "Return to Desktop" on the torn window returns to Catalog and adopts it.
+        press_as_assistive_technology(
+            torn.screen.as_mut(),
+            &mut text,
+            torn_size,
+            "Return to Desktop",
+        );
+        assert!(torn.screen.wants_close());
+        let detached = torn
+            .screen
+            .take_detached()
+            .expect("detached content returned");
+        shell.adopt(detached, &mut text);
+        assert!(shell.needs_update(WIDE));
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::Catalog));
+        assert!(
+            has_text_field_with(shell.tree(), "keep my edit"),
+            "returned inner window kept user edits"
+        );
+
+        // Closing a torn window via the OS close button while on Benchmark preserves it
+        // without yanking the user out of Benchmark, and restores it on return to Catalog.
+        let mut torn_on_close = tear_off_inner_window(&mut shell, &mut text, "Window 1");
+        let torn_close_size = Size::new(torn_on_close.size.0 as f32, torn_on_close.size.1 as f32);
+        torn_on_close.screen.prepare(torn_close_size, &mut text);
+        let field = control_named(torn_on_close.screen.tree(), "Sample text");
+        torn_on_close.screen.tree_mut().set_focus(Some(field));
+        torn_on_close
+            .screen
+            .dispatch(Event::Text("saved on close".into()), &mut text);
+
+        click_without_the_next_frame(&mut shell, &mut text, "Benchmark demo");
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::Benchmark));
+
+        torn_on_close.screen.close_requested();
+        let detached = torn_on_close
+            .screen
+            .take_detached()
+            .expect("closing torn window returns its content");
+        shell.adopt(detached, &mut text);
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(
+            shows(&shell),
+            Some(DemoScene::Benchmark),
+            "OS close does not yank the user out of Benchmark"
+        );
+
+        click_without_the_next_frame(&mut shell, &mut text, "UI Catalog demo");
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::Catalog));
+        assert!(
+            has_text_field_with(shell.tree(), "saved on close"),
+            "detached window preserved across Benchmark and adopted back into Catalog"
+        );
+    }
+
+    #[test]
+    fn a_benchmark_does_not_offer_or_allow_switching_demos_and_finishes_on_time() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let report = FrameReport {
+            backend: "Metal",
+            viewport: noa_gpui_platform::noa_gpui_render_wgpu::Viewport {
+                width: 1280,
+                height: 800,
+                scale_factor: 1.0,
+            },
+            stats: Default::default(),
+            cpu: std::time::Duration::from_millis(1),
+        };
+
+        // Benchmark scene: switcher controls are not offered while benchmarking.
+        let (mut shell, mut text) = shell_at(&["scene=ui", "bench=5"], WIDE);
+        for name in [
+            "Benchmark demo",
+            "UI Catalog demo",
+            "Mini OS demo",
+            "Demo: Benchmark",
+        ] {
+            assert!(
+                !has_control(shell.tree(), name),
+                "bench should not offer {name}"
+            );
+        }
+        #[cfg(all(feature = "native", target_os = "macos"))]
+        assert!(
+            !shell.app_menus().iter().any(|m| m.title == "Demos"),
+            "system menu bar should not offer Demos during bench"
+        );
+        for _ in 0..5 {
+            assert!(!shell.wants_close());
+            shell.before_frame(&mut text);
+            shell.prepare(WIDE, &mut text);
+            shell.frame_presented(&report);
+        }
+        assert!(shell.wants_close());
+
+        // Mini OS scene: Demos menu is not offered while benchmarking.
+        let (mut shell, mut text) = shell_at(&["scene=minios", "bench=5"], WIDE);
+        assert!(
+            !has_control(shell.tree(), "Demos"),
+            "Mini OS bench should not offer Demos menu"
+        );
+        for _ in 0..5 {
+            assert!(!shell.wants_close());
+            shell.before_frame(&mut text);
+            shell.prepare(WIDE, &mut text);
+            shell.frame_presented(&report);
+        }
+        assert!(shell.wants_close());
+
+        // Catalog scene: neither in-place switch nor Web address navigation interrupts a bench.
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = opened.clone();
+        let (shell, mut text) = shell_at(&["scene=catalog", "bench=5"], WIDE);
+        let mut shell = shell.opening_scene_addresses(move |scene| log.borrow_mut().push(scene));
+        assert!(!has_control(shell.tree(), "Mini OS demo"));
+        for _ in 0..3 {
+            shell.before_frame(&mut text);
+            shell.prepare(WIDE, &mut text);
+            shell.frame_presented(&report);
+        }
+        let command = Modifiers {
+            command: true,
+            meta: true,
+            command_is_meta: true,
+            ..Default::default()
+        };
+        for event in [
+            Event::KeyDown {
+                key: Key::Char('k'),
+                modifiers: command,
+            },
+            Event::Text("Open Mini OS".into()),
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            shell.dispatch(event, &mut text);
+            shell.prepare(WIDE, &mut text);
+        }
+        assert!(
+            opened.borrow().is_empty(),
+            "Web navigation is ignored while benchmarking"
+        );
+        // Same check for desktop in-place switching (no open_scene_address).
+        let (mut shell, mut text) = shell_at(&["scene=catalog", "bench=5"], WIDE);
+        for _ in 0..3 {
+            shell.before_frame(&mut text);
+            shell.prepare(WIDE, &mut text);
+            shell.frame_presented(&report);
+        }
+        for event in [
+            Event::KeyDown {
+                key: Key::Char('k'),
+                modifiers: command,
+            },
+            Event::Text("Open Mini OS".into()),
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            shell.dispatch(event, &mut text);
+            shell.prepare(WIDE, &mut text);
+        }
+        assert_eq!(shows(&shell), Some(DemoScene::Catalog));
+        for _ in 0..2 {
+            assert!(!shell.wants_close());
+            shell.before_frame(&mut text);
+            shell.prepare(WIDE, &mut text);
+            shell.frame_presented(&report);
+        }
+        assert!(
+            shell.wants_close(),
+            "the 5-frame benchmark finished without restarting"
+        );
     }
 }
