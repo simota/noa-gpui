@@ -124,8 +124,8 @@ pub type GuideEntry = (&'static str, &'static str);
 const LEAD_WIDTH: f32 = 720.0;
 const GUIDE_COLUMN: f32 = 260.0;
 const GUIDE_COLUMN_GAP: f32 = 24.0;
-const GUIDE_ROWS_BEFORE_THE_FIRST_CARD: usize = 7;
-const GUIDE_ROWS_BEFORE_THE_FIRST_CARD_WHEN_COMPACT: usize = 4;
+const GUIDE_ROWS_SHOWN_UNFOLDED: usize = 3;
+pub const FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW: f32 = 0.6;
 
 pub struct Section {
     pub section: WidgetId,
@@ -134,22 +134,58 @@ pub struct Section {
 }
 
 pub struct FoldingGuide {
+    section: WidgetId,
     unfolded_in: WidgetId,
     pub fold: WidgetId,
     pub entries: WidgetId,
     entry_count: usize,
     folded: bool,
+    pushed_the_first_card_too_low_in: Option<Size>,
+    left_the_first_card_in_place_in: Option<Size>,
 }
 
 impl FoldingGuide {
-    pub fn fits_before_the_first_card(&self, width: f32, compact: bool) -> bool {
-        let (columns, rows) = if compact {
-            (1, GUIDE_ROWS_BEFORE_THE_FIRST_CARD_WHEN_COMPACT)
-        } else {
-            let columns = (width + GUIDE_COLUMN_GAP) / (GUIDE_COLUMN + GUIDE_COLUMN_GAP);
-            ((columns as usize).max(1), GUIDE_ROWS_BEFORE_THE_FIRST_CARD)
+    pub fn folds_in(&self, room: Size) -> bool {
+        let columns = (room.width + GUIDE_COLUMN_GAP) / (GUIDE_COLUMN + GUIDE_COLUMN_GAP);
+        let rows_shown = (columns as usize).max(1) * GUIDE_ROWS_SHOWN_UNFOLDED;
+        let too_tall = self
+            .pushed_the_first_card_too_low_in
+            .is_some_and(|known| room.width <= known.width && room.height <= known.height);
+        self.entry_count > rows_shown || too_tall
+    }
+
+    pub fn pushes_the_first_card_too_low(
+        &mut self,
+        tree: &UiTree,
+        section_top: f32,
+        room: Size,
+    ) -> bool {
+        let fits = self
+            .left_the_first_card_in_place_in
+            .is_some_and(|known| room.width >= known.width && room.height >= known.height);
+        if self.folded || fits {
+            return false;
+        }
+        let cards = *tree
+            .children(self.section)
+            .last()
+            .expect("a section ends with its cards");
+        let (Some(section), Some(card)) = (
+            tree.window_rect(self.section),
+            tree.children(cards)
+                .first()
+                .and_then(|&c| tree.window_rect(c)),
+        ) else {
+            return false;
         };
-        self.entry_count <= columns * rows
+        let lowest = FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW * room.height;
+        let too_low = section_top + card.y - section.y > lowest;
+        if too_low {
+            self.pushed_the_first_card_too_low_in = Some(room);
+        } else {
+            self.left_the_first_card_in_place_in = Some(room);
+        }
+        too_low
     }
 }
 
@@ -186,9 +222,7 @@ pub fn section(
     );
     let lead = tree.insert(Some(text_box), Label::new(lead).wrap(true));
     fluid_width(tree, LEAD_WIDTH, lead);
-    let guide = (!guide.is_empty())
-        .then(|| guide_in(tree, text_box, guide))
-        .flatten();
+    let guide = (!guide.is_empty()).then(|| guide_in(tree, section, text_box, guide));
     // Each card is as tall as what it holds, its caption right under its example:
     // stretching the cards of a line to the tallest left short examples in large
     // empty boxes.
@@ -209,7 +243,12 @@ pub fn section(
     }
 }
 
-fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> Option<FoldingGuide> {
+fn guide_in(
+    tree: &mut UiTree,
+    section: WidgetId,
+    parent: WidgetId,
+    guide: &[GuideEntry],
+) -> FoldingGuide {
     let glyphs = tree.shortcut_glyphs();
     let unfolded_in = tree.insert(
         Some(parent),
@@ -218,12 +257,12 @@ fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> Option
             ..Default::default()
         }),
     );
-    let fold = (guide.len() > GUIDE_ROWS_BEFORE_THE_FIRST_CARD_WHEN_COMPACT).then(|| {
-        let title = format!("Guide · {} entries", guide.len());
-        let fold = tree.insert(Some(unfolded_in), DisclosureGroup::new(title));
-        tree.set_hidden(fold, true);
-        fold
-    });
+    let title = match guide.len() {
+        1 => "Guide · 1 entry".to_owned(),
+        entries => format!("Guide · {entries} entries"),
+    };
+    let fold = tree.insert(Some(unfolded_in), DisclosureGroup::new(title));
+    tree.set_hidden(fold, true);
     let entries = tree.insert(
         Some(unfolded_in),
         Container::new(Style {
@@ -274,13 +313,16 @@ fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> Option
                 .wrap(true),
         );
     }
-    fold.map(|fold| FoldingGuide {
+    FoldingGuide {
+        section,
         unfolded_in,
         fold,
         entries,
         entry_count: guide.len(),
         folded: false,
-    })
+        pushed_the_first_card_too_low_in: None,
+        left_the_first_card_in_place_in: None,
+    }
 }
 
 pub fn fold_guide(tree: &mut UiTree, guide: &mut FoldingGuide, folded: bool) {
