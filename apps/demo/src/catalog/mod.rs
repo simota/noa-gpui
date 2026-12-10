@@ -3145,6 +3145,100 @@ mod tests {
             .find(|g| catalog.tree.ancestors(g.fold).any(|a| a == section))
     }
 
+    fn first_button_in(catalog: &Catalog, title: &str) -> WidgetId {
+        let mut stack = vec![section_of(catalog, title)];
+        while let Some(id) = stack.pop() {
+            if catalog.tree.get::<Button>(id).is_some() {
+                return id;
+            }
+            stack.extend(catalog.tree.children(id).iter().rev());
+        }
+        panic!("{title} has no button");
+    }
+
+    fn sidebar_link(catalog: &Catalog, title: &str) -> Point {
+        let link = catalog
+            .tree
+            .accessibility_update(1.0)
+            .nodes
+            .iter()
+            .find(|(_, n)| {
+                n.role() == noa_gpui_core::accesskit::Role::Link && n.label() == Some(title)
+            })
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        Point::new(
+            ((link.x0 + link.x1) / 2.0) as f32,
+            ((link.y0 + link.y1) / 2.0) as f32,
+        )
+    }
+
+    fn click_sidebar_link(catalog: &mut Catalog, text: &mut TextStore, title: &str) {
+        let viewport = catalog.tree.viewport().unwrap();
+        let sidebar = catalog.tree.window_rect(catalog.sidebar).unwrap();
+        let list = catalog.tree.parent(catalog.nav).unwrap();
+        let below_the_middle = sidebar_link(catalog, title).y - sidebar.y - sidebar.height / 2.0;
+        catalog.tree.update::<ScrollView, _>(list, |s, cx| {
+            s.set_offset(cx, s.offset() + below_the_middle);
+        });
+        Screen::prepare(catalog, viewport, text);
+        let pos = sidebar_link(catalog, title);
+        assert!(
+            pos.y > sidebar.y && pos.y < sidebar.bottom(),
+            "the link to {title} is out of the sidebar's view"
+        );
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+    }
+
+    #[test]
+    fn going_to_a_section_stays_there_and_tab_goes_on_from_it_whatever_had_the_focus() {
+        type Way = fn(&mut Catalog, &mut TextStore);
+        let ways: [(&str, &str, Way); 3] = [
+            ("the palette", "Data grid", |catalog, text| {
+                choose_in_palette(catalog, text, "Data grid")
+            }),
+            ("the sidebar", "Disabled state", |catalog, text| {
+                click_sidebar_link(catalog, text, "Disabled state")
+            }),
+            ("the Go menu", "Data grid", |catalog, text| {
+                catalog.perform("Go", "Data grid", text)
+            }),
+        ];
+        for (way, destination, go) in ways {
+            let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+            let far_down = first_button_in(&catalog, "Theme");
+            catalog.tree.set_focus(Some(far_down));
+            settle(&mut catalog, &mut text, viewport);
+            let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+            let shown = catalog.tree.window_rect(far_down).unwrap();
+            assert!(
+                shown.y >= view.y && shown.bottom() <= view.bottom(),
+                "the focused button is out of view before going anywhere"
+            );
+
+            go(&mut catalog, &mut text);
+            settle(&mut catalog, &mut text, viewport);
+            let section = section_of(&catalog, destination);
+            let top = catalog.tree.window_rect(section).unwrap().y - view.y;
+            assert!(
+                (top - CONTENT_PAD).abs() < 1.0,
+                "{way}: {destination} is {top} below the top of the page's view"
+            );
+
+            let modifiers = Default::default();
+            let key = noa_gpui_core::Key::Tab;
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            settle(&mut catalog, &mut text, viewport);
+            let focused = catalog.tree.focused().unwrap();
+            assert!(
+                catalog.tree.ancestors(focused).any(|a| a == section),
+                "{way}: Tab went on from the control that had the focus, not from {destination}"
+            );
+        }
+    }
+
     #[test]
     fn every_section_opens_with_a_lead_and_shows_its_first_card_in_the_window() {
         for viewport in [
