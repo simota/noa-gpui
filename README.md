@@ -177,7 +177,7 @@ cargo test --workspace --exclude web --features demo/native,noa-gpui-render-wgpu
 ./apps/web/tests/run.sh      # Build both Web variants and run every Web e2e test on both, in headless Chromium (needs Playwright; no GPU)
 ```
 
-The Web e2e tests drive the real Web build as a user would (keys, the clipboard, the file chooser, downloads, reloads), and `render.e2e.mjs` checks that the WebGPU build draws the same pixels as the WebGL2 build. They are run by hand; they are not part of `scripts/verify.sh` or CI.
+The Web e2e tests drive the real Web build as a user would (keys, the clipboard, the file chooser, downloads, reloads, going from one demo to another with Back and Forward, an address the demo refuses), and `render.e2e.mjs` checks that the WebGPU build draws the same pixels as the WebGL2 build. They are run by hand; they are not part of `scripts/verify.sh` or CI.
 
 The `noa-gpui-render-wgpu` tests actually render offscreen on the GPU and read the pixels back to verify them (a GPU adapter is required; without one, `verify.sh` runs them on SwiftShader when Playwright's Chromium is installed, as `gpu-swiftshader`). The full output of a failed check goes to `.verify/<check-name>.log`. The command that runs only one feature's tests is in [docs/feature-map.md](docs/feature-map.md).
 
