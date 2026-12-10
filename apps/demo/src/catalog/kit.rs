@@ -231,7 +231,10 @@ pub fn section(
             ..Default::default()
         }),
     );
-    tree.insert(Some(section), Label::new(title).font_size(24.0).weight(700));
+    tree.insert(
+        Some(section),
+        Label::new(title).font_size(24.0).weight(700).wrap(true),
+    );
     let text_box = tree.insert(
         Some(section),
         Container::new(Style {
