@@ -1,6 +1,6 @@
 use noa_gpui_core::animation::{Easing, Transition};
 use noa_gpui_core::style::{
-    AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, length,
+    AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDialogRequested,
@@ -17,7 +17,8 @@ use noa_gpui_scene::{Border, BoxShadow, Color, Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::kit::{
-    DIVIDER, Kit, NavItem, NavSelected, gap, overlay_panel, row_style, swatch, window_rect,
+    DIVIDER, Kit, NavItem, NavSelected, fluid_width, gap, overlay_panel, result_label, row_style,
+    set_result, swatch, window_rect,
 };
 #[cfg(feature = "native")]
 use super::note_window::NoteWindow;
@@ -347,23 +348,33 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
 struct DisabledDemo {
     toggle: WidgetId,
     group: WidgetId,
+    save: WidgetId,
+    status: WidgetId,
     enabled: bool,
 }
 
 impl Demo for DisabledDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        if message.source != self.toggle || message.downcast_ref::<ButtonClicked>().is_none() {
+        if message.downcast_ref::<ButtonClicked>().is_none() {
+            return false;
+        }
+        if message.source == self.save {
+            set_result(cx.tree, self.status, "Status", "enabled · saved address");
+            return true;
+        }
+        if message.source != self.toggle {
             return false;
         }
         self.enabled = !self.enabled;
         cx.tree.set_enabled(self.group, self.enabled);
-        let label = if self.enabled {
-            "Disable the group"
+        let (label, status) = if self.enabled {
+            ("Disable the group", "enabled")
         } else {
-            "Enable the group"
+            ("Enable the group", "disabled")
         };
         cx.tree
             .update::<Button, _>(self.toggle, |b, cx| b.set_label(cx, label));
+        set_result(cx.tree, self.status, "Status", status);
         true
     }
 }
@@ -378,10 +389,10 @@ fn disabled(kit: &mut Kit) -> Box<dyn Demo> {
         Container::new(Style {
             flex_direction: FlexDirection::Column,
             gap: gap(0.0, 8.0),
-            padding: noa_gpui_core::style::Rect::length(12.0),
+            padding: LayoutRect::length(12.0),
             size: LayoutSize {
-                width: length(264.0),
-                height: noa_gpui_core::style::auto(),
+                width: percent(1.0),
+                height: auto(),
             },
             ..Default::default()
         })
@@ -393,11 +404,15 @@ fn disabled(kit: &mut Kit) -> Box<dyn Demo> {
     let street = kit
         .tree
         .insert(Some(group), TextField::new("Street", 240.0));
+    fluid_width(kit.tree, 240.0, street);
     kit.tree.set_accessible_label(street, "Street");
-    kit.tree.insert(Some(group), Button::new("Save address"));
+    let save = kit.tree.insert(Some(group), Button::new("Save address"));
+    let status = result_label(kit.tree, content, "Status", "enabled");
     Box::new(DisabledDemo {
         toggle,
         group,
+        save,
+        status,
         enabled: true,
     })
 }
@@ -407,6 +422,8 @@ struct OverlayDemo {
     popover_button: WidgetId,
     alert_button: WidgetId,
     choice: WidgetId,
+    popover_status: WidgetId,
+    alert_status: WidgetId,
     menu: Option<(WidgetId, Vec<WidgetId>)>,
     popover: Option<WidgetId>,
     alert: Option<(WidgetId, WidgetId)>,
@@ -422,6 +439,7 @@ impl Demo for OverlayDemo {
                 self.menu = None;
             } else if self.popover == Some(source) {
                 self.popover = None;
+                set_result(cx.tree, self.popover_status, "Last event", "closed");
             } else {
                 return false;
             }
@@ -434,11 +452,9 @@ impl Demo for OverlayDemo {
             let Some(index) = items.iter().position(|&i| i == source) else {
                 return false;
             };
-            let text = format!("Chose: {}", MENU_ITEMS[index]);
             cx.tree.close_overlay(*menu, cx.text);
             self.menu = None;
-            cx.tree
-                .update::<Label, _>(self.choice, |l, cx| l.set_text(cx, text));
+            set_result(cx.tree, self.choice, "Last event", MENU_ITEMS[index]);
             return true;
         }
         if message.downcast_ref::<ButtonClicked>().is_none() {
@@ -473,9 +489,11 @@ impl Demo for OverlayDemo {
                 Some(popover),
                 Label::new("Click outside or press Escape to close.")
                     .font_size(12.0)
-                    .color(Role::Muted),
+                    .color(Role::Muted)
+                    .wrap(true),
             );
             self.popover = Some(popover);
+            set_result(cx.tree, self.popover_status, "Last event", "opened");
         } else if source == self.alert_button && self.alert.is_none() {
             let alert = cx.tree.open_overlay(
                 overlay_panel(20.0),
@@ -488,16 +506,20 @@ impl Demo for OverlayDemo {
             );
             cx.tree.insert(
                 Some(alert),
-                Label::new("Everything below is blocked until you choose.").color(Role::Muted),
+                Label::new("Everything below is blocked until you choose.")
+                    .color(Role::Muted)
+                    .wrap(true),
             );
             let ok = cx.tree.insert(Some(alert), Button::new("OK"));
             cx.tree.set_focus(Some(ok));
             self.alert = Some((alert, ok));
+            set_result(cx.tree, self.alert_status, "Last event", "opened");
         } else if let Some((alert, ok)) = self.alert
             && source == ok
         {
             cx.tree.close_overlay(alert, cx.text);
             self.alert = None;
+            set_result(cx.tree, self.alert_status, "Last event", "OK");
         } else {
             return false;
         }
@@ -508,18 +530,20 @@ impl Demo for OverlayDemo {
 fn overlay(kit: &mut Kit) -> Box<dyn Demo> {
     let menu = kit.card("OverlayOptions::MENU · Placement::Below");
     let menu_button = kit.tree.insert(Some(menu), Button::new("Edit menu"));
-    let choice = kit
-        .tree
-        .insert(Some(menu), Label::new("Chose: —").color(Role::Muted));
+    let choice = result_label(kit.tree, menu, "Last event", "—");
     let popover = kit.card("OverlayOptions::POPOVER: outside clicks pass through");
     let popover_button = kit.tree.insert(Some(popover), Button::new("Rename…"));
+    let popover_status = result_label(kit.tree, popover, "Last event", "—");
     let alert = kit.card("OverlayOptions::MODAL · Placement::Center");
     let alert_button = kit.tree.insert(Some(alert), Button::new("Delete…"));
+    let alert_status = result_label(kit.tree, alert, "Last event", "—");
     Box::new(OverlayDemo {
         menu_button,
         popover_button,
         alert_button,
         choice,
+        popover_status,
+        alert_status,
         menu: None,
         popover: None,
         alert: None,
@@ -560,7 +584,7 @@ impl Widget for Meter {
     fn style(&self) -> Style {
         Style {
             size: LayoutSize {
-                width: length(264.0),
+                width: percent(1.0),
                 height: length(10.0),
             },
             flex_shrink: 0.0,
@@ -613,7 +637,20 @@ struct AnimationDemo {
     meter: WidgetId,
     targets: Vec<(WidgetId, f32)>,
     sweep: WidgetId,
+    status: WidgetId,
+    target_pct: u32,
     sweeping: bool,
+}
+
+impl AnimationDemo {
+    fn update_status(&self, tree: &mut UiTree) {
+        let text = if self.sweeping {
+            format!("{}% · sweeping", self.target_pct)
+        } else {
+            format!("{}%", self.target_pct)
+        };
+        set_result(tree, self.status, "Target", text);
+    }
 }
 
 impl Demo for AnimationDemo {
@@ -623,8 +660,10 @@ impl Demo for AnimationDemo {
         }
         let source = message.source;
         if let Some(&(_, target)) = self.targets.iter().find(|(id, _)| *id == source) {
+            self.target_pct = (target * 100.0).round() as u32;
             cx.tree
                 .update::<Meter, _>(self.meter, |m, cx| m.set_target(cx, target));
+            self.update_status(cx.tree);
         } else if source == self.sweep {
             self.sweeping = !self.sweeping;
             let sweeping = self.sweeping;
@@ -633,6 +672,7 @@ impl Demo for AnimationDemo {
             let label = if sweeping { "Stop sweep" } else { "Sweep" };
             cx.tree
                 .update::<Button, _>(self.sweep, |b, cx| b.set_label(cx, label));
+            self.update_status(cx.tree);
         } else {
             return false;
         }
@@ -654,23 +694,37 @@ fn animation(kit: &mut Kit) -> Box<dyn Demo> {
         .map(|(name, target)| (kit.tree.insert(Some(row), Button::new(name)), target))
         .collect();
     let sweep = kit.tree.insert(Some(row), Button::new("Sweep"));
+    let status = result_label(kit.tree, content, "Target", "20%");
     let hover = kit.card("Button hover fades in 120 ms (Event::HoverChanged)");
     kit.tree.insert(Some(hover), Button::new("Hover over me"));
     Box::new(AnimationDemo {
         meter,
         targets,
         sweep,
+        status,
+        target_pct: 20,
         sweeping: false,
     })
 }
 
 struct KeyboardDemo {
+    group_buttons: [(WidgetId, &'static str); 4],
+    group_status: WidgetId,
     counter: WidgetId,
     presses: u32,
 }
 
 impl Demo for KeyboardDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if message.downcast_ref::<ButtonClicked>().is_some()
+            && let Some(&(_, name)) = self
+                .group_buttons
+                .iter()
+                .find(|&&(id, _)| id == message.source)
+        {
+            set_result(cx.tree, self.group_status, "Last event", name);
+            return true;
+        }
         if message.source != self.counter || message.downcast_ref::<ShortcutPressed>().is_none() {
             return false;
         }
@@ -691,15 +745,18 @@ fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
         Some(group),
         Container::new(row_style(6.0)).focus_group(true),
     );
-    for name in ["Left", "Center", "Right", "Justify"] {
-        kit.tree.insert(Some(row), Button::new(name));
-    }
+    let left = kit.tree.insert(Some(row), Button::new("Left"));
+    let center = kit.tree.insert(Some(row), Button::new("Center"));
+    let right = kit.tree.insert(Some(row), Button::new("Right"));
+    let justify = kit.tree.insert(Some(row), Button::new("Justify"));
     kit.tree.insert(
         Some(group),
         Label::new("Click a button, then use the arrow keys.")
             .font_size(12.0)
-            .color(Role::Muted),
+            .color(Role::Muted)
+            .wrap(true),
     );
+    let group_status = result_label(kit.tree, group, "Last event", "—");
 
     let shortcut = kit.card(
         "UiTree::add_shortcut(Shortcut::command('j'), id): Cmd+J on Apple platforms, Ctrl+J \
@@ -707,10 +764,17 @@ fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     );
     let counter = kit.tree.insert(
         Some(shortcut),
-        Label::new("Press Cmd+J / Ctrl+J").weight(600),
+        Label::new("Press Cmd+J / Ctrl+J").weight(600).wrap(true),
     );
     kit.tree.add_shortcut(Shortcut::command('j'), counter);
     Box::new(KeyboardDemo {
+        group_buttons: [
+            (left, "Left"),
+            (center, "Center"),
+            (right, "Right"),
+            (justify, "Justify"),
+        ],
+        group_status,
         counter,
         presses: 0,
     })
@@ -721,7 +785,8 @@ fn text_editing(kit: &mut Kit) -> Box<dyn Demo> {
         "Shift+arrows, drag, double / triple click select; Cmd/Ctrl+C X V copy, cut, paste; \
          Cmd/Ctrl+Z undo, Shift+Cmd+Z redo",
     );
-    let input = kit.tree.insert(Some(field), TextField::new("", 264.0));
+    let input = kit.tree.insert(Some(field), TextField::new("", 240.0));
+    fluid_width(kit.tree, 264.0, input);
     kit.tree.set_accessible_label(input, "Sample text");
     kit.tree.update::<TextField, _>(input, |f, cx| {
         f.set_text(
@@ -732,7 +797,8 @@ fn text_editing(kit: &mut Kit) -> Box<dyn Demo> {
     let area = kit.card("TextArea: Enter for new lines, ↑ ↓ between lines; wraps and grows");
     let notes = kit
         .tree
-        .insert(Some(area), TextArea::new("Notes").width(264.0).min_lines(4));
+        .insert(Some(area), TextArea::new("Notes").min_lines(4));
+    fluid_width(kit.tree, 264.0, notes);
     kit.tree.set_accessible_label(notes, "Notes");
     kit.tree.update::<TextArea, _>(notes, |a, cx| {
         a.set_text(
@@ -782,15 +848,15 @@ impl Widget for DragRow {
 
     fn style(&self) -> Style {
         Style {
-            padding: noa_gpui_core::style::Rect {
+            padding: LayoutRect {
                 left: length(30.0),
                 right: length(12.0),
                 top: length(8.0),
                 bottom: length(8.0),
             },
             size: LayoutSize {
-                width: length(264.0),
-                height: noa_gpui_core::style::auto(),
+                width: percent(1.0),
+                height: auto(),
             },
             flex_shrink: 0.0,
             ..Default::default()
@@ -913,7 +979,8 @@ impl Widget for DragRow {
 }
 
 struct DragDemo {
-    rows: Vec<WidgetId>,
+    rows: Vec<(WidgetId, &'static str)>,
+    list_status: WidgetId,
     zone: WidgetId,
     dropped: WidgetId,
     /// Files are being chosen for the drop zone.
@@ -938,7 +1005,10 @@ impl DragDemo {
 impl Demo for DragDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if let Some(RowDropped { dragged, before }) = message.downcast_ref::<RowDropped>() {
-            if !self.rows.contains(&message.source) || !self.rows.contains(dragged) {
+            let Some(&(_, dragged_name)) = self.rows.iter().find(|&&(id, _)| id == *dragged) else {
+                return false;
+            };
+            if !self.rows.iter().any(|&(id, _)| id == message.source) {
                 return false;
             }
             let Some(parent) = cx.tree.parent(message.source) else {
@@ -955,6 +1025,12 @@ impl Demo for DragDemo {
                 index -= 1;
             }
             cx.tree.move_child(*dragged, index);
+            set_result(
+                cx.tree,
+                self.list_status,
+                "Last event",
+                format!("moved {dragged_name} to row {}", index + 1),
+            );
             return true;
         }
         if message.source != self.zone {
@@ -1007,13 +1083,18 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
         Container::new(Style {
             flex_direction: FlexDirection::Column,
             gap: gap(0.0, 6.0),
+            size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
+            },
             ..Default::default()
         }),
     );
     let rows = ["Inbox", "Drafts", "Sent", "Archive", "Trash"]
         .iter()
-        .map(|name| kit.tree.insert(Some(column), DragRow::new(name)))
+        .map(|&name| (kit.tree.insert(Some(column), DragRow::new(name)), name))
         .collect();
+    let list_status = result_label(kit.tree, list, "Last event", "—");
 
     let files =
         kit.card("FileDropZone::new().extensions([\"png\", \"jpg\"]) (dropping: desktop only)");
@@ -1022,16 +1103,19 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
         FileDropZone::new()
             .title("Drop images here")
             .extensions(["png", "jpg", "jpeg", "gif"])
-            .width(264.0),
+            .width(240.0),
     );
+    fluid_width(kit.tree, 264.0, zone);
     let dropped = kit.tree.insert(
         Some(files),
         Label::new("Drop images on the box above, or click it to choose them")
+            .font_size(12.0)
             .color(Role::Muted)
             .wrap(true),
     );
     Box::new(DragDemo {
         rows,
+        list_status,
         zone,
         dropped,
         choosing: false,
@@ -1108,9 +1192,7 @@ fn windows(kit: &mut Kit) -> Box<dyn Demo> {
     {
         let alert = kit.card("AlertRequest: the OS's own alert (NSAlert on macOS)");
         let ask = kit.tree.insert(Some(alert), Button::new("Delete note…"));
-        let answer = kit
-            .tree
-            .insert(Some(alert), Label::new("Not asked yet").color(Role::Muted));
+        let answer = result_label(kit.tree, alert, "Answered", "—");
         Box::new(WindowsDemo {
             open,
             opened: 0,
@@ -1126,7 +1208,8 @@ fn windows(kit: &mut Kit) -> Box<dyn Demo> {
             Some(content),
             Label::new("The Web build draws into a single canvas.")
                 .font_size(12.0)
-                .color(Role::Muted),
+                .color(Role::Muted)
+                .wrap(true),
         );
         Box::new(WindowsDemo {})
     }
@@ -1385,5 +1468,68 @@ mod tests {
         catalog.after_input();
         assert!(catalog.tree.get::<Button>(metro_btn).unwrap().is_selected());
         assert!(!catalog.tree.get::<Button>(noa).unwrap().is_selected());
+    }
+
+    #[test]
+    fn foundation_cards_fit_at_320px_and_label_readouts() {
+        let (mut catalog, mut text, _) = make_catalog();
+        let narrow = Size::new(320.0, 640.0);
+        Screen::prepare(&mut catalog, narrow, &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+
+        // Every Foundation card respects the 16 px right page margin at 320px, and
+        // non-scrolling cards keep every child inside card inner width.
+        for (idx, (spec, &section)) in SECTIONS.iter().zip(&sections).enumerate() {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let cr = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    cr.right() <= view.right() - 16.0 + 0.5,
+                    "{}: card ends at {:.1}, eating right page margin (expected <= {:.1})",
+                    spec.title,
+                    cr.right(),
+                    view.right() - 16.0
+                );
+                if idx == 3 {
+                    continue;
+                }
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let r = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        r.right() <= cr.right() - 16.0 + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card inner {:.1}",
+                        spec.title,
+                        r.right(),
+                        cr.right() - 16.0
+                    );
+                    walk.extend_from_slice(catalog.tree.children(id));
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            labels.iter().any(|t| t == "Answered: —"),
+            "Windows OS alert card should use Answered: —"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Target: 20%"),
+            "Animation card should report its target"
+        );
     }
 }
