@@ -1654,6 +1654,128 @@ mod tests {
     }
 
     #[test]
+    fn the_files_table_filters_by_kind_and_its_status_counts_the_rows_shown() {
+        use noa_gpui_core::widgets::{Label, TableView};
+        use noa_gpui_core::{Key, Modifiers, PointerButton, ViewState};
+        let build = || {
+            let mut next = 0;
+            let assets = Assets::generate(|_, _, _| {
+                next += 1;
+                ImageId(next)
+            });
+            Catalog::new(&assets)
+        };
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let viewport = Size::new(1280.0, 800.0);
+        let find = |catalog: &Catalog| {
+            let mut ids = vec![catalog.tree.root().unwrap()];
+            let (mut files, mut labels) = (None, Vec::new());
+            while let Some(id) = ids.pop() {
+                if catalog.tree.accessible_label(id) == Some("Files") {
+                    files = Some(id);
+                }
+                if catalog.tree.get::<Label>(id).is_some() {
+                    labels.push(id);
+                }
+                ids.extend_from_slice(catalog.tree.children(id));
+            }
+            (files.expect("the files table"), labels)
+        };
+        let says = |catalog: &Catalog, labels: &[WidgetId], status: &str| {
+            labels.iter().any(|&l| {
+                catalog
+                    .tree
+                    .get::<Label>(l)
+                    .is_some_and(|l| l.text() == status)
+            })
+        };
+        let mut catalog = build();
+        catalog.tree.prepare(viewport, &mut text);
+        let index = catalog.section_index("Table view").unwrap();
+        catalog.scroll_to(index);
+        catalog.tree.prepare(viewport, &mut text);
+        let (files, labels) = find(&catalog);
+        let r = catalog.tree.window_rect(files).unwrap();
+        let send = |catalog: &mut Catalog, text: &mut TextStore, event: Event| {
+            catalog.dispatch(event, text);
+            catalog.tree.prepare(viewport, text);
+        };
+        let key = |catalog: &mut Catalog, text: &mut TextStore, key: Key| {
+            let modifiers = Modifiers::default();
+            catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+            catalog.tree.prepare(viewport, text);
+        };
+        // Right-click Kind's header (Name is 200 wide, Size 120) and filter by values.
+        let kind = Point::new(r.x + 1.0 + 330.0, r.y + 14.0);
+        let button = PointerButton::Secondary;
+        send(
+            &mut catalog,
+            &mut text,
+            Event::PointerDown { pos: kind, button },
+        );
+        send(
+            &mut catalog,
+            &mut text,
+            Event::PointerUp { pos: kind, button },
+        );
+        send(&mut catalog, &mut text, Event::Text("f".into()));
+        key(&mut catalog, &mut text, Key::Enter);
+
+        // Search for Archive, uncheck what is listed, and apply.
+        send(&mut catalog, &mut text, Event::Text("arch".into()));
+        key(&mut catalog, &mut text, Key::ArrowDown);
+        key(&mut catalog, &mut text, Key::Space);
+        key(&mut catalog, &mut text, Key::Enter);
+        let table = catalog.tree.get::<TableView>(files).unwrap();
+        assert_eq!(table.matching_row_count(), 80_000);
+        let hidden: Vec<&str> = table
+            .hidden_values(2)
+            .unwrap()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(hidden, ["Archive"]);
+        assert!(
+            says(
+                &catalog,
+                &labels,
+                "80000 of 100000 rows · 0 selected · filtered by Kind"
+            ),
+            "the status counts the rows shown"
+        );
+
+        // The filter comes back with the view state, and the status follows it.
+        let state = ViewState::parse(&catalog.tree.view_state().to_text());
+        assert!(
+            state
+                .get("catalog.files")
+                .is_some_and(|s| s.contains("hide2:Archive")),
+            "{state:?}"
+        );
+        let mut next = build();
+        next.tree.restore_view_state(state);
+        next.tree.prepare(viewport, &mut text);
+        let (files, labels) = find(&next);
+        let table = next.tree.get::<TableView>(files).unwrap();
+        assert_eq!(table.matching_row_count(), 80_000);
+        send(
+            &mut next,
+            &mut text,
+            Event::PointerMove {
+                pos: Point::new(5.0, 5.0),
+            },
+        );
+        assert!(says(
+            &next,
+            &labels,
+            "80000 of 100000 rows · 0 selected · filtered by Kind"
+        ));
+    }
+
+    #[test]
     fn the_catalog_reopens_at_the_section_and_sort_it_was_left_with() {
         use noa_gpui_core::ViewState;
         use noa_gpui_core::widgets::{ScrollView, TableView};
