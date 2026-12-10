@@ -950,6 +950,17 @@ fn disclosure_groups_show_their_content_when_expanded() {
     h.tree.set_focus(Some(group));
     h.key(Key::ArrowLeft);
     assert!(h.tree.is_hidden(content));
+    h.messages();
+    for (key, shown) in [
+        (Key::Enter, true),
+        (Key::Enter, false),
+        (Key::Space, true),
+        (Key::Space, false),
+    ] {
+        h.key(key);
+        assert_eq!(!h.tree.is_hidden(content), shown, "{key:?}");
+        assert_eq!(values::<Toggled>(&h.messages()), [Toggled(shown)]);
+    }
 }
 
 fn scroller(h: &mut Harness, style: ScrollerStyle, horizontal: bool) -> (WidgetId, WidgetId) {

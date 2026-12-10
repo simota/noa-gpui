@@ -14,69 +14,109 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 8] = [
     SectionSpec {
         title: "Alert",
-        description: "A message, details, an icon and buttons. The first button is the \
-                      default (Return), Cancel answers Escape and ⌘-period, and Tab reaches \
-                      every button and the \"do not show again\" checkbox. Shown in the \
-                      middle of the window, or as a sheet. Nothing below it takes input until \
-                      it is answered.",
+        lead: "A message, details, an icon and buttons, shown in the middle of the window or as a \
+               sheet. Nothing below it takes input until it is answered.",
+        guide: &[
+            ("[Return]", "Presses the first button, the default."),
+            ("[Escape] or [Cmd+.]", "Answers Cancel."),
+            (
+                "[Tab]",
+                "Reaches every button and the \"do not show again\" checkbox.",
+            ),
+        ],
         build: alert,
     },
     SectionSpec {
         title: "Sheet",
-        description: "A modal panel hanging from the top of the content area, sliding down \
-                      and back up. It blocks the window until finished or cancelled; its own \
-                      controls work as usual.",
+        lead: "A modal panel hanging from the top of the content area, sliding down and back up. \
+               It blocks the window until finished or cancelled; its own controls work as usual.",
+        guide: &[],
         build: sheet,
     },
     SectionSpec {
         title: "Drawer",
-        description: "A sheet that slides in from an edge of the window instead and runs its \
-                      whole length below the header, following the window as it is resized. \
-                      Like a sheet it blocks the window until it is closed: Done or Escape.",
+        lead: "A sheet that slides in from an edge of the window instead and runs its whole \
+               length below the header, following the window as it is resized. Like a sheet it \
+               blocks the window until it is closed.",
+        guide: &[("Done or [Escape]", "Closes it.")],
         build: drawer,
     },
     SectionSpec {
         title: "Popover",
-        description: "A bubble with an arrow pointing at what it is about. It goes on the side \
-                      asked for, or the opposite side when there is no room. A click outside \
-                      or Escape closes it, and that click still reaches what was clicked.",
+        lead: "A bubble with an arrow pointing at what it is about. It goes on the side asked \
+               for, or the opposite side when there is no room.",
+        guide: &[(
+            "A click outside or [Escape]",
+            "Closes it; the click still reaches what was clicked.",
+        )],
         build: popover,
     },
     SectionSpec {
         title: "Tooltip",
-        description: "Rest the pointer on a control for a moment to see its help text. Moving \
-                      to the next control right after shows its tooltip at once; a click, a \
-                      key or scrolling hides it. Screen readers get the text as the control's \
-                      description.",
+        lead: "A control's help text, shown beside it. Screen readers get the text as the \
+               control's description.",
+        guide: &[
+            (
+                "Rest the pointer on a control for a moment",
+                "Shows its help text.",
+            ),
+            (
+                "Move to the next control right after",
+                "Shows its tooltip at once.",
+            ),
+            ("A click, a key or scrolling", "Hides it."),
+        ],
         build: tooltip,
     },
     SectionSpec {
         title: "Panel",
-        description: "Floating utility panels and inspectors that do not block the window: drag \
-                      them by the title bar, close them with the button on the left. The HUD \
-                      style is dark and translucent in either appearance. On the desktop an \
-                      inspector can also be its own window that stays above the others.",
+        lead: "Floating utility panels and inspectors that do not block the window. The HUD style \
+               is dark and translucent in either appearance.",
+        guide: &[
+            ("Drag the title bar", "Moves the panel."),
+            ("The button on the left", "Closes it."),
+            (
+                "On the desktop",
+                "An inspector can also be its own window that stays above the others.",
+            ),
+        ],
         build: panel,
     },
     SectionSpec {
         title: "Standard panels",
-        description: "Open and save use the operating system's own panels (NSOpenPanel / \
-                      NSSavePanel on macOS), so they know the user's files and places; the \
-                      Web build has no access to them. The color and font panels are drawn by \
-                      the framework, the same on every platform.",
+        lead: "Open and save use the operating system's own panels (NSOpenPanel / NSSavePanel on \
+               macOS), so they know the user's files and places; the Web build has no access to \
+               them. The color and font panels are drawn by the framework, the same on every \
+               platform.",
+        guide: &[],
         build: standard_panels,
     },
     SectionSpec {
         title: "Inner windows",
-        description: "Windows inside the window, managed like an operating system's: drag a \
-                      title bar to move (edges snap to the desktop and to other windows; the \
-                      left, right and top edges offer a half or the whole desktop), drag an \
-                      edge or corner to resize, click to bring forward, double-click the title \
-                      bar or use the green button to zoom, the yellow one to send a window to \
-                      the dock. ⌘` cycles, ⌘W closes, Tab stays inside the window and \
-                      Ctrl+Tab leaves it. A sheet \
-                      blocks only its own window. On the desktop, dropping a window outside \
-                      the area moves it to its own OS window.",
+        lead: "Windows inside the window, managed like an operating system's. A sheet blocks only \
+               its own window.",
+        guide: &[
+            (
+                "Drag a title bar",
+                "Moves the window: edges snap to the desktop and to other windows, and the left, \
+                 right and top edges offer a half or the whole desktop.",
+            ),
+            ("Drag an edge or corner", "Resizes it."),
+            ("Click", "Brings it forward."),
+            (
+                "Double-click the title bar, or the green button",
+                "Zooms it.",
+            ),
+            ("The yellow button", "Sends the window to the dock."),
+            ("[Cmd+`]", "Cycles through the windows."),
+            ("[Cmd+W]", "Closes the window."),
+            ("[Tab]", "Stays inside the window."),
+            ("[Ctrl+Tab]", "Leaves it."),
+            (
+                "Drop a window outside the area",
+                "On the desktop, moves it to its own OS window.",
+            ),
+        ],
         build: inner_windows,
     },
 ];

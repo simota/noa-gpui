@@ -15,55 +15,76 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 7] = [
     SectionSpec {
         title: "Toast",
-        description: "Short notices stacked in a corner of the window that hide themselves \
-                      after a few seconds, or stay until closed. One can carry an action such \
-                      as Undo. While the pointer rests on a toast it stays; waiting draws no \
-                      frames, so the app idles at 0 FPS.",
+        lead: "Short notices stacked in a corner of the window that hide themselves after a few \
+               seconds, or stay until closed. One can carry an action such as Undo.",
+        guide: &[
+            ("Rest the pointer on a toast", "It stays."),
+            ("Waiting", "Draws no frames, so the app idles at 0 FPS."),
+        ],
         build: toasts,
     },
     SectionSpec {
         title: "Notification banner",
-        description: "A notice set into the layout, as wide as its container: information, \
-                      success, a warning or an error, with an optional action and an × that \
-                      removes it. Focused, Return runs the action and Escape closes it.",
+        lead: "A notice set into the layout, as wide as its container: information, success, a \
+               warning or an error, with an optional action and an × that removes it.",
+        guide: &[
+            ("Focused: [Return]", "Runs the action."),
+            ("Focused: [Escape]", "Closes it."),
+        ],
         build: banners,
     },
     SectionSpec {
         title: "Badge and tag",
-        description: "Badges put a count, short text or a dot on the corner of an icon; counts \
-                      above 99 show as 99+, and zero hides the badge. Tags name a status or \
-                      category in the color of its tone; removable ones take focus and go away \
-                      with their × or Backspace.",
+        lead: "Badges put a count, short text or a dot on the corner of an icon; counts above 99 \
+               show as 99+, and zero hides the badge. Tags name a status or category in the \
+               color of its tone.",
+        guide: &[(
+            "× or [Backspace] on a removable tag",
+            "Removes it; removable tags take focus.",
+        )],
         build: badges,
     },
     SectionSpec {
         title: "Keycaps",
-        description: "Keys drawn as keycaps, one per key, for shortcuts in help text and \
-                      command palettes. A shortcut is written as in the platform's menus: \
-                      glyphs on a Mac, names elsewhere.",
+        lead: "Keys drawn as keycaps, one per key, for shortcuts in help text and command \
+               palettes. A shortcut is written as in the platform's menus: glyphs on a Mac, \
+               names elsewhere.",
+        guide: &[],
         build: keycaps,
     },
     SectionSpec {
         title: "Skeleton",
-        description: "Gray placeholders in the shape of content that is still loading, with a \
-                      shimmer passing over them (circles pulse). Like the progress indicators \
-                      they draw frames only while animating and on screen.",
+        lead: "Gray placeholders in the shape of content that is still loading, with a shimmer \
+               passing over them (circles pulse). Like the progress indicators they draw frames \
+               only while animating and on screen.",
+        guide: &[],
         build: skeletons,
     },
     SectionSpec {
         title: "Hover card",
-        description: "Rest the pointer on the name: after half a second a card shows below it. \
-                      It stays while the pointer is on the name or the card, so its button can \
-                      be clicked, and hides shortly after the pointer leaves both, on a click \
-                      elsewhere, on scrolling and on Escape.",
+        lead: "A card that shows below what the pointer rests on.",
+        guide: &[
+            (
+                "Rest the pointer on the name",
+                "After half a second a card shows below it.",
+            ),
+            (
+                "Keep the pointer on the name or the card",
+                "The card stays, so its button can be clicked.",
+            ),
+            (
+                "Leave both, click elsewhere, scroll or [Escape]",
+                "The card hides (shortly after the pointer leaves both).",
+            ),
+        ],
         build: hover_card,
     },
     SectionSpec {
         title: "Empty state and status bar",
-        description: "What a view shows when it has nothing to show — a title, an explanation \
-                      and the action that fills it — and a strip along the bottom of a window \
-                      with items at both ends. Both are arrangements of labels, buttons and \
-                      containers.",
+        lead: "What a view shows when it has nothing to show — a title, an explanation and the \
+               action that fills it — and a strip along the bottom of a window with items at \
+               both ends. Both are arrangements of labels, buttons and containers.",
+        guide: &[],
         build: empty_and_status,
     },
 ];

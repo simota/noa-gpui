@@ -13,37 +13,62 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 5] = [
     SectionSpec {
         title: "Slider",
-        description: "Horizontal, vertical and circular sliders, with tick marks the value can \
-                      be restricted to. Press to jump, then drag; arrows step, Page Up / Down \
-                      move a tenth, Home / End go to the ends. Emits ValueChanged.",
+        lead: "Horizontal, vertical and circular sliders, with tick marks the value can be \
+               restricted to.",
+        guide: &[
+            (
+                "Press, then drag",
+                "Jumps to the press, then follows the drag.",
+            ),
+            ("[Left] [Right] [Up] [Down]", "Step the value."),
+            ("[PageUp] / [PageDown]", "Move a tenth."),
+            ("[Home] / [End]", "Go to the ends."),
+            ("Emits", "ValueChanged."),
+        ],
         build: sliders,
     },
     SectionSpec {
         title: "Stepper",
-        description: "Up and down arrows that change a number by an increment; hold an arrow \
-                      to repeat. Paired with a text field it makes a number field. Emits \
-                      ValueChanged.",
+        lead: "Up and down arrows that change a number by an increment. Paired with a text field \
+               it makes a number field.",
+        guide: &[("Hold an arrow", "Repeats."), ("Emits", "ValueChanged.")],
         build: steppers,
     },
     SectionSpec {
         title: "Color well",
-        description: "A swatch that opens a color picker in a popover; changes apply at once. \
-                      The picker also works on its own: drag the field and hue bar, click a \
-                      swatch, or use the arrows and Page Up / Down. Emits ColorChanged.",
+        lead: "A swatch that opens a color picker in a popover; changes apply at once. The picker \
+               also works on its own.",
+        guide: &[
+            (
+                "In the picker: drag the field and hue bar, click a swatch, or [Left] [Right] \
+                 [Up] [Down] and [PageUp] / [PageDown]",
+                "Changes the color.",
+            ),
+            ("Emits", "ColorChanged."),
+        ],
         build: colors,
     },
     SectionSpec {
         title: "Date picker",
-        description: "Text fields (click a field or use Left / Right, then Up / Down or type \
-                      digits), with an optional stepper or calendar popover, or a graphical \
-                      calendar and clock. Values stay inside the range. Emits DateChanged.",
+        lead: "Text fields with an optional stepper or calendar popover, or a graphical calendar \
+               and clock. Values stay inside the range.",
+        guide: &[
+            (
+                "Click a field, or [Left] / [Right]",
+                "Chooses a field of the date.",
+            ),
+            ("[Up] / [Down] or type digits", "Changes the field."),
+            ("Emits", "DateChanged."),
+        ],
         build: dates,
     },
     SectionSpec {
         title: "Path control",
-        description: "The components of a path, each clickable, or a pop-up listing them. \
-                      Here choosing a component shortens the path to it. Emits \
-                      PathItemClicked.",
+        lead: "The components of a path, each clickable, or a pop-up listing them.",
+        guide: &[
+            ("Choose a component", "Here it shortens the path to it."),
+            ("Emits", "PathItemClicked."),
+        ],
         build: paths,
     },
 ];

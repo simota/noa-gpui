@@ -28,70 +28,93 @@ use noa_gpui_platform::WindowRequest;
 pub const SECTIONS: [SectionSpec; 9] = [
     SectionSpec {
         title: "Theme",
-        description: "Widgets take colors by role (Role::Text, Role::Accent, …) or as fixed \
-                      colors, and round corners through Theme::corner. UiTree::set_theme \
-                      switches the design (Flat + Vibrancy, Big Sur, Liquid Glass, Aero, Metro, \
-                      Fluent 2, Noa), light / \
-                      dark and the accent, and repaints everything. System follows the OS \
-                      appearance. Increase contrast draws control borders at 3:1 or more; \
-                      reduce motion makes transitions jump to their end.",
+        lead: "Widgets take colors by role (Role::Text, Role::Accent, …) or as fixed colors, and \
+               round corners through Theme::corner. UiTree::set_theme switches the design, light \
+               / dark and the accent, and repaints everything.",
+        guide: &[
+            (
+                "Design",
+                "Flat + Vibrancy, Big Sur, Liquid Glass, Aero, Metro, Fluent 2 or Noa.",
+            ),
+            ("System", "Follows the OS appearance."),
+            ("Increase contrast", "Draws control borders at 3:1 or more."),
+            ("Reduce motion", "Makes transitions jump to their end."),
+        ],
         build: theme,
     },
     SectionSpec {
         title: "Disabled state",
-        description: "UiTree::set_enabled(id, false) disables a whole subtree: it draws \
-                      dimmed, ignores the pointer, and drops out of Tab order. A focused \
-                      widget loses focus when it is disabled.",
+        lead: "UiTree::set_enabled(id, false) disables a whole subtree: it draws dimmed, ignores \
+               the pointer, and drops out of Tab order. A focused widget loses focus when it is \
+               disabled.",
+        guide: &[],
         build: disabled,
     },
     SectionSpec {
         title: "Overlay",
-        description: "UiTree::open_overlay adds a separate root drawn above the main tree and \
-                      hit-tested first. It sizes to its content and is placed next to an \
-                      anchor, flipping to stay in the window. Menus and popovers close on an \
-                      outside click or Escape; modal overlays block everything below.",
+        lead: "UiTree::open_overlay adds a separate root drawn above the main tree and hit-tested \
+               first. It sizes to its content and is placed next to an anchor, flipping to stay \
+               in the window.",
+        guide: &[
+            ("An outside click or [Escape]", "Closes menus and popovers."),
+            ("Modal overlays", "Block everything below."),
+        ],
         build: overlay,
     },
     SectionSpec {
         title: "Shadows",
-        description: "PaintCx::box_shadow draws a box's soft shadow as CSS and gpui describe \
-                      one: color, offset, blur radius and spread. The quad shader blurs the \
-                      rounded rectangle with a Gaussian in closed form, so it costs one quad.",
+        lead: "PaintCx::box_shadow draws a box's soft shadow as CSS and gpui describe one: color, \
+               offset, blur radius and spread. The quad shader blurs the rounded rectangle with \
+               a Gaussian in closed form, so it costs one quad.",
+        guide: &[],
         build: shadows,
     },
     SectionSpec {
         title: "Animation",
-        description: "A widget asks for frames with request_animation_frame and gets \
-                      Event::AnimationFrame until it stops asking; with nothing animating the \
-                      app draws nothing. Transition interpolates values with easing.",
+        lead: "A widget asks for frames with request_animation_frame and gets \
+               Event::AnimationFrame until it stops asking; with nothing animating the app draws \
+               nothing. Transition interpolates values with easing.",
+        guide: &[],
         build: animation,
     },
     SectionSpec {
         title: "Keyboard",
-        description: "Arrow keys move focus inside a focus group (radio buttons, segments, \
-                      toolbars), which Tab treats as a single stop. Shortcuts registered on the \
-                      tree fire when the focused widget does not handle the key.",
+        lead: "Focus groups (radio buttons, segments, toolbars) and shortcuts registered on the \
+               tree.",
+        guide: &[
+            (
+                "[Left] [Right] [Up] [Down]",
+                "Move focus inside a focus group.",
+            ),
+            ("[Tab]", "Treats a focus group as a single stop."),
+            (
+                "Shortcuts registered on the tree",
+                "Fire when the focused widget does not handle the key.",
+            ),
+        ],
         build: keyboard,
     },
     SectionSpec {
         title: "Text editing",
-        description: "TextEditor is the editing model behind TextField and TextArea: \
-                      grapheme-safe selection, word and line movement, undo / redo with typing \
-                      grouped into steps, and the clipboard (the OS clipboard on desktop, an \
-                      in-app one on the Web).",
+        lead: "TextEditor is the editing model behind TextField and TextArea: grapheme-safe \
+               selection, word and line movement, undo / redo with typing grouped into steps, \
+               and the clipboard (the OS clipboard on desktop, an in-app one on the Web).",
+        guide: &[],
         build: text_editing,
     },
     SectionSpec {
         title: "Drag and drop",
-        description: "A widget starts a drag with start_drag; widgets under the pointer get \
-                      DragOver and accept with accept_drop; the target gets Drop and the \
-                      source DragEnd. Files dragged in from the OS arrive the same way.",
+        lead: "A widget starts a drag with start_drag; widgets under the pointer get DragOver and \
+               accept with accept_drop; the target gets Drop and the source DragEnd. Files \
+               dragged in from the OS arrive the same way.",
+        guide: &[],
         build: drag_and_drop,
     },
     SectionSpec {
         title: "Windows",
-        description: "A screen asks the app for more windows. Each window keeps its own focus, \
-                      IME and theme; the GPU device and the fonts are shared.",
+        lead: "A screen asks the app for more windows. Each window keeps its own focus, IME and \
+               theme; the GPU device and the fonts are shared.",
+        guide: &[],
         build: windows,
     },
 ];

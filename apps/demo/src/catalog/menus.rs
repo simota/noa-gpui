@@ -12,34 +12,62 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 4] = [
     SectionSpec {
         title: "Context menu",
-        description: "Right-click (or Ctrl-click on a Mac) the box, or focus the field and \
-                      press Shift+F10 or the context menu key. Items can have checkmarks, \
-                      shortcuts, submenus and be disabled. Hover or Right opens a submenu, \
-                      Left closes it, typing jumps to an item, Escape closes every level.",
+        lead: "A menu for the box or the field it is opened on. Items can have checkmarks, \
+               shortcuts, submenus and be disabled.",
+        guide: &[
+            (
+                "Right-click the box, or [Ctrl] click on a Mac",
+                "Opens its menu.",
+            ),
+            (
+                "Focus the field, then [Shift+F10] or the context menu key",
+                "Opens its menu from the keyboard.",
+            ),
+            ("Hover or [Right]", "Opens a submenu."),
+            ("[Left]", "Closes it."),
+            ("Type", "Jumps to an item."),
+            ("[Escape]", "Closes every level."),
+        ],
         build: context_menu,
     },
     SectionSpec {
         title: "Menu bar",
-        description: "The application's menus (File, View, Go, Help). On macOS the desktop \
-                      app gives them to the system menu bar, since the global menu bar cannot \
-                      be drawn by the app; on Windows, Linux and the Web they are drawn in the \
-                      window, at the top of this catalog. The bar below is a second, \
-                      self-contained one: click a title, hover across titles, use Left / Right \
-                      inside a menu, or press an item's shortcut.",
+        lead: "The application's menus (File, View, Go, Help). The bar below is a second, \
+               self-contained one.",
+        guide: &[
+            (
+                "On macOS",
+                "The desktop app gives the menus to the system menu bar, since the global menu \
+                 bar cannot be drawn by the app.",
+            ),
+            (
+                "On Windows, Linux and the Web",
+                "They are drawn in the window, at the top of this catalog.",
+            ),
+            ("Click a title", "Opens its menu."),
+            (
+                "Hover across titles, or [Left] / [Right] inside a menu",
+                "Moves to the next menu.",
+            ),
+            ("Press an item's shortcut", "Chooses the item."),
+        ],
         build: menu_bar,
     },
     SectionSpec {
         title: "Toolbar",
-        description: "Buttons with built-in symbols, spaces, a flexible space, a separator and \
-                      a search field. When the window is too narrow, the search field shrinks \
-                      first, then items move into the » menu from the right.",
+        lead: "Buttons with built-in symbols, spaces, a flexible space, a separator and a search \
+               field.",
+        guide: &[(
+            "Narrow the window",
+            "The search field shrinks first, then items move into the » menu from the right.",
+        )],
         build: toolbar,
     },
     SectionSpec {
         title: "Menu bar extra",
-        description: "An icon in the macOS menu bar (a tray icon on Windows) with its own menu. \
-                      It needs the operating system, so it exists only in the desktop app on \
-                      macOS and Windows; the switch below shows or hides it.",
+        lead: "An icon in the macOS menu bar (a tray icon on Windows) with its own menu. It needs \
+               the operating system, so it exists only in the desktop app on macOS and Windows.",
+        guide: &[("The switch below", "Shows or hides it.")],
         build: menu_bar_extra,
     },
 ];

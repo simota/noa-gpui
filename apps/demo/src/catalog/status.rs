@@ -12,38 +12,49 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 5] = [
     SectionSpec {
         title: "Progress bar",
-        description: "Determinate (the fraction done) or indeterminate (a sweeping highlight \
-                      while busy). The busy animation draws frames only while it runs and is \
-                      on screen: scrolled away or stopped, the app idles at 0 FPS.",
+        lead: "Determinate (the fraction done) or indeterminate (a sweeping highlight while \
+               busy). The busy animation draws frames only while it runs and is on screen: \
+               scrolled away or stopped, the app idles at 0 FPS.",
+        guide: &[],
         build: progress_bars,
     },
     SectionSpec {
         title: "Spinner",
-        description: "Indeterminate spokes that turn while busy, or a determinate ring. \
-                      Like the bar, it animates only while running and visible.",
+        lead: "Indeterminate spokes that turn while busy, or a determinate ring. Like the bar, it \
+               animates only while running and visible.",
+        guide: &[],
         build: spinners,
     },
     SectionSpec {
         title: "Level indicator",
-        description: "Continuous or discrete capacity (green, then yellow and red at the \
-                      warning and critical levels), a star rating and relevancy. Editable \
-                      ones take clicks, drags and arrow keys and emit ValueChanged.",
+        lead: "Continuous or discrete capacity (green, then yellow and red at the warning and \
+               critical levels), a star rating and relevancy.",
+        guide: &[
+            (
+                "Click, drag or [Left] [Right] [Up] [Down] on an editable one",
+                "Sets its value.",
+            ),
+            ("Emits", "ValueChanged, from editable ones."),
+        ],
         build: levels,
     },
     SectionSpec {
         title: "Image view",
-        description: "A GPU texture in a fixed box: stretched, fitted, filled (cropped) or \
-                      at its own size, with an optional photo, bezel or groove frame. These \
-                      images are generated at startup, so the demo ships no image files.",
+        lead: "A GPU texture in a fixed box: stretched, fitted, filled (cropped) or at its own \
+               size, with an optional photo, bezel or groove frame. These images are generated \
+               at startup, so the demo ships no image files.",
+        guide: &[],
         build: image,
     },
     SectionSpec {
         title: "Vector icon",
-        description: "Icons from SVG path data or small SVG files, as icon sets ship them: \
-                      stroked outlines and filled glyphs, drawn sharp at any size in one \
-                      color from the theme (dimmed when disabled). Buttons, toolbar items, \
-                      sidebar rows and alerts take them as well as images. Each size is \
-                      rasterized once and cached on the GPU.",
+        lead: "Icons from SVG path data or small SVG files, as icon sets ship them: stroked \
+               outlines and filled glyphs, drawn sharp at any size in one color from the theme \
+               (dimmed when disabled). Each size is rasterized once and cached on the GPU.",
+        guide: &[(
+            "Taken by",
+            "Buttons, toolbar items, sidebar rows and alerts, as well as images.",
+        )],
         build: vector_icons,
     },
 ];

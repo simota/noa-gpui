@@ -19,72 +19,106 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 10] = [
     SectionSpec {
         title: "Container",
-        description: "A Flexbox / Grid box with an optional fill, border and corner radius. \
-                      Rows can wrap onto more lines, and a box can keep its aspect ratio.",
+        lead: "A Flexbox / Grid box with an optional fill, border and corner radius. Rows can \
+               wrap onto more lines, and a box can keep its aspect ratio.",
+        guide: &[],
         build: container,
     },
     SectionSpec {
         title: "Stack view",
-        description: "Children in a row or column with fixed spacing, aligned across the axis \
-                      and distributed along it. Hiding a child closes its gap.",
+        lead: "Children in a row or column with fixed spacing, aligned across the axis and \
+               distributed along it. Hiding a child closes its gap.",
+        guide: &[],
         build: stacks,
     },
     SectionSpec {
         title: "Grid view",
-        description: "Rows and columns with CSS Grid: fixed, content-sized and flexible \
-                      columns, and cells spanning several columns. The flexible column follows \
-                      the window width.",
+        lead: "Rows and columns with CSS Grid: fixed, content-sized and flexible columns, and \
+               cells spanning several columns. The flexible column follows the window width.",
+        guide: &[],
         build: grids,
     },
     SectionSpec {
         title: "Box & separator",
-        description: "A titled group box, or a card (every specimen on this page is one), \
-                      and horizontal and vertical hairlines.",
+        lead: "A titled group box, or a card (every specimen on this page is one), and horizontal \
+               and vertical hairlines.",
+        guide: &[],
         build: boxes,
     },
     SectionSpec {
         title: "Split view",
-        description: "Panes with draggable dividers that respect each pane's minimum. \
-                      Double-click the sidebar's divider to collapse or restore it. Emits \
-                      PanesChanged.",
+        lead: "Panes with draggable dividers that respect each pane's minimum.",
+        guide: &[
+            (
+                "Double-click the sidebar's divider",
+                "Collapses or restores it.",
+            ),
+            ("Emits", "PanesChanged."),
+        ],
         build: splits,
     },
     SectionSpec {
         title: "Tab view",
-        description: "Pages switched by tabs; only the selected page is laid out, drawn and \
-                      exposed. Click a tab, or focus the tabs and use Left / Right. Emits \
-                      SelectionChanged. As document tabs, tabs open with +, close (asking \
-                      to save changes) and are dragged into a new order.",
+        lead: "Pages switched by tabs; only the selected page is laid out, drawn and exposed.",
+        guide: &[
+            (
+                "Click a tab, or focus the tabs and [Left] / [Right]",
+                "Switches the page.",
+            ),
+            (
+                "As document tabs",
+                "Tabs open with +, close (asking to save changes) and are dragged into a new \
+                 order.",
+            ),
+            ("Emits", "SelectionChanged."),
+        ],
         build: tabs,
     },
     SectionSpec {
         title: "Disclosure group",
-        description: "A titled section that shows or hides its content; the chevron turns \
-                      over 150 ms. Emits Toggled. An accordion stacks several and can keep \
-                      only one open.",
+        lead: "A titled section that shows or hides its content; the chevron turns over 150 ms. \
+               An accordion stacks several and can keep only one open.",
+        guide: &[
+            (
+                "Click the title, [Space] or [Return]",
+                "Shows or hides the content.",
+            ),
+            ("[Right] / [Left]", "Show / hide it."),
+            ("Emits", "Toggled."),
+        ],
         build: disclosure_groups,
     },
     SectionSpec {
         title: "Resizable box",
-        description: "A box resized by dragging its edges or the grip in its corner, within a \
-                      minimum and maximum size. Emits BoxResized when the drag ends. Inner \
-                      windows resize the same way.",
+        lead: "A box resized within a minimum and maximum size. Inner windows resize the same \
+               way.",
+        guide: &[
+            ("Drag an edge or the grip in the corner", "Resizes the box."),
+            ("Emits", "BoxResized when the drag ends."),
+        ],
         build: resizable_boxes,
     },
     SectionSpec {
         title: "Scroll view",
-        description: "A clipping viewport that scrolls vertically, horizontally or both. \
-                      Overlay scroll bars appear while scrolling; legacy ones stay in a track. \
-                      Drag a thumb or press a track; past an edge the content rubber-bands, \
-                      and a flick keeps gliding. Scrolling re-composites cached commands \
-                      without re-layout or repaint.",
+        lead: "A clipping viewport that scrolls vertically, horizontally or both. Scrolling \
+               re-composites cached commands without re-layout or repaint.",
+        guide: &[
+            (
+                "Scroll bars",
+                "Overlay ones appear while scrolling; legacy ones stay in a track.",
+            ),
+            ("Drag a thumb or press a track", "Scrolls."),
+            ("Scroll past an edge", "The content rubber-bands."),
+            ("Flick", "Keeps gliding."),
+        ],
         build: scroll_view,
     },
     SectionSpec {
         title: "Visual effect view",
-        description: "A translucent material that blurs what is drawn behind it: sidebar, \
-                      popover, HUD and title bar looks. Frames with a material are drawn \
-                      offscreen and blurred at each material.",
+        lead: "A translucent material that blurs what is drawn behind it: sidebar, popover, HUD \
+               and title bar looks. Frames with a material are drawn offscreen and blurred at \
+               each material.",
+        guide: &[],
         build: visual_effects,
     },
 ];

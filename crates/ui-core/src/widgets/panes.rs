@@ -1808,7 +1808,7 @@ impl Widget for DisclosureGroup {
             }
             Event::KeyDown { key, .. } if cx.is_focused() => {
                 let target = match key {
-                    Key::Space => !self.expanded,
+                    Key::Space | Key::Enter => !self.expanded,
                     Key::ArrowRight => true,
                     Key::ArrowLeft => false,
                     _ => return,

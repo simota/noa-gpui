@@ -22,130 +22,267 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 12] = [
     SectionSpec {
         title: "Table view",
-        description: "Columns with headers: click a header to sort (again to reverse), drag \
-                      its edge to resize. Click, Cmd-click and Shift-click select rows; arrows, \
-                      Page Up / Down and Home / End move the selection, Cmd+A selects all. Only \
-                      the rows on screen are drawn, so this table of 100,000 rows scrolls and \
-                      selects as fast as one of 100. Type in the search field to show only \
-                      the rows with those words (matches are marked; the group rows of the \
-                      pantry stay over their matches). Point at a header of the files and \
-                      click its funnel, or right-click it, to filter the column by its \
-                      values; filtered headers keep the funnel. Type the start of a name to jump to it; \
-                      Cmd+C copies the selected rows as tab-separated text that spreadsheets \
-                      read. Rows can also be dragged into a new order. \
-                      Group rows head the rows below them and stay pinned to the top while \
-                      their group scrolls by.",
+        lead: "Rows in columns with headers. Only the rows on screen are drawn, so this table of \
+               100,000 rows scrolls and selects as fast as one of 100.",
+        guide: &[
+            ("Click a header", "Sorts by its column; again to reverse."),
+            ("Drag a header's edge", "Resizes the column."),
+            ("Click, [Cmd] click, [Shift] click", "Select rows."),
+            (
+                "[Left] [Right] [Up] [Down] [PageUp] [PageDown] [Home] [End]",
+                "Move the selection.",
+            ),
+            ("[Cmd+A]", "Selects all rows."),
+            (
+                "Type in the search field",
+                "Shows only the rows with those words: matches are marked, and the group rows of \
+                 the pantry stay over their matches.",
+            ),
+            (
+                "Point at a header of the files and click its funnel, or right-click the header",
+                "Filters the column by its values; filtered headers keep the funnel.",
+            ),
+            ("Type the start of a name", "Jumps to it."),
+            (
+                "[Cmd+C]",
+                "Copies the selected rows as tab-separated text that spreadsheets read.",
+            ),
+            ("Drag rows", "Puts them in a new order."),
+            (
+                "Group rows",
+                "Head the rows below them and stay pinned to the top while their group scrolls \
+                 by.",
+            ),
+        ],
         build: tables,
     },
     SectionSpec {
         title: "Data grid",
-        description: "A table that focuses cells instead of rows. Click a cell or move with \
-                      the arrows (Home / End: first and last column); Shift or a drag selects \
-                      a rectangle, Cmd+A all of it. The month columns are editable: Return or \
-                      a double click edits the cell in place, typing replaces it, Escape \
-                      cancels. Cmd+C / Cmd+X / Cmd+V copy, cut and paste blocks of cells as \
-                      tab-separated text (to and from a spreadsheet; one value fills the \
-                      selected range) and Delete clears them. Cmd+D / Cmd+R fill the \
-                      selection down / right from its first row / column; the status adds up the \
-                      selected cells. Cmd+Z takes the last change \
-                      back, Shift+Cmd+Z does it again. Cmd+F (or Find & Replace…) opens a find \
-                      bar over the grid: Return walks the matching cells, and Replace / All \
-                      change the editable ones (one step of undo). The region column is frozen and \
-                      stays put while the months scroll sideways under it. Drag a month's \
-                      header sideways to move its column (Escape cancels), or right-click it \
-                      (or press the context menu key on a cell) for Move Column Left / Right; \
-                      the arrows, copying, finding and Export CSV… follow the new order. The chart follows \
-                      the focused region and every edit; click a month on it to go to its cell. \
-                      Export CSV… saves the grid for a spreadsheet (a download on the Web) and \
-                      Import CSV… loads a CSV or TSV file back (a header row is skipped).",
+        lead: "A table that focuses cells instead of rows. The month columns are editable; the \
+               region column is frozen and stays put while the months scroll sideways under it.",
+        guide: &[
+            (
+                "Click a cell, or [Left] [Right] [Up] [Down]",
+                "Moves the focus to a cell.",
+            ),
+            ("[Home] / [End]", "Go to the first / last column."),
+            ("[Shift] or a drag", "Selects a rectangle of cells."),
+            ("[Cmd+A]", "Selects all of it."),
+            (
+                "[Return] or a double click",
+                "Edits a month's cell in place.",
+            ),
+            ("Type", "Replaces the cell's value."),
+            ("[Escape]", "Cancels the edit."),
+            (
+                "[Cmd+C] / [Cmd+X] / [Cmd+V]",
+                "Copy, cut and paste blocks of cells as tab-separated text, to and from a \
+                 spreadsheet; one value fills the selected range.",
+            ),
+            ("[Backspace] / [Delete]", "Clear the selected cells."),
+            (
+                "[Cmd+D] / [Cmd+R]",
+                "Fill the selection down / right from its first row / column.",
+            ),
+            ("Select cells", "The status adds them up."),
+            (
+                "[Cmd+Z] / [Cmd+Shift+Z]",
+                "Takes the last change back / does it again.",
+            ),
+            (
+                "[Cmd+F] or Find & Replace…",
+                "Opens a find bar over the grid.",
+            ),
+            ("In the find bar: [Return]", "Walks the matching cells."),
+            (
+                "Replace / All",
+                "Change the editable matches (one step of undo).",
+            ),
+            (
+                "Drag a month's header sideways",
+                "Moves its column; Escape cancels.",
+            ),
+            (
+                "Right-click a month's header, or the context menu key on a cell",
+                "Offers Move Column Left / Right.",
+            ),
+            (
+                "After a column moves",
+                "The arrows, copying, finding and Export CSV… follow the new order.",
+            ),
+            (
+                "Click a month on the chart",
+                "Goes to its cell; the chart follows the focused region and every edit.",
+            ),
+            (
+                "Export CSV…",
+                "Saves the grid for a spreadsheet (a download on the Web).",
+            ),
+            (
+                "Import CSV…",
+                "Loads a CSV or TSV file back (a header row is skipped).",
+            ),
+        ],
         build: data_grid,
     },
     SectionSpec {
         title: "Charts",
-        description: "Values as lines or bars against an axis with round steps. Hover, or \
-                      focus a chart and use the arrows, to read a month's values; click (or \
-                      Return) to act on it. Click a legend entry (or press its number) to \
-                      hide or show that series. A live chart takes samples as they come and keeps \
-                      the last 30; sparklines are the bare lines, for a row of figures.",
+        lead: "Values as lines or bars against an axis with round steps. A live chart takes \
+               samples as they come and keeps the last 30; sparklines are the bare lines, for a \
+               row of figures.",
+        guide: &[
+            (
+                "Hover, or focus a chart and [Left] [Right] [Up] [Down]",
+                "Reads a month's values.",
+            ),
+            ("Click or [Return]", "Acts on the month."),
+            (
+                "Click a legend entry, or press its number",
+                "Hides or shows that series.",
+            ),
+        ],
         build: charts,
     },
     SectionSpec {
         title: "Inspector",
-        description: "PropertyGrid lines property names up with a control for each type: a \
-                      number input, a color well, a switch and a pop-up for a choice. \
-                      DescriptionList lines labels up with their values (a GridView of two \
-                      columns); this one follows the inspector.",
+        lead: "PropertyGrid lines property names up with a control for each type: a number input, \
+               a color well, a switch and a pop-up for a choice. DescriptionList lines labels up \
+               with their values (a GridView of two columns); this one follows the inspector.",
+        guide: &[],
         build: inspector,
     },
     SectionSpec {
         title: "Following the end",
-        description: "A scroll view that follows its end stays at the bottom as content is \
-                      added, as a log or a streamed chat does. Scroll up to read and it stays \
-                      where you are; scroll back to the bottom (or Jump to End) and it \
-                      follows again.",
+        lead: "A scroll view that follows its end stays at the bottom as content is added, as a \
+               log or a streamed chat does.",
+        guide: &[
+            ("Scroll up to read", "It stays where you are."),
+            (
+                "Scroll back to the bottom, or Jump to End",
+                "It follows the end again.",
+            ),
+        ],
         build: follow_end,
     },
     SectionSpec {
         title: "Outline view",
-        description: "A hierarchy of rows. Click a triangle to expand or collapse (Option: the \
-                      whole branch); Right and Left do the same from the keyboard, or step to \
-                      the first child and back to the parent. Emits ItemExpanded. Type in the \
-                      search field to list only the items with those words, inside their \
-                      opened folders; pick one and clear the field to see it in its place. \
-                      Drag the selected items to move them: onto the top or bottom of a row \
-                      to put them before or after it, onto its middle to put them inside \
-                      (Option+Cmd+Up / Down move them from the keyboard). \
-                      New Folder adds one next to the selection and names it in place \
-                      (Return renames the selected item too); Delete removes the selection.",
+        lead: "A hierarchy of rows.",
+        guide: &[
+            ("Click a triangle", "Expands or collapses the row."),
+            (
+                "[Option] click a triangle",
+                "Expands or collapses the whole branch.",
+            ),
+            (
+                "[Right] / [Left]",
+                "Expand / collapse from the keyboard, or step to the first child and back to the \
+                 parent.",
+            ),
+            (
+                "Type in the search field",
+                "Lists only the items with those words, inside their opened folders; pick one and \
+                 clear the field to see it in its place.",
+            ),
+            (
+                "Drag the selected items",
+                "Moves them: onto the top or bottom of a row to put them before or after it, onto \
+                 its middle to put them inside.",
+            ),
+            (
+                "[Option+Cmd+Up] / [Option+Cmd+Down]",
+                "Move the selected items from the keyboard.",
+            ),
+            (
+                "New Folder",
+                "Adds a folder next to the selection and names it in place.",
+            ),
+            ("[Return]", "Renames the selected item."),
+            ("Delete", "Removes the selection."),
+            ("Emits", "ItemExpanded."),
+        ],
         build: outline,
     },
     SectionSpec {
         title: "Sidebar",
-        description: "The outline view as a source list: section headings that hide and show \
-                      their items, icons, badges and a rounded selection. Down and Up skip the \
-                      headings, and the heading of the section being scrolled through stays \
-                      at the top. Drag an item to reorder it, or into another section.",
+        lead: "The outline view as a source list: section headings that hide and show their \
+               items, icons, badges and a rounded selection. The heading of the section being \
+               scrolled through stays at the top.",
+        guide: &[
+            (
+                "[Down] / [Up]",
+                "Move the selection, skipping the headings.",
+            ),
+            (
+                "Drag an item",
+                "Reorders it, or moves it into another section.",
+            ),
+        ],
         build: sidebar,
     },
     SectionSpec {
         title: "Collection view",
-        description: "A grid of items that wraps to the width. Click, Cmd-click and \
-                      Shift-click select; drag across empty space to select a rectangle; \
-                      arrows move by item and by row. Drag the selected swatches to put them \
-                      somewhere else (a line shows where; held near the top or bottom, the \
-                      grid scrolls), or move them with Option+Cmd+arrows. 5,000 items, drawn a row at a time as they scroll into \
-                      view.",
+        lead: "A grid of items that wraps to the width: 5,000 items, drawn a row at a time as \
+               they scroll into view.",
+        guide: &[
+            ("Click, [Cmd] click, [Shift] click", "Select items."),
+            ("Drag across empty space", "Selects a rectangle."),
+            ("[Left] [Right] [Up] [Down]", "Move by item and by row."),
+            (
+                "Drag the selected swatches",
+                "Puts them somewhere else: a line shows where, and held near the top or bottom \
+                 the grid scrolls.",
+            ),
+            (
+                "[Option+Cmd] with [Left] [Right] [Up] [Down]",
+                "Moves the selected swatches from the keyboard.",
+            ),
+        ],
         build: collection,
     },
     SectionSpec {
         title: "Browser",
-        description: "A hierarchy as columns, like Finder's column view: selecting an item \
-                      lists its children in the next column. Up / Down within a column, Right \
-                      into the children, Left back. Columns scroll sideways to follow.",
+        lead: "A hierarchy as columns, like Finder's column view: selecting an item lists its \
+               children in the next column. Columns scroll sideways to follow.",
+        guide: &[
+            ("[Up] / [Down]", "Move within a column."),
+            ("[Right]", "Goes into the children."),
+            ("[Left]", "Goes back."),
+        ],
         build: browser,
     },
     SectionSpec {
         title: "Rule editor",
-        description: "Search criteria built row by row: a field, an operator chosen by the \
-                      field's kind (text or number) and a value. − and + remove and add rows; \
-                      All / Any combines them. The table below is filtered in place as you \
-                      edit: its sort and the selected rows that still match stay.",
+        lead: "Search criteria built row by row: a field, an operator chosen by the field's kind \
+               (text or number) and a value.",
+        guide: &[
+            ("− and +", "Remove and add rows."),
+            ("All / Any", "Combines the rows."),
+            (
+                "Edit a rule",
+                "The table below is filtered in place: its sort and the selected rows that still \
+                 match stay.",
+            ),
+        ],
         build: rules,
     },
     SectionSpec {
         title: "Grouping",
-        description: "Grouping::by(column) wraps any table data: a group row before each \
-                      group with its row count and aggregates (sum, average, min, max) in \
-                      their columns. Click a group row to fold or unfold it; sorting \
-                      orders the rows within their groups.",
+        lead: "Grouping::by(column) wraps any table data: a group row before each group with its \
+               row count and aggregates (sum, average, min, max) in their columns.",
+        guide: &[
+            ("Click a group row", "Folds or unfolds its group."),
+            ("Sort", "Orders the rows within their groups."),
+        ],
         build: grouping,
     },
     SectionSpec {
         title: "Remote rows",
-        description: "A million rows that live on a (simulated) server, loaded a page at a \
-                      time as they scroll into view; rows on their way show placeholders. \
-                      Sorting is the server's: a header click asks for the rows again in \
-                      the new order.",
+        lead: "A million rows that live on a (simulated) server, loaded a page at a time as they \
+               scroll into view; rows on their way show placeholders.",
+        guide: &[(
+            "Click a header",
+            "Sorting is the server's: the click asks for the rows again in the new order.",
+        )],
         build: remote,
     },
 ];
