@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The reading fix is in `Reading::composed`, which now calls a small `is_reading` helper built on `kana::is_kana` without copying it. The width fix is inside `normalize_width`, where a mark now merges into whatever letter precedes it in the output; no call sites are special-cased. J2: The diff touches only the two decision points and adds tests, with no lint suppression and no removed tests. The new helper and the mark-handling branch carry comments describing the new behavior, and no doc comment visible in the diff contradicts the change. J3: Both regression tests are in `tests/text.rs` beside the existing reading-capture tests. The reading test drives the Harness/UiTree and checks `TextField::reading()`, including the space-only and non-kana cases. The normalization test calls `kana::normalize_width` directly, covers all the listed cases, and checks that normalizing per keystroke matches normalizing the whole input once.",
- "total": 10
-}

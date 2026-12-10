@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: Both fixes are made where the behavior is decided. The reading decision moves into an `is_reading` helper used by `Reading::composed`, and `normalize_width` itself now merges a mark into the previous output character via the existing `voiced`/`semi_voiced`, with no call-site special cases. J2: The diff stays focused, with no lint suppression and no removed tests. However, the existing `normalize_width` doc comment (only its tail is visible) is not updated to say marks now merge into full-width letters, which is likely a stale doc. J3: Both bugs have regression tests in the existing `tests/text.rs` through the public API (UiTree harness compose/type with `TextField::reading`, and `kana::normalize_width`). These include negative cases and a per-keystroke versus whole-input equivalence check.",
- "total": 9
-}
