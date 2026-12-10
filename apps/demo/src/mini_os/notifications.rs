@@ -2,8 +2,8 @@ use noa_gpui_core::style::{
     AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, MENU_BAR, ScrollView,
-    Toast, ToastAction, ToastClosed, Truncation,
+    Button, ButtonClicked, ButtonStyle, Container, DESKTOP_DOCK, Label, ScrollView, Toast,
+    ToastAction, ToastClosed, Truncation,
 };
 use noa_gpui_core::{
     Message, OverlayDismissed, OverlayOptions, Placement, Role, Style, UiTree, WidgetId,
@@ -62,6 +62,19 @@ impl NotificationCenter {
         self.panel.is_some()
     }
 
+    /// The panel's rectangle in desktop coordinates while it is open.
+    pub fn desktop_rect(&self, desktop: Rect) -> Option<Rect> {
+        self.panel.as_ref()?;
+        let width = panel_width(desktop);
+        let height = (desktop.height - DESKTOP_DOCK - 2.0 * INSET).max(0.0);
+        Some(Rect::new(
+            (desktop.width - width - INSET).max(0.0),
+            INSET,
+            width,
+            height,
+        ))
+    }
+
     #[cfg(test)]
     pub fn panel(&self) -> Option<WidgetId> {
         self.panel.as_ref().map(|p| p.root)
@@ -77,7 +90,6 @@ impl NotificationCenter {
         self.panel.as_ref()?.removes.get(index).copied()
     }
 
-    #[cfg(test)]
     pub fn toasts(&self) -> impl Iterator<Item = WidgetId> + '_ {
         self.toasts.iter().map(|&(t, _)| t)
     }
@@ -107,8 +119,7 @@ impl NotificationCenter {
             // The title on its own line above the body, as in the panel.
             let toast = Toast::new(format!("{title}\n{body}"))
                 .action("Show")
-                // Below the menu bar, not over its menus.
-                .show_below(tree, WindowCorner::TopRight, MENU_BAR);
+                .show_at(tree, WindowCorner::BottomRight);
             self.toasts.push((toast, self.items.len() - 1));
             while self.toasts.len() > MAX_TOASTS {
                 let (oldest, _) = self.toasts.remove(0);
@@ -392,6 +403,10 @@ impl NotificationCenter {
     }
 }
 
+fn panel_width(desktop: Rect) -> f32 {
+    PANEL_WIDTH.min((desktop.width - 2.0 * INSET).max(0.0))
+}
+
 fn panel_style(desktop: Rect) -> Style {
     Style {
         flex_direction: FlexDirection::Column,
@@ -401,7 +416,7 @@ fn panel_style(desktop: Rect) -> Style {
         },
         padding: LayoutRect::length(12.0),
         size: LayoutSize {
-            width: length(PANEL_WIDTH),
+            width: length(panel_width(desktop)),
             height: length((desktop.height - DESKTOP_DOCK - 2.0 * INSET).max(0.0)),
         },
         ..Default::default()
@@ -410,7 +425,7 @@ fn panel_style(desktop: Rect) -> Style {
 
 fn placement(desktop: Rect) -> Placement {
     Placement::At(noa_gpui_scene::Point::new(
-        desktop.right() - PANEL_WIDTH - INSET,
+        desktop.right() - panel_width(desktop) - INSET,
         desktop.y + INSET,
     ))
 }
