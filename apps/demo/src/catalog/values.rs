@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{DateTime, Message, Role, Style, WidgetId};
 use noa_gpui_scene::Color;
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 5] = [
@@ -87,10 +87,7 @@ impl Readouts {
         name: &'static str,
         initial: &str,
     ) {
-        let label = kit.tree.insert(
-            Some(parent),
-            Label::new(format!("{name}: {initial}")).color(Role::Muted),
-        );
+        let label = result_label(kit.tree, parent, name, initial);
         self.items.push((source, label, name));
     }
 }
@@ -104,8 +101,7 @@ impl Demo for Readouts {
         let Some(value) = describe(message) else {
             return false;
         };
-        cx.tree
-            .update::<Label, _>(label, |l, cx| l.set_text(cx, format!("{name}: {value}")));
+        set_result(cx.tree, label, name, value);
         true
     }
 }
@@ -253,6 +249,7 @@ fn steppers(kit: &mut Kit) -> Box<dyn Demo> {
         Stepper::new(0.0, 55.0, 30.0).increment(5.0).wraps(true),
     );
     kit.tree.set_accessible_label(minutes, "Minutes");
+    kit.tree.insert(Some(r), Label::new("No repeat"));
     let single = kit
         .tree
         .insert(Some(r), Stepper::new(0.0, 3.0, 0.0).autorepeat(false));
@@ -327,15 +324,21 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
 
     let card = kit.card(".format(DateFormat::for_locale(…)) — your locale, ja-JP, de-DE, en-US");
     let own = noa_gpui_text::FontOptions::default().locale;
-    for locale in [own.as_str(), "ja-JP", "de-DE", "en-US"] {
+    let mut locales: Vec<(String, String)> = vec![(format!("System ({own})"), own.clone())];
+    for locale in ["ja-JP", "de-DE", "en-US"] {
+        if locale != own {
+            locales.push((locale.to_owned(), locale.to_owned()));
+        }
+    }
+    for (label, locale) in locales {
         let row = kit.tree.insert(Some(card), Container::new(row_style(12.0)));
         kit.tree
-            .insert(Some(row), Label::new(locale).color(Role::Muted));
+            .insert(Some(row), Label::new(&label).color(Role::Muted));
         let picker = kit.tree.insert(
             Some(row),
             DatePicker::new(TODAY)
                 .elements(DateElements::DateAndTime)
-                .format(DateFormat::for_locale(locale)),
+                .format(DateFormat::for_locale(&locale)),
         );
         kit.tree
             .set_accessible_label(picker, format!("Date and time, {locale}"));
@@ -356,12 +359,13 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(calendar, "Date");
     readouts.watch(kit, card, calendar, "Value", initial);
 
-    let card = kit.scrolling_card(
+    let card = kit.wide_card(
         "Graphical · DateAndTime — Tab moves from the calendar to the clock",
         420.0,
     );
+    let strip = kit.scrolling_box(card);
     let clock = kit.tree.insert(
-        Some(card),
+        Some(strip),
         DatePicker::new(TODAY)
             .style(DatePickerStyle::Graphical)
             .elements(DateElements::DateAndTime),
@@ -386,6 +390,9 @@ impl Demo for PathDemo {
                 cx.tree
                     .update::<PathControl, _>(id, |p, cx| p.set_items(cx, PATH));
             }
+            for &(_, label, name) in &self.readouts.items {
+                set_result(cx.tree, label, name, "reset");
+            }
             return true;
         }
         if self.controls.contains(&message.source)
@@ -404,18 +411,104 @@ fn paths(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card("PathControl::new(components)", 460.0);
     let standard = kit.tree.insert(Some(card), PathControl::new(PATH));
     kit.tree.set_accessible_label(standard, "Path");
-    readouts.watch(kit, card, standard, "Last", "—");
+    readouts.watch(kit, card, standard, "Last event", "—");
 
     let card = kit.card(".style(PathStyle::PopUp)");
     let pop_up = kit
         .tree
         .insert(Some(card), PathControl::new(PATH).style(PathStyle::PopUp));
     kit.tree.set_accessible_label(pop_up, "Path, pop-up");
-    readouts.watch(kit, card, pop_up, "Last", "—");
+    readouts.watch(kit, card, pop_up, "Last event", "—");
     let reset = kit.tree.insert(Some(card), Button::new("Reset paths"));
     Box::new(PathDemo {
         controls: vec![standard, pop_up],
         reset,
         readouts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::widgets::ScrollView;
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::{ImageId, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    #[test]
+    fn values_cards_fit_at_320px_and_use_consistent_readouts() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right()
+                    );
+                    if catalog.tree.get::<ScrollView>(id).is_none() {
+                        walk.extend_from_slice(catalog.tree.children(id));
+                    }
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            !labels.iter().any(|t| t == "Last: —"),
+            "path control should use consistent Last event: — label"
+        );
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|t| t.as_str() == "Last event: —")
+                .count(),
+            2,
+            "both path control cards should show Last event: —"
+        );
+        assert!(
+            labels.iter().any(|t| t == "No repeat"),
+            "second stepper should have a visible label"
+        );
+    }
 }
