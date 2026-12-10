@@ -1075,22 +1075,35 @@ impl WindowManager {
         avoid: &[Rect],
         cascade: usize,
     ) -> Rect {
-        let w = if area.width > 0.0 {
+        let size_w = if size.width.is_finite() {
             size.width
+        } else {
+            WINDOW_MIN_SIZE.width
+        };
+        let size_h = if size.height.is_finite() {
+            size.height
+        } else {
+            WINDOW_MIN_SIZE.height
+        };
+        let valid_w = area.width.is_finite() && area.width > 0.0;
+        let valid_h = area.height.is_finite() && area.height > 0.0;
+        let w = if valid_w {
+            size_w
                 .min((area.width - 2.0 * TIGHT_MARGIN).max(WINDOW_MIN_SIZE.width))
                 .max(WINDOW_MIN_SIZE.width)
         } else {
-            size.width.max(WINDOW_MIN_SIZE.width)
+            size_w.max(WINDOW_MIN_SIZE.width)
         };
-        let h = if area.height > 0.0 {
-            size.height
+        let h = if valid_h {
+            size_h
                 .min((area.height - 2.0 * TIGHT_MARGIN).max(WINDOW_MIN_SIZE.height))
                 .max(WINDOW_MIN_SIZE.height)
         } else {
-            size.height.max(WINDOW_MIN_SIZE.height)
+            size_h.max(WINDOW_MIN_SIZE.height)
         };
-        if area.width <= 0.0 || area.height <= 0.0 {
-            return Rect::new(PLACE_MARGIN, PLACE_MARGIN, w, h);
+        if !valid_w || !valid_h {
+            let step = (cascade % 8) as f32 * CASCADE_STEP;
+            return Rect::new(PLACE_MARGIN + step, PLACE_MARGIN + step, w, h);
         }
         let margin_x = if area.width - w >= 2.0 * PLACE_MARGIN {
             PLACE_MARGIN
@@ -1103,9 +1116,9 @@ impl WindowManager {
             ((area.height - h) / 2.0).clamp(0.0, TIGHT_MARGIN)
         };
         let min_x = margin_x;
-        let max_x = (area.width - w - margin_x).max(0.0);
+        let max_x = (area.width - w - margin_x).max(min_x);
         let min_y = margin_y;
-        let max_y = (area.height - h - margin_y).max(0.0);
+        let max_y = (area.height - h - margin_y).max(min_y);
 
         let mut xs = vec![min_x, max_x];
         let mut ys = vec![min_y, max_y];
@@ -1116,7 +1129,9 @@ impl WindowManager {
                 r.x,
                 r.right() - w,
             ] {
-                push_unique(&mut xs, x.clamp(min_x, max_x));
+                if x.is_finite() {
+                    push_unique(&mut xs, x.clamp(min_x, max_x));
+                }
             }
             for y in [
                 r.bottom() + PLACE_GAP,
@@ -1124,7 +1139,9 @@ impl WindowManager {
                 r.y,
                 r.bottom() - h,
             ] {
-                push_unique(&mut ys, y.clamp(min_y, max_y));
+                if y.is_finite() {
+                    push_unique(&mut ys, y.clamp(min_y, max_y));
+                }
             }
         }
         xs.sort_by(f32::total_cmp);
@@ -1148,12 +1165,9 @@ impl WindowManager {
         }
 
         let full_area = (w * h).round() as u64;
-        if let Some((best_avoid, best_win, _, best_rect)) = best
+        if let Some((_, best_win, _, best_rect)) = best
             && best_win + 1 < full_area
         {
-            if best_win == 0 && best_avoid == 0 {
-                return best_rect;
-            }
             return best_rect;
         }
 
@@ -1191,7 +1205,8 @@ impl WindowManager {
     /// layout. Add its content as children of the returned widget.
     pub fn open(&mut self, tree: &mut UiTree, title: &str, frame: Option<Rect>) -> WidgetId {
         let frame = frame.unwrap_or_else(|| {
-            if self.area(tree).width > 0.0 {
+            let area = self.area(tree);
+            if area.width > 0.0 && area.height > 0.0 {
                 self.place_frame(tree, Size::new(360.0, 240.0), &[])
             } else {
                 let step = (self.opened % 8) as f32 * 26.0;
@@ -1623,6 +1638,17 @@ fn push_unique(values: &mut Vec<f32>, value: f32) {
 }
 
 fn intersection_area(a: Rect, b: Rect) -> f32 {
+    if !(a.x.is_finite()
+        && a.y.is_finite()
+        && a.width.is_finite()
+        && a.height.is_finite()
+        && b.x.is_finite()
+        && b.y.is_finite()
+        && b.width.is_finite()
+        && b.height.is_finite())
+    {
+        return 0.0;
+    }
     let x = (a.right().min(b.right()) - a.x.max(b.x)).max(0.0);
     let y = (a.bottom().min(b.bottom()) - a.y.max(b.y)).max(0.0);
     x * y
