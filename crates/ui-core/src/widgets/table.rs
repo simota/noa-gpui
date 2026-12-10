@@ -1,7 +1,7 @@
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::Hash;
 use std::ops::Range;
 
@@ -20,6 +20,10 @@ use super::rows::{
 use super::scroller::Scroller;
 use super::toggles::{CheckState, paint_check_box};
 use super::tsv::TableText;
+use super::value_filter::{
+    ColumnValue, PanelRequest, PanelValues, VALUE_LIST_LIMIT, ValueFilterChanged, ValueFilterPanel,
+    count_values, decode_values, encode_values, sort_values,
+};
 use super::{CachedText, Icon, MenuItem, Tone, Truncation, focus_ring, view_height};
 use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
@@ -44,6 +48,8 @@ const BUTTON_GAP: f32 = 4.0;
 const MEMBER_RULE: f32 = 2.0;
 /// Half the width of the area around a column edge that resizes the column.
 const RESIZE_GRAB: f32 = 4.0;
+/// The width a header gives its filter button ([`TableView::value_filters`]).
+const FILTER_BUTTON: f32 = 16.0;
 /// Pointer travel that turns a press on a row into a drag.
 const DRAG_START: f32 = 4.0;
 /// How close to the top or bottom of the rows a drag starts scrolling them.
@@ -352,11 +358,14 @@ struct RowFilter {
     columns: Option<Vec<usize>>,
     keep: Option<RowCondition>,
     unmarked: bool,
+    /// The texts hidden in each value-filtered column ([`TableView::value_filters`]);
+    /// a column with none is not in the map.
+    values: BTreeMap<usize, BTreeSet<String>>,
 }
 
 impl RowFilter {
     fn is_active(&self) -> bool {
-        !self.query.is_empty() || self.keep.is_some()
+        !self.query.is_empty() || self.keep.is_some() || !self.values.is_empty()
     }
 
     fn searched(&self, columns: usize) -> Vec<usize> {
@@ -366,15 +375,22 @@ impl RowFilter {
         }
     }
 
-    /// Whether data row `row` (not a group row) is shown. `searched` is
-    /// [`RowFilter::searched`]; `texts` is scratch space, reused from row to row.
+    /// Whether data row `row` (not a group row) is shown, leaving out the value
+    /// filter of column `skip` if given. `searched` is [`RowFilter::searched`]; `texts`
+    /// is scratch space, reused from row to row.
     fn matches<'a>(
         &self,
         data: &'a dyn TableData,
         row: usize,
         searched: &[usize],
         texts: &mut Vec<Option<Option<Cow<'a, str>>>>,
+        skip: Option<usize>,
     ) -> bool {
+        for (&column, hidden) in &self.values {
+            if Some(column) != skip && hidden.contains(data.cell(row, column).as_ref()) {
+                return false;
+            }
+        }
         if self.keep.as_ref().is_some_and(|keep| !keep(data, row)) {
             return false;
         }
@@ -453,6 +469,7 @@ pub struct TableColumn {
     /// only when one differs.
     hidden_at_start: bool,
     hideable: bool,
+    filterable: bool,
 }
 
 impl TableColumn {
@@ -474,6 +491,7 @@ impl TableColumn {
             hidden: false,
             hidden_at_start: false,
             hideable: true,
+            filterable: true,
         }
     }
 
@@ -573,6 +591,18 @@ impl TableColumn {
 
     pub fn is_visible(&self) -> bool {
         !self.hidden
+    }
+
+    /// Whether the person can filter the column by its values in a table with
+    /// [`TableView::value_filters`] (on by default; turn it off for columns of buttons
+    /// or of values that are all different).
+    pub fn filterable(mut self, filterable: bool) -> Self {
+        self.filterable = filterable;
+        self
+    }
+
+    pub fn is_filterable(&self) -> bool {
+        self.filterable
     }
 
     /// The width given to the column, or the width a drag left it at. A
@@ -856,6 +886,8 @@ enum Press {
     Numbers,
     /// Pressing the checkbox of a data row, or the header's (`None`).
     Check(Option<usize>),
+    /// Pressing a column's filter button in the header.
+    FilterButton(usize),
 }
 
 /// Rows of cells under column headers (`NSTableView`).
@@ -969,6 +1001,27 @@ pub struct TableView {
     /// The cell (data row, column) the [`Event::ContextPress`] being dispatched chose,
     /// so the menu asked for next is that cell's even if choosing it scrolled.
     pressed_cell: Cell<Option<(usize, usize)>>,
+    /// Whether the person can filter columns by their values.
+    value_filters: bool,
+    /// What each item of the open header menu does, by depth-first index.
+    header_actions: RefCell<Vec<HeaderAction>>,
+    /// The header menu asked for next comes from the keyboard with no cell focused, so
+    /// it names no column.
+    header_menu_keys: Cell<bool>,
+    /// The column whose value filter panel is open.
+    filter_panel: Option<usize>,
+}
+
+/// What an item of a table's header menu does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeaderAction {
+    /// A separator, or an item that opens a submenu.
+    Nothing,
+    Move(usize, bool),
+    ToggleVisible(usize),
+    FilterValues(usize),
+    ClearFilter(usize),
+    ClearFilters,
 }
 
 impl std::fmt::Debug for TableView {
@@ -1057,6 +1110,10 @@ impl TableView {
             cell_menu: None,
             menu_cell: Cell::new(None),
             pressed_cell: Cell::new(None),
+            value_filters: false,
+            header_actions: RefCell::new(Vec::new()),
+            header_menu_keys: Cell::new(false),
+            filter_panel: None,
         };
         table.column_order = (0..table.columns.len()).collect();
         table.column_places = table.column_order.clone();
@@ -1527,8 +1584,22 @@ impl TableView {
     /// [`TableView::column_chooser`], one item per hideable column in the order
     /// shown, checked when it is shown (the item of the only column shown is
     /// disabled).
-    fn column_menu(&self, column: Option<usize>) -> Vec<MenuItem> {
+    /// The header's menu for `column`, and what each item (depth first) does. With
+    /// `any_column` (asked from the keyboard with no cell focused) the filter items
+    /// name the columns instead.
+    fn column_menu(
+        &self,
+        column: Option<usize>,
+        any_column: bool,
+    ) -> (Vec<MenuItem>, Vec<HeaderAction>) {
         let mut items = Vec::new();
+        let mut actions = Vec::new();
+        let separate = |items: &mut Vec<MenuItem>, actions: &mut Vec<HeaderAction>| {
+            if !items.is_empty() {
+                items.push(MenuItem::separator());
+                actions.push(HeaderAction::Nothing);
+            }
+        };
         if let Some(column) = column.filter(|_| self.reorderable_columns) {
             items.push(
                 MenuItem::new("Move Column Left").enabled(self.step_place(column, false).is_some()),
@@ -1536,20 +1607,59 @@ impl TableView {
             items.push(
                 MenuItem::new("Move Column Right").enabled(self.step_place(column, true).is_some()),
             );
+            actions.push(HeaderAction::Move(column, false));
+            actions.push(HeaderAction::Move(column, true));
+        }
+        if self.value_filters {
+            if any_column {
+                let columns: Vec<usize> = (self.column_order.iter().copied())
+                    .filter(|&c| !self.columns[c].hidden && self.columns[c].filterable)
+                    .collect();
+                if !columns.is_empty() {
+                    separate(&mut items, &mut actions);
+                    let submenu = columns
+                        .iter()
+                        .map(|&c| {
+                            MenuItem::new(format!("{}\u{2026}", self.columns[c].title))
+                                .checked(self.filter.values.contains_key(&c))
+                        })
+                        .collect();
+                    items.push(MenuItem::new("Filter by Values").submenu(submenu));
+                    actions.push(HeaderAction::Nothing);
+                    actions.extend(columns.iter().map(|&c| HeaderAction::FilterValues(c)));
+                    items.push(
+                        MenuItem::new("Clear All Filters").enabled(!self.filter.values.is_empty()),
+                    );
+                    actions.push(HeaderAction::ClearFilters);
+                }
+            } else if let Some(column) = column.filter(|&c| self.columns[c].filterable) {
+                separate(&mut items, &mut actions);
+                items.push(MenuItem::new("Filter by Values\u{2026}"));
+                actions.push(HeaderAction::FilterValues(column));
+                items.push(
+                    MenuItem::new("Clear Filter").enabled(self.filter.values.contains_key(&column)),
+                );
+                actions.push(HeaderAction::ClearFilter(column));
+            }
         }
         if self.column_chooser {
-            if !items.is_empty() {
-                items.push(MenuItem::separator());
-            }
+            separate(&mut items, &mut actions);
             let shown = self.columns.iter().filter(|c| !c.hidden).count();
-            items.extend(self.chooser_columns().map(|c| {
-                let c = &self.columns[c];
-                MenuItem::new(c.title.clone())
-                    .checked(!c.hidden)
-                    .enabled(c.hidden || shown > 1)
-            }));
+            for c in self.chooser_columns() {
+                let col = &self.columns[c];
+                items.push(
+                    MenuItem::new(col.title.clone())
+                        .checked(!col.hidden)
+                        .enabled(col.hidden || shown > 1),
+                );
+                actions.push(HeaderAction::ToggleVisible(c));
+            }
         }
-        items
+        (items, actions)
+    }
+
+    fn has_header_menu(&self) -> bool {
+        self.column_chooser || self.reorderable_columns || self.value_filters
     }
 
     /// The hideable columns, in the order shown: the column chooser's items.
@@ -2485,8 +2595,11 @@ impl TableView {
         self.filter_changed(cx);
     }
 
+    /// Clear the filter text and the condition. Value filters stay (see
+    /// [`TableView::clear_value_filters`]): they are the person's, and a search box
+    /// emptied by the app should not undo them.
     pub fn clear_filter(&mut self, cx: &mut UpdateCx) {
-        if self.is_filtered() {
+        if !self.filter.query.is_empty() || self.filter.keep.is_some() {
             self.filter.query.set("");
             self.filter.keep = None;
             self.filter_changed(cx);
@@ -2497,9 +2610,157 @@ impl TableView {
         self.filter.query.text()
     }
 
-    /// Whether a filter text or condition is set (even if every row matches it).
+    /// Whether a filter text, condition or value filter is set (even if every row
+    /// matches it).
     pub fn is_filtered(&self) -> bool {
         self.filter.is_active()
+    }
+
+    /// Let the person filter columns by their values, as a spreadsheet's filter does
+    /// (off by default). The header's menu (right click, or the Menu key or Shift+F10
+    /// on the focused table) gets **Filter by Values…** and **Clear Filter**, and a
+    /// filter button shows in a header under the pointer and stays in a filtered one.
+    /// Both open a panel listing the column's texts with the number of rows of each,
+    /// for rows the other filters show; the values unchecked there are hidden (see
+    /// [`TableView::set_hidden_values`]) and [`ValueFilterChanged`] is emitted.
+    /// Columns made [`TableColumn::filterable`]`(false)` have none.
+    ///
+    /// The value filters are saved with the table's view state. Choosing values reads
+    /// the cell of every row, so it is not for [`super::RemoteRows`] tables.
+    pub fn value_filters(mut self, filters: bool) -> Self {
+        self.value_filters = filters;
+        self
+    }
+
+    /// Hide the rows whose cell in `column` has one of `values` as its text (exactly),
+    /// in addition to the other filters; no values shows every row again. Values
+    /// that are not hidden stay shown, including those the data gains later. Like
+    /// [`TableView::set_filter_text`], it keeps the sort and the scroll position,
+    /// unselects the rows it hides and emits nothing. Works with or without
+    /// [`TableView::value_filters`]; a column out of range is passed over.
+    pub fn set_hidden_values<S: Into<String>>(
+        &mut self,
+        cx: &mut UpdateCx,
+        column: usize,
+        values: impl IntoIterator<Item = S>,
+    ) {
+        let values = values.into_iter().map(Into::into).collect();
+        if self.change_value_filter(column, values) {
+            cx.request_paint();
+        }
+    }
+
+    /// The texts hidden in `column`, or `None` when it is not filtered by value.
+    pub fn hidden_values(&self, column: usize) -> Option<&BTreeSet<String>> {
+        self.filter.values.get(&column)
+    }
+
+    /// The columns filtered by value, in index order.
+    pub fn value_filtered_columns(&self) -> Vec<usize> {
+        self.filter.values.keys().copied().collect()
+    }
+
+    pub fn clear_value_filter(&mut self, cx: &mut UpdateCx, column: usize) {
+        if self.change_value_filter(column, BTreeSet::new()) {
+            cx.request_paint();
+        }
+    }
+
+    pub fn clear_value_filters(&mut self, cx: &mut UpdateCx) {
+        if !self.filter.values.is_empty() {
+            self.filter.values.clear();
+            self.value_filter_changed();
+            cx.request_paint();
+        }
+    }
+
+    /// The distinct texts of `column` with the number of rows that have each, over
+    /// the rows every other filter shows (those hidden only by this column's value
+    /// filter included), in the order the filter panel lists them: by number for a
+    /// [`ColumnSort::Number`] column, else in letter order, blanks last. Group rows
+    /// are left out.
+    pub fn column_values(&self, column: usize) -> Vec<ColumnValue> {
+        self.collect_values(column, "", usize::MAX).0
+    }
+
+    /// [`TableView::column_values`] containing `query`, up to `limit` of them, and
+    /// whether every one was listed.
+    fn collect_values(&self, column: usize, query: &str, limit: usize) -> (Vec<ColumnValue>, bool) {
+        if column >= self.columns.len() {
+            return (Vec::new(), true);
+        }
+        let data = &*self.data;
+        let mut searched = self.filter.searched(self.columns.len());
+        searched.retain(|&c| !self.columns[c].hidden);
+        let mut texts = Vec::new();
+        let rows = self.all.iter().copied().filter(|&id| {
+            !self.groups[id]
+                && self
+                    .filter
+                    .matches(data, id, &searched, &mut texts, Some(column))
+        });
+        let (mut values, complete) =
+            count_values(rows.map(|id| data.cell(id, column)), query, limit);
+        sort_values(&mut values, self.columns[column].sort == ColumnSort::Number);
+        (values, complete)
+    }
+
+    /// Set the texts hidden in `column` (none: no value filter); whether that changed
+    /// the filter.
+    fn change_value_filter(&mut self, column: usize, hidden: BTreeSet<String>) -> bool {
+        if column >= self.columns.len() || self.filter.values.get(&column) == Some(&hidden) {
+            return false;
+        }
+        if hidden.is_empty() {
+            if self.filter.values.remove(&column).is_none() {
+                return false;
+            }
+        } else {
+            self.filter.values.insert(column, hidden);
+        }
+        self.value_filter_changed();
+        true
+    }
+
+    /// As [`TableView::filter_changed`], for callers with no [`UpdateCx`].
+    fn value_filter_changed(&mut self) {
+        self.refilter();
+        self.cells_reordered();
+        match self.selection.lead_position(&self.order) {
+            Some(pos) => {
+                self.reveal(pos);
+            }
+            None => self.scroller.offset.y = 0.0,
+        }
+    }
+
+    /// Open the value filter panel under `column`'s header.
+    fn open_filter_panel(&mut self, cx: &mut EventCx, column: usize) {
+        if self.filter_panel.is_some() || !self.value_filters || column >= self.columns.len() {
+            return;
+        }
+        let (values, complete) = self.collect_values(column, "", VALUE_LIST_LIMIT);
+        let col = &self.columns[column];
+        let panel = ValueFilterPanel::new(
+            &col.title,
+            values,
+            complete,
+            col.sort == ColumnSort::Number,
+            self.filter.values.get(&column).cloned().unwrap_or_default(),
+        );
+        let window = cx.window_rect();
+        let v = self.viewport();
+        let (left, right) = if col.hidden {
+            (v.x, v.x)
+        } else {
+            let (l, r) = self.column_spans()[column];
+            let l = l.clamp(v.x, v.right());
+            (l, r.clamp(l, v.right()))
+        };
+        let anchor = Rect::new(window.x + left, window.y, right - left, TABLE_HEADER);
+        self.filter_panel = Some(column);
+        cx.open_popover(panel, Placement::Below(anchor));
+        cx.request_paint();
     }
 
     /// Rows shown that are not group rows: those that match the filter.
@@ -2553,7 +2814,7 @@ impl TableView {
                     if empty {
                         order.push(id);
                     }
-                } else if self.filter.matches(data, id, &searched, &mut texts) {
+                } else if self.filter.matches(data, id, &searched, &mut texts, None) {
                     order.extend(group.take());
                     order.push(id);
                 }
@@ -3114,13 +3375,84 @@ impl TableView {
             .find(|hit| hit.rect.contains(p) && self.position[hit.row] == pos)
     }
 
-    fn hover_target(&self, p: Option<Point>) -> (Option<usize>, Option<usize>) {
+    /// A funnel in `column`'s header: in the accent color while the column is
+    /// filtered, else only under the pointer or while its panel is open.
+    fn paint_filter_button(&self, cx: &mut PaintCx, column: usize, muted: Color) {
+        let Some(b) = self.filter_button(column) else {
+            return;
+        };
+        let filtered = self.filter.values.contains_key(&column);
+        let hovered = self.hover.and_then(|p| self.hovered_header(p));
+        let open = self.filter_panel == Some(column);
+        if !filtered && !open && hovered.is_none_or(|(c, _)| c != column) {
+            return;
+        }
+        if open
+            || matches!(self.press, Press::FilterButton(c) if c == column)
+            || hovered == Some((column, true))
+        {
+            let tint = cx.color(Role::Text).with_alpha(0.1);
+            cx.rounded_rect(b, 4.0, tint, Border::default());
+        }
+        let ink = if filtered {
+            cx.color(Role::Accent)
+        } else {
+            muted
+        };
+        let cx_ = b.x + b.width / 2.0;
+        let top = b.y + (b.height - 10.0) / 2.0;
+        cx.triangle(Rect::new(cx_ - 5.0, top, 10.0, 6.0), Direction::Down, ink);
+        cx.fill_rect(
+            Rect::new(cx_ - 1.0, top + 5.0, 2.0, if filtered { 5.0 } else { 4.0 }),
+            ink,
+        );
+    }
+
+    fn hover_target(&self, p: Option<Point>) -> (Option<usize>, Option<usize>, Option<usize>) {
         let Some(p) = p else {
-            return (None, None);
+            return (None, None, None);
         };
         let row = self.position_at(p).filter(|_| self.hover_rows);
         let button = self.action_at(p).map(|hit| hit.index);
-        (row, button)
+        (
+            row,
+            button,
+            self.hovered_header(p)
+                .map(|(c, on)| 2 * c + usize::from(on)),
+        )
+    }
+
+    /// The header under widget point `p` of a column that can be filtered by value,
+    /// and whether `p` is on its filter button.
+    fn hovered_header(&self, p: Point) -> Option<(usize, bool)> {
+        if !self.value_filters || !self.header || p.y >= TABLE_HEADER {
+            return None;
+        }
+        let c = self
+            .column_at(p.x)
+            .filter(|&c| self.columns[c].filterable)?;
+        let on = self.filter_button(c).is_some_and(|b| b.contains(p));
+        Some((c, on))
+    }
+
+    /// Where `column`'s filter button is in the header (widget coordinates).
+    fn filter_button(&self, column: usize) -> Option<Rect> {
+        let col = self.columns.get(column)?;
+        if !self.value_filters || !col.filterable || col.hidden || !self.header {
+            return None;
+        }
+        let (left, right) = self.column_spans()[column];
+        let x = right - self.cell_pad.min(RESIZE_GRAB + 2.0) - FILTER_BUTTON;
+        (x > left).then(|| Rect::new(x, 5.0, FILTER_BUTTON, TABLE_HEADER - 10.0))
+    }
+
+    /// Room the header keeps for `column`'s filter button.
+    fn filter_room(&self, column: usize) -> f32 {
+        if self.value_filters && self.columns[column].filterable {
+            FILTER_BUTTON
+        } else {
+            0.0
+        }
     }
 
     fn is_member(&self, pos: usize) -> bool {
@@ -4874,7 +5206,11 @@ impl Widget for TableView {
             .collect();
         let shown_changed = self.columns.iter().any(|c| c.hidden != c.hidden_at_start);
         let moved = self.column_order.iter().enumerate().any(|(p, &c)| p != c);
-        if resized.is_empty() && self.sort.is_empty() && !shown_changed && !moved {
+        // A table the person can filter always says which columns are filtered, so
+        // clearing the last filter is saved too (an entry not written again keeps
+        // its old value).
+        let filters = self.value_filters || !self.filter.values.is_empty();
+        if resized.is_empty() && self.sort.is_empty() && !shown_changed && !moved && !filters {
             return None;
         }
         let mut out = format!("columns:{}", self.columns.len());
@@ -4911,6 +5247,15 @@ impl Widget for TableView {
             let order: Vec<String> = self.column_order.iter().map(usize::to_string).collect();
             out.push_str(";order:");
             out.push_str(&order.join(","));
+        }
+        if filters {
+            let columns: Vec<String> = self.filter.values.keys().map(usize::to_string).collect();
+            out.push_str(";filtered:");
+            out.push_str(&columns.join(","));
+            for (column, hidden) in &self.filter.values {
+                out.push_str(&format!(";hide{column}:"));
+                out.push_str(&encode_values(hidden));
+            }
         }
         Some(out)
     }
@@ -4983,15 +5328,39 @@ impl Widget for TableView {
                 cx.request_paint();
             }
         }
+        // State saved before value filters has no `filtered` field: the filters stay
+        // as the app set them. A column whose values do not read is not filtered.
+        if let Some(filtered) = view_state::field(state, "filtered") {
+            let mut values = BTreeMap::new();
+            for column in filtered
+                .split(',')
+                .filter_map(|c| c.trim().parse::<usize>().ok())
+            {
+                if column < self.columns.len()
+                    && let Some(hidden) =
+                        view_state::field(state, &format!("hide{column}")).and_then(decode_values)
+                {
+                    values.insert(column, hidden);
+                }
+            }
+            if values != self.filter.values {
+                self.filter.values = values;
+                self.value_filter_changed();
+                cx.request_paint();
+            }
+        }
     }
 
     /// Over a data cell, its [`TableView::cell_menu`] (none while a press in a cell's
     /// editor keeps it editing), remembered as the [`TableView::menu_cell`] until the
-    /// menu closes; over the header, the [`TableView::column_chooser`]. After a
+    /// menu closes; over the header, moving columns, value filters and the
+    /// [`TableView::column_chooser`]. After a
     /// context press on a cell, that cell's, even if selecting it scrolled.
     fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {
         self.menu_cell.set(None);
         let pressed = self.pressed_cell.take();
+        // Set by the key that asks for this menu, and only for it.
+        let any_column = self.header_menu_keys.take();
         if let Some(menu) = &self.cell_menu
             && let Some((row, column)) = pressed.or_else(|| {
                 self.menu_cell_at(local)
@@ -5014,12 +5383,13 @@ impl Widget for TableView {
         // after the key named the column (see `header_menu_column`).
         let column = (self.header_menu_column.take())
             .or_else(|| self.column_at(local.x))
-            .filter(|_| self.reorderable_columns);
-        let items = self.column_menu(column);
+            .filter(|_| self.reorderable_columns || self.value_filters);
+        let (items, actions) = self.column_menu(column, any_column);
         if items.is_empty() {
             return None;
         }
         self.header_menu_column.set(column);
+        *self.header_actions.borrow_mut() = actions;
         Some(items)
     }
 
@@ -5027,7 +5397,17 @@ impl Widget for TableView {
     /// shortened with an ellipsis.
     fn tooltip(&self, local: Point) -> Option<String> {
         if self.header && local.y < TABLE_HEADER {
-            return None;
+            let (column, _) = self.hovered_header(local).filter(|&(_, on)| on)?;
+            return Some(match self.filter.values.get(&column) {
+                Some(hidden) => {
+                    let n = hidden.len();
+                    format!(
+                        "Filtered: {n} {} hidden",
+                        if n == 1 { "value" } else { "values" }
+                    )
+                }
+                None => "Filter by values".to_owned(),
+            });
         }
         if let Some(hit) = self.action_at(local) {
             let buttons = match hit.column {
@@ -5342,11 +5722,14 @@ impl Widget for TableView {
                     } else {
                         0.0
                     };
-                    let room = right - left - 2.0 * self.cell_pad - arrow;
+                    let filter = self.filter_room(c);
+                    let room = right - left - 2.0 * self.cell_pad - arrow - filter;
                     let x = match self.columns[c].align {
                         ColumnAlign::Leading => left + self.cell_pad,
                         ColumnAlign::Center => left + self.cell_pad + (room - size.width) / 2.0,
-                        ColumnAlign::Trailing => right - self.cell_pad - arrow - size.width,
+                        ColumnAlign::Trailing => {
+                            right - self.cell_pad - arrow - filter - size.width
+                        }
                     };
                     if let Some(layout) = self.titles[c].layout() {
                         cx.push_clip(Rect::new(
@@ -5367,9 +5750,10 @@ impl Widget for TableView {
                         );
                         cx.pop_clip();
                     }
+                    self.paint_filter_button(cx, c, muted);
                     if let Some((_, ascending)) = sorted {
                         let r = Rect::new(
-                            right - self.cell_pad - 8.0,
+                            right - self.cell_pad - filter - 8.0,
                             TABLE_HEADER / 2.0 - 2.0,
                             8.0,
                             4.0,
@@ -5473,6 +5857,9 @@ impl Widget for TableView {
                             x: p.x,
                             width: self.widths[column],
                         };
+                    } else if let Some((c, true)) = self.hovered_header(p) {
+                        self.press = Press::FilterButton(c);
+                        cx.request_paint();
                     } else if let Some(c) = self.column_at(p.x) {
                         self.press = Press::Header(c, p.x);
                         cx.request_paint();
@@ -5647,6 +6034,13 @@ impl Widget for TableView {
                 let p = cx.local(*pos);
                 self.autoscroll = None;
                 match std::mem::replace(&mut self.press, Press::None) {
+                    Press::FilterButton(c) => {
+                        cx.request_paint();
+                        if self.hovered_header(p) == Some((c, true)) {
+                            cx.release_pointer();
+                            self.open_filter_panel(cx, c);
+                        }
+                    }
                     Press::Header(c, _) => {
                         cx.request_paint();
                         let spans = self.column_spans();
@@ -5760,11 +6154,14 @@ impl Widget for TableView {
             }
             Event::KeyDown { key, modifiers }
                 if cx.is_focused()
-                    && self.reorderable_columns
+                    && (self.reorderable_columns || self.value_filters)
                     && (*key == Key::ContextMenu || (*key == Key::F10 && modifiers.shift)) =>
             {
                 // Not handled: the tree asks for the header's menu at the table's top
-                // left corner, and gets the menu of the focused cell's column.
+                // left corner, and gets the menu of the focused cell's column. With no
+                // cell focused, its filter items name the columns.
+                self.header_menu_keys
+                    .set(self.value_filters && self.cell_focus.is_none());
                 let column = self
                     .cell_focus
                     .map(|(_, c)| c)
@@ -5833,35 +6230,67 @@ impl Widget for TableView {
                 cx.set_handled();
                 cx.request_paint();
             }
-            Event::MenuClosed { chosen } if self.column_chooser || self.reorderable_columns => {
+            Event::MenuClosed { chosen } if self.has_header_menu() => {
                 let target = self.header_menu_column.take();
-                let Some(mut i) = *chosen else {
-                    cx.set_handled();
-                    return;
-                };
-                // Moving the column comes first, then (after a separator) the
-                // hideable columns in the order shown.
-                if let Some(target) = target {
-                    match i {
-                        0 | 1 => {
-                            self.step_column(cx, target, i == 1);
-                            cx.set_handled();
-                            return;
-                        }
-                        _ => i -= if self.column_chooser { 3 } else { 2 },
+                let actions = std::mem::take(&mut *self.header_actions.borrow_mut());
+                let action = chosen.and_then(|i| actions.get(i).copied());
+                match action {
+                    Some(HeaderAction::Move(column, right)) if Some(column) == target => {
+                        self.step_column(cx, column, right);
                     }
-                }
-                let column = self
-                    .chooser_columns()
-                    .nth(i)
-                    .filter(|_| self.column_chooser);
-                if let Some(column) = column {
-                    let visible = self.columns[column].hidden;
-                    if self.change_visibility(column, visible) {
-                        cx.emit(ColumnVisibilityChanged { column, visible });
+                    Some(HeaderAction::ToggleVisible(column)) if self.column_chooser => {
+                        let visible = self.columns[column].hidden;
+                        if self.change_visibility(column, visible) {
+                            cx.emit(ColumnVisibilityChanged { column, visible });
+                            cx.request_paint();
+                        }
+                    }
+                    Some(HeaderAction::FilterValues(column)) => self.open_filter_panel(cx, column),
+                    Some(HeaderAction::ClearFilter(column)) => {
+                        if self.change_value_filter(column, BTreeSet::new()) {
+                            cx.emit(ValueFilterChanged { column });
+                            cx.request_paint();
+                        }
+                    }
+                    Some(HeaderAction::ClearFilters) => {
+                        let columns: Vec<usize> = self.filter.values.keys().copied().collect();
+                        for &column in &columns {
+                            self.change_value_filter(column, BTreeSet::new());
+                            cx.emit(ValueFilterChanged { column });
+                        }
                         cx.request_paint();
                     }
+                    _ => {}
                 }
+                cx.set_handled();
+            }
+            Event::FromPopover(message) if self.filter_panel.is_some() => {
+                let Some(column) = self.filter_panel else {
+                    return;
+                };
+                match message.downcast_ref::<PanelRequest>() {
+                    Some(PanelRequest::Apply(hidden)) => {
+                        if self.change_value_filter(column, hidden.clone()) {
+                            cx.emit(ValueFilterChanged { column });
+                        }
+                        cx.request_paint();
+                    }
+                    Some(PanelRequest::Search(query)) => {
+                        let (values, complete) =
+                            self.collect_values(column, query, VALUE_LIST_LIMIT);
+                        cx.notify_popup(PanelValues {
+                            query: query.clone(),
+                            values,
+                            complete,
+                        });
+                    }
+                    None => {}
+                }
+                cx.set_handled();
+            }
+            Event::PopoverClosed if self.filter_panel.is_some() => {
+                self.filter_panel = None;
+                cx.request_paint();
                 cx.set_handled();
             }
             _ => {}
@@ -5884,6 +6313,17 @@ impl Widget for TableView {
         node.set_row_count(self.order.len());
         node.set_column_count(self.visible_columns().len());
         self.scroller.accessibility(node);
+        if !self.filter.values.is_empty() {
+            let titles: Vec<&str> = (self.filter.values.keys())
+                .map(|&c| self.columns[c].title.as_str())
+                .collect();
+            node.set_description(format!(
+                "{} of {} rows, filtered by {}",
+                self.matching_row_count(),
+                self.total_row_count(),
+                titles.join(", ")
+            ));
+        }
     }
 
     /// The rows on screen, each labelled with its cells, then their checkboxes

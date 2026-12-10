@@ -67,6 +67,7 @@ mod tone;
 mod toolbar;
 mod tooltip;
 mod tsv;
+mod value_filter;
 mod vt;
 mod webview;
 
@@ -175,6 +176,7 @@ pub use tone::Tone;
 pub use toolbar::{Toolbar, ToolbarDisplay, ToolbarItem, ToolbarItemClicked, ToolbarSymbol};
 pub use tooltip::Tooltip;
 pub use tsv::TableText;
+pub use value_filter::{ColumnValue, VALUE_LIST_LIMIT, ValueFilterChanged};
 pub use vt::{CellStyle as TerminalCellStyle, TermColor, TerminalCell};
 pub use webview::{WebView, WebViewContent, WebViewEvent, WebViewFrame, WebViewRequest, web_views};
 

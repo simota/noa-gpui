@@ -10,7 +10,8 @@ use noa_gpui_core::widgets::{
     ItemRenamed, ItemsMoved, Label, NumberInput, OutlineItem, OutlineView, PageRequest,
     PropertyGrid, PropertyValue, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
     RowsMoved, RuleEditor, RuleField, RulesChanged, ScrollView, SearchField, SortChanged,
-    TableColumn, TableData, TableView, TextChanged, Tone, drive_find, from_hsv, hex_string,
+    TableColumn, TableData, TableView, TextChanged, Tone, ValueFilterChanged, drive_find, from_hsv,
+    hex_string,
 };
 use noa_gpui_core::{Message, Role, ShortcutPressed, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
@@ -27,7 +28,9 @@ pub const SECTIONS: [SectionSpec; 12] = [
                       the rows on screen are drawn, so this table of 100,000 rows scrolls and \
                       selects as fast as one of 100. Type in the search field to show only \
                       the rows with those words (matches are marked; the group rows of the \
-                      pantry stay over their matches). Type the start of a name to jump to it; \
+                      pantry stay over their matches). Point at a header of the files and \
+                      click its funnel, or right-click it, to filter the column by its \
+                      values; filtered headers keep the funnel. Type the start of a name to jump to it; \
                       Cmd+C copies the selected rows as tab-separated text that spreadsheets \
                       read. Rows can also be dragged into a new order. \
                       Group rows head the rows below them and stay pinned to the top while \
@@ -503,11 +506,23 @@ struct TableDemo {
     stack_list: WidgetId,
     stack_list_status: WidgetId,
     collapsed: Vec<bool>,
+    /// The files shown and the columns filtered by value when the status was last
+    /// written: filters restored from a saved view state change them with no message.
+    counted: (usize, Vec<usize>),
 }
 
 impl TableDemo {
     fn describe(&self, cx: &DemoCx) -> String {
-        let table = cx.tree.get::<TableView>(self.table).unwrap();
+        Self::describe_files(cx.tree, self.table)
+    }
+
+    fn files_counted(tree: &UiTree, table: WidgetId) -> (usize, Vec<usize>) {
+        let table = tree.get::<TableView>(table).unwrap();
+        (table.matching_row_count(), table.value_filtered_columns())
+    }
+
+    fn describe_files(tree: &UiTree, table: WidgetId) -> String {
+        let table = tree.get::<TableView>(table).unwrap();
         // Every sort key: a Shift+click on a header adds one.
         let keys: Vec<String> = table
             .sort_keys()
@@ -531,11 +546,33 @@ impl TableDemo {
         } else {
             format!("{} rows", table.row_count())
         };
-        format!("{rows} · {} selected{sort}", table.selected_count())
+        let filtered: Vec<&str> = table
+            .value_filtered_columns()
+            .into_iter()
+            .map(|c| table.columns()[c].title())
+            .collect();
+        let filters = if filtered.is_empty() {
+            String::new()
+        } else {
+            format!(" · filtered by {}", filtered.join(", "))
+        };
+        format!(
+            "{rows} · {} selected{sort}{filters}",
+            table.selected_count()
+        )
     }
 }
 
 impl Demo for TableDemo {
+    fn after_input(&mut self, tree: &mut UiTree) {
+        let counted = Self::files_counted(tree, self.table);
+        if counted != self.counted {
+            let text = Self::describe_files(tree, self.table);
+            tree.update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
+            self.counted = counted;
+        }
+    }
+
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if message.source == self.search || message.source == self.pantry_search {
             if let Some(TextChanged(query)) = message.downcast_ref() {
@@ -549,6 +586,7 @@ impl Demo for TableDemo {
                 if table == self.table {
                     let text = self.describe(cx);
                     set_status(cx, self.status, text);
+                    self.counted = Self::files_counted(cx.tree, self.table);
                 }
             }
             return true;
@@ -569,9 +607,11 @@ impl Demo for TableDemo {
                 || message.downcast_ref::<SortChanged>().is_some()
                 || message.downcast_ref::<RowActivated>().is_some()
                 || message.downcast_ref::<ColumnVisibilityChanged>().is_some()
+                || message.downcast_ref::<ValueFilterChanged>().is_some()
             {
                 set_status(cx, self.status, text);
             }
+            self.counted = Self::files_counted(cx.tree, self.table);
             return true;
         }
         if message.source == self.services {
@@ -624,7 +664,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "TableView::new(columns, data) · TableColumn::new(..).sort(ColumnSort::Number) · \
          Shift+click a header to sort by it too (.sort_keys()) · .set_filter_text(query) · \
-         .column_chooser(true): right-click the header",
+         .column_chooser(true): right-click the header · .value_filters(true): its funnel",
         720.0,
     );
     let search = kit.tree.insert(
@@ -634,9 +674,11 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     fluid_width(kit.tree, 300.0, search);
     kit.tree.set_accessible_label(search, "Filter files");
     let columns = vec![
+        // Every name is different: a list of them would not help.
         TableColumn::new("Name", 200.0)
             .sort(ColumnSort::Text)
-            .hideable(false),
+            .hideable(false)
+            .filterable(false),
         TableColumn::new("Size", 120.0)
             .sort(ColumnSort::Number)
             .align(ColumnAlign::Trailing),
@@ -647,11 +689,12 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         TableView::new(columns, Files(100_000))
             .column_chooser(true)
+            .value_filters(true)
             .height(320.0),
     );
     kit.tree.set_accessible_label(table, "Files");
-    // Column widths, the sort and the columns hidden from the header's menu are
-    // restored next time (with --view-state).
+    // Column widths, the sort, the columns hidden from the header's menu and the
+    // value filters are restored next time (with --view-state).
     kit.tree.set_autosave_name(table, "catalog.files");
     let status = status_label(kit, card, "100000 rows · 0 selected");
 
@@ -802,6 +845,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         stack_list,
         stack_list_status,
         collapsed,
+        counted: (100_000, Vec::new()),
     })
 }
 

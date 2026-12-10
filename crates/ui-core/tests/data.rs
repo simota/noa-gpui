@@ -9,7 +9,7 @@ use noa_gpui_core::widgets::{
     OutlineItem, OutlineView, RemoteRows, RowActivated, RowSelectionChanged, RowSeparator,
     RowsMoved, Rule, RuleEditor, RuleField, RuleMatch, RuleOperator, RulesChanged, SelectionMode,
     SortChanged, TABLE_CELL_PADDING, TABLE_CHECK_COLUMN, TABLE_HEADER, TABLE_ROW, TableColumn,
-    TableData, TableText, TableView, TextView, Tone, Truncation,
+    TableData, TableText, TableView, TextView, Tone, Truncation, ValueFilterChanged,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Role, Style, Theme, UiTree, Widget, WidgetId,
@@ -5890,4 +5890,605 @@ fn a_column_dragged_to_the_edge_of_a_narrow_table_scrolls_it() {
         [1, 2, 0],
         "dropped after the last"
     );
+}
+
+/// Filtering columns by their values (`TableView::value_filters`).
+mod value_filters {
+    use super::*;
+
+    /// Item n, a number, and a color: red, Green and blue in turn (ten rows each of 30).
+    fn filter_table(h: &mut Harness, rows: usize) -> WidgetId {
+        h.add(
+            TableView::new(
+                vec![
+                    TableColumn::new("Name", 160.0).sort(ColumnSort::Text),
+                    TableColumn::new("Size", 100.0).sort(ColumnSort::Number),
+                    TableColumn::new("Kind", 120.0).sort(ColumnSort::Text),
+                ],
+                Generated::new(rows),
+            )
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+        )
+    }
+
+    /// The open overlay that is not a menu: the filter panel.
+    fn filter_panel(h: &Harness) -> Option<WidgetId> {
+        h.tree.overlays().find(|&o| h.tree.get::<Menu>(o).is_none())
+    }
+
+    /// The panel's items for assistive technology: label, check state ("on", "off",
+    /// "mixed", or "" for what is not a check box) and whether enabled.
+    fn panel_items(h: &mut Harness) -> Vec<(String, &'static str, bool)> {
+        use noa_gpui_core::accesskit::Toggled;
+        let panel = filter_panel(h).expect("the filter panel is open");
+        let update = h.tree.accessibility_update(1.0);
+        (0..)
+            .map_while(|i| {
+                let id = noa_gpui_core::access_item_id(panel, i);
+                update
+                    .nodes
+                    .iter()
+                    .find(|(n, _)| *n == id)
+                    .map(|(_, node)| {
+                        let checked = match node.toggled() {
+                            Some(Toggled::True) => "on",
+                            Some(Toggled::False) => "off",
+                            Some(Toggled::Mixed) => "mixed",
+                            None => "",
+                        };
+                        let label = node.label().unwrap_or_default().to_owned();
+                        (label, checked, !node.is_disabled())
+                    })
+            })
+            .collect()
+    }
+
+    /// Click item `i` of the panel as assistive technology does.
+    fn click_panel_item(h: &mut Harness, i: usize) {
+        use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
+        let panel = filter_panel(h).unwrap();
+        h.tree.accessibility_action(
+            &ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: noa_gpui_core::access_item_id(panel, i),
+                data: None,
+            },
+            &mut h.text,
+        );
+        h.prepare();
+    }
+
+    /// The colors of the rows shown, in order.
+    fn kinds_shown(h: &Harness, t: WidgetId) -> Vec<&'static str> {
+        get(h, t)
+            .displayed_rows()
+            .iter()
+            .map(|&r| ["red", "Green", "blue"][r % 3])
+            .collect()
+    }
+
+    /// The Kind header's filter button (its column spans 260..380 of the table).
+    fn kind_filter_button(h: &Harness, t: WidgetId) -> Point {
+        h.at(t, 1.0 + 380.0 - 6.0 - 8.0, TABLE_HEADER / 2.0)
+    }
+
+    #[test]
+    fn choosing_values_of_a_column_hides_the_rows_of_the_others() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        let at = h.at(t, 300.0, TABLE_HEADER / 2.0);
+        right_click(&mut h, at);
+        assert_eq!(
+            menu_items(&h),
+            [
+                ("Filter by Values\u{2026}".into(), false, true),
+                ("Clear Filter".into(), false, false)
+            ]
+        );
+        choose(&mut h, 0);
+        let panel = filter_panel(&h).expect("the panel opened");
+        assert_eq!(h.tree.focused(), Some(panel), "the panel has the keyboard");
+        assert!(
+            h.rect(panel).y >= h.rect(t).y + TABLE_HEADER - 1.0,
+            "under the header"
+        );
+        let items = panel_items(&mut h);
+        let labels: Vec<&str> = items.iter().map(|i| i.0.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Search values",
+                "Select All",
+                "blue, 10 rows",
+                "Green, 10 rows",
+                "red, 10 rows",
+                "Clear Filter",
+                "Cancel",
+                "OK"
+            ]
+        );
+        assert!(items[1..5].iter().all(|i| i.1 == "on"), "{items:?}");
+        assert!(!items[5].2, "nothing to clear yet");
+
+        click_panel_item(&mut h, 4); // red
+        assert_eq!(panel_items(&mut h)[4].1, "off");
+        assert!(
+            h.messages()
+                .iter()
+                .all(|m| m.downcast_ref::<ValueFilterChanged>().is_none())
+        );
+        assert_eq!(
+            get(&h, t).matching_row_count(),
+            30,
+            "nothing applies before OK"
+        );
+        h.key(Key::Enter);
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(h.tree.focused(), Some(t), "focus goes back to the table");
+        assert_eq!(
+            values::<ValueFilterChanged>(&h.messages()),
+            [ValueFilterChanged { column: 2 }]
+        );
+        let view = get(&h, t);
+        assert_eq!(
+            view.hidden_values(2)
+                .map(|v| v.iter().cloned().collect::<Vec<_>>()),
+            Some(vec!["red".to_owned()])
+        );
+        assert!(view.is_filtered());
+        assert_eq!(view.value_filtered_columns(), [2]);
+        assert_eq!(
+            (view.matching_row_count(), view.total_row_count()),
+            (20, 30)
+        );
+        assert!(!kinds_shown(&h, t).contains(&"red"));
+
+        // The filter button reopens the panel as it was left.
+        h.click(kind_filter_button(&h, t));
+        let items = panel_items(&mut h);
+        assert_eq!(items[4], ("red, 10 rows".into(), "off", true));
+        assert_eq!(items[3].1, "on");
+        assert!(items[5].2, "Clear Filter is offered");
+        // Clear Filter shows every row again.
+        click_panel_item(&mut h, 5);
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(get(&h, t).matching_row_count(), 30);
+        assert_eq!(get(&h, t).hidden_values(2), None);
+        assert!(!get(&h, t).is_filtered());
+        assert_eq!(
+            values::<ValueFilterChanged>(&h.messages()),
+            [ValueFilterChanged { column: 2 }]
+        );
+    }
+
+    #[test]
+    fn cancel_and_escape_leave_the_filter_as_it_was() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 2, ["blue"]);
+        });
+        h.prepare();
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+        for close in [Key::Escape, Key::Tab] {
+            h.click(kind_filter_button(&h, t));
+            click_panel_item(&mut h, 2); // blue back on
+            click_panel_item(&mut h, 3); // Green off
+            if close == Key::Escape {
+                h.key(Key::Escape);
+            } else {
+                let cancel = panel_items(&mut h).len() - 2;
+                click_panel_item(&mut h, cancel);
+            }
+            assert!(filter_panel(&h).is_none(), "{close:?} closed it");
+            assert_eq!(get(&h, t).matching_row_count(), 20, "{close:?}");
+            assert_eq!(get(&h, t).hidden_values(2).unwrap().len(), 1);
+            assert!(values::<ValueFilterChanged>(&h.messages()).is_empty());
+        }
+    }
+
+    #[test]
+    fn value_filters_combine_with_each_other_and_with_the_filter_text() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 2, ["red", "blue"]);
+        });
+        h.prepare();
+        // Size lists only the values of Green rows, with their counts.
+        let sizes = get(&h, t).column_values(1);
+        assert_eq!(sizes.iter().map(|v| v.count).sum::<usize>(), 10);
+        let green_sizes: Vec<String> = (0..30)
+            .filter(|r| r % 3 == 1)
+            .map(|r| format!("{}", (r * 7919) % 1000))
+            .collect();
+        assert!(sizes.iter().all(|v| green_sizes.contains(&v.text)));
+        // Listed by number, not by text.
+        let numbers: Vec<f64> = sizes.iter().map(|v| v.text.parse().unwrap()).collect();
+        assert!(numbers.windows(2).all(|w| w[0] < w[1]), "{numbers:?}");
+        // Kind still lists every color: its own filter does not narrow its list.
+        assert_eq!(get(&h, t).column_values(2).len(), 3);
+
+        let first = sizes[0].text.clone();
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 1, [first.clone()]);
+        });
+        assert_eq!(get(&h, t).matching_row_count(), 9);
+        assert_eq!(get(&h, t).value_filtered_columns(), [1, 2]);
+        // With a filter text, only rows matching it and both value filters.
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_filter_text(cx, "item1");
+        });
+        assert_eq!(
+            get(&h, t).matching_row_count(),
+            0,
+            "no cell holds \"item1\""
+        );
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_filter_text(cx, "Item");
+        });
+        assert_eq!(get(&h, t).matching_row_count(), 9);
+        let hidden_size = |r: usize| format!("{}", (r * 7919) % 1000) == first;
+        let shown: Vec<usize> = get(&h, t).displayed_rows().to_vec();
+        assert!(
+            shown.iter().all(|&r| r % 3 == 1 && !hidden_size(r)),
+            "{shown:?}"
+        );
+        // Clearing the text keeps the value filters; clearing those shows every row.
+        h.tree
+            .update::<TableView, _>(t, |table, cx| table.clear_filter(cx));
+        assert_eq!(get(&h, t).matching_row_count(), 9);
+        h.tree
+            .update::<TableView, _>(t, |table, cx| table.clear_value_filters(cx));
+        assert_eq!(get(&h, t).matching_row_count(), 30);
+        assert!(!get(&h, t).is_filtered());
+    }
+
+    #[test]
+    fn the_panel_searches_and_select_all_acts_on_the_values_listed() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.click(kind_filter_button(&h, t));
+        h.type_text("e");
+        let labels =
+            |h: &mut Harness| -> Vec<String> { panel_items(h).into_iter().map(|i| i.0).collect() };
+        assert_eq!(
+            labels(&mut h)[2..5],
+            ["blue, 10 rows", "Green, 10 rows", "red, 10 rows"]
+        );
+        h.type_text("d");
+        assert_eq!(labels(&mut h)[1..3], ["Select All", "red, 10 rows"]);
+        // Select All unchecks only red.
+        click_panel_item(&mut h, 1);
+        assert_eq!(panel_items(&mut h)[2].1, "off");
+        // Searching for something else keeps red unchecked.
+        h.key(Key::Backspace);
+        h.key(Key::Backspace);
+        h.type_text("bl");
+        assert_eq!(labels(&mut h)[2], "blue, 10 rows");
+        h.key(Key::Backspace);
+        h.key(Key::Backspace);
+        let items = panel_items(&mut h);
+        assert_eq!(items[4], ("red, 10 rows".into(), "off", true));
+        h.type_text("zzz");
+        let items = panel_items(&mut h);
+        assert_eq!(items.len(), 4, "the search box and the buttons: {items:?}");
+        h.key(Key::Enter);
+        assert_eq!(
+            kinds_shown(&h, t).iter().filter(|k| **k == "red").count(),
+            0
+        );
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+    }
+
+    #[test]
+    fn ok_is_refused_when_no_value_is_left_checked() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.click(kind_filter_button(&h, t));
+        click_panel_item(&mut h, 1); // Select All off
+        let items = panel_items(&mut h);
+        assert!(items[2..5].iter().all(|i| i.1 == "off"));
+        assert!(!items.last().unwrap().2, "OK is disabled: {items:?}");
+        h.key(Key::Enter);
+        assert!(filter_panel(&h).is_some(), "still open");
+        assert_eq!(get(&h, t).matching_row_count(), 30);
+        click_panel_item(&mut h, 3); // Green on
+        h.key(Key::Enter);
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(kinds_shown(&h, t), ["Green"; 10]);
+    }
+
+    #[test]
+    fn the_keyboard_alone_filters_a_column() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.click(row(&h, t, 0));
+        // With no cell focused, the menu names the columns.
+        h.key(Key::ContextMenu);
+        let items = menu_items(&h);
+        assert_eq!(
+            items,
+            [
+                ("Filter by Values".into(), false, true),
+                ("Clear All Filters".into(), false, false)
+            ]
+        );
+        h.type_text("f"); // Filter by Values
+        h.key(Key::ArrowRight);
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown); // Kind…
+        h.key(Key::Enter);
+        let panel = filter_panel(&h).expect("Kind's panel");
+        assert_eq!(h.tree.focused(), Some(panel));
+        assert_eq!(panel_items(&mut h)[2].0, "blue, 10 rows");
+        // Down from the search box goes to Select All, then the values.
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown);
+        h.key(Key::Space); // blue off
+        h.key(Key::End);
+        h.key(Key::Space); // red off
+        let checks: Vec<&str> = panel_items(&mut h)[1..5].iter().map(|i| i.1).collect();
+        assert_eq!(checks, ["mixed", "off", "on", "off"]);
+        // Tab reaches OK past Clear Filter (offered: values are unchecked) and Cancel.
+        h.key(Key::Tab);
+        h.key(Key::Tab);
+        h.key(Key::Tab);
+        h.key(Key::Space);
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(kinds_shown(&h, t), ["Green"; 10]);
+        assert_eq!(h.tree.focused(), Some(t));
+        // The menu now clears it.
+        h.key(Key::ContextMenu);
+        assert_eq!(menu_items(&h)[1], ("Clear All Filters".into(), false, true));
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown);
+        h.key(Key::Enter);
+        assert_eq!(get(&h, t).matching_row_count(), 30);
+        assert_eq!(
+            values::<ValueFilterChanged>(&h.messages()),
+            [
+                ValueFilterChanged { column: 2 },
+                ValueFilterChanged { column: 2 }
+            ]
+        );
+    }
+
+    #[test]
+    fn values_are_checked_and_applied_with_the_pointer() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.click(kind_filter_button(&h, t));
+        let panel = filter_panel(&h).unwrap();
+        // The list's rows are 24 high, under the search box: Select All, blue, Green, red.
+        let list_top = 34.0 + 26.0 + 8.0 + 1.0;
+        let green = h.at(panel, 60.0, list_top + 2.0 * 24.0 + 12.0);
+        h.click(green);
+        assert_eq!(panel_items(&mut h)[3].1, "off");
+        h.click(green);
+        assert_eq!(panel_items(&mut h)[3].1, "on");
+        h.click(green);
+        // OK is at the bottom right.
+        let r = h.rect(panel);
+        h.click(Point::new(
+            r.right() - 10.0 - 36.0,
+            r.bottom() - 10.0 - 13.0,
+        ));
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+        assert!(!kinds_shown(&h, t).contains(&"Green"));
+        // The filtered header says so on its button.
+        let p = kind_filter_button(&h, t);
+        let local = Point::new(p.x - h.rect(t).x, p.y - h.rect(t).y);
+        assert_eq!(
+            noa_gpui_core::Widget::tooltip(get(&h, t), local).as_deref(),
+            Some("Filtered: 1 value hidden")
+        );
+        // A press outside closes a panel without changing anything.
+        h.click(kind_filter_button(&h, t));
+        assert!(filter_panel(&h).is_some());
+        h.click(Point::new(790.0, 590.0));
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+    }
+
+    #[test]
+    fn the_header_button_sorts_nothing_and_shows_only_where_it_can_filter() {
+        let mut h = Harness::new();
+        let t = h.add(
+            TableView::new(
+                vec![
+                    TableColumn::new("Name", 160.0).sort(ColumnSort::Text),
+                    TableColumn::new("Size", 100.0)
+                        .sort(ColumnSort::Number)
+                        .filterable(false),
+                    TableColumn::new("Kind", 120.0).sort(ColumnSort::Text),
+                ],
+                Generated::new(30),
+            )
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+        );
+        h.click(kind_filter_button(&h, t));
+        assert!(filter_panel(&h).is_some());
+        assert!(values::<SortChanged>(&h.messages()).is_empty());
+        h.key(Key::Escape);
+        // Size cannot be filtered: its menu has no filter items, its header only sorts.
+        let at = h.at(t, 200.0, TABLE_HEADER / 2.0);
+        right_click(&mut h, at);
+        assert!(h.open_menu().is_none(), "nothing else in its menu");
+        h.click(h.at(t, 1.0 + 260.0 - 6.0 - 8.0, TABLE_HEADER / 2.0));
+        assert!(filter_panel(&h).is_none());
+        assert_eq!(get(&h, t).sort_column(), Some((1, true)));
+        // A table without value filters keeps its header as it was.
+        let mut h = Harness::new();
+        let t = chooser_table(&mut h);
+        h.click(kind_filter_button(&h, t));
+        assert!(filter_panel(&h).is_none());
+        let at = h.at(t, 300.0, TABLE_HEADER / 2.0);
+        right_click(&mut h, at);
+        assert_eq!(
+            menu_items(&h).into_iter().map(|i| i.0).collect::<Vec<_>>(),
+            ["Size", "Kind"]
+        );
+    }
+
+    #[test]
+    fn filters_are_saved_with_the_view_state_and_come_back() {
+        use noa_gpui_core::Widget as _;
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        let awkward = ["red", "a, b; c:d=e", " 50% off ", ""];
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 2, awkward);
+        });
+        let state = get(&h, t).save_state().unwrap();
+        assert!(state.contains("filtered:2"), "{state}");
+
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.tree
+            .update::<TableView, _>(t, |table, cx| table.restore_state(cx, &state));
+        let restored: Vec<&str> = get(&h, t)
+            .hidden_values(2)
+            .unwrap()
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let mut expected = awkward.to_vec();
+        expected.sort();
+        assert_eq!(restored, expected);
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+
+        // Clearing the last filter is saved too, so it does not come back.
+        h.tree
+            .update::<TableView, _>(t, |table, cx| table.clear_value_filters(cx));
+        let cleared = get(&h, t).save_state().unwrap();
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 0, ["Item 3"]);
+            table.restore_state(cx, &cleared);
+        });
+        assert!(!get(&h, t).is_filtered());
+
+        // State from before value filters leaves the app's filter alone, and a column
+        // that does not read is passed over.
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 0, ["Item 3"]);
+            table.restore_state(cx, "columns:3;sort:1,asc");
+        });
+        assert_eq!(get(&h, t).value_filtered_columns(), [0]);
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.restore_state(cx, "columns:3;filtered:1,2,9;hide1:%zz;hide2:blue");
+        });
+        assert_eq!(get(&h, t).value_filtered_columns(), [2]);
+        assert_eq!(get(&h, t).matching_row_count(), 20);
+    }
+
+    #[test]
+    fn rows_a_value_filter_hides_are_unselected_and_group_rows_stay_with_theirs() {
+        let mut h = Harness::new();
+        let t = filter_table(&mut h, 30);
+        h.tree
+            .update::<TableView, _>(t, |table, cx| table.select_rows(cx, [0, 1, 2]));
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 2, ["Green"]);
+        });
+        assert_eq!(get(&h, t).selected_rows(), [0, 2]);
+
+        // Grouped by color: a group whose rows are all hidden goes, the others stay.
+        let rows: Vec<Vec<String>> = (0..9)
+            .map(|r| {
+                vec![
+                    format!("Item {r}"),
+                    ["red", "Green", "blue"][r % 3].to_owned(),
+                ]
+            })
+            .collect();
+        let grouping = Grouping::by(1);
+        let data = grouping.apply(rows);
+        let mut h = Harness::new();
+        let t = h.add(
+            TableView::new(
+                vec![
+                    TableColumn::new("Name", 160.0),
+                    TableColumn::new("Kind", 120.0),
+                ],
+                data,
+            )
+            .value_filters(true),
+        );
+        let values = get(&h, t).column_values(1);
+        assert_eq!(
+            values
+                .iter()
+                .map(|v| (v.text.as_str(), v.count))
+                .collect::<Vec<_>>(),
+            [("blue", 3), ("Green", 3), ("red", 3)],
+            "group rows are not counted"
+        );
+        h.tree.update::<TableView, _>(t, |table, cx| {
+            table.set_hidden_values(cx, 1, ["red", "blue"]);
+        });
+        let view = get(&h, t);
+        assert_eq!(view.matching_row_count(), 3);
+        let shown = view.displayed_rows();
+        assert_eq!(
+            shown.len(),
+            4,
+            "the Green group row and its rows: {shown:?}"
+        );
+        assert!(view.is_group_row(shown[0]));
+    }
+
+    /// Rows that each have their own name: more distinct names than the panel lists.
+    struct ManyNames(usize);
+
+    impl TableData for ManyNames {
+        fn row_count(&self) -> usize {
+            self.0
+        }
+
+        fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+            Cow::Owned(format!("Name {row:05}"))
+        }
+    }
+
+    #[test]
+    fn past_the_list_limit_the_panel_says_so_and_searches_every_row() {
+        use noa_gpui_core::widgets::VALUE_LIST_LIMIT;
+        let mut h = Harness::new();
+        let rows = VALUE_LIST_LIMIT + 50;
+        let t = h.add(
+            TableView::new(vec![TableColumn::new("Name", 200.0)], ManyNames(rows))
+                .value_filters(true)
+                .width(300.0)
+                .height(TEN_ROWS),
+        );
+        h.click(h.at(t, 200.0 - 6.0 - 8.0 + 1.0, TABLE_HEADER / 2.0));
+        let panel = filter_panel(&h).expect("the panel opened");
+        let update = h.tree.accessibility_update(1.0);
+        let node = update
+            .nodes
+            .iter()
+            .find(|(id, _)| *id == noa_gpui_core::access_id(panel))
+            .map(|(_, node)| node)
+            .unwrap();
+        assert_eq!(
+            node.description(),
+            Some("First 10,000 values \u{00b7} type to search for more")
+        );
+        // The last names were not listed; a search finds them among every row.
+        h.type_text("Name 1004");
+        let labels: Vec<String> = panel_items(&mut h).into_iter().map(|i| i.0).collect();
+        assert_eq!(labels[2..4], ["Name 10040, 1 row", "Name 10041, 1 row"]);
+        click_panel_item(&mut h, 1); // every name found: off
+        h.key(Key::Enter);
+        assert_eq!(get(&h, t).matching_row_count(), rows - 10);
+        // Names not listed stay shown: only the unchecked ones are hidden.
+        assert_eq!(get(&h, t).hidden_values(0).unwrap().len(), 10);
+    }
 }
