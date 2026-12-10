@@ -1,16 +1,19 @@
 use noa_gpui_core::style::{
-    AlignItems, FlexDirection, FlexWrap, LengthPercentage, Rect as LayoutRect, Size as LayoutSize,
-    auto, length, percent,
+    AlignItems, Display, FlexDirection, FlexWrap, LengthPercentage, Rect as LayoutRect,
+    RepetitionCount, Size as LayoutSize, auto, fr, length, minmax, percent, repeat,
 };
-use noa_gpui_core::widgets::{Container, GroupBox, Label, ScrollView, Separator};
+use noa_gpui_core::widgets::{
+    Container, DisclosureGroup, GroupBox, Kbd, Label, ScrollView, ScrollerStyle, Separator,
+};
 use noa_gpui_core::{
-    Event, EventCx, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Style,
-    StylePatch, UiTree, Widget, WidgetId,
+    Event, EventCx, Key, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Shortcut,
+    Style, StylePatch, UiTree, Widget, WidgetId,
 };
 use noa_gpui_scene::{Border, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use crate::assets::Assets;
+use crate::header::{HEADER_BUTTON, HEADER_FOCUS, HEADER_PAD, ON_HEADER, ON_HEADER_MUTED};
 
 pub const DIVIDER: Role = Role::Separator;
 
@@ -51,6 +54,13 @@ impl Kit<'_> {
     /// card instead of pushing the card (and the page) wider than the window.
     pub fn scrolling_card(&mut self, caption: &str, width: f32) -> WidgetId {
         let card = self.wide_card(caption, width);
+        self.scrolling_box(card)
+    }
+
+    /// A horizontal scroll strip inside an existing card: wide content scrolls sideways
+    /// with a visible bar when the card narrows, while siblings (such as a result line)
+    /// stay pinned to the card's width below it.
+    pub fn scrolling_box(&mut self, card: WidgetId) -> WidgetId {
         // A flex basis of nothing, grown to the row, keeps the scrolling content from
         // setting the card's least width.
         let row = self.tree.insert(
@@ -78,7 +88,8 @@ impl Kit<'_> {
                 ..Default::default()
             })
             .horizontal(true)
-            .vertical(false),
+            .vertical(false)
+            .scroller_style(ScrollerStyle::Legacy),
         );
         self.tree.insert(
             Some(scroll),
@@ -90,6 +101,23 @@ impl Kit<'_> {
             }),
         )
     }
+}
+
+/// A muted, wrapping line reporting an example's latest event or state (`label: value`).
+pub fn result_label(tree: &mut UiTree, parent: WidgetId, label: &str, value: &str) -> WidgetId {
+    tree.insert(
+        Some(parent),
+        Label::new(format!("{label}: {value}"))
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
+    )
+}
+
+/// Updates a [`result_label`] keeping its `label:` prefix.
+pub fn set_result(tree: &mut UiTree, id: WidgetId, label: &str, value: impl std::fmt::Display) {
+    let text = format!("{label}: {value}");
+    tree.update::<Label, _>(id, |l, cx| l.set_text(cx, text));
 }
 
 /// Makes `widget`'s width a maximum of `max` points: it is as wide as its row, up to
@@ -117,13 +145,52 @@ pub fn fit_card(tree: &mut UiTree, card: WidgetId, max: Option<f32>) {
     tree.set_inline_style(card, style);
 }
 
-/// Returns `(section, card row)`.
+pub type GuideEntry = (&'static str, &'static str);
+
+const LEAD_WIDTH: f32 = 720.0;
+const GUIDE_COLUMN: f32 = 260.0;
+const GUIDE_COLUMN_GAP: f32 = 24.0;
+const GUIDE_ROWS_SHOWN_UNFOLDED: usize = 3;
+const GUIDE_ROWS_SHOWN_UNFOLDED_IN_A_NARROW_COLUMN: usize = 2;
+const NARROW_GUIDE_COLUMN: f32 = 320.0;
+
+pub struct Section {
+    pub section: WidgetId,
+    pub grid: WidgetId,
+    pub guide: Option<FoldingGuide>,
+}
+
+pub struct FoldingGuide {
+    unfolded_in: WidgetId,
+    pub fold: WidgetId,
+    pub entries: WidgetId,
+    entry_count: usize,
+    folded: bool,
+}
+
+impl FoldingGuide {
+    pub fn folds_in(&self, room_width: f32) -> bool {
+        let columns = (room_width + GUIDE_COLUMN_GAP) / (GUIDE_COLUMN + GUIDE_COLUMN_GAP);
+        let rows = if room_width < NARROW_GUIDE_COLUMN {
+            GUIDE_ROWS_SHOWN_UNFOLDED_IN_A_NARROW_COLUMN
+        } else {
+            GUIDE_ROWS_SHOWN_UNFOLDED
+        };
+        self.entry_count > (columns as usize).max(1) * rows
+    }
+
+    pub fn is_folded(&self) -> bool {
+        self.folded
+    }
+}
+
 pub fn section(
     tree: &mut UiTree,
     parent: WidgetId,
     title: &str,
-    description: &str,
-) -> (WidgetId, WidgetId) {
+    lead: &str,
+    guide: &[GuideEntry],
+) -> Section {
     let section = tree.insert(
         Some(parent),
         Container::new(Style {
@@ -133,14 +200,15 @@ pub fn section(
             ..Default::default()
         }),
     );
-    tree.insert(Some(section), Label::new(title).font_size(24.0).weight(700));
+    tree.insert(
+        Some(section),
+        Label::new(title).font_size(24.0).weight(700).wrap(true),
+    );
     let text_box = tree.insert(
         Some(section),
         Container::new(Style {
-            max_size: LayoutSize {
-                width: length(720.0),
-                height: auto(),
-            },
+            flex_direction: FlexDirection::Column,
+            gap: gap(0.0, 12.0),
             padding: LayoutRect {
                 left: zero(),
                 right: zero(),
@@ -150,10 +218,9 @@ pub fn section(
             ..Default::default()
         }),
     );
-    tree.insert(
-        Some(text_box),
-        Label::new(description).color(Role::Muted).wrap(true),
-    );
+    let lead = tree.insert(Some(text_box), Label::new(lead).wrap(true));
+    fluid_width(tree, LEAD_WIDTH, lead);
+    let guide = (!guide.is_empty()).then(|| guide_in(tree, text_box, guide));
     // Each card is as tall as what it holds, its caption right under its example:
     // stretching the cards of a line to the tallest left short examples in large
     // empty boxes.
@@ -167,7 +234,215 @@ pub fn section(
             ..Default::default()
         }),
     );
-    (section, grid)
+    Section {
+        section,
+        grid,
+        guide,
+    }
+}
+
+fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> FoldingGuide {
+    let glyphs = tree.shortcut_glyphs();
+    let unfolded_in = tree.insert(
+        Some(parent),
+        Container::new(Style {
+            flex_direction: FlexDirection::Column,
+            ..Default::default()
+        }),
+    );
+    let title = match guide.len() {
+        1 => "Guide · 1 entry".to_owned(),
+        entries => format!("Guide · {entries} entries"),
+    };
+    let fold = tree.insert(Some(unfolded_in), DisclosureGroup::new(title));
+    tree.set_hidden(fold, true);
+    let entries = tree.insert(
+        Some(unfolded_in),
+        Container::new(Style {
+            display: Display::Grid,
+            grid_template_columns: vec![repeat(
+                RepetitionCount::AutoFill,
+                vec![minmax(length(GUIDE_COLUMN), fr(1.0))],
+            )],
+            align_items: AlignItems::START,
+            gap: gap(GUIDE_COLUMN_GAP, 12.0),
+            ..Default::default()
+        }),
+    );
+    for &(action, effect) in guide {
+        let entry = tree.insert(
+            Some(entries),
+            Container::new(Style {
+                flex_direction: FlexDirection::Column,
+                gap: gap(0.0, 2.0),
+                min_size: LayoutSize {
+                    width: length(0.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            }),
+        );
+        let keys_and_words = tree.insert(Some(entry), Container::new(row_style(4.0)));
+        for (index, piece) in action.split(['[', ']']).enumerate() {
+            if index % 2 == 1 {
+                let shortcut = shortcut_written(piece, glyphs)
+                    .expect("a guide writes keys as `shortcut_written` reads them");
+                let keys = guide_keycaps(shortcut, glyphs);
+                let names: Vec<&str> = keys.iter().map(|key| key.name.as_str()).collect();
+                let keycaps = Kbd::new(keys.iter().map(|key| key.keycap.as_str()));
+                let keycaps = tree.insert(Some(keys_and_words), keycaps);
+                tree.set_accessible_label(keycaps, names.join("+"));
+            } else if !piece.trim().is_empty() {
+                tree.insert(
+                    Some(keys_and_words),
+                    Label::new(piece.trim())
+                        .font_size(13.0)
+                        .weight(600)
+                        .wrap(true),
+                );
+            }
+        }
+        tree.insert(
+            Some(entry),
+            Label::new(effect)
+                .font_size(13.0)
+                .color(Role::Muted)
+                .wrap(true),
+        );
+    }
+    FoldingGuide {
+        unfolded_in,
+        fold,
+        entries,
+        entry_count: guide.len(),
+        folded: false,
+    }
+}
+
+pub fn fold_guide(tree: &mut UiTree, guide: &mut FoldingGuide, folded: bool) {
+    if folded == guide.folded {
+        return;
+    }
+    let entries = tree
+        .take_subtree(guide.entries)
+        .expect("a guide keeps its entries");
+    let home = if folded {
+        guide.fold
+    } else {
+        guide.unfolded_in
+    };
+    guide.entries = tree.insert_subtree(Some(home), entries);
+    tree.set_hidden(guide.fold, !folded);
+    guide.folded = folded;
+}
+
+pub fn words_of_action(action: &str) -> String {
+    let words: Vec<&str> = action.split(['[', ']']).step_by(2).collect();
+    words.join(" ")
+}
+
+pub fn shortcut_written(keys: &str, glyphs: bool) -> Option<Shortcut> {
+    let keys = match keys.split_once('|') {
+        Some((on_apple, _)) if glyphs => on_apple,
+        Some((_, elsewhere)) => elsewhere,
+        None => keys,
+    };
+    let mut shortcut = Shortcut::key(Key::Other);
+    for name in keys.split('+') {
+        match name {
+            "Cmd" => shortcut.command = true,
+            "Ctrl" => shortcut.ctrl = true,
+            "Shift" => shortcut.shift = true,
+            "Option" => shortcut.alt = true,
+            key => shortcut.key = key_named(key)?,
+        }
+    }
+    Some(shortcut)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuideKeycap {
+    pub keycap: String,
+    pub name: String,
+}
+
+pub fn guide_keycaps(shortcut: Shortcut, apple: bool) -> Vec<GuideKeycap> {
+    let keycap = |keycap: &str, name: &str| GuideKeycap {
+        keycap: keycap.to_owned(),
+        name: name.to_owned(),
+    };
+    let named = |name: &str| keycap(name, name);
+    let modifiers = Shortcut {
+        key: Key::Other,
+        ..shortcut
+    };
+    let mut keys: Vec<GuideKeycap> = modifiers
+        .keys(apple)
+        .iter()
+        .map(|modifier| match modifier.as_str() {
+            "⌃" => keycap("⌃", "Control"),
+            "⌥" => keycap("⌥", "Option"),
+            "⇧" => keycap("⇧", "Shift"),
+            "⌘" => keycap("⌘", "Command"),
+            name => named(name),
+        })
+        .collect();
+    keys.extend(match shortcut.key {
+        Key::ArrowLeft => Some(keycap("←", "Left Arrow")),
+        Key::ArrowRight => Some(keycap("→", "Right Arrow")),
+        Key::ArrowUp => Some(keycap("↑", "Up Arrow")),
+        Key::ArrowDown => Some(keycap("↓", "Down Arrow")),
+        Key::Enter if apple => Some(named("Return")),
+        Key::Enter => Some(named("Enter")),
+        Key::Backspace if apple => Some(named("Delete")),
+        Key::Backspace => Some(named("Backspace")),
+        Key::Delete if apple => Some(named("Forward Delete")),
+        Key::Delete => Some(named("Delete")),
+        Key::Escape => Some(keycap("Esc", "Escape")),
+        Key::Tab => Some(named("Tab")),
+        Key::Space => Some(named("Space")),
+        Key::Home => Some(named("Home")),
+        Key::End => Some(named("End")),
+        Key::PageUp => Some(named("Page Up")),
+        Key::PageDown => Some(named("Page Down")),
+        Key::Char(character) => Some(named(&character.to_uppercase().to_string())),
+        Key::ContextMenu | Key::Other => None,
+        function => function
+            .function_number()
+            .map(|number| named(&format!("F{number}"))),
+    });
+    keys
+}
+
+fn key_named(name: &str) -> Option<Key> {
+    let named = match name {
+        "Return" => Key::Enter,
+        "Escape" => Key::Escape,
+        "Space" => Key::Space,
+        "Tab" => Key::Tab,
+        "Backspace" => Key::Backspace,
+        "Delete" => Key::Delete,
+        "Up" => Key::ArrowUp,
+        "Down" => Key::ArrowDown,
+        "Left" => Key::ArrowLeft,
+        "Right" => Key::ArrowRight,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        _ => {
+            let function = name.strip_prefix('F').and_then(|n| n.parse().ok());
+            if let Some(key) = function.and_then(Key::function) {
+                return Some(key);
+            }
+            let mut characters = name.chars();
+            return match (characters.next(), characters.next()) {
+                (Some(character), None) => Some(Key::Char(character.to_ascii_lowercase())),
+                _ => None,
+            };
+        }
+    };
+    Some(named)
 }
 
 fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> WidgetId {
@@ -373,12 +648,6 @@ pub enum HeaderButtonKind {
     Search,
 }
 
-// Fixed colors: the catalog's header is dark in either appearance.
-const ON_HEADER: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xd5dbea);
-const ON_HEADER_MUTED: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xb8c0d8);
-const HEADER_FOCUS: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0x9db8ff);
-const HEADER_BUTTON: f32 = 32.0;
-const HEADER_PAD: f32 = 10.0;
 const HEADER_ICON: f32 = 16.0;
 
 /// A button for the catalog's dark header: an icon button or a search box that opens

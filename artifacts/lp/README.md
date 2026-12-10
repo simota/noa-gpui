@@ -23,7 +23,7 @@ python3 -m http.server 8790 --directory site
 ```sh
 # 1. デモの実画面（GPU がなければ CPU で描く）
 cargo build -p desktop --release
-./target/release/noa-demo --scene=minios  --snapshot=$TMPDIR/snaps/minios.png
+./target/release/noa-demo --scene=minios  --size=1200x800 --replay=artifacts/lp/tools/minios-hero.rec --snapshot=$TMPDIR/snaps/minios.png
 ./target/release/noa-demo --scene=catalog --snapshot=$TMPDIR/snaps/catalog.png
 
 # 2. テーマ画像 14 枚: tools/themeshot.rs を、noa-gpui-platform（features = ["native"]）に

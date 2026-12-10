@@ -437,6 +437,230 @@ fn a_title_holding_the_query_as_typed_outranks_a_keyword_spelt_without_its_space
 }
 
 #[test]
+fn a_title_spelt_with_a_space_outranks_a_keyword_the_query_spells_without_one() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Ranges").keywords("DatePicker"),
+        PaletteCommand::new("Date picker").keywords("DatePickerStyle"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("datepicker");
+    assert_eq!(palette(&h, id).matches(), [1, 0]);
+}
+
+fn retype(h: &mut Harness, query: &str) {
+    h.key_with(
+        Key::Char('a'),
+        Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    );
+    h.type_text(query);
+}
+
+#[test]
+fn a_word_finds_what_holds_its_singular_or_plural() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Table view").keywords("list rows"),
+        PaletteCommand::new("Theme").keywords("dark appearance"),
+        PaletteCommand::new("Alert").keywords("modal dialog"),
+        PaletteCommand::new("Inspector").keywords("properties"),
+        PaletteCommand::new("Box & separator").keywords("divider"),
+        PaletteCommand::new("Tabs").keywords("tabbar"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("tables", 0),
+        ("themes", 1),
+        ("dialogs", 2),
+        ("property", 3),
+        ("boxes", 4),
+        ("dividers", 4),
+        ("row", 0),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), [found], "{query}");
+    }
+    retype(&mut h, "tabs");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [5, 0],
+        "the title holding the query as typed comes before the one holding its singular"
+    );
+    retype(&mut h, "als");
+    assert!(
+        palette(&h, id).matches().is_empty(),
+        "three letters are read as a plural: \"als\" found what \"al\" starts"
+    );
+}
+
+#[test]
+fn a_words_other_number_is_found_as_a_word_or_the_start_of_one_never_by_its_letters_apart() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Start menu"),
+        PaletteCommand::new("Form: custom"),
+        PaletteCommand::new("Quick entry"),
+        PaletteCommand::new("Can validate"),
+        PaletteCommand::new("Secure field"),
+        PaletteCommand::new("Search field"),
+        PaletteCommand::new("Charts").keywords("ChartSeries"),
+        PaletteCommand::new("Panel"),
+        PaletteCommand::new("Standard panels"),
+        PaletteCommand::new("Split view").keywords("PanesChanged"),
+        PaletteCommand::new("Query builder"),
+        PaletteCommand::new("Context menu"),
+        PaletteCommand::new("Menu bar"),
+    ])
+    .empty_text("Nothing by that name.")
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("status", &[][..]),
+        ("canvas", &[]),
+        ("entries", &[2]),
+        ("queries", &[10]),
+        ("series", &[6]),
+        ("panes", &[9, 7, 8]),
+        ("menus", &[12, 0, 11]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+
+    retype(&mut h, "focus");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [1],
+        "a title that holds the letters typed, in order, is still found"
+    );
+
+    retype(&mut h, "status");
+    h.prepare();
+    let says = h.tree.display_list().commands().iter().any(|c| match c {
+        DrawCommand::Text { layout, .. } => {
+            h.text.layouts().buffer(*layout).lines[0].text() == "Nothing by that name."
+        }
+        _ => false,
+    });
+    assert!(says, "a query nothing holds lists something else");
+}
+
+#[test]
+fn a_command_holding_the_whole_query_comes_before_one_holding_its_words_apart() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Combo box").keywords("TextField dropdown"),
+        PaletteCommand::new("Text field").keywords("TextField input textbox entry"),
+        PaletteCommand::new("Table view").keywords("Button GroupBy"),
+        PaletteCommand::new("Segmented control").keywords("toggle buttongroup"),
+        PaletteCommand::new("Vector icon").keywords("StatusDot ItemIcon"),
+        PaletteCommand::new("Menu bar extra").keywords("tray statusitem"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("text box", [1, 0]),
+        ("button group", [3, 2]),
+        ("status item", [5, 4]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+}
+
+#[test]
+fn a_title_ranked_as_a_keyword_leaves_first_an_earlier_command_a_keyword_finds() {
+    let panels = || PaletteCommand::new("Standard panels").keywords("dialog open save");
+    let open = |demo: &str| PaletteCommand::new(format!("Open {demo}")).detail("Go");
+    let mut h = Harness::new();
+    let by_title =
+        CommandPalette::new(vec![panels(), open("Benchmark"), open("Mini OS")]).open(&mut h.tree);
+    h.prepare();
+    h.type_text("open");
+    assert_eq!(palette(&h, by_title).matches(), [1, 2, 0]);
+    h.key(Key::Escape);
+
+    let id = CommandPalette::new(vec![
+        panels(),
+        open("Benchmark").title_ranks_as_keyword(),
+        open("Mini OS").title_ranks_as_keyword(),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("open", &[0, 1, 2][..]),
+        ("opens", &[0, 1, 2]),
+        ("open mini os", &[2]),
+        ("open m", &[2, 1]),
+        ("benchmark", &[1]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+}
+
+#[test]
+fn a_keyword_the_query_spells_out_comes_before_one_it_only_starts() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Tab view").keywords("SelectionChanged"),
+        PaletteCommand::new("Combo box").keywords("dropdown SelectStyle select"),
+        PaletteCommand::new("Selection").keywords("ranges"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("select");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [2, 1, 0],
+        "the title the query starts, the keyword it spells, the keyword it starts"
+    );
+}
+
+#[test]
+fn several_words_find_a_command_when_each_starts_a_word_of_its_title_or_keywords() {
+    use noa_gpui_core::access_item_id;
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Theme").keywords("dark light mode appearance"),
+        PaletteCommand::new("Dark Appearance").detail("View"),
+        PaletteCommand::new("Data grid").keywords("TableView spreadsheet"),
+        PaletteCommand::new("Table view").keywords("DATA rows"),
+        PaletteCommand::new("Command palette").keywords("commodity"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("dark mode", &[0][..]),
+        ("mode dark", &[0]),
+        ("dark modes", &[0]),
+        ("dark zzz", &[]),
+        ("data table", &[2, 3]),
+        ("data tables", &[2, 3]),
+        ("table view", &[3, 2]),
+        ("command mode", &[]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+
+    retype(&mut h, "dark mode");
+    let update = h.tree.accessibility_update(1.0);
+    let row = update
+        .nodes
+        .iter()
+        .find(|(n, _)| *n == access_item_id(id, 0))
+        .unwrap();
+    assert_eq!(row.1.description(), Some(r#"matches "dark mode""#));
+}
+
+#[test]
 fn a_row_listed_for_a_keyword_shows_it_under_the_title_and_tells_screen_readers() {
     use noa_gpui_core::access_item_id;
     let mut h = Harness::new();
@@ -1222,6 +1446,148 @@ fn choosing_an_anchor_scrolls_its_section_to_the_top() {
     h.key(Key::ArrowDown);
     h.key(Key::Enter);
     assert_eq!(values::<AnchorSelected>(&h.messages()), [AnchorSelected(4)]);
+}
+
+#[test]
+fn going_to_an_anchor_leaves_a_control_of_the_page_and_tab_goes_on_from_the_section() {
+    use noa_gpui_core::widgets::Button;
+    let mut h = Harness::new();
+    let (scroll, nav, sections) = page(&mut h);
+    let above = h.add_to(sections[0], Button::new("Above"));
+    let there = h.add_to(sections[3], Button::new("There"));
+    h.prepare();
+
+    h.tree.set_focus(Some(above));
+    AnchorNav::scroll_to(&mut h.tree, nav, 3);
+    h.prepare();
+    assert_eq!(
+        h.tree.focused(),
+        None,
+        "the control left behind kept the focus"
+    );
+    assert_eq!(h.tree.get::<ScrollView>(scroll).unwrap().offset(), 900.0);
+    h.key(Key::Tab);
+    h.prepare();
+    assert_eq!(h.tree.focused(), Some(there));
+    assert_eq!(
+        h.tree.get::<ScrollView>(scroll).unwrap().offset(),
+        900.0,
+        "Tab scrolled the page away from the section"
+    );
+
+    h.tree.set_focus(Some(nav));
+    AnchorNav::scroll_to(&mut h.tree, nav, 3);
+    assert_eq!(
+        h.tree.focused(),
+        Some(nav),
+        "the nav the reader is using lost the focus"
+    );
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(there));
+}
+
+struct FocusablePane;
+
+impl Widget for FocusablePane {
+    fn style(&self) -> Style {
+        Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: length(400.0),
+                height: length(120.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+
+    fn focusable(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn going_to_an_anchor_leaves_the_focus_on_a_nav_inside_the_page_it_scrolls() {
+    use noa_gpui_core::widgets::Button;
+    let mut h = Harness::new();
+    let scroll = h.add(ScrollView::new(Style {
+        flex_direction: FlexDirection::Column,
+        size: LayoutSize {
+            width: length(400.0),
+            height: length(300.0),
+        },
+        flex_shrink: 0.0,
+        ..Default::default()
+    }));
+    let contents = h.add_to(scroll, FocusablePane);
+    let sections: Vec<WidgetId> = (0..4)
+        .map(|_| h.add_to(scroll, Harness::sized(400.0, 300.0)))
+        .collect();
+    let mut nav = AnchorNav::new(scroll);
+    for (i, &s) in sections.iter().enumerate() {
+        nav = nav.anchor(format!("Section {i}"), s);
+    }
+    let nav = h.add_to(contents, nav);
+    let there = h.add_to(sections[2], Button::new("There"));
+    h.prepare();
+
+    h.tree.set_focus(Some(nav));
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    let chosen = values::<AnchorSelected>(&h.messages());
+    assert_eq!(chosen, [AnchorSelected(2)]);
+    AnchorNav::scroll_to(&mut h.tree, nav, 2);
+    h.prepare();
+    assert_eq!(
+        h.tree.focused(),
+        Some(nav),
+        "the nav the reader chose the anchor in lost the focus"
+    );
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(there));
+
+    h.tree.set_focus(Some(contents));
+    AnchorNav::scroll_to(&mut h.tree, nav, 1);
+    assert_eq!(
+        h.tree.focused(),
+        Some(contents),
+        "the pane that holds the nav lost the focus"
+    );
+}
+
+#[test]
+fn an_overlay_open_while_going_to_an_anchor_returns_the_focus_only_outside_the_page() {
+    use noa_gpui_core::widgets::Button;
+    use noa_gpui_core::{OverlayOptions, Placement};
+    let mut h = Harness::new();
+    let (_, nav, sections) = page(&mut h);
+    let above = h.add_to(sections[0], Button::new("Above"));
+    let there = h.add_to(sections[3], Button::new("There"));
+    let beside = h.add(Button::new("Beside the page"));
+    h.prepare();
+
+    for (had_the_focus, gets_it_back) in [(above, None), (beside, Some(beside))] {
+        h.tree.set_focus(Some(had_the_focus));
+        let overlay = h.tree.open_overlay(
+            Harness::sized(200.0, 100.0),
+            Placement::Sheet { top: 10.0 },
+            OverlayOptions::MENU,
+        );
+        let inside = h.tree.insert(Some(overlay), Button::new("Go"));
+        h.tree.set_focus(Some(inside));
+        AnchorNav::scroll_to(&mut h.tree, nav, 3);
+        h.tree.close_overlay(overlay, &mut h.text);
+        assert_eq!(h.tree.focused(), gets_it_back);
+        h.key(Key::Tab);
+        assert_eq!(
+            h.tree.focused(),
+            Some(there),
+            "Tab did not go on from the section"
+        );
+    }
 }
 
 #[test]

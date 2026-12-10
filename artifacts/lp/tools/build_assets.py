@@ -1,7 +1,8 @@
 """Builds site/assets from real noa-gpui renders.
 
 Inputs (see artifacts/lp/README.md for how to produce them):
-  SNAPS/{catalog,minios}.png  - `noa-demo --scene=X --snapshot=...` (2560x1600)
+  SNAPS/catalog.png  - `noa-demo --scene=catalog --snapshot=...` (2560x1600)
+  SNAPS/minios.png   - `noa-demo --scene=minios --size=1200x800 --replay=minios-hero.rec --snapshot=...` (2400x1600)
   THEMES/*.png                         - tools/themeshot.rs output (760x660 each)
 Run: python3 build_assets.py SNAPS THEMES REPO
 """
@@ -18,9 +19,8 @@ def webp(im, path, width, q=84):
     print(path, im.size, os.path.getsize(path) // 1024, "KB")
 
 minios = Image.open(f"{snaps}/minios.png").convert("RGB")
-crop = minios.crop((0, 0, 1500, 1000))      # menu bar, Finder and Notes windows, some desktop
-for w in (1500, 760):
-    webp(crop, f"{out}/minios-{w}.webp", w)
+for w in (1500, 760):                       # the whole desktop: its four apps open, and the dock
+    webp(minios, f"{out}/minios-{w}.webp", w)
 
 catalog = Image.open(f"{snaps}/catalog.png").convert("RGB")
 cat = catalog.crop((0, 0, 2560, 1500))

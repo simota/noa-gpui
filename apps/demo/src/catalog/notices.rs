@@ -9,61 +9,82 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{Key, Message, Role, Shortcut, Style, WidgetId, WindowCorner};
 use noa_gpui_scene::Size;
 
-use super::kit::{DIVIDER, Kit, gap, row_style};
+use super::kit::{DIVIDER, Kit, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 7] = [
     SectionSpec {
         title: "Toast",
-        description: "Short notices stacked in a corner of the window that hide themselves \
-                      after a few seconds, or stay until closed. One can carry an action such \
-                      as Undo. While the pointer rests on a toast it stays; waiting draws no \
-                      frames, so the app idles at 0 FPS.",
+        lead: "Short notices stacked in a corner of the window that hide themselves after a few \
+               seconds, or stay until closed. One can carry an action such as Undo.",
+        guide: &[
+            ("Rest the pointer on a toast", "It stays."),
+            ("Waiting", "Draws no frames, so the app idles at 0 FPS."),
+        ],
         build: toasts,
     },
     SectionSpec {
         title: "Notification banner",
-        description: "A notice set into the layout, as wide as its container: information, \
-                      success, a warning or an error, with an optional action and an × that \
-                      removes it. Focused, Return runs the action and Escape closes it.",
+        lead: "A notice set into the layout, as wide as its container: information, success, a \
+               warning or an error, with an optional action and an × that removes it.",
+        guide: &[
+            ("Focused: [Return]", "Runs the action."),
+            ("Focused: [Escape]", "Closes it."),
+        ],
         build: banners,
     },
     SectionSpec {
         title: "Badge and tag",
-        description: "Badges put a count, short text or a dot on the corner of an icon; counts \
-                      above 99 show as 99+, and zero hides the badge. Tags name a status or \
-                      category in the color of its tone; removable ones take focus and go away \
-                      with their × or Backspace.",
+        lead: "Badges put a count, short text or a dot on the corner of an icon; counts above 99 \
+               show as 99+, and zero hides the badge. Tags name a status or category in the \
+               color of its tone.",
+        guide: &[(
+            "× or [Backspace] on a removable tag",
+            "Removes it; removable tags take focus.",
+        )],
         build: badges,
     },
     SectionSpec {
         title: "Keycaps",
-        description: "Keys drawn as keycaps, one per key, for shortcuts in help text and \
-                      command palettes. A shortcut is written as in the platform's menus: \
-                      glyphs on a Mac, names elsewhere.",
+        lead: "Keys drawn as keycaps, one per key, for shortcuts in help text and command \
+               palettes. A shortcut is written as in the platform's menus: glyphs on a Mac, \
+               names elsewhere.",
+        guide: &[],
         build: keycaps,
     },
     SectionSpec {
         title: "Skeleton",
-        description: "Gray placeholders in the shape of content that is still loading, with a \
-                      shimmer passing over them (circles pulse). Like the progress indicators \
-                      they draw frames only while animating and on screen.",
+        lead: "Gray placeholders in the shape of content that is still loading, with a shimmer \
+               passing over them (circles pulse). Like the progress indicators they draw frames \
+               only while animating and on screen.",
+        guide: &[],
         build: skeletons,
     },
     SectionSpec {
         title: "Hover card",
-        description: "Rest the pointer on the name: after half a second a card shows below it. \
-                      It stays while the pointer is on the name or the card, so its button can \
-                      be clicked, and hides shortly after the pointer leaves both, on a click \
-                      elsewhere, on scrolling and on Escape.",
+        lead: "A card that shows below what the pointer rests on.",
+        guide: &[
+            (
+                "Rest the pointer on the name",
+                "After half a second a card shows below it.",
+            ),
+            (
+                "Keep the pointer on the name or the card",
+                "The card stays, so its button can be clicked.",
+            ),
+            (
+                "Leave both, click elsewhere, scroll or [Escape]",
+                "The card hides (shortly after the pointer leaves both).",
+            ),
+        ],
         build: hover_card,
     },
     SectionSpec {
         title: "Empty state and status bar",
-        description: "What a view shows when it has nothing to show — a title, an explanation \
-                      and the action that fills it — and a strip along the bottom of a window \
-                      with items at both ends. Both are arrangements of labels, buttons and \
-                      containers.",
+        lead: "What a view shows when it has nothing to show — a title, an explanation and the \
+               action that fills it — and a strip along the bottom of a window with items at \
+               both ends. Both are arrangements of labels, buttons and containers.",
+        guide: &[],
         build: empty_and_status,
     },
 ];
@@ -73,6 +94,7 @@ struct ToastDemo {
     undo: WidgetId,
     persistent: WidgetId,
     top: WidgetId,
+    status: WidgetId,
     count: u32,
 }
 
@@ -80,25 +102,36 @@ impl Demo for ToastDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if message.downcast_ref::<ToastAction>().is_some() {
             Toast::new("Moved back").show(cx.tree);
+            set_result(cx.tree, self.status, "Last event", "Undo -> Moved back");
             return true;
         }
         if message.downcast_ref::<ButtonClicked>().is_none() {
             return false;
         }
         self.count += 1;
-        let toast = if message.source == self.plain {
-            Toast::new(format!("Message {} sent", self.count))
+        let (toast, note) = if message.source == self.plain {
+            let msg = format!("Message {} sent", self.count);
+            (Toast::new(&msg), msg)
         } else if message.source == self.undo {
-            Toast::new("3 files moved to the Trash").action("Undo")
+            (
+                Toast::new("3 files moved to the Trash").action("Undo"),
+                "With Undo".to_owned(),
+            )
         } else if message.source == self.persistent {
-            Toast::new("Export finished. This one stays until you close it.").persistent()
+            (
+                Toast::new("Export finished. This one stays until you close it.").persistent(),
+                "Persistent toast".to_owned(),
+            )
         } else if message.source == self.top {
-            Toast::new("Up here instead").duration(2.5)
+            (
+                Toast::new("Up here instead").duration(2.5),
+                "Top right toast".to_owned(),
+            )
         } else {
             return false;
         };
+        set_result(cx.tree, self.status, "Last event", &note);
         if message.source == self.top {
-            // Below the menu bar and the header, not over them.
             toast.show_below(cx.tree, WindowCorner::TopRight, cx.content_top);
         } else {
             toast.show(cx.tree);
@@ -115,11 +148,13 @@ fn toasts(kit: &mut Kit) -> Box<dyn Demo> {
     let row = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let persistent = kit.tree.insert(Some(row), Button::new("Persistent"));
     let top = kit.tree.insert(Some(row), Button::new("Top right"));
+    let status = result_label(kit.tree, card, "Last event", "—");
     Box::new(ToastDemo {
         plain,
         undo,
         persistent,
         top,
+        status,
         count: 0,
     })
 }
@@ -150,14 +185,13 @@ impl Demo for BannerDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if message.downcast_ref::<BannerAction>().is_some() {
             let (status, toast) = if message.source == self.banners[0] {
-                ("BannerAction: Restart", "Restarting to install update…")
+                ("Restart", "Restarting to install update…")
             } else if message.source == self.banners[2] {
-                ("BannerAction: Upgrade", "Upgrade options would open here")
+                ("Upgrade", "Upgrade options would open here")
             } else {
                 return false;
             };
-            cx.tree
-                .update::<Label, _>(self.status, |l, cx| l.set_text(cx, status));
+            set_result(cx.tree, self.status, "Last event", status);
             Toast::new(toast).show(cx.tree);
             return true;
         }
@@ -165,6 +199,7 @@ impl Demo for BannerDemo {
             && self.banners.contains(&message.source)
         {
             cx.tree.set_enabled(self.reset, true);
+            set_result(cx.tree, self.status, "Last event", "dismissed");
             return true;
         }
         if message.source != self.reset || message.downcast_ref::<ButtonClicked>().is_none() {
@@ -174,13 +209,11 @@ impl Demo for BannerDemo {
             cx.tree.remove(child, cx.text);
         }
         self.banners = add_banners(cx.tree, self.column);
-        // Disabling the focused button would drop the focus out of the page.
         if cx.tree.focused() == Some(self.reset) {
             cx.tree.set_focus(Some(self.banners[0]));
         }
         cx.tree.set_enabled(self.reset, false);
-        cx.tree
-            .update::<Label, _>(self.status, |l, cx| l.set_text(cx, "—"));
+        set_result(cx.tree, self.status, "Last event", "—");
         true
     }
 }
@@ -203,15 +236,24 @@ fn banners(kit: &mut Kit) -> Box<dyn Demo> {
         }),
     );
     let banners = add_banners(kit.tree, column);
-    let controls = kit.tree.insert(Some(card), Container::new(row_style(10.0)));
+    let controls = kit.tree.insert(
+        Some(card),
+        Container::new(Style {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::START,
+            gap: gap(0.0, 8.0),
+            size: LayoutSize {
+                width: percent(1.0),
+                height: auto(),
+            },
+            ..Default::default()
+        }),
+    );
     let reset = kit
         .tree
         .insert(Some(controls), Button::new("Show all again"));
     kit.tree.set_enabled(reset, false);
-    let status = kit.tree.insert(
-        Some(controls),
-        Label::new("—").font_size(12.0).color(Role::Muted),
-    );
+    let status = result_label(kit.tree, controls, "Last event", "—");
     Box::new(BannerDemo {
         column,
         reset,
@@ -225,7 +267,10 @@ struct BadgeDemo {
     more: WidgetId,
     clear: WidgetId,
     count: u32,
+    badge_status: WidgetId,
     tags: WidgetId,
+    tag_names: Vec<(WidgetId, &'static str)>,
+    tags_status: WidgetId,
 }
 
 impl Demo for BadgeDemo {
@@ -233,6 +278,19 @@ impl Demo for BadgeDemo {
         if message.downcast_ref::<TagRemoved>().is_some()
             && cx.tree.parent(message.source) == Some(self.tags)
         {
+            if let Some(pos) = self
+                .tag_names
+                .iter()
+                .position(|&(id, _)| id == message.source)
+            {
+                let (_, name) = self.tag_names.remove(pos);
+                set_result(
+                    cx.tree,
+                    self.tags_status,
+                    "Last event",
+                    format!("removed {name}"),
+                );
+            }
             cx.tree.remove(message.source, cx.text);
             return true;
         }
@@ -249,6 +307,14 @@ impl Demo for BadgeDemo {
         let count = self.count;
         cx.tree
             .update::<Badge, _>(self.mail, |b, cx| b.set_count(cx, count));
+        let text = if count == 0 {
+            "0 (hidden)".to_owned()
+        } else if count > 99 {
+            format!("{count} (shown as 99+)")
+        } else {
+            count.to_string()
+        };
+        set_result(cx.tree, self.badge_status, "Count", &text);
         true
     }
 }
@@ -286,6 +352,7 @@ fn badges(kit: &mut Kit) -> Box<dyn Demo> {
     let row = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let more = kit.tree.insert(Some(row), Button::new("More"));
     let clear = kit.tree.insert(Some(row), Button::new("Clear"));
+    let badge_status = result_label(kit.tree, card, "Count", "3");
 
     let card = kit.card("Tag::new(…).tone(…) · .removable(true) · .style(TagStyle::Outlined)");
     let tones = kit.tree.insert(Some(card), Container::new(row_style(6.0)));
@@ -317,18 +384,24 @@ fn badges(kit: &mut Kit) -> Box<dyn Demo> {
             .font_family("monospace"),
     );
     let tags = kit.tree.insert(Some(card), Container::new(row_style(6.0)));
+    let mut tag_names = Vec::new();
     for text in ["rust", "gpu", "ui"] {
-        kit.tree.insert(
+        let id = kit.tree.insert(
             Some(tags),
             Tag::new(text).tone(Tone::Accent).removable(true),
         );
+        tag_names.push((id, text));
     }
+    let tags_status = result_label(kit.tree, card, "Last event", "—");
     Box::new(BadgeDemo {
         mail,
         more,
         clear,
         count: 3,
+        badge_status,
         tags,
+        tag_names,
+        tags_status,
     })
 }
 
@@ -498,6 +571,7 @@ fn hover_card(kit: &mut Kit) -> Box<dyn Demo> {
 
 struct EmptyDemo {
     action: Option<WidgetId>,
+    status: WidgetId,
 }
 
 impl Demo for EmptyDemo {
@@ -506,6 +580,7 @@ impl Demo for EmptyDemo {
         {
             return false;
         }
+        set_result(cx.tree, self.status, "Last event", "New Document");
         Toast::new("A new document would open here").show(cx.tree);
         true
     }
@@ -538,6 +613,7 @@ fn empty_and_status(kit: &mut Kit) -> Box<dyn Demo> {
         .message("Documents you create or open appear here.")
         .action("New Document")
         .insert(kit.tree, view);
+    let empty_status = result_label(kit.tree, card, "Last event", "—");
 
     let card = kit.wide_card("StatusBar::insert(tree, window)", 420.0);
     let window = frame(kit, card, 120.0);
@@ -567,6 +643,7 @@ fn empty_and_status(kit: &mut Kit) -> Box<dyn Demo> {
         .insert(Some(bar.trailing), Badge::count(2).tone(Tone::Warning));
     Box::new(EmptyDemo {
         action: parts.action,
+        status: empty_status,
     })
 }
 
@@ -649,7 +726,7 @@ mod tests {
         );
         assert_eq!(
             catalog.tree.get::<Label>(status).unwrap().text(),
-            "BannerAction: Restart"
+            "Last event: Restart"
         );
 
         catalog.tree.set_focus(Some(restart_banner));
@@ -669,7 +746,10 @@ mod tests {
         catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
         catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
         assert!(!catalog.tree.is_enabled(reset));
-        assert_eq!(catalog.tree.get::<Label>(status).unwrap().text(), "—");
+        assert_eq!(
+            catalog.tree.get::<Label>(status).unwrap().text(),
+            "Last event: —"
+        );
 
         // From the keyboard, the focus goes on to the first banner shown again rather
         // than out of the page with the button that disables itself.
@@ -707,6 +787,99 @@ mod tests {
                 .get::<NotificationBanner>(focused)
                 .is_some_and(|b| b.message().contains("ready to install")),
             "on the first banner"
+        );
+    }
+
+    #[test]
+    fn notices_cards_fit_at_320px_and_label_their_readouts() {
+        let (mut catalog, mut text, _) = make_catalog();
+        let narrow = Size::new(320.0, 640.0);
+        Screen::prepare(&mut catalog, narrow, &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let mut stack = vec![section];
+            while let Some(id) = stack.pop() {
+                if let Some(l) = catalog.tree.get::<Label>(id) {
+                    assert_ne!(
+                        l.text(),
+                        "—",
+                        "section {} still has an unlabelled bare dash",
+                        spec.title
+                    );
+                }
+                stack.extend_from_slice(catalog.tree.children(id));
+            }
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() - 16.0 + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card inner {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right() - 16.0
+                    );
+                    walk.extend_from_slice(catalog.tree.children(id));
+                }
+            }
+        }
+
+        let toast_section = sections[0];
+        let show_btn = {
+            let mut stack = vec![toast_section];
+            let mut found = None;
+            while let Some(id) = stack.pop() {
+                if catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "Show")
+                {
+                    found = Some(id);
+                    break;
+                }
+                stack.extend_from_slice(catalog.tree.children(id));
+            }
+            found.unwrap()
+        };
+        catalog.tree.set_focus(Some(show_btn));
+        catalog.dispatch(
+            Event::KeyDown {
+                key: Key::Space,
+                modifiers: Modifiers::default(),
+            },
+            &mut text,
+        );
+        let mut toast_labels = Vec::new();
+        let mut stack = vec![toast_section];
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                toast_labels.push(l.text().to_string());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            toast_labels
+                .iter()
+                .any(|t| t.starts_with("Last event:") && t.contains("Message 1 sent")),
+            "expected Toast card readout to report shown toast, got {toast_labels:?}"
         );
     }
 }

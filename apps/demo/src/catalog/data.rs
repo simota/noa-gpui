@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use noa_gpui_core::style::{AlignItems, FlexDirection, Size as LayoutSize, auto, length, percent};
+use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, auto, length, percent};
 use noa_gpui_core::widgets::{
     Aggregate, Alert, AlertResponse, AlertStyle, BrowserPathChanged, BrowserView, Button,
     ButtonClicked, CellActionClicked, CellButton, CellButtonClicked, CellEdited, CellLook,
@@ -22,130 +22,267 @@ use super::{Demo, DemoCx, SectionSpec};
 pub const SECTIONS: [SectionSpec; 12] = [
     SectionSpec {
         title: "Table view",
-        description: "Columns with headers: click a header to sort (again to reverse), drag \
-                      its edge to resize. Click, Cmd-click and Shift-click select rows; arrows, \
-                      Page Up / Down and Home / End move the selection, Cmd+A selects all. Only \
-                      the rows on screen are drawn, so this table of 100,000 rows scrolls and \
-                      selects as fast as one of 100. Type in the search field to show only \
-                      the rows with those words (matches are marked; the group rows of the \
-                      pantry stay over their matches). Point at a header of the files and \
-                      click its funnel, or right-click it, to filter the column by its \
-                      values; filtered headers keep the funnel. Type the start of a name to jump to it; \
-                      Cmd+C copies the selected rows as tab-separated text that spreadsheets \
-                      read. Rows can also be dragged into a new order. \
-                      Group rows head the rows below them and stay pinned to the top while \
-                      their group scrolls by.",
+        lead: "Rows in columns with headers. Only the rows on screen are drawn, so this table of \
+               100,000 rows scrolls and selects as fast as one of 100.",
+        guide: &[
+            ("Click a header", "Sorts by its column; again to reverse."),
+            ("Drag a header's edge", "Resizes the column."),
+            ("Click, [Cmd] click, [Shift] click", "Select rows."),
+            (
+                "[Up] [Down] [PageUp] [PageDown] [Home] [End]",
+                "Move the selection.",
+            ),
+            ("[Cmd+A]", "Selects all rows."),
+            (
+                "Type in the search field",
+                "Shows only the rows with those words: matches are marked, and the group rows of \
+                 the pantry stay over their matches.",
+            ),
+            (
+                "Point at a header of the files and click its funnel, or right-click the header",
+                "Filters the column by its values; filtered headers keep the funnel.",
+            ),
+            ("Type the start of a name", "Jumps to it."),
+            (
+                "[Cmd+C]",
+                "Copies the selected rows as tab-separated text that spreadsheets read.",
+            ),
+            ("Drag rows", "Puts them in a new order."),
+            (
+                "Group rows",
+                "Head the rows below them and stay pinned to the top while their group scrolls \
+                 by.",
+            ),
+        ],
         build: tables,
     },
     SectionSpec {
         title: "Data grid",
-        description: "A table that focuses cells instead of rows. Click a cell or move with \
-                      the arrows (Home / End: first and last column); Shift or a drag selects \
-                      a rectangle, Cmd+A all of it. The month columns are editable: Return or \
-                      a double click edits the cell in place, typing replaces it, Escape \
-                      cancels. Cmd+C / Cmd+X / Cmd+V copy, cut and paste blocks of cells as \
-                      tab-separated text (to and from a spreadsheet; one value fills the \
-                      selected range) and Delete clears them. Cmd+D / Cmd+R fill the \
-                      selection down / right from its first row / column; the status adds up the \
-                      selected cells. Cmd+Z takes the last change \
-                      back, Shift+Cmd+Z does it again. Cmd+F (or Find & Replace…) opens a find \
-                      bar over the grid: Return walks the matching cells, and Replace / All \
-                      change the editable ones (one step of undo). The region column is frozen and \
-                      stays put while the months scroll sideways under it. Drag a month's \
-                      header sideways to move its column (Escape cancels), or right-click it \
-                      (or press the context menu key on a cell) for Move Column Left / Right; \
-                      the arrows, copying, finding and Export CSV… follow the new order. The chart follows \
-                      the focused region and every edit; click a month on it to go to its cell. \
-                      Export CSV… saves the grid for a spreadsheet (a download on the Web) and \
-                      Import CSV… loads a CSV or TSV file back (a header row is skipped).",
+        lead: "A table that focuses cells instead of rows. The month columns are editable; the \
+               region column is frozen and stays put while the months scroll sideways under it.",
+        guide: &[
+            (
+                "Click a cell, or [Left] [Right] [Up] [Down]",
+                "Moves the focus to a cell.",
+            ),
+            ("[Home] / [End]", "Go to the first / last column."),
+            ("[Shift] or a drag", "Selects a rectangle of cells."),
+            ("[Cmd+A]", "Selects all of it."),
+            (
+                "[Return] or a double click",
+                "Edits a month's cell in place.",
+            ),
+            ("Type", "Replaces the cell's value."),
+            ("[Escape]", "Cancels the edit."),
+            (
+                "[Cmd+C] / [Cmd+X] / [Cmd+V]",
+                "Copy, cut and paste blocks of cells as tab-separated text, to and from a \
+                 spreadsheet; one value fills the selected range.",
+            ),
+            ("[Backspace] / [Delete]", "Clear the selected cells."),
+            (
+                "[Cmd+D] / [Cmd+R]",
+                "Fill the selection down / right from its first row / column.",
+            ),
+            ("Select cells", "The status adds them up."),
+            (
+                "[Cmd+Z] / [Cmd+Shift+Z]",
+                "Takes the last change back / does it again.",
+            ),
+            (
+                "[Cmd+F] or Find & Replace…",
+                "Opens a find bar over the grid.",
+            ),
+            ("In the find bar: [Return]", "Walks the matching cells."),
+            (
+                "Replace / All",
+                "Change the editable matches (one step of undo).",
+            ),
+            (
+                "Drag a month's header sideways",
+                "Moves its column; Escape cancels.",
+            ),
+            (
+                "Right-click a month's header, or the context menu key on a cell",
+                "Offers Move Column Left / Right.",
+            ),
+            (
+                "After a column moves",
+                "The arrows, copying, finding and Export CSV… follow the new order.",
+            ),
+            (
+                "Click a month on the chart",
+                "Goes to its cell; the chart follows the focused region and every edit.",
+            ),
+            (
+                "Export CSV…",
+                "Saves the grid for a spreadsheet (a download on the Web).",
+            ),
+            (
+                "Import CSV…",
+                "Loads a CSV or TSV file back (a header row is skipped).",
+            ),
+        ],
         build: data_grid,
     },
     SectionSpec {
         title: "Charts",
-        description: "Values as lines or bars against an axis with round steps. Hover, or \
-                      focus a chart and use the arrows, to read a month's values; click (or \
-                      Return) to act on it. Click a legend entry (or press its number) to \
-                      hide or show that series. A live chart takes samples as they come and keeps \
-                      the last 30; sparklines are the bare lines, for a row of figures.",
+        lead: "Values as lines or bars against an axis with round steps. A live chart takes \
+               samples as they come and keeps the last 30; sparklines are the bare lines, for a \
+               row of figures.",
+        guide: &[
+            (
+                "Hover, or focus a chart and [Left] [Right]",
+                "Reads a month's values.",
+            ),
+            ("Click or [Return]", "Acts on the month."),
+            (
+                "Click a legend entry, or press its number",
+                "Hides or shows that series.",
+            ),
+        ],
         build: charts,
     },
     SectionSpec {
         title: "Inspector",
-        description: "PropertyGrid lines property names up with a control for each type: a \
-                      number input, a color well, a switch and a pop-up for a choice. \
-                      DescriptionList lines labels up with their values (a GridView of two \
-                      columns); this one follows the inspector.",
+        lead: "PropertyGrid lines property names up with a control for each type: a number input, \
+               a color well, a switch and a pop-up for a choice. DescriptionList lines labels up \
+               with their values (a GridView of two columns); this one follows the inspector.",
+        guide: &[],
         build: inspector,
     },
     SectionSpec {
         title: "Following the end",
-        description: "A scroll view that follows its end stays at the bottom as content is \
-                      added, as a log or a streamed chat does. Scroll up to read and it stays \
-                      where you are; scroll back to the bottom (or Jump to End) and it \
-                      follows again.",
+        lead: "A scroll view that follows its end stays at the bottom as content is added, as a \
+               log or a streamed chat does.",
+        guide: &[
+            ("Scroll up to read", "It stays where you are."),
+            (
+                "Scroll back to the bottom, or Jump to End",
+                "It follows the end again.",
+            ),
+        ],
         build: follow_end,
     },
     SectionSpec {
         title: "Outline view",
-        description: "A hierarchy of rows. Click a triangle to expand or collapse (Option: the \
-                      whole branch); Right and Left do the same from the keyboard, or step to \
-                      the first child and back to the parent. Emits ItemExpanded. Type in the \
-                      search field to list only the items with those words, inside their \
-                      opened folders; pick one and clear the field to see it in its place. \
-                      Drag the selected items to move them: onto the top or bottom of a row \
-                      to put them before or after it, onto its middle to put them inside \
-                      (Option+Cmd+Up / Down move them from the keyboard). \
-                      New Folder adds one next to the selection and names it in place \
-                      (Return renames the selected item too); Delete removes the selection.",
+        lead: "A hierarchy of rows.",
+        guide: &[
+            ("Click a triangle", "Expands or collapses the row."),
+            (
+                "[Option] click a triangle",
+                "Expands or collapses the whole branch.",
+            ),
+            (
+                "[Right] / [Left]",
+                "Expand / collapse from the keyboard, or step to the first child and back to the \
+                 parent.",
+            ),
+            (
+                "Type in the search field",
+                "Lists only the items with those words, inside their opened folders; pick one and \
+                 clear the field to see it in its place.",
+            ),
+            (
+                "Drag the selected items",
+                "Moves them: onto the top or bottom of a row to put them before or after it, onto \
+                 its middle to put them inside.",
+            ),
+            (
+                "[Option+Cmd+Up] / [Option+Cmd+Down]",
+                "Move the selected items from the keyboard.",
+            ),
+            (
+                "New Folder",
+                "Adds a folder next to the selection and names it in place.",
+            ),
+            ("[Return]", "Renames the selected item."),
+            ("Delete", "Removes the selection."),
+            ("Emits", "ItemExpanded."),
+        ],
         build: outline,
     },
     SectionSpec {
         title: "Sidebar",
-        description: "The outline view as a source list: section headings that hide and show \
-                      their items, icons, badges and a rounded selection. Down and Up skip the \
-                      headings, and the heading of the section being scrolled through stays \
-                      at the top. Drag an item to reorder it, or into another section.",
+        lead: "The outline view as a source list: section headings that hide and show their \
+               items, icons, badges and a rounded selection. The heading of the section being \
+               scrolled through stays at the top.",
+        guide: &[
+            (
+                "[Down] / [Up]",
+                "Move the selection, skipping the headings.",
+            ),
+            (
+                "Drag an item",
+                "Reorders it, or moves it into another section.",
+            ),
+        ],
         build: sidebar,
     },
     SectionSpec {
         title: "Collection view",
-        description: "A grid of items that wraps to the width. Click, Cmd-click and \
-                      Shift-click select; drag across empty space to select a rectangle; \
-                      arrows move by item and by row. Drag the selected swatches to put them \
-                      somewhere else (a line shows where; held near the top or bottom, the \
-                      grid scrolls), or move them with Option+Cmd+arrows. 5,000 items, drawn a row at a time as they scroll into \
-                      view.",
+        lead: "A grid of items that wraps to the width: 5,000 items, drawn a row at a time as \
+               they scroll into view.",
+        guide: &[
+            ("Click, [Cmd] click, [Shift] click", "Select items."),
+            ("Drag across empty space", "Selects a rectangle."),
+            ("[Left] [Right] [Up] [Down]", "Move by item and by row."),
+            (
+                "Drag the selected swatches",
+                "Puts them somewhere else: a line shows where, and held near the top or bottom \
+                 the grid scrolls.",
+            ),
+            (
+                "[Option+Cmd] with [Left] [Right] [Up] [Down]",
+                "Moves the selected swatches from the keyboard.",
+            ),
+        ],
         build: collection,
     },
     SectionSpec {
         title: "Browser",
-        description: "A hierarchy as columns, like Finder's column view: selecting an item \
-                      lists its children in the next column. Up / Down within a column, Right \
-                      into the children, Left back. Columns scroll sideways to follow.",
+        lead: "A hierarchy as columns, like Finder's column view: selecting an item lists its \
+               children in the next column. Columns scroll sideways to follow.",
+        guide: &[
+            ("[Up] / [Down]", "Move within a column."),
+            ("[Right]", "Goes into the children."),
+            ("[Left]", "Goes back."),
+        ],
         build: browser,
     },
     SectionSpec {
         title: "Rule editor",
-        description: "Search criteria built row by row: a field, an operator chosen by the \
-                      field's kind (text or number) and a value. − and + remove and add rows; \
-                      All / Any combines them. The table below is filtered in place as you \
-                      edit: its sort and the selected rows that still match stay.",
+        lead: "Search criteria built row by row: a field, an operator chosen by the field's kind \
+               (text or number) and a value.",
+        guide: &[
+            ("− and +", "Remove and add rows."),
+            ("All / Any", "Combines the rows."),
+            (
+                "Edit a rule",
+                "The table below is filtered in place: its sort and the selected rows that still \
+                 match stay.",
+            ),
+        ],
         build: rules,
     },
     SectionSpec {
         title: "Grouping",
-        description: "Grouping::by(column) wraps any table data: a group row before each \
-                      group with its row count and aggregates (sum, average, min, max) in \
-                      their columns. Click a group row to fold or unfold it; sorting \
-                      orders the rows within their groups.",
+        lead: "Grouping::by(column) wraps any table data: a group row before each group with its \
+               row count and aggregates (sum, average, min, max) in their columns.",
+        guide: &[
+            ("Click a group row", "Folds or unfolds its group."),
+            ("Sort", "Orders the rows within their groups."),
+        ],
         build: grouping,
     },
     SectionSpec {
         title: "Remote rows",
-        description: "A million rows that live on a (simulated) server, loaded a page at a \
-                      time as they scroll into view; rows on their way show placeholders. \
-                      Sorting is the server's: a header click asks for the rows again in \
-                      the new order.",
+        lead: "A million rows that live on a (simulated) server, loaded a page at a time as they \
+               scroll into view; rows on their way show placeholders.",
+        guide: &[(
+            "Click a header",
+            "Sorting is the server's: the click asks for the rows again in the new order.",
+        )],
         build: remote,
     },
 ];
@@ -153,7 +290,10 @@ pub const SECTIONS: [SectionSpec; 12] = [
 fn status_label(kit: &mut Kit, parent: WidgetId, text: &str) -> WidgetId {
     kit.tree.insert(
         Some(parent),
-        Label::new(text).font_size(12.0).color(Role::Muted),
+        Label::new(text)
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
     )
 }
 
@@ -496,6 +636,7 @@ struct TableDemo {
     status: WidgetId,
     pantry: WidgetId,
     pantry_search: WidgetId,
+    pantry_status: WidgetId,
     list: WidgetId,
     list_status: WidgetId,
     tasks: Vec<&'static str>,
@@ -587,7 +728,37 @@ impl Demo for TableDemo {
                     let text = self.describe(cx);
                     set_status(cx, self.status, text);
                     self.counted = Self::files_counted(cx.tree, self.table);
+                } else {
+                    let p = cx.tree.get::<TableView>(self.pantry).unwrap();
+                    let text = if p.is_filtered() {
+                        format!(
+                            "{} matching · {} selected",
+                            p.matching_row_count(),
+                            p.selected_count()
+                        )
+                    } else {
+                        format!("{} selected", p.selected_count())
+                    };
+                    set_status(cx, self.pantry_status, text);
                 }
+            }
+            return true;
+        }
+        if message.source == self.pantry {
+            if message.downcast_ref::<RowSelectionChanged>().is_some()
+                || message.downcast_ref::<SortChanged>().is_some()
+            {
+                let p = cx.tree.get::<TableView>(self.pantry).unwrap();
+                let text = if p.is_filtered() {
+                    format!(
+                        "{} matching · {} selected",
+                        p.matching_row_count(),
+                        p.selected_count()
+                    )
+                } else {
+                    format!("{} selected", p.selected_count())
+                };
+                set_status(cx, self.pantry_status, text);
             }
             return true;
         }
@@ -712,7 +883,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         TableView::new(
             vec![
                 TableColumn::new("#", 40.0).resizable(false),
-                TableColumn::new("Task", 200.0),
+                TableColumn::new("Task", 180.0).flex(1.0),
             ],
             rows,
         )
@@ -723,20 +894,24 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(list, "Tasks");
     let list_status = status_label(kit, small, "drag rows to reorder");
 
-    let grouped = kit.card(
+    let grouped = kit.wide_card(
         "TableData::is_group_row(row) · .floats_group_rows(true) · .selection_checkboxes(true)",
+        340.0,
     );
     let pantry_search = kit
         .tree
         .insert(Some(grouped), SearchField::new("Filter the pantry", 240.0));
+    fluid_width(kit.tree, 240.0, pantry_search);
     kit.tree
         .set_accessible_label(pantry_search, "Filter pantry");
     let pantry = kit.tree.insert(
         Some(grouped),
         TableView::new(
             vec![
-                TableColumn::new("Item", 150.0).sort(ColumnSort::Text),
-                TableColumn::new("Stock", 90.0)
+                TableColumn::new("Item", 130.0)
+                    .sort(ColumnSort::Text)
+                    .flex(1.0),
+                TableColumn::new("Stock", 72.0)
                     .sort(ColumnSort::Number)
                     .align(ColumnAlign::Trailing),
             ],
@@ -746,14 +921,18 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         .height(220.0),
     );
     kit.tree.set_accessible_label(pantry, "Pantry");
-    let looks = kit.card("TableData::cell_look → CellLook::{Colored, Badge, Button}");
+    let pantry_status = status_label(kit, grouped, "0 selected");
+    let looks = kit.wide_card(
+        "TableData::cell_look → CellLook::{Colored, Badge, Button}",
+        360.0,
+    );
     let services = kit.tree.insert(
         Some(looks),
         TableView::new(
             vec![
-                TableColumn::new("Service", 110.0),
+                TableColumn::new("Service", 90.0).flex(1.0),
                 TableColumn::new("Status", 100.0).align(ColumnAlign::Center),
-                TableColumn::new("", 90.0).align(ColumnAlign::Center),
+                TableColumn::new("", 88.0).align(ColumnAlign::Center),
             ],
             Services,
         )
@@ -835,6 +1014,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         status,
         pantry,
         pantry_search,
+        pantry_status,
         list,
         list_status,
         tasks,
@@ -1054,6 +1234,7 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
         Some(tools),
         SearchField::new("Filter by name, e.g. lib", 240.0),
     );
+    fluid_width(kit.tree, 240.0, search);
     kit.tree
         .set_accessible_label(search, "Filter project files");
     let add = kit.tree.insert(Some(tools), Button::new("New Folder"));
@@ -1079,10 +1260,10 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card(
+    let card = kit.wide_card(
         "OutlineView::new(items).sidebar() · OutlineItem::new(..).icon(..).badge(..) · \
          .reorderable(true)",
-        420.0,
+        300.0,
     );
     let icons: [ImageId; 4] = kit.assets.icons;
     let items = vec![
@@ -1103,27 +1284,20 @@ fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
             .child(OutlineItem::new("Red").icon(icons[0]))
             .child(OutlineItem::new("Blue").icon(icons[1]).badge("128")),
     ];
-    let row = kit.tree.insert(
-        Some(card),
-        Container::new(Style {
-            flex_direction: FlexDirection::Row,
-            align_items: AlignItems::START,
-            gap: gap(12.0, 0.0),
-            ..Default::default()
-        }),
-    );
     let view = kit.tree.insert(
-        Some(row),
+        Some(card),
         OutlineView::new(items)
             .sidebar()
             .reorderable(true)
-            .width(220.0)
             .height(300.0),
     );
+    kit.tree.update::<OutlineView, _>(view, |v, cx| {
+        if let Some(inbox) = (0..v.item_count()).find(|&i| v.title(i) == "Inbox") {
+            v.select_item(cx, Some(inbox));
+        }
+    });
     kit.tree.set_accessible_label(view, "Sidebar");
-    let status = kit
-        .tree
-        .insert(Some(row), Label::new("Select an item").color(Role::Muted));
+    let status = status_label(kit, card, "1 selected · Inbox");
     Box::new(OutlineDemo {
         view,
         search: None,
@@ -1216,7 +1390,7 @@ impl Demo for BrowserDemo {
 }
 
 fn browser(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("BrowserView::new(items).column_width(180)", 720.0);
+    let card = kit.wide_card("BrowserView::new(items).column_width(180)", 760.0);
     let folder = |name: &str, children: Vec<OutlineItem>| {
         OutlineItem::new(name)
             .icon(kit.assets.icons[3])
@@ -1263,8 +1437,19 @@ fn browser(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         BrowserView::new(items).column_width(180.0).height(240.0),
     );
+    kit.tree.update::<BrowserView, _>(view, |b, cx| {
+        let mut path = Vec::new();
+        for name in ["Documents", "Projects", "noa-gpui"] {
+            let col = path.len();
+            let Some(&id) = b.column_items(col).iter().find(|&&i| b.title(i) == name) else {
+                break;
+            };
+            path.push(id);
+            b.set_path(cx, path.clone());
+        }
+    });
     kit.tree.set_accessible_label(view, "Folders");
-    let status = status_label(kit, card, "/");
+    let status = status_label(kit, card, "/Documents/Projects/noa-gpui");
     Box::new(BrowserDemo { view, status })
 }
 
@@ -1307,12 +1492,13 @@ impl Demo for RuleDemo {
 }
 
 fn rules(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card(
+    let card = kit.wide_card(
         "RuleEditor::new(fields, width) · RuleField::text(..) / ::number(..)",
         720.0,
     );
+    let scroll = kit.scrolling_box(card);
     let editor = kit.tree.insert(
-        Some(card),
+        Some(scroll),
         RuleEditor::new(
             vec![
                 RuleField::text("Name"),
@@ -1332,7 +1518,7 @@ fn rules(kit: &mut Kit) -> Box<dyn Demo> {
         })
         .collect();
     let table = kit.tree.insert(
-        Some(card),
+        Some(scroll),
         TableView::new(
             vec![
                 TableColumn::new("Name", 220.0).sort(ColumnSort::Text),
@@ -1633,7 +1819,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         ".cell_selection(true) · .frozen_columns(1) · .reorderable_columns(true) · \
          TableColumn::editable(true) · Chart · .export_text(TableText::Csv)",
-        520.0,
+        640.0,
     );
     let mut columns = vec![TableColumn::new("Region", 104.0)];
     columns.extend(MONTHS.iter().map(|m| {
@@ -1664,7 +1850,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(grid, "Figures by region");
     kit.tree.insert(
         Some(card),
-        Label::new("Months Jan–Jun · scroll grid sideways to see May and Jun")
+        Label::new("Months Jan–Jun · Region stays frozen when the grid scrolls sideways")
             .font_size(12.0)
             .color(Role::Muted)
             .wrap(true),
@@ -1701,10 +1887,10 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 struct ChartsDemo {
-    trend: WidgetId,
+    charts: [(WidgetId, WidgetId); 4],
     live: WidgetId,
     sample: WidgetId,
-    status: WidgetId,
+    live_status: WidgetId,
     samples: u32,
 }
 
@@ -1727,11 +1913,16 @@ impl Demo for ChartsDemo {
                 cx.tree
                     .update::<Chart, _>(self.live, |c, cx| c.push(cx, format!("{n}s"), &values));
             }
+            set_status(
+                cx,
+                self.live_status,
+                format!("{} samples · click a point", self.samples),
+            );
             return true;
         }
-        if message.source != self.trend && message.source != self.live {
+        let Some(&(_, status)) = self.charts.iter().find(|&&(id, _)| id == message.source) else {
             return false;
-        }
+        };
         if let Some(ChartPointActivated(i)) = message.downcast_ref() {
             let chart = cx.tree.get::<Chart>(message.source);
             let text = chart
@@ -1744,7 +1935,7 @@ impl Demo for ChartsDemo {
                     Some(format!("{label}: {}", values.join(", ")))
                 })
                 .unwrap_or_else(|| format!("Point {i}"));
-            set_status(cx, self.status, text);
+            set_status(cx, status, text);
         }
         true
     }
@@ -1770,6 +1961,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
             .height(190.0),
     );
     kit.tree.set_accessible_label(trend, "Visits and sign-ups");
+    let trend_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card("Chart::bar(labels) · .format(…)", 520.0);
     let mut revenue = curve(12.0, 9.0, 2.0);
@@ -1786,6 +1978,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
             .height(170.0),
     );
     kit.tree.set_accessible_label(money, "Revenue and costs");
+    let money_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
         ".stacked(true): parts of a whole · click the legend to leave one out",
@@ -1812,6 +2005,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree
         .set_accessible_label(storage, "Storage used by kind");
+    let storage_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(".range(0.0, 100.0) · .capacity(30) · push(…)", 520.0);
     let samples = 20;
@@ -1834,7 +2028,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(live, "CPU and memory");
     let sample = kit.tree.insert(Some(card), Button::new("Take 5 Samples"));
-    let status = status_label(kit, card, "Click a point on a chart");
+    let live_status = status_label(kit, card, "20 samples · click a point");
 
     let row = kit.tree.insert(Some(card), Container::new(row_style(16.0)));
     for (name, values) in [
@@ -1844,10 +2038,12 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
         ),
         ("Errors", vec![0.0, 2.0, 1.0, 5.0, 3.0, 0.0, 1.0, 0.0]),
     ] {
-        kit.tree.insert(Some(row), Label::new(name).font_size(12.0));
+        let pair = kit.tree.insert(Some(row), Container::new(row_style(8.0)));
+        kit.tree
+            .insert(Some(pair), Label::new(name).font_size(12.0));
         let n = values.len();
         let sparkline = kit.tree.insert(
-            Some(row),
+            Some(pair),
             Chart::line(vec![String::new(); n])
                 .series(ChartSeries::new(name, values))
                 .sparkline()
@@ -1857,10 +2053,15 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
         kit.tree.set_accessible_label(sparkline, name);
     }
     Box::new(ChartsDemo {
-        trend,
+        charts: [
+            (trend, trend_status),
+            (money, money_status),
+            (storage, storage_status),
+            (live, live_status),
+        ],
         live,
         sample,
-        status,
+        live_status,
         samples,
     })
 }
@@ -1971,6 +2172,17 @@ struct FollowDemo {
 }
 
 impl FollowDemo {
+    fn status_text(&self) -> String {
+        if self.following {
+            format!("Following the end · {} lines", self.count)
+        } else {
+            format!(
+                "Scrolled up · {} lines (new lines do not move the view)",
+                self.count
+            )
+        }
+    }
+
     fn add_lines(&mut self, tree: &mut UiTree, n: usize) {
         for _ in 0..n {
             let line = format!(
@@ -1981,6 +2193,8 @@ impl FollowDemo {
             tree.insert(Some(self.lines), Label::new(line).font_size(12.0));
             self.count += 1;
         }
+        let text = self.status_text();
+        tree.update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
     }
 }
 
@@ -2007,11 +2221,7 @@ impl Demo for FollowDemo {
             .is_some_and(ScrollView::is_following_end);
         if following != self.following {
             self.following = following;
-            let text = if following {
-                "Following the end"
-            } else {
-                "Scrolled up: new lines do not move the view"
-            };
+            let text = self.status_text();
             tree.update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
         }
     }
@@ -2022,6 +2232,7 @@ fn follow_end(kit: &mut Kit) -> Box<dyn Demo> {
     let view = kit.tree.insert(
         Some(card),
         ScrollView::new(Style {
+            flex_direction: FlexDirection::Column,
             size: LayoutSize {
                 width: percent(1.0),
                 height: length(160.0),
@@ -2111,6 +2322,7 @@ fn orders() -> Vec<Vec<String>> {
 
 struct GroupingDemo {
     table: WidgetId,
+    status: WidgetId,
     grouping: Grouping,
 }
 
@@ -2120,11 +2332,12 @@ impl Demo for GroupingDemo {
             return false;
         }
         if let Some(GroupRowClicked(row)) = message.downcast_ref()
-            && self.grouping.toggle_at(&orders(), *row).is_some()
+            && let Some(toggled) = self.grouping.toggle_at(&orders(), *row)
         {
             let data = self.grouping.apply(orders());
             cx.tree
                 .update::<TableView, _>(self.table, |t, cx| t.set_data(cx, data));
+            set_status(cx, self.status, format!("toggled {toggled}"));
         }
         true
     }
@@ -2156,7 +2369,12 @@ fn grouping(kit: &mut Kit) -> Box<dyn Demo> {
             .height(320.0),
     );
     kit.tree.set_accessible_label(table, "Orders by category");
-    Box::new(GroupingDemo { table, grouping })
+    let status = status_label(kit, card, "Click a group row to fold or unfold");
+    Box::new(GroupingDemo {
+        table,
+        status,
+        grouping,
+    })
 }
 
 const REMOTE_ROWS: usize = 1_000_000;
@@ -2285,6 +2503,7 @@ fn remote(kit: &mut Kit) -> Box<dyn Demo> {
         560.0,
     );
     let rows = RemoteRows::new(REMOTE_ROWS, REMOTE_PAGE);
+    rows.fulfill(0, remote_rows(0..REMOTE_PAGE, None));
     if let Some(waker) = kit.waker.clone() {
         rows.on_request(move || waker.wake());
     }
@@ -2302,7 +2521,11 @@ fn remote(kit: &mut Kit) -> Box<dyn Demo> {
             .height(320.0),
     );
     kit.tree.set_accessible_label(table, "Orders on the server");
-    let status = status_label(kit, card, "0 pages loaded");
+    let status = status_label(
+        kit,
+        card,
+        &format!("1 of {} pages loaded", REMOTE_ROWS / REMOTE_PAGE),
+    );
     let (sender, arrived) = std::sync::mpsc::channel();
     Box::new(RemoteDemo {
         table,
@@ -2397,17 +2620,169 @@ mod remote_tests {
         let grid = grid.expect("data grid table");
         let grid_rect = catalog.tree.window_rect(grid).unwrap();
         let grid_table = catalog.tree.get::<TableView>(grid).unwrap();
-        let may_start: f32 = (0..5).map(|c| grid_table.column_width(c)).sum();
         let all_months: f32 = (0..7).map(|c| grid_table.column_width(c)).sum();
         assert!(
-            may_start < grid_rect.width - 24.0,
-            "May starts at {may_start}, should peek inside {}",
-            grid_rect.width
+            all_months <= grid_rect.width - 2.0 + 0.5,
+            "all columns {all_months} should fit inside {} at 1280px",
+            grid_rect.width - 2.0
         );
+        noa_gpui_platform::Screen::prepare(&mut catalog, Size::new(390.0, 780.0), &mut text);
+        let narrow_rect = catalog.tree.window_rect(grid).unwrap();
         assert!(
-            all_months > grid_rect.width,
-            "all columns {all_months} should still overflow {} to demonstrate frozen scrolling",
-            grid_rect.width
+            all_months > narrow_rect.width,
+            "all columns {all_months} should scroll sideways at narrow width {}",
+            narrow_rect.width
         );
+    }
+
+    #[test]
+    fn data_cards_fit_columns_start_populated_and_fit_narrow_widths() {
+        use crate::assets::Assets;
+        use crate::catalog::Catalog;
+        use noa_gpui_platform::Screen;
+        use noa_gpui_scene::{ImageId, Size};
+        use noa_gpui_text::{FontOptions, TextStore};
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
+
+        let mut stack = vec![catalog.tree.root().unwrap()];
+        let (mut pantry, mut services, mut grid, mut browser, mut sidebar) =
+            (None, None, None, None, None);
+        while let Some(id) = stack.pop() {
+            match catalog.tree.accessible_label(id) {
+                Some("Pantry") => pantry = Some(id),
+                Some("Services") => services = Some(id),
+                Some("Figures by region") => grid = Some(id),
+                Some("Folders") => browser = Some(id),
+                Some("Sidebar") => sidebar = Some(id),
+                _ => {}
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+
+        // Defect #1: Pantry and Services columns fit at 1280px without clipping.
+        let pantry = pantry.unwrap();
+        let pantry_rect = catalog.tree.window_rect(pantry).unwrap();
+        let pantry_table = catalog.tree.get::<TableView>(pantry).unwrap();
+        let pantry_cols: f32 = (0..2).map(|c| pantry_table.column_width(c)).sum();
+        assert!(
+            pantry_cols + 32.0 <= pantry_rect.width - 2.0 + 0.5,
+            "Pantry columns ({pantry_cols} + 32 checkbox) clip inside {:.1}",
+            pantry_rect.width - 2.0
+        );
+
+        let services = services.unwrap();
+        let services_rect = catalog.tree.window_rect(services).unwrap();
+        let services_table = catalog.tree.get::<TableView>(services).unwrap();
+        let services_cols: f32 = (0..3).map(|c| services_table.column_width(c)).sum();
+        assert!(
+            services_cols <= services_rect.width - 2.0 + 0.5,
+            "Services columns ({services_cols}) clip inside {:.1}",
+            services_rect.width - 2.0
+        );
+
+        // Defect #2: Data grid shows all 6 months at 1280px.
+        let grid = grid.unwrap();
+        let grid_rect = catalog.tree.window_rect(grid).unwrap();
+        let grid_table = catalog.tree.get::<TableView>(grid).unwrap();
+        let all_months: f32 = (0..7).map(|c| grid_table.column_width(c)).sum();
+        assert!(
+            all_months <= grid_rect.width - 2.0 + 0.5,
+            "Data grid columns ({all_months}) should fit inside {:.1} at 1280px",
+            grid_rect.width - 2.0
+        );
+
+        // Defect #5: Browser starts with an open path and multiple columns.
+        let browser = browser.unwrap();
+        let browser_view = catalog.tree.get::<BrowserView>(browser).unwrap();
+        assert!(
+            browser_view.column_count() >= 3,
+            "Browser should open with a selected path, got {} column(s)",
+            browser_view.column_count()
+        );
+
+        // Sidebar starts with an item selected.
+        let sidebar = sidebar.unwrap();
+        let sidebar_view = catalog.tree.get::<OutlineView>(sidebar).unwrap();
+        assert!(
+            !sidebar_view.selected_items().is_empty(),
+            "Sidebar should start with an item selected"
+        );
+
+        // Following the end: inner lines container grows to hold all lines instead of clipping background.
+        let follow_idx = catalog.section_index("Following the end").unwrap();
+        let follow_section = catalog.tree.children(catalog.scroll)[follow_idx];
+        let mut stack = vec![follow_section];
+        let mut follow_scroll = None;
+        while let Some(id) = stack.pop() {
+            if catalog.tree.get::<ScrollView>(id).is_some() {
+                follow_scroll = Some(id);
+                break;
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        let follow_scroll = follow_scroll.unwrap();
+        let scroll_rect = catalog.tree.window_rect(follow_scroll).unwrap();
+        let lines_box = catalog.tree.children(follow_scroll)[0];
+        let lines_rect = catalog.tree.window_rect(lines_box).unwrap();
+        assert!(
+            lines_rect.height > scroll_rect.height,
+            "Following-the-end lines container ({:.1}) should be taller than scroll viewport ({:.1}) so background covers all lines",
+            lines_rect.height,
+            scroll_rect.height
+        );
+
+        // Defect #4 + narrow widths: Sidebar and all Data cards fit at 390px and 320px.
+        for narrow in [Size::new(390.0, 780.0), Size::new(320.0, 640.0)] {
+            Screen::prepare(&mut catalog, narrow, &mut text);
+            let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+            let start = catalog.section_index(SECTIONS[0].title).unwrap();
+            let sections =
+                catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+            for (spec, &section) in SECTIONS.iter().zip(&sections) {
+                let grid = *catalog.tree.children(section).last().unwrap();
+                for &card in catalog.tree.children(grid) {
+                    let r = catalog.tree.window_rect(card).unwrap();
+                    assert!(
+                        r.right() <= view.right() + 0.5,
+                        "{} at {}: card ends at {:.1}, past {:.1}",
+                        spec.title,
+                        narrow.width,
+                        r.right(),
+                        view.right()
+                    );
+                }
+            }
+            let sidebar_idx = catalog.section_index("Sidebar").unwrap();
+            let sidebar_section = catalog.tree.children(catalog.scroll)[sidebar_idx];
+            let sidebar_grid = *catalog.tree.children(sidebar_section).last().unwrap();
+            let sidebar_card = catalog.tree.children(sidebar_grid)[0];
+            let cr = catalog.tree.window_rect(sidebar_card).unwrap();
+            let mut walk = catalog.tree.children(sidebar_card).to_vec();
+            while let Some(id) = walk.pop() {
+                if catalog.tree.is_hidden(id) {
+                    continue;
+                }
+                let child = catalog.tree.window_rect(id).unwrap();
+                assert!(
+                    child.right() <= cr.right() - 16.0 + 0.5,
+                    "Sidebar child at {} ends at {:.1}, past card inner {:.1}",
+                    narrow.width,
+                    child.right(),
+                    cr.right() - 16.0
+                );
+                walk.extend_from_slice(catalog.tree.children(id));
+            }
+        }
     }
 }

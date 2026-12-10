@@ -127,6 +127,13 @@ impl BrowserView {
             self.columns.push(Scroller::new());
         }
         let h = (size.height - 2.0).max(0.0);
+        let content = Size::new(count as f32 * self.column_width, h);
+        self.sideways
+            .set_geometry(Rect::new(1.0, 1.0, (size.width - 2.0).max(0.0), h), content);
+        let max_x = self.sideways.max().x;
+        if self.sideways.offset.x > max_x {
+            self.sideways.offset.x = max_x;
+        }
         for c in 0..self.columns.len() {
             let x = 1.0 + c as f32 * self.column_width - self.sideways.offset.x;
             let rows = self.column_items(c).len() as f32;
@@ -135,13 +142,13 @@ impl BrowserView {
                 Size::new(self.column_width, rows * ROW),
             );
         }
-        let content = Size::new(count as f32 * self.column_width, h);
-        self.sideways
-            .set_geometry(Rect::new(1.0, 1.0, (size.width - 2.0).max(0.0), h), content);
     }
 
     fn follow(&mut self) {
         let size = self.size;
+        if size.width <= 0.0 || size.height <= 0.0 {
+            return;
+        }
         self.sync(size);
         let count = self.column_count();
         let x = (count as f32 * self.column_width - self.sideways.viewport().width).max(0.0);

@@ -882,3 +882,111 @@ fn a_dock_item_pressed_before_the_desktop_was_disabled_is_not_clicked_by_a_later
     h.pump();
     assert!(h.manager.is_minimized(b), "the press ended when disabled");
 }
+
+#[test]
+fn place_frame_avoids_open_windows_and_reserved_areas_and_cascades_when_full() {
+    let mut h = Harness::new();
+    let size = Size::new(300.0, 200.0);
+    let first = h.manager.place_frame(&h.tree, size, &[]);
+    let a = h.open("A", first);
+    let second = h.manager.place_frame(&h.tree, size, &[]);
+    let overlap = |r1: Rect, r2: Rect| {
+        (r1.right().min(r2.right()) - r1.x.max(r2.x)).max(0.0)
+            * (r1.bottom().min(r2.bottom()) - r1.y.max(r2.y)).max(0.0)
+    };
+    assert_eq!(overlap(first, second), 0.0, "{first:?} vs {second:?}");
+
+    let panel = Rect::new(DESK.width - 260.0, 8.0, 252.0, AREA_H - 16.0);
+    let third = h.manager.place_frame(&h.tree, size, &[panel]);
+    assert_eq!(overlap(third, panel), 0.0, "{third:?} vs {panel:?}");
+    assert_eq!(overlap(third, first), 0.0, "{third:?} vs {first:?}");
+
+    // Maximizing A leaves no free room; subsequent placements cascade diagonally.
+    h.manager.zoom(&mut h.tree, a);
+    h.prepare();
+    let c1 = h.manager.place_frame(&h.tree, size, &[]);
+    assert_eq!(c1, Rect::new(40.0, 40.0, size.width, size.height));
+    h.open("C1", c1);
+    let c2 = h.manager.place_frame(&h.tree, size, &[]);
+    assert_eq!(c2, Rect::new(68.0, 68.0, size.width, size.height));
+}
+
+#[test]
+fn place_window_and_open_handle_degenerate_areas_and_cascade_without_panicking() {
+    let size = Size::new(300.0, 200.0);
+    let degenerate_areas = [
+        Size::new(f32::NAN, 500.0),
+        Size::new(800.0, f32::NAN),
+        Size::new(f32::NAN, f32::NAN),
+        Size::new(f32::INFINITY, 500.0),
+        Size::new(800.0, f32::NEG_INFINITY),
+        Size::new(-100.0, 500.0),
+        Size::new(800.0, -50.0),
+        Size::new(0.0, 0.0),
+    ];
+    for area in degenerate_areas {
+        let r0 = WindowManager::place_window(size, area, &[], &[], 0);
+        let r1 = WindowManager::place_window(size, area, &[r0], &[], 1);
+        for r in [r0, r1] {
+            assert!(
+                r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite(),
+                "non-finite rect {r:?} for area {area:?}"
+            );
+            assert!(r.width >= WINDOW_MIN_SIZE.width && r.height >= WINDOW_MIN_SIZE.height);
+        }
+        assert_eq!((r1.x - r0.x, r1.y - r0.y), (28.0, 28.0), "area {area:?}");
+    }
+
+    // NaN size and NaN existing/avoid rects do not panic either.
+    let nan_rect = Rect::new(f32::NAN, f32::NAN, f32::NAN, f32::NAN);
+    let r = WindowManager::place_window(
+        Size::new(f32::NAN, f32::NAN),
+        Size::new(800.0, 600.0),
+        &[nan_rect],
+        &[nan_rect],
+        0,
+    );
+    assert!(r.x.is_finite() && r.y.is_finite());
+    assert_eq!(
+        (r.width, r.height),
+        (WINDOW_MIN_SIZE.width, WINDOW_MIN_SIZE.height)
+    );
+
+    // Positive width with zero height cascades instead of stacking at one origin.
+    let flat = Size::new(800.0, 0.0);
+    let f0 = WindowManager::place_window(size, flat, &[], &[], 0);
+    let f1 = WindowManager::place_window(size, flat, &[f0], &[], 1);
+    let f2 = WindowManager::place_window(size, flat, &[f0, f1], &[], 2);
+    assert_eq!((f0.x, f0.y), (12.0, 12.0));
+    assert_eq!((f1.x, f1.y), (40.0, 40.0));
+    assert_eq!((f2.x, f2.y), (68.0, 68.0));
+
+    // WindowManager::open(..., None) on a desktop with positive width and zero usable height
+    // cascades instead of stacking at (12, 12).
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(Style::default()));
+    let mut manager = WindowManager::new(
+        &mut tree,
+        root,
+        Style {
+            size: LayoutSize {
+                width: length(800.0),
+                height: length(DESKTOP_DOCK),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let mut text = store();
+    tree.prepare(VIEWPORT, &mut text);
+    let w1 = manager.open(&mut tree, "One", None);
+    let w2 = manager.open(&mut tree, "Two", None);
+    let WindowPlacement::Frame(r1) = tree.get::<InnerWindow>(w1).unwrap().placement() else {
+        panic!("expected frame placement");
+    };
+    let WindowPlacement::Frame(r2) = tree.get::<InnerWindow>(w2).unwrap().placement() else {
+        panic!("expected frame placement");
+    };
+    assert_eq!((r1.x, r1.y), (32.0, 24.0));
+    assert_eq!((r2.x, r2.y), (58.0, 50.0));
+}
