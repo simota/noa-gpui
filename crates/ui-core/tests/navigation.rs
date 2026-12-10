@@ -500,6 +500,81 @@ fn a_word_finds_what_holds_its_singular_or_plural() {
 }
 
 #[test]
+fn a_words_other_number_is_found_as_a_word_or_the_start_of_one_never_by_its_letters_apart() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Start menu"),
+        PaletteCommand::new("Form: custom"),
+        PaletteCommand::new("Quick entry"),
+        PaletteCommand::new("Can validate"),
+        PaletteCommand::new("Secure field"),
+        PaletteCommand::new("Search field"),
+        PaletteCommand::new("Charts").keywords("ChartSeries"),
+        PaletteCommand::new("Panel"),
+        PaletteCommand::new("Standard panels"),
+        PaletteCommand::new("Split view").keywords("PanesChanged"),
+        PaletteCommand::new("Query builder"),
+        PaletteCommand::new("Context menu"),
+        PaletteCommand::new("Menu bar"),
+    ])
+    .empty_text("Nothing by that name.")
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("status", &[][..]),
+        ("canvas", &[]),
+        ("entries", &[2]),
+        ("queries", &[10]),
+        ("series", &[6]),
+        ("panes", &[9, 7, 8]),
+        ("menus", &[12, 0, 11]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+
+    retype(&mut h, "focus");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [1],
+        "a title that holds the letters typed, in order, is still found"
+    );
+
+    retype(&mut h, "status");
+    h.prepare();
+    let says = h.tree.display_list().commands().iter().any(|c| match c {
+        DrawCommand::Text { layout, .. } => {
+            h.text.layouts().buffer(*layout).lines[0].text() == "Nothing by that name."
+        }
+        _ => false,
+    });
+    assert!(says, "a query nothing holds lists something else");
+}
+
+#[test]
+fn a_command_holding_the_whole_query_comes_before_one_holding_its_words_apart() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Combo box").keywords("TextField dropdown"),
+        PaletteCommand::new("Text field").keywords("TextField input textbox entry"),
+        PaletteCommand::new("Table view").keywords("Button GroupBy"),
+        PaletteCommand::new("Segmented control").keywords("toggle buttongroup"),
+        PaletteCommand::new("Vector icon").keywords("StatusDot ItemIcon"),
+        PaletteCommand::new("Menu bar extra").keywords("tray statusitem"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("text box", [1, 0]),
+        ("button group", [3, 2]),
+        ("status item", [5, 4]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+}
+
+#[test]
 fn a_keyword_the_query_spells_out_comes_before_one_it_only_starts() {
     let mut h = Harness::new();
     let id = CommandPalette::new(vec![
