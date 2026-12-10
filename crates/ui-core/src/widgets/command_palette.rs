@@ -270,8 +270,8 @@ const TITLE_GAP: i32 = 5;
 /// Taken from a keyword the query starts, so that a title the query starts, or one of
 /// whose words it starts, stays above it.
 const KEYWORD_PREFIX: i32 = 3;
-/// Added to a title that holds the query exactly as typed (ignoring case), so it
-/// ranks above any keyword match.
+/// Added to a title that holds the query's letters side by side (ignoring case and
+/// spaces), so it ranks above any keyword match.
 const TITLE_LITERAL: i32 = 20;
 /// Taken from a keyword match that is not at the keyword's start, which ranks below
 /// every title match.
@@ -386,6 +386,7 @@ struct QueryMatch {
     score: i32,
     ranges: Vec<Range<usize>>,
     keyword: Option<String>,
+    only_starts_keyword: bool,
 }
 
 fn better(best: QueryMatch, other: QueryMatch) -> QueryMatch {
@@ -400,11 +401,13 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
     let typed = query.trim().to_lowercase();
     let title = fuzzy_match(query, &c.title).map(|m| {
         let gaps = m.ranges.len().saturating_sub(1) as i32;
-        // A title holding the query as typed, spaces and all ("outline
-        // view" in "Outline view"), is what was asked for: the matcher
-        // drops spaces, so the title's own spaces would count as gaps and
-        // let a keyword spelt without them ("OutlineView") win.
-        let literal = !typed.is_empty() && c.title.to_lowercase().contains(&typed);
+        // A title holding the query's letters side by side, whichever of the two has
+        // the spaces ("outline view" or "outlineview" in "Outline view"), is what was
+        // asked for: the matcher drops spaces, so the title's own spaces would count
+        // as gaps and let a keyword spelt without them ("OutlineView") win.
+        let unspaced = |text: &str| text.replace(char::is_whitespace, "");
+        let literal =
+            !typed.is_empty() && unspaced(&c.title.to_lowercase()).contains(&unspaced(&typed));
         let bonus = if literal { TITLE_LITERAL } else { 0 };
         (m.score - TITLE_GAP * gaps + bonus, m.ranges)
     });
@@ -421,7 +424,14 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
             };
             Some((m.score - penalty, m.ranges, k))
         })
-        .reduce(|best, k| if k.0 > best.0 { k } else { best });
+        .reduce(|best, k| {
+            let spells = |word: &str| word.to_lowercase() == typed;
+            if (k.0, spells(k.2)) > (best.0, spells(best.2)) {
+                k
+            } else {
+                best
+            }
+        });
     let (score, ranges, keyword) = match (title, keyword) {
         (Some((t, _)), Some((k, ranges, word))) if k > t => (k, ranges, Some(word)),
         (Some((t, ranges)), _) => (t, ranges, None),
@@ -431,6 +441,7 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
     Some(QueryMatch {
         score,
         ranges,
+        only_starts_keyword: keyword.is_some_and(|k| k.to_lowercase() != typed),
         keyword: keyword.map(str::to_owned),
     })
 }
@@ -521,12 +532,14 @@ fn match_each_word(words: &[&str], c: &PaletteCommand) -> Option<QueryMatch> {
             score,
             ranges: in_title,
             keyword: None,
+            only_starts_keyword: false,
         })
     } else {
         Some(QueryMatch {
             score,
             ranges: in_keywords,
             keyword: Some(keywords),
+            only_starts_keyword: false,
         })
     }
 }
@@ -690,7 +703,7 @@ impl CommandPalette {
     fn filter(&mut self) {
         let query = self.line.edit.editor.text().to_owned();
         let words: Vec<&str> = query.split_whitespace().collect();
-        let mut found: Vec<(i32, Found)> = self
+        let mut found: Vec<((i32, bool), Found)> = self
             .commands
             .iter()
             .enumerate()
@@ -712,9 +725,10 @@ impl CommandPalette {
                     score,
                     ranges,
                     keyword,
+                    only_starts_keyword,
                 } = [as_typed, other].into_iter().flatten().reduce(better)?;
                 Some((
-                    score,
+                    (score, only_starts_keyword),
                     Found {
                         command,
                         ranges,
@@ -723,12 +737,13 @@ impl CommandPalette {
                 ))
             })
             .collect();
-        // Best first; among equals (every command, before anything is typed) the
-        // recently chosen first, latest first.
+        // Best first; among equals a keyword the query only starts last ("select" comes
+        // before "SelectionChanged"), then (every command, before anything is typed)
+        // the recently chosen first, latest first.
         let recency = &self.recency;
-        found.sort_by_key(|(score, f)| {
+        found.sort_by_key(|((score, only_starts_keyword), f)| {
             let recent = recency[f.command].unwrap_or(usize::MAX);
-            (std::cmp::Reverse(*score), recent)
+            (std::cmp::Reverse(*score), *only_starts_keyword, recent)
         });
         self.found = found.into_iter().map(|(_, f)| f).collect();
         self.highlight = 0;

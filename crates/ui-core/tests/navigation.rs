@@ -436,6 +436,19 @@ fn a_title_holding_the_query_as_typed_outranks_a_keyword_spelt_without_its_space
     assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(2)]);
 }
 
+#[test]
+fn a_title_spelt_with_a_space_outranks_a_keyword_the_query_spells_without_one() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Ranges").keywords("DatePicker"),
+        PaletteCommand::new("Date picker").keywords("DatePickerStyle"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("datepicker");
+    assert_eq!(palette(&h, id).matches(), [1, 0]);
+}
+
 fn retype(h: &mut Harness, query: &str) {
     h.key_with(
         Key::Char('a'),
@@ -473,12 +486,35 @@ fn a_word_finds_what_holds_its_singular_or_plural() {
         retype(&mut h, query);
         assert_eq!(palette(&h, id).matches(), [found], "{query}");
     }
-    // The title holding the query as typed stays above the one holding its singular.
     retype(&mut h, "tabs");
-    assert_eq!(palette(&h, id).matches(), [5, 0]);
-    // Too short to be a plural: "als" does not ask for "al".
+    assert_eq!(
+        palette(&h, id).matches(),
+        [5, 0],
+        "the title holding the query as typed comes before the one holding its singular"
+    );
     retype(&mut h, "als");
-    assert!(palette(&h, id).matches().is_empty());
+    assert!(
+        palette(&h, id).matches().is_empty(),
+        "three letters are read as a plural: \"als\" found what \"al\" starts"
+    );
+}
+
+#[test]
+fn a_keyword_the_query_spells_out_comes_before_one_it_only_starts() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Tab view").keywords("SelectionChanged"),
+        PaletteCommand::new("Combo box").keywords("dropdown SelectStyle select"),
+        PaletteCommand::new("Selection").keywords("ranges"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("select");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [2, 1, 0],
+        "the title the query starts, the keyword it spells, the keyword it starts"
+    );
 }
 
 #[test]
@@ -501,9 +537,7 @@ fn several_words_find_a_command_when_each_starts_a_word_of_its_title_or_keywords
         ("dark zzz", &[]),
         ("data table", &[2, 3]),
         ("data tables", &[2, 3]),
-        // A title holding the query as typed stays first.
         ("table view", &[3, 2]),
-        // "mode" starts no word of "Command palette" or "commodity".
         ("command mode", &[]),
     ] {
         retype(&mut h, query);
