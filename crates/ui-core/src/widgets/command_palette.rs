@@ -36,6 +36,7 @@ pub struct PaletteCommand {
     shortcut: Option<Shortcut>,
     icon: Option<Icon>,
     checked: bool,
+    title_ranks_as_keyword: bool,
 }
 
 impl PaletteCommand {
@@ -47,6 +48,7 @@ impl PaletteCommand {
             shortcut: None,
             icon: None,
             checked: false,
+            title_ranks_as_keyword: false,
         }
     }
 
@@ -62,6 +64,19 @@ impl PaletteCommand {
     pub fn keywords(mut self, keywords: impl Into<String>) -> Self {
         self.keywords = keywords.into();
         self
+    }
+
+    pub fn title_ranks_as_keyword(mut self) -> Self {
+        self.title_ranks_as_keyword = true;
+        self
+    }
+
+    fn held_in_title(&self) -> i32 {
+        if self.title_ranks_as_keyword {
+            -KEYWORD_PREFIX
+        } else {
+            TITLE_LITERAL
+        }
     }
 
     /// Shown as keycaps; not registered.
@@ -412,7 +427,7 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         let unspaced = |text: &str| text.replace(char::is_whitespace, "");
         let literal =
             !typed.is_empty() && unspaced(&c.title.to_lowercase()).contains(&unspaced(&typed));
-        let bonus = if literal { TITLE_LITERAL } else { 0 };
+        let bonus = if literal { c.held_in_title() } else { 0 };
         (m.score - TITLE_GAP * gaps + bonus, m.ranges)
     });
     let keyword = c
@@ -532,7 +547,7 @@ fn match_other_number(form: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         Some((points - inside - OTHER_NUMBER, range, whole_word))
     };
     let title = scored(&c.title).map(|(points, range, whole)| {
-        let bonus = if whole { TITLE_LITERAL } else { 0 };
+        let bonus = if whole { c.held_in_title() } else { 0 };
         (points + bonus, range)
     });
     let keyword = c

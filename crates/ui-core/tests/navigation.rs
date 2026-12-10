@@ -575,6 +575,37 @@ fn a_command_holding_the_whole_query_comes_before_one_holding_its_words_apart() 
 }
 
 #[test]
+fn a_title_ranked_as_a_keyword_leaves_first_an_earlier_command_a_keyword_finds() {
+    let panels = || PaletteCommand::new("Standard panels").keywords("dialog open save");
+    let open = |demo: &str| PaletteCommand::new(format!("Open {demo}")).detail("Go");
+    let mut h = Harness::new();
+    let by_title =
+        CommandPalette::new(vec![panels(), open("Benchmark"), open("Mini OS")]).open(&mut h.tree);
+    h.prepare();
+    h.type_text("open");
+    assert_eq!(palette(&h, by_title).matches(), [1, 2, 0]);
+    h.key(Key::Escape);
+
+    let id = CommandPalette::new(vec![
+        panels(),
+        open("Benchmark").title_ranks_as_keyword(),
+        open("Mini OS").title_ranks_as_keyword(),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("open", &[0, 1, 2][..]),
+        ("opens", &[0, 1, 2]),
+        ("open mini os", &[2]),
+        ("open m", &[2, 1]),
+        ("benchmark", &[1]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), found, "{query}");
+    }
+}
+
+#[test]
 fn a_keyword_the_query_spells_out_comes_before_one_it_only_starts() {
     let mut h = Harness::new();
     let id = CommandPalette::new(vec![
