@@ -672,7 +672,11 @@ impl Catalog {
                 menu.title.clone(),
                 item.label().to_owned(),
             ));
-            commands.push(command);
+            commands.push(if DemoScene::from_command(item.label()).is_some() {
+                command.title_ranks_as_keyword()
+            } else {
+                command
+            });
         }
         let top = self.content_top() + 12.0;
         self.palette_commands = commands.clone();
@@ -3183,6 +3187,46 @@ mod tests {
         for nothing_like_it in ["avatar", "carousel", "lightbox", "wizard", "kanban"] {
             let titles = palette_finds(&mut catalog, &mut text, nothing_like_it);
             assert!(titles.is_empty(), "{nothing_like_it}: {titles:?}");
+        }
+    }
+
+    #[test]
+    fn the_palette_finds_first_the_section_a_query_names_whole() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, first) in [
+            ("text box", "Text field"),
+            ("button group", "Segmented control"),
+            ("series", "Charts"),
+            ("panes", "Split view"),
+            ("status item", "Menu bar extra"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(first), "{query}");
+        }
+        let series = palette_finds(&mut catalog, &mut text, "series");
+        for scattered in ["Secure field", "Search field"] {
+            assert!(
+                !series.iter().any(|t| t == scattered),
+                "series: {scattered} holds only the letters of \"serie\", apart"
+            );
+        }
+    }
+
+    #[test]
+    fn the_palette_finds_a_section_before_the_demos_a_query_names_as_well() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        let titles = palette_finds(&mut catalog, &mut text, "open");
+        assert_eq!(titles.first().map(String::as_str), Some("Standard panels"));
+        for demo in ["Open Benchmark", "Open Mini OS"] {
+            assert!(titles.iter().any(|t| t == demo), "no {demo} in {titles:?}");
+        }
+        for (query, first) in [
+            ("open mini", "Open Mini OS"),
+            ("benchmark", "Open Benchmark"),
+            ("mini os", "Open Mini OS"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(first), "{query}");
         }
     }
 
