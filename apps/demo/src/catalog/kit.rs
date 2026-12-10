@@ -294,7 +294,11 @@ fn guide_in(
             if index % 2 == 1 {
                 let shortcut = shortcut_written(piece, glyphs)
                     .expect("a guide writes keys as `shortcut_written` reads them");
-                tree.insert(Some(keys_and_words), Kbd::shortcut_with(shortcut, glyphs));
+                let keys = guide_keycaps(shortcut, glyphs);
+                let names: Vec<&str> = keys.iter().map(|key| key.name.as_str()).collect();
+                let keycaps = Kbd::new(keys.iter().map(|key| key.keycap.as_str()));
+                let keycaps = tree.insert(Some(keys_and_words), keycaps);
+                tree.set_accessible_label(keycaps, names.join("+"));
             } else if !piece.trim().is_empty() {
                 tree.insert(
                     Some(keys_and_words),
@@ -364,6 +368,60 @@ pub fn shortcut_written(keys: &str, glyphs: bool) -> Option<Shortcut> {
         }
     }
     Some(shortcut)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuideKeycap {
+    pub keycap: String,
+    pub name: String,
+}
+
+pub fn guide_keycaps(shortcut: Shortcut, apple: bool) -> Vec<GuideKeycap> {
+    let keycap = |keycap: &str, name: &str| GuideKeycap {
+        keycap: keycap.to_owned(),
+        name: name.to_owned(),
+    };
+    let named = |name: &str| keycap(name, name);
+    let modifiers = Shortcut {
+        key: Key::Other,
+        ..shortcut
+    };
+    let mut keys: Vec<GuideKeycap> = modifiers
+        .keys(apple)
+        .iter()
+        .map(|modifier| match modifier.as_str() {
+            "⌃" => keycap("⌃", "Control"),
+            "⌥" => keycap("⌥", "Option"),
+            "⇧" => keycap("⇧", "Shift"),
+            "⌘" => keycap("⌘", "Command"),
+            name => named(name),
+        })
+        .collect();
+    keys.extend(match shortcut.key {
+        Key::ArrowLeft => Some(keycap("←", "Left Arrow")),
+        Key::ArrowRight => Some(keycap("→", "Right Arrow")),
+        Key::ArrowUp => Some(keycap("↑", "Up Arrow")),
+        Key::ArrowDown => Some(keycap("↓", "Down Arrow")),
+        Key::Enter if apple => Some(named("Return")),
+        Key::Enter => Some(named("Enter")),
+        Key::Backspace if apple => Some(named("Delete")),
+        Key::Backspace => Some(named("Backspace")),
+        Key::Delete if apple => Some(named("Forward Delete")),
+        Key::Delete => Some(named("Delete")),
+        Key::Escape => Some(keycap("Esc", "Escape")),
+        Key::Tab => Some(named("Tab")),
+        Key::Space => Some(named("Space")),
+        Key::Home => Some(named("Home")),
+        Key::End => Some(named("End")),
+        Key::PageUp => Some(named("Page Up")),
+        Key::PageDown => Some(named("Page Down")),
+        Key::Char(character) => Some(named(&character.to_uppercase().to_string())),
+        Key::ContextMenu | Key::Other => None,
+        function => function
+            .function_number()
+            .map(|number| named(&format!("F{number}"))),
+    });
+    keys
 }
 
 fn key_named(name: &str) -> Option<Key> {

@@ -3436,7 +3436,7 @@ mod tests {
     }
 
     #[test]
-    fn a_guide_draws_keys_as_keycaps_the_way_the_platforms_menus_write_them() {
+    fn a_guide_reads_keys_as_the_platform_has_them() {
         use kit::shortcut_written;
         let redo = shortcut_written("Cmd+Shift+Z", true).unwrap();
         assert_eq!(redo, Shortcut::command('z').with_shift());
@@ -3474,7 +3474,7 @@ mod tests {
                     for glyphs in [true, false] {
                         let shortcut = shortcut_written(keys, glyphs);
                         assert!(
-                            shortcut.is_some_and(|s| !s.keys(glyphs).is_empty()),
+                            shortcut.is_some_and(|s| !kit::guide_keycaps(s, glyphs).is_empty()),
                             "{}: [{keys}] is no key",
                             spec.title
                         );
@@ -3482,23 +3482,123 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_guide_draws_modifiers_and_arrows_as_glyphs_and_names_every_other_key() {
+        use kit::{guide_keycaps, shortcut_written};
+        let drawn = |keys: &str, apple: bool| -> (Vec<String>, String) {
+            let keys = guide_keycaps(shortcut_written(keys, apple).unwrap(), apple);
+            let names: Vec<String> = keys.iter().map(|k| k.name.clone()).collect();
+            (
+                keys.into_iter().map(|k| k.keycap).collect(),
+                names.join("+"),
+            )
+        };
+        let cap = |keys: &[&str], name: &str| {
+            (
+                keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>(),
+                name.to_owned(),
+            )
+        };
+        for (keys, on_apple, elsewhere) in [
+            ("Escape", cap(&["Esc"], "Escape"), cap(&["Esc"], "Escape")),
+            (
+                "Return",
+                cap(&["Return"], "Return"),
+                cap(&["Enter"], "Enter"),
+            ),
+            (
+                "Backspace",
+                cap(&["Delete"], "Delete"),
+                cap(&["Backspace"], "Backspace"),
+            ),
+            (
+                "Delete",
+                cap(&["Forward Delete"], "Forward Delete"),
+                cap(&["Delete"], "Delete"),
+            ),
+            ("Home", cap(&["Home"], "Home"), cap(&["Home"], "Home")),
+            ("End", cap(&["End"], "End"), cap(&["End"], "End")),
+            ("Tab", cap(&["Tab"], "Tab"), cap(&["Tab"], "Tab")),
+            ("Space", cap(&["Space"], "Space"), cap(&["Space"], "Space")),
+            (
+                "PageUp",
+                cap(&["Page Up"], "Page Up"),
+                cap(&["Page Up"], "Page Up"),
+            ),
+            (
+                "PageDown",
+                cap(&["Page Down"], "Page Down"),
+                cap(&["Page Down"], "Page Down"),
+            ),
+            ("Left", cap(&["←"], "Left Arrow"), cap(&["←"], "Left Arrow")),
+            ("Up", cap(&["↑"], "Up Arrow"), cap(&["↑"], "Up Arrow")),
+            ("Shift", cap(&["⇧"], "Shift"), cap(&["Shift"], "Shift")),
+            (
+                "Cmd+C",
+                cap(&["⌘", "C"], "Command+C"),
+                cap(&["Ctrl", "C"], "Ctrl+C"),
+            ),
+            (
+                "Option+Cmd+Down",
+                cap(&["⌥", "⌘", "↓"], "Option+Command+Down Arrow"),
+                cap(&["Ctrl", "Alt", "↓"], "Ctrl+Alt+Down Arrow"),
+            ),
+            (
+                "Ctrl+Tab",
+                cap(&["⌃", "Tab"], "Control+Tab"),
+                cap(&["Ctrl", "Tab"], "Ctrl+Tab"),
+            ),
+            (
+                "Shift+F10",
+                cap(&["⇧", "F10"], "Shift+F10"),
+                cap(&["Shift", "F10"], "Shift+F10"),
+            ),
+        ] {
+            assert_eq!(drawn(keys, true), on_apple, "[{keys}] on an Apple platform");
+            assert_eq!(drawn(keys, false), elsewhere, "[{keys}] elsewhere");
+        }
+        assert_eq!(
+            Kbd::shortcut_with(Shortcut::key(Key::Escape), true).keys(),
+            ["⎋"],
+            "a menu's keycap changed with the guide's"
+        );
 
         let (catalog, _, _) = catalog_at(1280.0);
-        let glyphs = catalog.tree.shortcut_glyphs();
-        let mut stack = vec![section_of(&catalog, "Data grid")];
+        let apple = catalog.tree.shortcut_glyphs();
+        let names = catalog.tree.accessibility_update(1.0);
+        let mut stack: Vec<WidgetId> = ["Button", "Slider", "Context menu"]
+            .map(|title| section_of(&catalog, title))
+            .to_vec();
         let mut keycaps = Vec::new();
         while let Some(id) = stack.pop() {
             if let Some(kbd) = catalog.tree.get::<Kbd>(id) {
-                keycaps.push(kbd.keys().to_vec());
+                let name = names
+                    .nodes
+                    .iter()
+                    .find(|(node, _)| *node == noa_gpui_core::access_id(id))
+                    .and_then(|(_, node)| node.label().map(str::to_owned));
+                keycaps.push((kbd.keys().to_vec(), name.unwrap_or_default()));
             }
             stack.extend_from_slice(catalog.tree.children(id));
         }
-        for shortcut in [
-            Shortcut::command('c'),
-            Shortcut::command('z').with_shift(),
-            Shortcut::key(Key::Enter),
+        for keys in [
+            "Space",
+            "Return",
+            "Escape",
+            "Left",
+            "PageUp",
+            "Home",
+            "End",
+            "Shift+F10",
+            "Ctrl",
         ] {
-            assert!(keycaps.contains(&shortcut.keys(glyphs)), "{shortcut:?}");
+            let written = drawn(keys, apple);
+            assert!(
+                keycaps.contains(&written),
+                "[{keys}]: no {written:?} in the guide"
+            );
         }
     }
 
