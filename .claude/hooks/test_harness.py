@@ -4,7 +4,7 @@ and catches what it is for. Run by crates/ui-core/tests/conventions.rs."""
 import json, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CARGO = '[workspace]\nmembers = ["a"]\n[workspace.package]\nrust-version = "1.90"\n[workspace.dependencies]\nx = "1"\n'
+CARGO = '[workspace]\nmembers = ["crates/a"]\n[workspace.package]\nrust-version = "1.90"\n[workspace.dependencies]\nx = "1"\n'
 CRATE = '[package]\nname = "a"\n[dependencies]\nx.workspace = true\n'
 TESTS = "#[test]\nfn one() {}\n\n#[test]\n#[should_panic]\nfn two() { panic!() }\n"
 
@@ -39,11 +39,11 @@ def main():
     try:
         os.makedirs(os.path.join(repo, ".claude/hooks"))
         shutil.copy(os.path.join(HERE, "harness.py"), os.path.join(repo, ".claude/hooks"))
-        for d in ("a/tests", "scripts", ".github"):
+        for d in ("crates/a/tests", "scripts", ".github"):
             os.makedirs(os.path.join(repo, d))
-        files = {"Cargo.toml": CARGO, "a/Cargo.toml": CRATE, "Cargo.lock": "# lock\n",
+        files = {"Cargo.toml": CARGO, "crates/a/Cargo.toml": CRATE, "Cargo.lock": "# lock\n",
                  "scripts/verify.sh": "#!/bin/sh\n", ".github/ci.yml": "on: push\n",
-                 "a/tests/t.rs": TESTS, ".gitignore": "/.verify\n"}
+                 "crates/a/tests/t.rs": TESTS, ".gitignore": "/.verify\n"}
         for p, t in files.items():
             write(repo, p, t)
         sh(repo, "git", "init", "-q")
@@ -54,22 +54,27 @@ def main():
         # Asked before: dependencies, rust-version, verify.sh, .github/, removing a test.
         assert asks(edit(repo, "Cargo.toml", 'x = "1"', 'x = "1"\ny = "2"'))
         assert asks(edit(repo, "Cargo.toml", '"1.90"', '"1.91"'))
-        assert asks(edit(repo, "a/Cargo.toml", "x.workspace = true", "x.workspace = true\nz = \"3\""))
+        assert asks(edit(repo, "crates/a/Cargo.toml", "x.workspace = true", "x.workspace = true\nz = \"3\""))
         assert asks(hook(repo, "pre-tool", {"tool_name": "Write", "tool_input": {
             "file_path": os.path.join(repo, "Cargo.lock"), "content": "# other\n"}}))
         assert asks(edit(repo, "scripts/verify.sh", "#!/bin/sh", "#!/bin/bash"))
         assert asks(edit(repo, ".github/ci.yml", "push", "pull_request"))
-        assert asks(edit(repo, "a/tests/t.rs", "#[test]\n#[should_panic]\nfn two() { panic!() }\n", ""))
+        assert asks(edit(repo, "crates/a/tests/t.rs", "#[test]\n#[should_panic]\nfn two() { panic!() }\n", ""))
         assert asks(hook(repo, "pre-tool", {"tool_name": "Bash", "tool_input": {"command": "cargo add serde"}}))
         # Not asked: other manifest edits, new tests, ordinary commands.
-        assert not asks(edit(repo, "Cargo.toml", 'members = ["a"]', 'members = ["a", "b"]'))
-        assert not asks(edit(repo, "a/Cargo.toml", "[dependencies]", '[[bench]]\nname = "b"\n[dependencies]'))
-        assert not asks(edit(repo, "a/tests/t.rs", "fn one() {}", "fn one() {}\n#[test]\nfn three() {}"))
+        assert not asks(edit(repo, "Cargo.toml", 'members = ["crates/a"]', 'members = ["a", "b"]'))
+        assert not asks(edit(repo, "crates/a/Cargo.toml", "[dependencies]", '[[bench]]\nname = "b"\n[dependencies]'))
+        assert not asks(edit(repo, "crates/a/tests/t.rs", "fn one() {}", "fn one() {}\n#[test]\nfn three() {}"))
         assert not asks(hook(repo, "pre-tool", {"tool_name": "Bash", "tool_input": {"command": "cargo test -p a"}}))
+        # Rust files outside crates/ and apps/ are not built, so they hold no tests.
+        os.makedirs(os.path.join(repo, "notes"))
+        write(repo, "notes/probe.rs", TESTS)
+        assert not asks(edit(repo, "notes/probe.rs", "#[test]\nfn one() {}\n", ""))
+        shutil.rmtree(os.path.join(repo, "notes"))
 
         # Stop: nothing changed, nothing to verify.
         assert hook(repo, "stop", {}) == {}
-        write(repo, "a/tests/t.rs", TESTS + "#[test]\nfn three() {}\n")
+        write(repo, "crates/a/tests/t.rs", TESTS + "#[test]\nfn three() {}\n")
         out = hook(repo, "stop", {})
         assert out.get("decision") == "block" and "has not run" in out["reason"], out
         # Reading the script is not running it.
@@ -85,9 +90,9 @@ def main():
         # A later edit makes that result stale and is named. After three refusals in a
         # session it lets go, even if the files keep changing (no endless loop).
         os.remove(os.path.join(repo, ".verify/harness/stop-blocks-s.json"))
-        write(repo, "a/tests/t.rs", TESTS + "#[test]\nfn four() {}\n")
+        write(repo, "crates/a/tests/t.rs", TESTS + "#[test]\nfn four() {}\n")
         out = hook(repo, "stop", {})
-        assert out.get("decision") == "block" and "a/tests/t.rs" in out["reason"], out
+        assert out.get("decision") == "block" and "crates/a/tests/t.rs" in out["reason"], out
         write(repo, "log.txt", "growing")
         assert hook(repo, "stop", {}).get("decision") == "block"
         assert hook(repo, "stop", {}).get("decision") == "block"
@@ -104,11 +109,11 @@ def main():
         out = run_bash()
         assert out.get("decision") == "block" and "Cargo.lock" in out["reason"], out
         assert run_bash() == {}
-        write(repo, "a/tests/t.rs", "#[test]\nfn one() {}\n")
+        write(repo, "crates/a/tests/t.rs", "#[test]\nfn one() {}\n")
         out = run_bash()
         assert "two" in out.get("reason", "") and "Cargo.lock" not in out["reason"], out
         # A test moved to another file is not a removal.
-        write(repo, "a/tests/u.rs", "#[test]\nfn two() {}\n")
+        write(repo, "crates/a/tests/u.rs", "#[test]\nfn two() {}\n")
         write(repo, "Cargo.lock", "# lock\n")
         sh(repo, "rm", "-rf", ".verify/harness/drift-seen-s.json")
         assert run_bash() == {}

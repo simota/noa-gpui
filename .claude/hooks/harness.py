@@ -18,6 +18,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 STATE = os.path.join(ROOT, ".verify", "harness")
 # ./scripts/verify.sh in command position (not e.g. `cat scripts/verify.sh`).
 VERIFY_RE = re.compile(r"(?:^|[;&|(]|\b(?:bash|sh|time|timeout\s+\S+))\s*(?:\w+=\S*\s+)*(?:\S*/)?scripts/verify\.sh\b", re.M)
+# Tests are the ones cargo builds: Rust files under crates/ and apps/.
+TEST_DIRS = ("crates/", "apps/")
 TEST_RE = re.compile(r"#\[(?:test|wasm_bindgen_test)\][^\n]*\n(?:\s*#\[[^\n]*\n)*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)")
 BLOCKS_PER_SESSION = 3
 
@@ -92,7 +94,7 @@ def protected_change(rel, old, new):
         return f"{rel} changes (.github/)"
     if rel.endswith("Cargo.toml") and deps_of(old, rel == "Cargo.toml") != deps_of(new, rel == "Cargo.toml"):
         return f"{rel}: dependencies or rust-version change"
-    if rel.endswith(".rs"):
+    if rel.endswith(".rs") and rel.startswith(TEST_DIRS):
         gone = test_names(old) - test_names(new)
         if gone:
             return f"{rel}: removes test(s) {', '.join(sorted(gone))}"
@@ -135,8 +137,9 @@ def protected_drift(session):
     """Protected changes in the working tree against the session's start tree."""
     start = start_tree(session)
     names = git("diff", "--name-only", start, "--", "Cargo.toml", "Cargo.lock", "*/Cargo.toml",
-                "scripts/verify.sh", ".github", "*.rs").splitlines()
-    names += [p for p in git("ls-files", "-o", "--exclude-standard").splitlines() if p.endswith(".rs")]
+                "scripts/verify.sh", ".github", "crates/*.rs", "apps/*.rs").splitlines()
+    names += [p for p in git("ls-files", "-o", "--exclude-standard", "--", "crates", "apps").splitlines()
+              if p.endswith(".rs")]
     reasons = []
     removed = set()
     for rel in sorted(set(names)):
@@ -150,7 +153,7 @@ def protected_drift(session):
             reasons.append(r)
     if removed:
         everywhere = set()
-        for rel in git("ls-files", "-co", "--exclude-standard", "--", "*.rs").splitlines():
+        for rel in git("ls-files", "-co", "--exclude-standard", "--", "crates/*.rs", "apps/*.rs").splitlines():
             everywhere |= test_names(read(os.path.join(ROOT, rel)))
         gone = removed - everywhere
         if gone:
