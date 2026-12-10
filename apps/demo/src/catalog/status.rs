@@ -1,12 +1,12 @@
 use noa_gpui_core::style::{AlignItems, FlexDirection};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, Container, Image, ImageFrame, ImageScaling, Label, LevelIndicator,
-    LevelStyle, ProgressBar, Slider, Spinner, ValueChanged,
+    LevelStyle, ProgressBar, Slider, Spinner, ToolbarItemClicked, ValueChanged,
 };
 use noa_gpui_core::{Message, Role, Style, WidgetId};
 use noa_gpui_scene::Size;
 
-use super::kit::{Kit, gap, row_style};
+use super::kit::{Kit, fluid_width, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 5] = [
@@ -63,6 +63,20 @@ struct ProgressDemo {
     running: bool,
     slider: WidgetId,
     determinate: Vec<WidgetId>,
+    status: WidgetId,
+    value: f64,
+}
+
+impl ProgressDemo {
+    fn update_status(&self, cx: &mut DemoCx) {
+        let state = if self.running { "running" } else { "stopped" };
+        set_result(
+            cx.tree,
+            self.status,
+            "Progress",
+            format!("{:.0}% · {state}", self.value),
+        );
+    }
 }
 
 impl Demo for ProgressDemo {
@@ -89,17 +103,20 @@ impl Demo for ProgressDemo {
             let label = if running { "Stop" } else { "Start" };
             cx.tree
                 .update::<Button, _>(self.toggle, |b, cx| b.set_label(cx, label));
+            self.update_status(cx);
             return true;
         }
         if message.source == self.slider
             && let Some(&ValueChanged(v)) = message.downcast_ref()
         {
+            self.value = v;
             for &id in &self.determinate {
                 cx.tree
                     .update::<ProgressBar, _>(id, |b, cx| b.set_value(cx, v, 100.0));
                 cx.tree
                     .update::<Spinner, _>(id, |s, cx| s.set_value(cx, v, 100.0));
             }
+            self.update_status(cx);
             return true;
         }
         false
@@ -124,6 +141,7 @@ fn progress_controls(
         .tree
         .insert(Some(row), Slider::new(0.0, 100.0, 40.0).length(140.0));
     kit.tree.set_accessible_label(slider, "Progress");
+    let status = result_label(kit.tree, parent, "Progress", "40% · running");
     for &id in &busy {
         kit.tree
             .update::<ProgressBar, _>(id, |b, cx| b.start_animation(cx));
@@ -136,6 +154,8 @@ fn progress_controls(
         running: true,
         slider,
         determinate,
+        status,
+        value: 40.0,
     })
 }
 
@@ -197,8 +217,7 @@ impl Demo for LevelDemo {
         let Some(&ValueChanged(v)) = message.downcast_ref() else {
             return false;
         };
-        cx.tree
-            .update::<Label, _>(label, |l, cx| l.set_text(cx, format!("{name}: {v:.1}")));
+        set_result(cx.tree, label, name, format!("{v:.1}"));
         true
     }
 }
@@ -206,13 +225,10 @@ impl Demo for LevelDemo {
 fn levels(kit: &mut Kit) -> Box<dyn Demo> {
     let mut demo = LevelDemo::default();
     let mut watch = |kit: &mut Kit, parent: WidgetId, level: LevelIndicator, name: &'static str| {
-        let initial = level.value();
+        let initial = format!("{:.1}", level.value());
         let id = kit.tree.insert(Some(parent), level);
         kit.tree.set_accessible_label(id, name);
-        let label = kit.tree.insert(
-            Some(parent),
-            Label::new(format!("{name}: {initial:.1}")).color(Role::Muted),
-        );
+        let label = result_label(kit.tree, parent, name, &initial);
         demo.items.push((id, label, name));
     };
     let card = kit.card("ContinuousCapacity · .warning(70).critical(90) — drag it");
@@ -248,6 +264,7 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         LevelIndicator::new(LevelStyle::Relevancy, 0.0, 1.0, 0.65).width(120.0),
     );
+    result_label(kit.tree, card, "Relevancy", "0.65");
     Box::new(demo)
 }
 
@@ -269,10 +286,11 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
             .insert(Some(row), Image::new(icon, Size::new(32.0, 32.0)));
     }
     let banner = kit.card("256 × 64 texture");
-    kit.tree.insert(
+    let img = kit.tree.insert(
         Some(banner),
         Image::new(kit.assets.banner, Size::new(256.0, 64.0)),
     );
+    fluid_width(kit.tree, 256.0, img);
     let modes = kit.wide_card(
         "256 × 64 picture in 96 × 72 boxes: .scaling(Stretch | Fit | Fill | None)",
         460.0,
@@ -304,12 +322,19 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
     let down = kit.card("A 32 × 32 icon: Fit enlarges it, FitDown does not");
     let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
     for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
+        let column = kit.tree.insert(Some(row), Container::new(column_style()));
         kit.tree.insert(
-            Some(row),
+            Some(column),
             Image::new(kit.assets.icons[2], Size::new(96.0, 96.0))
                 .natural_size(Size::new(32.0, 32.0))
                 .scaling(scaling)
                 .frame(ImageFrame::Bezel),
+        );
+        kit.tree.insert(
+            Some(column),
+            Label::new(format!("{scaling:?}"))
+                .font_size(12.0)
+                .color(Role::Muted),
         );
     }
     let frames = kit.wide_card(".frame(ImageFrame::Photo | Bezel | Groove)", 460.0);
@@ -317,12 +342,19 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
         .tree
         .insert(Some(frames), Container::new(row_style(16.0)));
     for frame in [ImageFrame::Photo, ImageFrame::Bezel, ImageFrame::Groove] {
+        let column = kit.tree.insert(Some(row), Container::new(column_style()));
         kit.tree.insert(
-            Some(row),
+            Some(column),
             Image::new(kit.assets.icons[3], Size::new(96.0, 96.0))
                 .natural_size(Size::new(32.0, 32.0))
                 .scaling(ImageScaling::Fill)
                 .frame(frame),
+        );
+        kit.tree.insert(
+            Some(column),
+            Label::new(format!("{frame:?}"))
+                .font_size(12.0)
+                .color(Role::Muted),
         );
     }
     Box::new(())
@@ -333,6 +365,43 @@ const EMBLEM: &str = r##"<svg viewBox="0 0 24 24">
   <path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
   <circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
 </svg>"##;
+
+struct VectorIconDemo {
+    buttons: [(WidgetId, &'static str); 2],
+    buttons_status: WidgetId,
+    toolbar: WidgetId,
+    toolbar_status: WidgetId,
+}
+
+impl Demo for VectorIconDemo {
+    fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if message.downcast_ref::<ButtonClicked>().is_some()
+            && let Some(&(_, name)) = self.buttons.iter().find(|(id, _)| *id == message.source)
+        {
+            set_result(
+                cx.tree,
+                self.buttons_status,
+                "Last event",
+                format!("{name} → ButtonClicked"),
+            );
+            return true;
+        }
+        if message.source == self.toolbar
+            && let Some(&ToolbarItemClicked(i)) = message.downcast_ref()
+        {
+            const LABELS: [&str; 5] = ["Home", "Search", "", "Alerts", "Settings"];
+            let name = LABELS.get(i).copied().unwrap_or("");
+            set_result(
+                cx.tree,
+                self.toolbar_status,
+                "Last event",
+                format!("{name} → ToolbarItemClicked({i})"),
+            );
+            return true;
+        }
+        false
+    }
+}
 
 fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     use super::icons::Icons;
@@ -397,15 +466,17 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
         .insert(Some(row), SvgIcon::new(icons.gear.clone(), 28.0));
     kit.tree.set_enabled(off, false);
     let row = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
-    kit.tree
+    let favorite = kit
+        .tree
         .insert(Some(row), Button::new("Favorite").icon(icons.star.clone()));
     let search = kit
         .tree
         .insert(Some(row), Button::icon_only(icons.search.clone()));
     kit.tree.set_accessible_label(search, "Search");
+    let buttons_status = result_label(kit.tree, card, "Last event", "—");
 
     let card = kit.wide_card("ToolbarItem::button(..).image(vector_icon)", 420.0);
-    kit.tree.insert(
+    let toolbar = kit.tree.insert(
         Some(card),
         Toolbar::new(vec![
             ToolbarItem::button("Home").image(icons.house.clone()),
@@ -416,5 +487,90 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
         ])
         .display(ToolbarDisplay::IconAndLabel),
     );
-    Box::new(())
+    let toolbar_status = result_label(kit.tree, card, "Last event", "—");
+    Box::new(VectorIconDemo {
+        buttons: [(favorite, "Favorite"), (search, "Search")],
+        buttons_status,
+        toolbar,
+        toolbar_status,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::ImageId;
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    #[test]
+    fn status_cards_fit_at_320px_and_report_interactive_events() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() - 16.0 + 0.5 || id == card,
+                        "{}: child {id:?} ends at {:.1}, past card inner {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right() - 18.0
+                    );
+                    walk.extend_from_slice(catalog.tree.children(id));
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert_eq!(
+            labels
+                .iter()
+                .filter(|t| t.as_str() == "Last event: —")
+                .count(),
+            2,
+            "vector icon button and toolbar cards should report clicks"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Progress: 40% · running"),
+            "progress indicators should show their live status"
+        );
+    }
 }
