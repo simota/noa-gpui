@@ -503,6 +503,7 @@ mod tests {
     fn from_320_points_up_each_row_shows_its_icon_name_and_value_beside_or_below_the_controls() {
         for (width, height) in [
             (320.0, 640.0),
+            (320.0, 400.0),
             (390.0, 780.0),
             (STACKED_BELOW - 1.0, 700.0),
             (STACKED_BELOW, 700.0),
