@@ -1380,6 +1380,110 @@ fn going_to_an_anchor_leaves_a_control_of_the_page_and_tab_goes_on_from_the_sect
     assert_eq!(h.tree.focused(), Some(there));
 }
 
+struct FocusablePane;
+
+impl Widget for FocusablePane {
+    fn style(&self) -> Style {
+        Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: length(400.0),
+                height: length(120.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        }
+    }
+
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+
+    fn focusable(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn going_to_an_anchor_leaves_the_focus_on_a_nav_inside_the_page_it_scrolls() {
+    use noa_gpui_core::widgets::Button;
+    let mut h = Harness::new();
+    let scroll = h.add(ScrollView::new(Style {
+        flex_direction: FlexDirection::Column,
+        size: LayoutSize {
+            width: length(400.0),
+            height: length(300.0),
+        },
+        flex_shrink: 0.0,
+        ..Default::default()
+    }));
+    let contents = h.add_to(scroll, FocusablePane);
+    let sections: Vec<WidgetId> = (0..4)
+        .map(|_| h.add_to(scroll, Harness::sized(400.0, 300.0)))
+        .collect();
+    let mut nav = AnchorNav::new(scroll);
+    for (i, &s) in sections.iter().enumerate() {
+        nav = nav.anchor(format!("Section {i}"), s);
+    }
+    let nav = h.add_to(contents, nav);
+    let there = h.add_to(sections[2], Button::new("There"));
+    h.prepare();
+
+    h.tree.set_focus(Some(nav));
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    let chosen = values::<AnchorSelected>(&h.messages());
+    assert_eq!(chosen, [AnchorSelected(2)]);
+    AnchorNav::scroll_to(&mut h.tree, nav, 2);
+    h.prepare();
+    assert_eq!(
+        h.tree.focused(),
+        Some(nav),
+        "the nav the reader chose the anchor in lost the focus"
+    );
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(there));
+
+    h.tree.set_focus(Some(contents));
+    AnchorNav::scroll_to(&mut h.tree, nav, 1);
+    assert_eq!(
+        h.tree.focused(),
+        Some(contents),
+        "the pane that holds the nav lost the focus"
+    );
+}
+
+#[test]
+fn an_overlay_open_while_going_to_an_anchor_returns_the_focus_only_outside_the_page() {
+    use noa_gpui_core::widgets::Button;
+    use noa_gpui_core::{OverlayOptions, Placement};
+    let mut h = Harness::new();
+    let (_, nav, sections) = page(&mut h);
+    let above = h.add_to(sections[0], Button::new("Above"));
+    let there = h.add_to(sections[3], Button::new("There"));
+    let beside = h.add(Button::new("Beside the page"));
+    h.prepare();
+
+    for (had_the_focus, gets_it_back) in [(above, None), (beside, Some(beside))] {
+        h.tree.set_focus(Some(had_the_focus));
+        let overlay = h.tree.open_overlay(
+            Harness::sized(200.0, 100.0),
+            Placement::Sheet { top: 10.0 },
+            OverlayOptions::MENU,
+        );
+        let inside = h.tree.insert(Some(overlay), Button::new("Go"));
+        h.tree.set_focus(Some(inside));
+        AnchorNav::scroll_to(&mut h.tree, nav, 3);
+        h.tree.close_overlay(overlay, &mut h.text);
+        assert_eq!(h.tree.focused(), gets_it_back);
+        h.key(Key::Tab);
+        assert_eq!(
+            h.tree.focused(),
+            Some(there),
+            "Tab did not go on from the section"
+        );
+    }
+}
+
 #[test]
 fn a_scroll_margin_keeps_space_above_the_section() {
     let mut h = Harness::new();

@@ -1488,7 +1488,7 @@ impl UiTree {
         );
         self.remove(root, text);
         if owner.is_none() && self.focused.is_none() {
-            self.set_focus(previous.filter(|&p| self.contains(p)));
+            self.return_focus(previous.filter(|&p| self.contains(p)));
         }
         if let Some(owner) = owner.filter(|&o| self.contains(o)) {
             let takes_focus = self.node(owner).is_some_and(|n| n.widget.focusable());
@@ -1499,7 +1499,7 @@ impl UiTree {
             };
             // A popup never had the focus: leave it where it is.
             if !keeps_focus {
-                self.set_focus(focus);
+                self.return_focus(focus);
             }
             let event = if menu {
                 Event::MenuClosed { chosen }
@@ -2553,6 +2553,9 @@ impl UiTree {
         {
             return;
         }
+        if id.is_some_and(|target| self.overlay_of(target).is_none()) {
+            self.tab_continues_from = None;
+        }
         if let Some(target) = id
             && let Some(group) = self.focus_group_of(target)
         {
@@ -2574,9 +2577,31 @@ impl UiTree {
 
     pub fn continue_tab_from(&mut self, place: WidgetId) {
         self.tab_continues_from = Some(place);
-        for overlay in &mut self.overlays {
-            overlay.previous_focus = None;
+    }
+
+    pub(crate) fn take_focus_from(&mut self, left_behind: impl Fn(&Self, WidgetId) -> bool) {
+        if self
+            .focused
+            .is_some_and(|focused| left_behind(self, focused))
+        {
+            self.set_focus(None);
         }
+        let forgotten: Vec<usize> = (0..self.overlays.len())
+            .filter(|&i| {
+                self.overlays[i]
+                    .previous_focus
+                    .is_some_and(|previous| left_behind(self, previous))
+            })
+            .collect();
+        for i in forgotten {
+            self.overlays[i].previous_focus = None;
+        }
+    }
+
+    fn return_focus(&mut self, to: Option<WidgetId>) {
+        let place = self.tab_continues_from;
+        self.set_focus(to);
+        self.tab_continues_from = place;
     }
 
     fn place_in_tab_order(&self, id: WidgetId) -> Vec<usize> {
