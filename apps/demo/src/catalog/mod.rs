@@ -29,14 +29,15 @@ use noa_gpui_core::{
     Appearance, Edge, Event, Key, Length, Message, Role, Shortcut, ShortcutPressed, Style,
     StylePatch, UiTree, WidgetId,
 };
-use noa_gpui_scene::{Color, Point, Size};
+use noa_gpui_scene::{Point, Size};
 use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
 use crate::bench::{Meter, center_of};
+use crate::header::{self, DemoChosen, DemoScene, Switcher};
 use kit::{
     CARD_GAP, CARD_WIDTH, DIVIDER, FoldingGuide, GuideEntry, HeaderButton, HeaderButtonClicked,
-    HeaderButtonKind, Kit, fit_card, fold_guide, gap, words_of_action, zero,
+    HeaderButtonKind, Kit, fit_card, fold_guide, gap, words_of_action,
 };
 #[cfg(feature = "native")]
 use noa_gpui_platform::{
@@ -44,7 +45,6 @@ use noa_gpui_platform::{
 };
 use noa_gpui_platform::{FrameReport, Screen};
 
-const HEADER_BG: Color = Color::hex(0x1e2230);
 const SECTION_GAP: f32 = 40.0;
 const CONTENT_PAD: f32 = 32.0;
 /// The content's padding in a [`COMPACT`] window, where cards fill the one column.
@@ -171,6 +171,8 @@ pub struct Catalog {
     /// The header's sidebar button and search box.
     sidebar_button: WidgetId,
     search_button: WidgetId,
+    switcher: Switcher,
+    demo_switch: Option<DemoScene>,
     /// The window is narrower than [`NARROW`] / [`COMPACT`] (as of the last frame).
     narrow: bool,
     compact: bool,
@@ -253,41 +255,7 @@ impl Catalog {
         // The app menus, unless the system menu bar shows them (macOS desktop).
         let menu_bar = tree.insert(Some(root), MenuBar::new(Vec::new()));
         tree.set_accessible_label(menu_bar, "App menus");
-        let header = tree.insert(
-            Some(root),
-            Container::new(Style {
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::CENTER,
-                gap: gap(12.0, 0.0),
-                padding: LayoutRect {
-                    left: length(8.0),
-                    right: length(16.0),
-                    top: zero(),
-                    bottom: zero(),
-                },
-                size: LayoutSize {
-                    width: percent(1.0),
-                    height: length(44.0),
-                },
-                flex_shrink: 0.0,
-                ..Default::default()
-            })
-            .background(HEADER_BG),
-        );
-        // The header keeps its dark color in either appearance; this line sets it off
-        // from the content where the dark theme's surfaces are about as dark.
-        tree.insert(
-            Some(root),
-            Container::new(Style {
-                size: LayoutSize {
-                    width: percent(1.0),
-                    height: length(1.0),
-                },
-                flex_shrink: 0.0,
-                ..Default::default()
-            })
-            .background(DIVIDER),
-        );
+        let header = header::insert_bar_above_divider(&mut tree, root, 8.0);
         let icons = icons::Icons::load();
         let glyphs = tree.shortcut_glyphs();
         let sidebar_button = tree.insert(
@@ -295,13 +263,8 @@ impl Catalog {
             HeaderButton::new(HeaderButtonKind::Icon, icons.sidebar, "Hide sidebar")
                 .hint(&SIDEBAR_SHORTCUT.label(glyphs)),
         );
-        tree.insert(
-            Some(header),
-            Label::new("noa-gpui · UI catalog")
-                .font_size(17.0)
-                .weight(700)
-                .color(Color::WHITE),
-        );
+        tree.insert(Some(header), header::brand_title());
+        let switcher = Switcher::insert(&mut tree, header, DemoScene::Catalog);
         let search_button = tree.insert(
             Some(header),
             HeaderButton::new(
@@ -315,17 +278,8 @@ impl Catalog {
         );
         // Pushes the status to the right end. The search box stays beside the title, so
         // the status's length (it names the renderer) does not move it.
-        tree.insert(
-            Some(header),
-            Container::new(Style {
-                flex_grow: 1.0,
-                ..Default::default()
-            }),
-        );
-        let status = tree.insert(
-            Some(header),
-            Label::new("").font_size(12.0).color(Color::hex(0xb8c0d8)),
-        );
+        tree.insert(Some(header), header::status_spacer());
+        let status = tree.insert(Some(header), header::renderer_status());
 
         let body = tree.insert(
             Some(root),
@@ -445,6 +399,8 @@ impl Catalog {
             sidebar_visible: true,
             sidebar_button,
             search_button,
+            switcher,
+            demo_switch: None,
             narrow: false,
             compact: false,
             nav_drawer: None,
@@ -533,6 +489,13 @@ impl Catalog {
             MenuItem::new(title_case(group))
                 .submenu(specs.iter().map(|s| MenuItem::new(s.title)).collect())
         }));
+        go.push(MenuItem::separator());
+        go.extend(
+            DemoScene::ALL
+                .into_iter()
+                .filter(|demo| *demo != DemoScene::Catalog)
+                .map(|demo| MenuItem::new(demo.command())),
+        );
         let help = vec![
             MenuItem::new("Keyboard Shortcuts"),
             MenuItem::new("About This Catalog"),
@@ -655,9 +618,11 @@ impl Catalog {
             ("Help", "Keyboard Shortcuts") => self.open_shortcuts(),
             ("View", "Show Sidebar" | "Show Sections") => self.toggle_sidebar(),
             ("View", choice @ ("System" | "Light" | "Dark")) => self.set_appearance(choice),
-            ("Go", section) => {
-                if let Some(i) = self.section_index(section) {
+            ("Go", label) => {
+                if let Some(i) = self.section_index(label) {
                     self.scroll_to(i);
+                } else if let Some(demo) = DemoScene::from_command(label) {
+                    self.demo_switch = Some(demo);
                 }
             }
             _ => {}
@@ -822,6 +787,7 @@ impl Catalog {
         }
         self.tree.set_hidden(self.sidebar, !shown);
         self.tree.set_hidden(self.status, self.compact);
+        self.switcher.set_compact(&mut self.tree, self.narrow);
         // One column fills the window, with the same margin on either side.
         let pad = if self.compact {
             COMPACT_PAD
@@ -1313,6 +1279,19 @@ impl Catalog {
         self.meter = meter;
         self
     }
+
+    pub fn take_demo_switch(&mut self) -> Option<DemoScene> {
+        self.demo_switch.take()
+    }
+
+    pub fn keep_appearance(&mut self, appearance: Appearance) {
+        self.set_appearance(match appearance {
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
+        });
+        self.refresh_menus();
+    }
+
     fn bench_step(&mut self, text: &mut TextStore) {
         let pos = center_of(&self.tree, self.scroll);
         self.dispatch(
@@ -1410,6 +1389,10 @@ impl Screen for Catalog {
             && let Some(&AnchorSelected(index)) = message.downcast_ref()
         {
             self.scroll_to(index);
+            return;
+        }
+        if let Some(&DemoChosen(demo)) = message.downcast_ref() {
+            self.demo_switch = Some(demo);
             return;
         }
         if message.downcast_ref::<HeaderButtonClicked>().is_some() {
@@ -2822,6 +2805,84 @@ mod tests {
         Screen::prepare(&mut catalog, Size::new(1280.0, 800.0), &mut text);
         assert!(!catalog.tree.is_hidden(catalog.sidebar));
         assert_eq!(sidebar_item(&catalog), ("Show Sidebar".into(), true));
+    }
+
+    #[test]
+    fn the_header_keeps_the_way_to_the_other_demos_beside_the_search_down_to_320_points() {
+        use crate::a11y_audit::{control_named, has_control};
+        for width in [320.0, 390.0, 700.0, NARROW - 1.0, NARROW, 1280.0] {
+            let (catalog, _text, _) = catalog_at(width);
+            let tree = &catalog.tree;
+            let header = tree.parent(catalog.search_button).unwrap();
+            let mut end = 0.0;
+            for &child in tree.children(header) {
+                if tree.is_hidden(child) {
+                    continue;
+                }
+                let r = tree.window_rect(child).unwrap();
+                assert!(r.x >= end, "{width}: {r:?} overlaps what ends at {end}");
+                end = r.right();
+            }
+            assert!(end <= width, "{width}: the header ends at {end}");
+            let search = tree.window_rect(catalog.search_button).unwrap();
+            assert!(
+                search.width >= 36.0,
+                "{width}: the search box is {search:?}"
+            );
+            if width < NARROW {
+                let menu = tree.window_rect(control_named(tree, "Demo: UI Catalog"));
+                assert!(menu.unwrap().width > 0.0, "{width}");
+                assert!(!has_control(tree, "Mini OS demo"), "{width}");
+            } else {
+                for demo in DemoScene::ALL {
+                    let name = format!("{} demo", demo.name());
+                    let button = tree.window_rect(control_named(tree, &name));
+                    assert!(button.unwrap().width > 0.0, "{width}: {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_palette_and_the_go_menu_open_the_other_demos() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.open_palette();
+        let (id, _) = catalog.palette.clone().unwrap();
+        let titles: Vec<String> = catalog
+            .tree
+            .get::<CommandPalette>(id)
+            .unwrap()
+            .commands()
+            .iter()
+            .map(|c| c.title().to_owned())
+            .collect();
+        for command in ["Open Benchmark", "Open Mini OS"] {
+            assert_eq!(titles.iter().filter(|t| *t == command).count(), 1);
+        }
+        assert!(!titles.iter().any(|t| t == "Open UI Catalog"));
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        assert_eq!(catalog.take_demo_switch(), None);
+        catalog.dispatch(Event::Text("Open Mini OS".into()), &mut text);
+        catalog.dispatch(
+            Event::KeyDown {
+                key: noa_gpui_core::Key::Enter,
+                modifiers: Default::default(),
+            },
+            &mut text,
+        );
+        assert_eq!(catalog.take_demo_switch(), Some(DemoScene::MiniOs));
+        assert_eq!(catalog.take_demo_switch(), None);
+
+        let go = catalog.menus.iter().position(|m| m.title == "Go").unwrap();
+        let count = catalog.menus[go].items.iter().map(MenuItem::count).sum();
+        let item = (0..count)
+            .find(|&i| {
+                menu_item(&catalog.menus[go].items, i)
+                    .is_some_and(|m| m.label() == "Open Benchmark")
+            })
+            .expect("Go lists the UI tree demo");
+        catalog.perform_app_menu(go, item, &mut text);
+        assert_eq!(catalog.take_demo_switch(), Some(DemoScene::Benchmark));
     }
 
     /// The View menu's item that shows the sidebar or the drawer: its label and check.

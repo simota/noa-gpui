@@ -43,17 +43,20 @@
     .brand { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
     h1 { margin: 0 0 16px; font-size: 24px; line-height: 1.25; }
     #startup-status, #error-summary { margin: 0; }
+    #error-summary { white-space: pre-line; }
     #startup-status, .help { color: var(--muted); }
     .help { margin: 12px 0 20px; }
-    #retry { min-height: 44px; padding: 10px 20px; border: 1px solid transparent; border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
-    #retry:hover, #retry:active { background: var(--accent-hover); }
+    .action { display: inline-block; min-height: 44px; padding: 10px 20px; border: 1px solid transparent; border-radius: 6px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .action:hover, .action:active { background: var(--accent-hover); }
+    #open-understood { margin-top: 20px; }
     details { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
     summary { cursor: pointer; color: var(--muted); }
     #error { max-height: 16rem; overflow: auto; margin: 12px 0 0; font: 13px/1.5 ui-monospace, monospace; color: var(--error); white-space: pre-wrap; overflow-wrap: anywhere; }
-    #retry:focus-visible, summary:focus-visible, #error:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    .action:focus-visible, summary:focus-visible, #error:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
     @media (forced-colors: active) {
       #retry { border-color: ButtonText; }
-      #retry:focus-visible, summary:focus-visible, #error:focus-visible { outline-color: Highlight; }
+      #open-understood { border-color: LinkText; }
+      .action:focus-visible, summary:focus-visible, #error:focus-visible { outline-color: Highlight; }
     }
   </style>
 </head>
@@ -66,9 +69,10 @@
       <p id="startup-status" role="status" aria-live="polite" aria-atomic="true">Checking graphics support…</p>
       <div id="recovery" hidden>
         <p id="error-summary" role="alert"></p>
-        <p class="help">Check your connection and your browser’s graphics support, then try again. Your selected scene and backend will be kept.</p>
-        <button id="retry" type="button">Try again</button>
-        <details>
+        <p id="graphics-help" class="help">Check your connection and your browser’s graphics support, then try again. Your selected scene and backend will be kept.</p>
+        <a id="open-understood" class="action" href="./" hidden>Open the demo</a>
+        <button id="retry" class="action" type="button">Try again</button>
+        <details id="details">
           <summary>Technical details</summary>
           <pre id="error" tabindex="0"></pre>
         </details>
@@ -122,21 +126,47 @@
         return undefined;
       });
 
-    async function run(backend) {
-      const wasm = await import(`./${backend}.js`);
-      await wasm.default();
-      await wasm.start(freshCanvas(), location.search, await japaneseFont);
+    function optionsAsWritten(search) {
+      return search.replace(/^\?/, "").split("&").filter(Boolean);
+    }
+    function nameTheDemoReads(option) {
+      return option.replace(/^-+/, "").split("=")[0];
+    }
+    function without(search, names) {
+      const kept = optionsAsWritten(search).filter((option) => !names.includes(nameTheDemoReads(option)));
+      return kept.length ? `?${kept.join("&")}` : "";
     }
 
-    const forced = new URLSearchParams(location.search).get("backend");
-    const order = forced ? [forced] : (await webgpuUsable()) ? ["webgpu", "webgl2"] : ["webgl2"];
+    function everyOptionRefusedBy(wasm, search) {
+      const rejected = [];
+      for (let found; (found = wasm.rejected_parameter(search)); ) {
+        rejected.push({ parameter: found.parameter, value: found.value, expected: found.expected });
+        const rest = without(search, [found.parameter]);
+        if (rest === search) break;
+        search = rest;
+      }
+      return rejected;
+    }
+
+    const builds = ["webgpu", "webgl2"];
+    const backendOption = optionsAsWritten(location.search).find((option) => nameTheDemoReads(option) === "backend");
+    const forced = backendOption?.split("=").slice(1).join("=");
+    const rejected = [];
+    if (forced && !builds.includes(forced)) {
+      rejected.push({ parameter: "backend", value: forced, expected: "backend can be webgpu or webgl2" });
+    }
+    const order = forced && !rejected.length ? [forced] : (await webgpuUsable()) ? builds : ["webgl2"];
     const errors = [];
     for (const backend of order) {
       status.textContent = errors.length
         ? "The first graphics option was unavailable. Trying a compatible option…"
         : "Loading the demo…";
       try {
-        await run(backend);
+        const wasm = await import(`./${backend}.js`);
+        await wasm.default();
+        rejected.push(...everyOptionRefusedBy(wasm, location.search));
+        if (rejected.length) break;
+        await wasm.start(freshCanvas(), location.search, await japaneseFont);
         document.documentElement.dataset.backend = backend;
         console.info(`noa-gpui: running the ${backend} build`);
         app.removeAttribute("aria-busy");
@@ -148,7 +178,25 @@
         console.warn(`noa-gpui: ${backend} build failed`, e);
       }
     }
-    if (errors.length) {
+    if (rejected.length) {
+      const written = rejected.map(({ parameter, value }) => `${parameter}=${value}`);
+      app.removeAttribute("aria-busy");
+      document.getElementById("startup-title").textContent = "The demo doesn’t understand this address";
+      status.hidden = true;
+      document.getElementById("recovery").hidden = false;
+      document.getElementById("error-summary").textContent = rejected
+        .map(({ expected }, i) => `“${written[i]}” isn’t understood: ${expected}.`)
+        .join("\n");
+      document.getElementById("graphics-help").hidden = true;
+      document.getElementById("details").hidden = true;
+      retry.hidden = true;
+      const open = document.getElementById("open-understood");
+      const understood = without(location.search, rejected.map(({ parameter }) => parameter));
+      open.setAttribute("href", understood || location.pathname);
+      open.textContent = `Open the demo without ${written.join(" and ")}`;
+      open.hidden = false;
+      open.focus();
+    } else if (errors.length) {
       app.removeAttribute("aria-busy");
       document.getElementById("startup-title").textContent = "The demo couldn’t start";
       status.hidden = true;

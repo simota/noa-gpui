@@ -5,6 +5,7 @@ use noa_gpui_scene::ImageId;
 
 const ICON: u32 = 32;
 
+#[derive(Clone)]
 pub struct Assets {
     pub icons: [ImageId; 4],
     pub banner: ImageId,
