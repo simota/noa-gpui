@@ -1343,6 +1343,44 @@ fn choosing_an_anchor_scrolls_its_section_to_the_top() {
 }
 
 #[test]
+fn going_to_an_anchor_leaves_a_control_of_the_page_and_tab_goes_on_from_the_section() {
+    use noa_gpui_core::widgets::Button;
+    let mut h = Harness::new();
+    let (scroll, nav, sections) = page(&mut h);
+    let above = h.add_to(sections[0], Button::new("Above"));
+    let there = h.add_to(sections[3], Button::new("There"));
+    h.prepare();
+
+    h.tree.set_focus(Some(above));
+    AnchorNav::scroll_to(&mut h.tree, nav, 3);
+    h.prepare();
+    assert_eq!(
+        h.tree.focused(),
+        None,
+        "the control left behind kept the focus"
+    );
+    assert_eq!(h.tree.get::<ScrollView>(scroll).unwrap().offset(), 900.0);
+    h.key(Key::Tab);
+    h.prepare();
+    assert_eq!(h.tree.focused(), Some(there));
+    assert_eq!(
+        h.tree.get::<ScrollView>(scroll).unwrap().offset(),
+        900.0,
+        "Tab scrolled the page away from the section"
+    );
+
+    h.tree.set_focus(Some(nav));
+    AnchorNav::scroll_to(&mut h.tree, nav, 3);
+    assert_eq!(
+        h.tree.focused(),
+        Some(nav),
+        "the nav the reader is using lost the focus"
+    );
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(there));
+}
+
+#[test]
 fn a_scroll_margin_keeps_space_above_the_section() {
     let mut h = Harness::new();
     let scroll = h.add(ScrollView::new(Style {

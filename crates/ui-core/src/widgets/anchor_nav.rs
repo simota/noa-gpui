@@ -207,6 +207,8 @@ impl AnchorNav {
     }
 
     /// Scrolls to the top of the scroll view, less the [`AnchorNav::scroll_margin`].
+    /// A control of the page that had the focus loses it, and Tab goes on from the
+    /// section ([`UiTree::continue_tab_from`]).
     pub fn scroll_to(tree: &mut UiTree, nav: WidgetId, index: usize) {
         let Some(this) = tree.get::<AnchorNav>(nav) else {
             return;
@@ -230,6 +232,13 @@ impl AnchorNav {
             n.set_active(cx, Some(index));
         });
         Self::reveal_highlighted(tree, nav);
+        let left_behind = tree
+            .focused()
+            .filter(|&focused| tree.ancestors(focused).any(|a| a == scroll));
+        if left_behind.is_some() {
+            tree.set_focus(None);
+        }
+        tree.continue_tab_from(target);
     }
 
     fn text_style(active: bool) -> TextStyle {

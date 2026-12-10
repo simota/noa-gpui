@@ -225,6 +225,7 @@ pub struct UiTree {
     /// Widgets owed [`Event::CaptureLost`], oldest first.
     capture_lost: Vec<WidgetId>,
     reveal_focus: bool,
+    tab_continues_from: Option<WidgetId>,
     reduce_motion: bool,
     /// States restored with [`UiTree::restore_view_state`], and those of named widgets
     /// removed since.
@@ -312,6 +313,7 @@ impl Default for UiTree {
             focus_events: Vec::new(),
             capture_lost: Vec::new(),
             reveal_focus: false,
+            tab_continues_from: None,
             reduce_motion: false,
             view_state: ViewState::default(),
         }
@@ -925,6 +927,7 @@ impl UiTree {
         if !self.is_enabled(id) || self.is_hidden(id) {
             return;
         }
+        self.tab_continues_from = None;
         if request.target_node.0 & ACCESS_ITEM != 0 {
             let item = (request.target_node.0 & (ACCESS_ITEM_LIMIT as u64 - 1)) as usize;
             if request.action == accesskit::Action::Click {
@@ -2569,6 +2572,30 @@ impl UiTree {
         }
     }
 
+    pub fn continue_tab_from(&mut self, place: WidgetId) {
+        self.tab_continues_from = Some(place);
+        for overlay in &mut self.overlays {
+            overlay.previous_focus = None;
+        }
+    }
+
+    fn place_in_tab_order(&self, id: WidgetId) -> Vec<usize> {
+        let mut place: Vec<usize> = self
+            .ancestors(id)
+            .map(|at| match self.parent(at) {
+                Some(parent) => self.children(parent).iter().position(|&c| c == at),
+                None => self
+                    .overlays
+                    .iter()
+                    .position(|o| o.root == at)
+                    .map(|i| i + 1),
+            })
+            .map(Option::unwrap_or_default)
+            .collect();
+        place.reverse();
+        place
+    }
+
     /// Scroll every ancestor of the focused widget that scrolls (innermost first) so
     /// the widget is in view: keyboard focus that moves out of sight is lost to the
     /// person following it (WCAG 2.4.11).
@@ -2664,6 +2691,24 @@ impl UiTree {
             }
         }
         if order.is_empty() {
+            return;
+        }
+        let place = match self.modal_overlay() {
+            Some(_) => None,
+            None => self.tab_continues_from.take().filter(|&p| self.contains(p)),
+        };
+        if let Some(place) = place {
+            let place = self.place_in_tab_order(place);
+            let after = order
+                .iter()
+                .position(|&id| self.place_in_tab_order(id) >= place)
+                .unwrap_or(order.len());
+            let next = if reverse {
+                (after + order.len() - 1) % order.len()
+            } else {
+                after % order.len()
+            };
+            self.set_focus(Some(order[next]));
             return;
         }
         let current = self
@@ -2805,6 +2850,7 @@ impl UiTree {
         } else {
             (i + n - 1) % n
         };
+        self.tab_continues_from = None;
         self.set_focus(Some(items[next]));
         true
     }
@@ -2857,7 +2903,10 @@ impl UiTree {
             _ => {}
         }
         match &event {
-            Event::PointerDown { .. } => self.pointer_input = true,
+            Event::PointerDown { .. } => {
+                self.pointer_input = true;
+                self.tab_continues_from = None;
+            }
             Event::KeyDown { .. } => self.pointer_input = false,
             _ => {}
         }

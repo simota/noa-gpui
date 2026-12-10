@@ -759,10 +759,9 @@ impl Catalog {
             // View › Show Sidebar is checked only while the sidebar shows.
             self.refresh_menus();
         }
-        self.fold_guides(width);
     }
 
-    fn fold_guides(&mut self, window_width: f32) {
+    fn room_for_guides(&self, viewport: Size) -> Size {
         let sidebar = if self.tree.is_hidden(self.sidebar) {
             0.0
         } else {
@@ -773,11 +772,27 @@ impl Catalog {
         } else {
             CONTENT_PAD
         };
-        let width = window_width - sidebar - 2.0 * pad;
+        Size::new(viewport.width - sidebar - 2.0 * pad, viewport.height)
+    }
+
+    fn fold_guides(&mut self, viewport: Size) {
+        let room = self.room_for_guides(viewport);
         for guide in &mut self.guides {
-            let folded = !guide.fits_before_the_first_card(width, self.compact);
-            fold_guide(&mut self.tree, guide, folded);
+            fold_guide(&mut self.tree, guide, guide.folds_in(room));
         }
+    }
+
+    fn fold_guides_that_push_their_first_card_too_low(&mut self, viewport: Size) -> bool {
+        let room = self.room_for_guides(viewport);
+        let section_top = self.content_top() + CONTENT_PAD;
+        let mut folded = false;
+        for guide in &mut self.guides {
+            if guide.pushes_the_first_card_too_low(&self.tree, section_top, room) {
+                fold_guide(&mut self.tree, guide, true);
+                folded = true;
+            }
+        }
+        folded
     }
 
     fn apply_width(&mut self) {
@@ -801,7 +816,7 @@ impl Catalog {
             fit_card(&mut self.tree, card, (!self.compact).then_some(width));
         }
         if let Some(viewport) = self.tree.viewport() {
-            self.fold_guides(viewport.width);
+            self.fold_guides(viewport);
         }
         self.sync_sidebar_button();
         if !self.narrow
@@ -1326,7 +1341,12 @@ impl Screen for Catalog {
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         self.fit_to(viewport.width);
+        self.fold_guides(viewport);
         let mut changed = self.tree.prepare(viewport, text).is_some();
+        if self.fold_guides_that_push_their_first_card_too_low(viewport) {
+            self.tree.prepare(viewport, text);
+            changed = true;
+        }
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
@@ -3198,12 +3218,98 @@ mod tests {
         nav.target(index).unwrap()
     }
 
-    fn guide_of<'a>(catalog: &'a Catalog, title: &str) -> Option<&'a FoldingGuide> {
-        let section = section_of(catalog, title);
-        catalog
-            .guides
+    fn first_button_in(catalog: &Catalog, title: &str) -> WidgetId {
+        let mut stack = vec![section_of(catalog, title)];
+        while let Some(id) = stack.pop() {
+            if catalog.tree.get::<Button>(id).is_some() {
+                return id;
+            }
+            stack.extend(catalog.tree.children(id).iter().rev());
+        }
+        panic!("{title} has no button");
+    }
+
+    fn sidebar_link(catalog: &Catalog, title: &str) -> Point {
+        let link = catalog
+            .tree
+            .accessibility_update(1.0)
+            .nodes
             .iter()
-            .find(|g| catalog.tree.ancestors(g.fold).any(|a| a == section))
+            .find(|(_, n)| {
+                n.role() == noa_gpui_core::accesskit::Role::Link && n.label() == Some(title)
+            })
+            .and_then(|(_, n)| n.bounds())
+            .unwrap();
+        Point::new(
+            ((link.x0 + link.x1) / 2.0) as f32,
+            ((link.y0 + link.y1) / 2.0) as f32,
+        )
+    }
+
+    fn click_sidebar_link(catalog: &mut Catalog, text: &mut TextStore, title: &str) {
+        let viewport = catalog.tree.viewport().unwrap();
+        let sidebar = catalog.tree.window_rect(catalog.sidebar).unwrap();
+        let list = catalog.tree.parent(catalog.nav).unwrap();
+        let below_the_middle = sidebar_link(catalog, title).y - sidebar.y - sidebar.height / 2.0;
+        catalog.tree.update::<ScrollView, _>(list, |s, cx| {
+            s.set_offset(cx, s.offset() + below_the_middle);
+        });
+        Screen::prepare(catalog, viewport, text);
+        let pos = sidebar_link(catalog, title);
+        assert!(
+            pos.y > sidebar.y && pos.y < sidebar.bottom(),
+            "the link to {title} is out of the sidebar's view"
+        );
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+    }
+
+    #[test]
+    fn going_to_a_section_stays_there_and_tab_goes_on_from_it_whatever_had_the_focus() {
+        type Way = fn(&mut Catalog, &mut TextStore);
+        let ways: [(&str, &str, Way); 3] = [
+            ("the palette", "Data grid", |catalog, text| {
+                choose_in_palette(catalog, text, "Data grid")
+            }),
+            ("the sidebar", "Disabled state", |catalog, text| {
+                click_sidebar_link(catalog, text, "Disabled state")
+            }),
+            ("the Go menu", "Data grid", |catalog, text| {
+                catalog.perform("Go", "Data grid", text)
+            }),
+        ];
+        for (way, destination, go) in ways {
+            let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+            let far_down = first_button_in(&catalog, "Theme");
+            catalog.tree.set_focus(Some(far_down));
+            settle(&mut catalog, &mut text, viewport);
+            let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+            let shown = catalog.tree.window_rect(far_down).unwrap();
+            assert!(
+                shown.y >= view.y && shown.bottom() <= view.bottom(),
+                "the focused button is out of view before going anywhere"
+            );
+
+            go(&mut catalog, &mut text);
+            settle(&mut catalog, &mut text, viewport);
+            let section = section_of(&catalog, destination);
+            let top = catalog.tree.window_rect(section).unwrap().y - view.y;
+            assert!(
+                (top - CONTENT_PAD).abs() < 1.0,
+                "{way}: {destination} is {top} below the top of the page's view"
+            );
+
+            let modifiers = Default::default();
+            let key = noa_gpui_core::Key::Tab;
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            settle(&mut catalog, &mut text, viewport);
+            let focused = catalog.tree.focused().unwrap();
+            assert!(
+                catalog.tree.ancestors(focused).any(|a| a == section),
+                "{way}: Tab went on from the control that had the focus, not from {destination}"
+            );
+        }
     }
 
     #[test]
@@ -3230,8 +3336,10 @@ mod tests {
                     .tree
                     .window_rect(cards_of(&catalog, spec.title)[0])
                     .unwrap();
+                let lowest =
+                    kit::FIRST_CARD_STARTS_WITHIN_THIS_SHARE_OF_THE_WINDOW * viewport.height;
                 assert!(
-                    card.y >= view.y && card.y + 100.0 <= viewport.height,
+                    card.y >= view.y && card.y <= lowest,
                     "{} at {viewport:?}: its first card starts at {}, its section at {:?}",
                     spec.title,
                     card.y,
@@ -3241,25 +3349,91 @@ mod tests {
         }
     }
 
+    fn guide_of<'a>(catalog: &'a Catalog, title: &str) -> &'a FoldingGuide {
+        let section = section_of(catalog, title);
+        catalog
+            .guides
+            .iter()
+            .find(|g| catalog.tree.ancestors(g.fold).any(|a| a == section))
+            .unwrap()
+    }
+
+    fn folded(catalog: &Catalog, title: &str) -> bool {
+        let guide = guide_of(catalog, title);
+        let fold_shows = !catalog.tree.is_hidden(guide.fold);
+        let entries_in_it = catalog.tree.parent(guide.entries) == Some(guide.fold);
+        assert_eq!(
+            fold_shows, entries_in_it,
+            "{title}: the fold and its entries disagree"
+        );
+        fold_shows
+    }
+
+    fn entries_show(catalog: &Catalog, title: &str) -> bool {
+        !catalog.tree.is_hidden(guide_of(catalog, title).entries)
+    }
+
     #[test]
-    fn a_guide_too_long_for_the_window_folds_and_stays_as_the_reader_left_it() {
+    fn a_guide_shows_open_only_when_it_is_short_and_a_fold_stays_as_the_reader_left_it() {
         use noa_gpui_core::widgets::DisclosureGroup;
-        let compact = Size::new(390.0, 780.0);
-        let wide = Size::new(1280.0, 800.0);
-        let (mut catalog, mut text, _) = catalog_at(compact.width);
+        let sizes = [
+            Size::new(1280.0, 800.0),
+            Size::new(900.0, 700.0),
+            Size::new(700.0, 700.0),
+            Size::new(390.0, 780.0),
+            Size::new(320.0, 640.0),
+        ];
+        let [wide, mid, _, compact, small] = sizes;
+        let (mut catalog, mut text, _) = catalog_at(wide.width);
+        for size in sizes {
+            Screen::prepare(&mut catalog, size, &mut text);
+            assert!(
+                folded(&catalog, "Data grid") && !entries_show(&catalog, "Data grid"),
+                "{size:?}: 21 entries show open"
+            );
+            let columns = if size.width >= 1280.0 {
+                3
+            } else if size.width >= 700.0 {
+                2
+            } else {
+                1
+            };
+            for (title, entries) in [("Button", 4), ("Context menu", 6), ("Slider", 5)] {
+                assert_eq!(
+                    folded(&catalog, title),
+                    entries > 3 * columns,
+                    "{size:?}: {title}, {entries} entries in {columns} columns"
+                );
+            }
+        }
+        Screen::prepare(&mut catalog, wide, &mut text);
+        let guide = guide_of(&catalog, "Context menu");
+        let entries = catalog.tree.children(guide.entries);
+        let top = catalog.tree.window_rect(entries[0]).unwrap().y;
+        let beside = entries
+            .iter()
+            .filter(|&&e| catalog.tree.window_rect(e).unwrap().y == top)
+            .count();
+        assert_eq!(beside, 3, "as many columns as fit");
+
         Screen::prepare(&mut catalog, compact, &mut text);
-        let entries_shown = |catalog: &Catalog| {
-            let guide = guide_of(catalog, "Data grid").unwrap();
-            !catalog.tree.is_hidden(guide.entries)
-        };
-        let fold = guide_of(&catalog, "Data grid").unwrap().fold;
+        assert!(
+            !folded(&catalog, "Web view"),
+            "3 entries that leave the first card in the upper part of the window fold"
+        );
+        Screen::prepare(&mut catalog, small, &mut text);
+        assert!(
+            folded(&catalog, "Web view"),
+            "3 entries show open and push the first card below 60% of a 640 pt window"
+        );
+
+        Screen::prepare(&mut catalog, compact, &mut text);
+        let fold = guide_of(&catalog, "Data grid").fold;
         let opened = |catalog: &Catalog| {
-            let fold = guide_of(catalog, "Data grid").unwrap().fold;
+            let fold = guide_of(catalog, "Data grid").fold;
             let group = catalog.tree.get::<DisclosureGroup>(fold).unwrap();
             group.is_expanded()
         };
-        assert!(!catalog.tree.is_hidden(fold) && !opened(&catalog));
-        assert!(!entries_shown(&catalog));
         let says_how_many = catalog
             .tree
             .accessibility_update(1.0)
@@ -3269,11 +3443,6 @@ mod tests {
                 n.label() == Some("Guide · 21 entries") && n.is_expanded() == Some(false)
             });
         assert!(says_how_many, "the fold does not say what it holds");
-        assert!(
-            guide_of(&catalog, "Button").is_none(),
-            "a guide of four entries folds"
-        );
-
         catalog.tree.set_focus(Some(fold));
         for (key, open) in [
             (noa_gpui_core::Key::Enter, true),
@@ -3284,7 +3453,7 @@ mod tests {
             catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
             Screen::prepare(&mut catalog, compact, &mut text);
             assert_eq!(opened(&catalog), open, "{key:?}");
-            assert_eq!(entries_shown(&catalog), open, "{key:?}");
+            assert_eq!(entries_show(&catalog, "Data grid"), open, "{key:?}");
         }
         let header = catalog.tree.window_rect(fold).unwrap();
         let pos = Point::new(header.x + 30.0, header.y + 10.0);
@@ -3292,52 +3461,43 @@ mod tests {
         catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
         catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
         Screen::prepare(&mut catalog, compact, &mut text);
-        assert!(!opened(&catalog) && !entries_shown(&catalog), "a click");
-
-        for mid in [Size::new(900.0, 700.0), Size::new(700.0, 700.0)] {
-            Screen::prepare(&mut catalog, mid, &mut text);
-            let guide = guide_of(&catalog, "Data grid").unwrap();
-            assert!(
-                !catalog.tree.is_hidden(guide.fold) && !entries_shown(&catalog),
-                "{mid:?}: two columns show 21 entries above the first card"
-            );
-            let table = guide_of(&catalog, "Table view").unwrap();
-            assert!(
-                catalog.tree.is_hidden(table.fold) && !catalog.tree.is_hidden(table.entries),
-                "{mid:?}: two columns fold the 11 entries of the table view"
-            );
-        }
-        Screen::prepare(&mut catalog, compact, &mut text);
+        assert!(
+            !opened(&catalog) && !entries_show(&catalog, "Data grid"),
+            "a click"
+        );
 
         for left_open in [false, true] {
             if left_open {
                 catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
                 catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
             }
-            Screen::prepare(&mut catalog, wide, &mut text);
-            let guide = guide_of(&catalog, "Data grid").unwrap();
+            for size in [wide, mid, compact] {
+                Screen::prepare(&mut catalog, size, &mut text);
+                assert_eq!(
+                    opened(&catalog),
+                    left_open,
+                    "{size:?}: resizing moved the fold"
+                );
+                assert_eq!(entries_show(&catalog, "Data grid"), left_open, "{size:?}");
+            }
+        }
+
+        let context_menu = guide_of(&catalog, "Context menu").fold;
+        catalog.tree.set_focus(Some(context_menu));
+        let (key, modifiers) = (noa_gpui_core::Key::Enter, Default::default());
+        catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        for (size, in_a_fold) in [(compact, true), (wide, false), (compact, true)] {
+            Screen::prepare(&mut catalog, size, &mut text);
+            assert_eq!(folded(&catalog, "Context menu"), in_a_fold, "{size:?}");
             assert!(
-                catalog.tree.is_hidden(guide.fold) && entries_shown(&catalog),
-                "a wide window folds the guide"
+                entries_show(&catalog, "Context menu"),
+                "{size:?}: the guide the reader opened closed"
             );
-            let entries = catalog.tree.children(guide.entries);
-            assert_eq!(entries.len(), 21);
-            let top = catalog.tree.window_rect(entries[0]).unwrap().y;
-            let columns = entries
-                .iter()
-                .filter(|&&e| catalog.tree.window_rect(e).unwrap().y == top)
-                .count();
-            assert_eq!(columns, 3, "as many columns as fit");
-            Screen::prepare(&mut catalog, compact, &mut text);
-            let guide = guide_of(&catalog, "Data grid").unwrap();
-            assert!(!catalog.tree.is_hidden(guide.fold));
-            assert_eq!(opened(&catalog), left_open, "resizing moved the fold");
-            assert_eq!(entries_shown(&catalog), left_open);
         }
     }
 
     #[test]
-    fn a_guide_draws_keys_as_keycaps_the_way_the_platforms_menus_write_them() {
+    fn a_guide_reads_keys_as_the_platform_has_them() {
         use kit::shortcut_written;
         let redo = shortcut_written("Cmd+Shift+Z", true).unwrap();
         assert_eq!(redo, Shortcut::command('z').with_shift());
@@ -3375,7 +3535,7 @@ mod tests {
                     for glyphs in [true, false] {
                         let shortcut = shortcut_written(keys, glyphs);
                         assert!(
-                            shortcut.is_some_and(|s| !s.keys(glyphs).is_empty()),
+                            shortcut.is_some_and(|s| !kit::guide_keycaps(s, glyphs).is_empty()),
                             "{}: [{keys}] is no key",
                             spec.title
                         );
@@ -3383,23 +3543,123 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_guide_draws_modifiers_and_arrows_as_glyphs_and_names_every_other_key() {
+        use kit::{guide_keycaps, shortcut_written};
+        let drawn = |keys: &str, apple: bool| -> (Vec<String>, String) {
+            let keys = guide_keycaps(shortcut_written(keys, apple).unwrap(), apple);
+            let names: Vec<String> = keys.iter().map(|k| k.name.clone()).collect();
+            (
+                keys.into_iter().map(|k| k.keycap).collect(),
+                names.join("+"),
+            )
+        };
+        let cap = |keys: &[&str], name: &str| {
+            (
+                keys.iter().map(|k| (*k).to_owned()).collect::<Vec<_>>(),
+                name.to_owned(),
+            )
+        };
+        for (keys, on_apple, elsewhere) in [
+            ("Escape", cap(&["Esc"], "Escape"), cap(&["Esc"], "Escape")),
+            (
+                "Return",
+                cap(&["Return"], "Return"),
+                cap(&["Enter"], "Enter"),
+            ),
+            (
+                "Backspace",
+                cap(&["Delete"], "Delete"),
+                cap(&["Backspace"], "Backspace"),
+            ),
+            (
+                "Delete",
+                cap(&["Forward Delete"], "Forward Delete"),
+                cap(&["Delete"], "Delete"),
+            ),
+            ("Home", cap(&["Home"], "Home"), cap(&["Home"], "Home")),
+            ("End", cap(&["End"], "End"), cap(&["End"], "End")),
+            ("Tab", cap(&["Tab"], "Tab"), cap(&["Tab"], "Tab")),
+            ("Space", cap(&["Space"], "Space"), cap(&["Space"], "Space")),
+            (
+                "PageUp",
+                cap(&["Page Up"], "Page Up"),
+                cap(&["Page Up"], "Page Up"),
+            ),
+            (
+                "PageDown",
+                cap(&["Page Down"], "Page Down"),
+                cap(&["Page Down"], "Page Down"),
+            ),
+            ("Left", cap(&["←"], "Left Arrow"), cap(&["←"], "Left Arrow")),
+            ("Up", cap(&["↑"], "Up Arrow"), cap(&["↑"], "Up Arrow")),
+            ("Shift", cap(&["⇧"], "Shift"), cap(&["Shift"], "Shift")),
+            (
+                "Cmd+C",
+                cap(&["⌘", "C"], "Command+C"),
+                cap(&["Ctrl", "C"], "Ctrl+C"),
+            ),
+            (
+                "Option+Cmd+Down",
+                cap(&["⌥", "⌘", "↓"], "Option+Command+Down Arrow"),
+                cap(&["Ctrl", "Alt", "↓"], "Ctrl+Alt+Down Arrow"),
+            ),
+            (
+                "Ctrl+Tab",
+                cap(&["⌃", "Tab"], "Control+Tab"),
+                cap(&["Ctrl", "Tab"], "Ctrl+Tab"),
+            ),
+            (
+                "Shift+F10",
+                cap(&["⇧", "F10"], "Shift+F10"),
+                cap(&["Shift", "F10"], "Shift+F10"),
+            ),
+        ] {
+            assert_eq!(drawn(keys, true), on_apple, "[{keys}] on an Apple platform");
+            assert_eq!(drawn(keys, false), elsewhere, "[{keys}] elsewhere");
+        }
+        assert_eq!(
+            Kbd::shortcut_with(Shortcut::key(Key::Escape), true).keys(),
+            ["⎋"],
+            "a menu's keycap changed with the guide's"
+        );
 
         let (catalog, _, _) = catalog_at(1280.0);
-        let glyphs = catalog.tree.shortcut_glyphs();
-        let mut stack = vec![section_of(&catalog, "Data grid")];
+        let apple = catalog.tree.shortcut_glyphs();
+        let names = catalog.tree.accessibility_update(1.0);
+        let mut stack: Vec<WidgetId> = ["Button", "Slider", "Context menu"]
+            .map(|title| section_of(&catalog, title))
+            .to_vec();
         let mut keycaps = Vec::new();
         while let Some(id) = stack.pop() {
             if let Some(kbd) = catalog.tree.get::<Kbd>(id) {
-                keycaps.push(kbd.keys().to_vec());
+                let name = names
+                    .nodes
+                    .iter()
+                    .find(|(node, _)| *node == noa_gpui_core::access_id(id))
+                    .and_then(|(_, node)| node.label().map(str::to_owned));
+                keycaps.push((kbd.keys().to_vec(), name.unwrap_or_default()));
             }
             stack.extend_from_slice(catalog.tree.children(id));
         }
-        for shortcut in [
-            Shortcut::command('c'),
-            Shortcut::command('z').with_shift(),
-            Shortcut::key(Key::Enter),
+        for keys in [
+            "Space",
+            "Return",
+            "Escape",
+            "Left",
+            "PageUp",
+            "Home",
+            "End",
+            "Shift+F10",
+            "Ctrl",
         ] {
-            assert!(keycaps.contains(&shortcut.keys(glyphs)), "{shortcut:?}");
+            let written = drawn(keys, apple);
+            assert!(
+                keycaps.contains(&written),
+                "[{keys}]: no {written:?} in the guide"
+            );
         }
     }
 
