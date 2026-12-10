@@ -5,12 +5,13 @@ use noa_gpui_core::widgets::{
     WebViewEvent, drive_find,
 };
 use noa_gpui_core::{
-    MeasureCx, MeasureInput, Message, Paint, PaintCx, Role, Style, Widget, WidgetId,
+    Appearance, MeasureCx, MeasureInput, Message, Paint, PaintCx, Role, Style, UiTree, Widget,
+    WidgetId,
 };
 use noa_gpui_scene::{Color, Size, TextLayoutId};
 use noa_gpui_text::{TextAlign, TextSpan, TextStore, TextStyle};
 
-use super::kit::{Kit, row_style};
+use super::kit::{Kit, fluid_width, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 11] = [
@@ -108,9 +109,7 @@ struct Echo {
 
 impl Echo {
     fn watch(&mut self, kit: &mut Kit, parent: WidgetId, source: WidgetId) {
-        let label = kit
-            .tree
-            .insert(Some(parent), Label::new("—").color(Role::Muted).wrap(true));
+        let label = result_label(kit.tree, parent, "Last event", "—");
         self.items.push((source, label));
     }
 }
@@ -133,8 +132,7 @@ impl Demo for Echo {
         } else {
             return false;
         };
-        cx.tree
-            .update::<Label, _>(label, |l, cx| l.set_text(cx, text));
+        set_result(cx.tree, label, "Last event", text);
         true
     }
 }
@@ -284,6 +282,7 @@ fn search(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree
         .set_accessible_label(field, "Search, square corners");
+    echo.watch(kit, square, field);
     Box::new(echo)
 }
 
@@ -294,12 +293,14 @@ fn tokens(kit: &mut Kit) -> Box<dyn Demo> {
         Some(card),
         TokenField::new("Add tags", 264.0).with_tokens(["rust", "gpu", "ui"]),
     );
+    fluid_width(kit.tree, 264.0, field);
     kit.tree.set_accessible_label(field, "Tags");
     echo.watch(kit, card, field);
     let empty = kit.card("Empty: the placeholder shows until the first token");
     let field = kit
         .tree
         .insert(Some(empty), TokenField::new("Recipients", 264.0));
+    fluid_width(kit.tree, 264.0, field);
     kit.tree.set_accessible_label(field, "Recipients");
     echo.watch(kit, empty, field);
     Box::new(echo)
@@ -322,10 +323,11 @@ fn combo(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card("TextView::new(160).width(380)", 420.0);
+    let card = kit.wide_card("TextView::new(160).width(380)", 420.0);
     let view = kit
         .tree
         .insert(Some(card), TextView::new(160.0).width(380.0));
+    fluid_width(kit.tree, 380.0, view);
     kit.tree.set_accessible_label(view, "Notes");
     kit.tree.update::<TextView, _>(view, |v, cx| {
         v.set_text(
@@ -341,6 +343,7 @@ fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
         Some(read_only),
         TextView::new(80.0).width(240.0).read_only(true),
     );
+    fluid_width(kit.tree, 240.0, view);
     kit.tree.set_accessible_label(view, "Read-only notes");
     kit.tree.update::<TextView, _>(view, |v, cx| {
         v.set_text(
@@ -356,35 +359,74 @@ struct LogDemo {
     log: WidgetId,
     add: WidgetId,
     copy: WidgetId,
+    status: WidgetId,
     added: usize,
+    appearance: Appearance,
 }
 
-fn log_line(i: usize) -> LogLine {
+fn log_line(i: usize, appearance: Appearance) -> LogLine {
+    let dark = appearance == Appearance::Dark;
     match i % 7 {
-        3 => LogLine::new(format!("{i:05} WARN  slow response from db (812 ms)"))
-            .color(Color::hex(0xc27c0e)),
+        3 => LogLine::new(format!("{i:05} WARN  slow response from db (812 ms)")).color(if dark {
+            Color::hex(0xf2b84b)
+        } else {
+            Color::hex(0x8a5300)
+        }),
         6 => LogLine::new(format!("{i:05} ERROR connection refused: redis:6379"))
-            .color(Color::hex(0xd70015))
-            .background(Color::hex(0xd70015).with_alpha(0.08)),
+            .color(if dark {
+                Color::hex(0xff7a80)
+            } else {
+                Color::hex(0xb80012)
+            })
+            .background(if dark {
+                Color::hex(0xff453a).with_alpha(0.14)
+            } else {
+                Color::hex(0xd70015).with_alpha(0.08)
+            }),
         _ => LogLine::new(format!("{i:05} INFO  GET /api/items 200 4ms")),
     }
 }
 
 impl Demo for LogDemo {
+    fn after_input(&mut self, tree: &mut UiTree) {
+        let appearance = tree.theme().appearance;
+        if appearance != self.appearance {
+            self.appearance = appearance;
+            let count = self.added;
+            tree.update::<LogView, _>(self.log, |l, cx| {
+                l.clear(cx);
+                l.extend(cx, (0..count).map(|i| log_line(i, appearance)));
+            });
+        }
+    }
+
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if message.downcast_ref::<ButtonClicked>().is_some() {
             if message.source == self.add {
                 let from = self.added;
+                let appearance = cx.tree.theme().appearance;
                 self.added += 100;
                 cx.tree.update::<LogView, _>(self.log, |l, cx| {
-                    l.extend(cx, (from..from + 100).map(log_line))
+                    l.extend(cx, (from..from + 100).map(|i| log_line(i, appearance)))
                 });
+                set_result(
+                    cx.tree,
+                    self.status,
+                    "Status",
+                    format!("{} lines", self.added),
+                );
                 return true;
             }
             if message.source == self.copy {
                 let text = cx.tree.get::<LogView>(self.log).map(LogView::all_text);
                 if let Some(text) = text {
                     cx.tree.clipboard().write_text(&text);
+                    set_result(
+                        cx.tree,
+                        self.status,
+                        "Status",
+                        format!("copied {} lines", self.added),
+                    );
                 }
                 return true;
             }
@@ -394,29 +436,35 @@ impl Demo for LogDemo {
 }
 
 fn log_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card(
+    let card = kit.wide_card(
         "LogView::new().max_lines(10_000) + FindBar, connected with drive_find",
         560.0,
     );
-    let bar = kit.tree.insert(Some(card), FindBar::new());
+    let strip = kit.scrolling_box(card);
+    let bar = kit.tree.insert(Some(strip), FindBar::new());
     let added = 2_000;
+    let appearance = kit.tree.theme().appearance;
     let log = kit.tree.insert(
-        Some(card),
+        Some(strip),
         LogView::new()
             .max_lines(10_000)
             .height(200.0)
             .width(524.0)
-            .lines((0..added).map(log_line)),
+            .lines((0..added).map(|i| log_line(i, appearance))),
     );
     kit.tree.set_accessible_label(log, "Server log");
-    let add = kit.tree.insert(Some(card), Button::new("Add 100 lines"));
-    let copy = kit.tree.insert(Some(card), Button::new("Copy all"));
+    let actions = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
+    let add = kit.tree.insert(Some(actions), Button::new("Add 100 lines"));
+    let copy = kit.tree.insert(Some(actions), Button::new("Copy all"));
+    let status = result_label(kit.tree, card, "Status", "2000 lines");
     Box::new(LogDemo {
         bar,
         log,
         add,
         copy,
+        status,
         added,
+        appearance,
     })
 }
 
@@ -501,8 +549,8 @@ fn terminal(kit: &mut Kit) -> Box<dyn Demo> {
 
 /// A line of code highlighted by hand, as a syntax highlighter would.
 struct CodeLine {
-    /// The layout with the theme colors and the width it was made with.
-    shaped: Option<(TextLayoutId, [Color; 2], f32)>,
+    /// The layout with the theme colors, appearance and width it was made with.
+    shaped: Option<(TextLayoutId, [Color; 2], Appearance, f32)>,
 }
 
 impl CodeLine {
@@ -535,17 +583,22 @@ impl Widget for CodeLine {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let theme = cx.theme();
+        let appearance = theme.appearance;
         let colors = [theme.color(Role::Accent), theme.color(Role::Muted)];
         let [accent, muted] = colors;
         let width = cx.bounds().width;
-        if let Some((layout, made_with, made_at)) = self.shaped
-            && (made_with != colors || made_at != width)
+        if let Some((layout, made_with, made_for, made_at)) = self.shaped
+            && (made_with != colors || made_for != appearance || made_at != width)
         {
             cx.text_store().remove(layout);
             self.shaped = None;
         }
         let (layout, ..) = *self.shaped.get_or_insert_with(|| {
-            let string = Color::rgba(0.2, 0.6, 0.3, 1.0);
+            let string = if appearance == Appearance::Dark {
+                Color::hex(0x6fd98a)
+            } else {
+                Color::hex(0x16793b)
+            };
             let spans = [
                 TextSpan::new(0..2).color(accent).weight(700),
                 TextSpan::new(3..8).weight(600),
@@ -559,7 +612,7 @@ impl Widget for CodeLine {
             let layout = cx
                 .text_store()
                 .create_rich(Self::TEXT, &spans, style, Some(width));
-            (layout, colors, width)
+            (layout, colors, appearance, width)
         });
         let color = cx.theme().color(Role::Text);
         cx.rich_text(cx.bounds(), layout, color);
@@ -598,8 +651,7 @@ impl Demo for WebViewDemo {
                 Some(WebViewEvent::TitleChanged(title)) => format!("TitleChanged({title:?})"),
                 None => return true,
             };
-            cx.tree
-                .update::<Label, _>(self.status, |l, cx| l.set_text(cx, text));
+            set_result(cx.tree, self.status, "Last event", text);
             return true;
         }
         let source = message.source;
@@ -607,17 +659,23 @@ impl Demo for WebViewDemo {
         if message.downcast_ref::<ButtonClicked>().is_none() || !buttons.contains(&source) {
             return false;
         }
-        cx.tree.update::<WebView, _>(self.web, |w, cx| {
-            if source == self.back {
-                w.go_back(cx);
-            } else if source == self.forward {
-                w.go_forward(cx);
-            } else if source == self.reload {
-                w.reload(cx);
-            } else if source == self.home {
-                w.load_url(cx, WEB_HOME);
-            }
-        });
+        let action = if source == self.back {
+            cx.tree
+                .update::<WebView, _>(self.web, |w, cx| w.go_back(cx));
+            "go_back"
+        } else if source == self.forward {
+            cx.tree
+                .update::<WebView, _>(self.web, |w, cx| w.go_forward(cx));
+            "go_forward"
+        } else if source == self.reload {
+            cx.tree.update::<WebView, _>(self.web, |w, cx| w.reload(cx));
+            "reload"
+        } else {
+            cx.tree
+                .update::<WebView, _>(self.web, |w, cx| w.load_url(cx, WEB_HOME));
+            "load example.com"
+        };
+        set_result(cx.tree, self.status, "Last event", action);
         true
     }
 }
@@ -635,9 +693,7 @@ fn web_view(kit: &mut Kit) -> Box<dyn Demo> {
     let web = kit
         .tree
         .insert(Some(card), WebView::new(WEB_HOME).height(320.0));
-    let status = kit
-        .tree
-        .insert(Some(card), Label::new("—").color(Role::Muted).wrap(true));
+    let status = result_label(kit.tree, card, "Last event", "—");
     Box::new(WebViewDemo {
         web,
         back,
@@ -646,4 +702,86 @@ fn web_view(kit: &mut Kit) -> Box<dyn Demo> {
         home,
         status,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::catalog::Catalog;
+    use noa_gpui_core::widgets::ScrollView;
+    use noa_gpui_platform::Screen;
+    use noa_gpui_scene::ImageId;
+    use noa_gpui_text::FontOptions;
+
+    #[test]
+    fn text_cards_fit_at_320px_and_label_their_readouts() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut catalog = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let r = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    r.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    r.right(),
+                    view.right()
+                );
+                let mut walk = catalog.tree.children(card).to_vec();
+                while let Some(id) = walk.pop() {
+                    if catalog.tree.is_hidden(id) {
+                        continue;
+                    }
+                    let child = catalog.tree.window_rect(id).unwrap();
+                    assert!(
+                        child.right() <= r.right() + 0.5,
+                        "{}: child {id:?} ends at {:.1}, past card {:.1}",
+                        spec.title,
+                        child.right(),
+                        r.right()
+                    );
+                    if catalog.tree.get::<ScrollView>(id).is_none() {
+                        walk.extend_from_slice(catalog.tree.children(id));
+                    }
+                }
+            }
+        }
+
+        let mut labels = Vec::new();
+        let mut stack = sections;
+        while let Some(id) = stack.pop() {
+            if let Some(l) = catalog.tree.get::<Label>(id) {
+                labels.push(l.text().to_owned());
+            }
+            stack.extend_from_slice(catalog.tree.children(id));
+        }
+        assert!(
+            !labels.iter().any(|t| t == "—"),
+            "text cards should not show bare unlabelled dashes"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Last event: —"),
+            "text cards should label event readouts"
+        );
+        assert!(
+            labels.iter().any(|t| t == "Status: 2000 lines"),
+            "log view should report line count"
+        );
+    }
 }
