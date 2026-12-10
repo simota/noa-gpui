@@ -691,6 +691,10 @@ impl UiTree {
         self.clipboard = clipboard;
     }
 
+    pub fn take_clipboard(&mut self) -> Box<dyn Clipboard> {
+        std::mem::replace(&mut self.clipboard, Box::new(MemoryClipboard::default()))
+    }
+
     pub fn clipboard(&mut self) -> &mut dyn Clipboard {
         self.clipboard.as_mut()
     }

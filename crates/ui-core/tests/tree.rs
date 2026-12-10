@@ -2890,3 +2890,16 @@ fn a_pinch_hides_an_open_tooltip() {
     tree.dispatch(Event::Magnify { pos, delta: -0.25 }, &mut text);
     assert!(tree.tooltip_overlay().is_none());
 }
+
+#[test]
+fn a_tree_hands_its_clipboard_to_the_tree_that_replaces_it() {
+    let mut first = UiTree::new();
+    first.clipboard().write_text("copied in the first");
+    let mut second = UiTree::new();
+    second.set_clipboard(first.take_clipboard());
+    assert_eq!(
+        second.clipboard().read_text().as_deref(),
+        Some("copied in the first")
+    );
+    assert_eq!(first.clipboard().read_text(), None);
+}
