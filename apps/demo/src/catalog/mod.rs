@@ -1087,7 +1087,7 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("Container", "div box flex flexbox"),
     ("Stack view", "vstack hstack column row"),
     ("Grid view", "grid columns rows"),
-    ("Box & separator", "divider rule hr fieldset"),
+    ("Box & separator", "divider rule hr fieldset card group"),
     ("Split view", "splitter pane resizable"),
     ("Tab view", "tabs tabbar"),
     (
@@ -1095,12 +1095,15 @@ const SYNONYMS: &[(&str, &str)] = &[
         "accordion collapse collapsible expander",
     ),
     ("Resizable box", "resize handle"),
-    ("Scroll view", "ScrollView scroll scrollbar overflow"),
+    (
+        "Scroll view",
+        "ScrollView scroll scrollbar scrollarea overflow",
+    ),
     ("Visual effect view", "blur vibrancy glass material frosted"),
     ("Label", "text caption heading"),
     ("Text field", "TextField input textbox entry"),
     ("Secure field", "password secret masked"),
-    ("Search field", "search filter"),
+    ("Search field", "search filter searchbox searchbar"),
     ("Token field", "tags chips pills multiselect"),
     ("Combo box", "dropdown select autocomplete"),
     ("Text view", "textarea editor multiline"),
@@ -1119,7 +1122,10 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("Slider", "range scrubber"),
     ("Stepper", "increment decrement counter"),
     ("Color well", "colour picker swatch"),
-    ("Date picker", "calendar date time"),
+    (
+        "Date picker",
+        "calendar date time timepicker clock datetime",
+    ),
     ("Path control", "path file"),
     ("Number input", "numeric integer spinbox"),
     ("Shortcut recorder", "hotkey keybinding"),
@@ -1130,7 +1136,10 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("Completions", "autocomplete suggestions typeahead"),
     ("Furigana", "ruby reading kana japanese"),
     ("Progress bar", "progress loading percent"),
-    ("Spinner", "loading busy activity indeterminate throbber"),
+    (
+        "Spinner",
+        "loading loader busy activity indeterminate throbber",
+    ),
     ("Level indicator", "rating meter gauge stars"),
     ("Image view", "image picture photo"),
     ("Vector icon", "icon svg glyph symbol"),
@@ -1144,9 +1153,12 @@ const SYNONYMS: &[(&str, &str)] = &[
         "Empty state and status bar",
         "placeholder blank statusbar footer",
     ),
-    ("Table view", "table list rows columns"),
+    (
+        "Table view",
+        "table list listbox listview rows columns virtual virtualized",
+    ),
     ("Data grid", "spreadsheet cells editable"),
-    ("Charts", "chart graph plot"),
+    ("Charts", "chart graph plot sparkline"),
     ("Inspector", "properties attributes"),
     ("Following the end", "tail autoscroll follow"),
     ("Outline view", "tree hierarchy treeview nested"),
@@ -1155,9 +1167,13 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("Browser", "columns miller finder"),
     ("Rule editor", "predicate filter query builder conditions"),
     ("Grouping", "group aggregate pivot"),
-    ("Remote rows", "lazy paging pagination infinite virtual"),
+    (
+        "Remote rows",
+        "lazy paging pagination infinite scroll virtual",
+    ),
     ("Context menu", "rightclick popup"),
     ("Menu bar", "menubar menus"),
+    ("Toolbar", "navbar appbar actionbar"),
     ("Menu bar extra", "tray statusitem"),
     ("Command palette", "cmdk spotlight launcher quickopen"),
     ("Breadcrumbs", "breadcrumb trail"),
@@ -1169,16 +1185,22 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("Popover", "popup flyout bubble"),
     ("Tooltip", "hint help"),
     ("Panel", "floating utility hud"),
-    ("Standard panels", "dialog open save font print"),
+    (
+        "Standard panels",
+        "dialog open save font print file picker chooser",
+    ),
     ("Inner windows", "mdi windows desktop"),
-    ("Theme", "dark light appearance accent design"),
+    ("Theme", "dark light mode appearance accent design"),
     ("Disabled state", "disabled inactive greyed"),
     ("Overlay", "layer portal zindex"),
     ("Shadows", "shadow elevation"),
     ("Animation", "motion transition easing"),
     ("Keyboard", "shortcuts focus hotkeys"),
-    ("Text editing", "ime caret selection undo"),
-    ("Drag and drop", "dnd drag drop reorder"),
+    (
+        "Text editing",
+        "ime caret selection undo clipboard copy paste",
+    ),
+    ("Drag and drop", "dnd drag drop reorder upload dropzone"),
     ("Windows", "window multiwindow"),
 ];
 
@@ -2951,6 +2973,107 @@ mod tests {
         for (query, section) in [("ScrollView", "Scroll view"), ("TextField", "Text field")] {
             let titles = search(&mut catalog, &mut text, query);
             assert_eq!(titles[0], section, "{query}: {titles:?}");
+        }
+    }
+
+    fn palette_finds(catalog: &mut Catalog, text: &mut TextStore, query: &str) -> Vec<String> {
+        let viewport = Size::new(1280.0, 800.0);
+        catalog.open_palette();
+        catalog.dispatch(Event::Text(query.into()), text);
+        let titles = found(catalog);
+        catalog.dispatch(
+            Event::KeyDown {
+                key: noa_gpui_core::Key::Escape,
+                modifiers: Default::default(),
+            },
+            text,
+        );
+        settle(catalog, text, viewport);
+        titles
+    }
+
+    #[test]
+    fn the_palette_finds_sections_by_plurals_several_words_and_what_a_developer_would_type() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, first) in [
+            ("tables", "Table view"),
+            ("themes", "Theme"),
+            ("dark mode", "Theme"),
+            ("light mode", "Theme"),
+            ("buttons", "Button"),
+            ("tabs", "Tab view"),
+            ("dialogs", "Alert"),
+            ("menus", "Menu bar"),
+            ("data table", "Table view"),
+            ("select", "Combo box"),
+            ("spinner", "Spinner"),
+            ("datagrid", "Data grid"),
+            ("treeview", "Outline view"),
+            ("tree view", "Outline view"),
+            ("tooltips", "Tooltip"),
+            ("popovers", "Popover"),
+            ("drawer", "Drawer"),
+            ("breadcrumb", "Breadcrumbs"),
+            ("pagination", "Remote rows"),
+            ("infinite scroll", "Remote rows"),
+            ("stepper", "Stepper"),
+            ("checkboxes", "Checkbox"),
+            ("switches", "Switch"),
+            ("toggle", "Switch"),
+            ("slider", "Slider"),
+            ("combobox", "Combo box"),
+            ("autocomplete", "Combo box"),
+            ("listbox", "Table view"),
+            ("virtual list", "Table view"),
+            ("divider", "Box & separator"),
+            ("navbar", "Toolbar"),
+            ("statusbar", "Empty state and status bar"),
+            ("notification", "Notification banner"),
+            ("chip", "Badge and tag"),
+            ("progressbar", "Progress bar"),
+            ("loader", "Spinner"),
+            ("skeleton", "Skeleton"),
+            ("calendar", "Date picker"),
+            ("datepicker", "Date picker"),
+            ("timepicker", "Date picker"),
+            ("colorpicker", "Color well"),
+            ("color picker", "Color well"),
+            ("file picker", "Standard panels"),
+            ("rating", "Level indicator"),
+            ("upload", "Drag and drop"),
+            ("sparkline", "Charts"),
+            ("splitter", "Split view"),
+            ("scrollbar", "Scroll view"),
+            ("clipboard", "Text editing"),
+            ("context menu", "Context menu"),
+            ("spreadsheet", "Data grid"),
+            ("properties", "Inspector"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(first), "{query}");
+        }
+        for (query, sections) in [
+            ("dialogs", &["Alert", "Sheet", "Standard panels"][..]),
+            ("menus", &["Menu bar", "Menu bar extra", "Context menu"]),
+            ("modals", &["Alert", "Sheet"]),
+            ("dropdowns", &["Combo box", "Pop-up button"]),
+            ("select", &["Pop-up button"]),
+            ("textarea", &["Text view"]),
+            ("card", &["Box & separator"]),
+            ("accordions", &["Disclosure group"]),
+            ("snackbars", &["Toast"]),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            for section in sections {
+                assert!(
+                    titles.iter().any(|t| t == section),
+                    "{query}: no {section} in {titles:?}"
+                );
+            }
+        }
+        for nothing_like_it in ["avatar", "carousel", "lightbox", "wizard", "kanban"] {
+            let titles = palette_finds(&mut catalog, &mut text, nothing_like_it);
+            assert!(titles.is_empty(), "{nothing_like_it}: {titles:?}");
         }
     }
 
