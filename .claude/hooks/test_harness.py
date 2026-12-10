@@ -80,11 +80,20 @@ def main():
         # Reading the script is not running it.
         assert hook(repo, "post-tool", {"tool_name": "Bash", "tool_input": {"command": "cat scripts/verify.sh"},
                                         "tool_response": {"stdout": "verify: ok"}}) == {}
-        bash_verify = lambda last: hook(repo, "post-tool", {"tool_name": "Bash", "tool_input": {
-            "command": "./scripts/verify.sh 2>&1 | tail -3"}, "tool_response": {"stdout": "== fmt\n" + last}})
+        def bash_verify(last, cmd="./scripts/verify.sh 2>&1 | tail -3", during=None):
+            hook(repo, "pre-tool", {"tool_name": "Bash", "tool_input": {"command": cmd}})
+            if during:
+                during()
+            return hook(repo, "post-tool", {"tool_name": "Bash", "tool_input": {"command": cmd},
+                                            "tool_response": {"stdout": "== fmt\n" + last}})
         bash_verify("verify: FAILED: test")
         out = hook(repo, "stop", {})
         assert out.get("decision") == "block" and "FAILED: test" in out["reason"], out
+        # A pass from a command that also edited files is for a tree it never checked.
+        out = bash_verify("verify: ok", "./scripts/verify.sh && echo x >> crates/a/tests/t.rs",
+                          lambda: write(repo, "crates/a/tests/t.rs", TESTS + "#[test]\nfn three() {}\n// x\n"))
+        assert out.get("decision") == "block" and "same command" in out["reason"], out
+        assert hook(repo, "stop", {}).get("decision") == "block"
         bash_verify("verify: ok")
         assert hook(repo, "stop", {}) == {}
         # A later edit makes that result stale and is named. After three refusals in a
@@ -109,6 +118,11 @@ def main():
         out = run_bash()
         assert out.get("decision") == "block" and "Cargo.lock" in out["reason"], out
         assert run_bash() == {}
+        # New files count too, not only changes to tracked ones.
+        write(repo, ".github/new.yml", "on: push\n")
+        out = run_bash()
+        assert out.get("decision") == "block" and ".github/new.yml" in out["reason"], out
+        os.remove(os.path.join(repo, ".github/new.yml"))
         write(repo, "crates/a/tests/t.rs", "#[test]\nfn one() {}\n")
         out = run_bash()
         assert "two" in out.get("reason", "") and "Cargo.lock" not in out["reason"], out

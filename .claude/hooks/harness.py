@@ -140,6 +140,8 @@ def protected_drift(session):
                 "scripts/verify.sh", ".github", "crates/*.rs", "apps/*.rs").splitlines()
     names += [p for p in git("ls-files", "-o", "--exclude-standard", "--", "crates", "apps").splitlines()
               if p.endswith(".rs")]
+    names += git("ls-files", "-o", "--exclude-standard", "--", "Cargo.toml", "Cargo.lock", "*/Cargo.toml",
+                 "scripts/verify.sh", ".github").splitlines()
     reasons = []
     removed = set()
     for rel in sorted(set(names)):
@@ -174,8 +176,13 @@ def pre_tool(ev):
         p = proposed(tool, inp)
         if p:
             reason = protected_change(*p)
-    elif tool == "Bash" and re.search(r"\bcargo\s+(add|remove|rm|update|upgrade)\b", inp.get("command", "")):
-        reason = "this cargo command changes dependencies"
+    elif tool == "Bash":
+        cmd = inp.get("command", "")
+        if VERIFY_RE.search(cmd):
+            # The tree verify.sh is about to check; a result counts only for this tree.
+            save(f"verify-pre-{ev.get('session_id', 'none')}.json", {"tree": tree_of_worktree()})
+        if re.search(r"\bcargo\s+(add|remove|rm|update|upgrade)\b", cmd):
+            reason = "this cargo command changes dependencies"
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -194,7 +201,13 @@ def post_tool(ev):
         out = resp.get("stdout", "") + "\n" + resp.get("stderr", "") if isinstance(resp, dict) else str(resp)
         m = re.findall(r"^verify: (ok|FAILED: .*)$", out, re.M)
         status = m[-1] if m else ("interrupted" if isinstance(resp, dict) and resp.get("interrupted") else "unknown")
-        save("verify.json", {"tree": tree_of_worktree(), "status": status, "full": "--full" in cmd})
+        tree = tree_of_worktree()
+        pre = load(f"verify-pre-{ev.get('session_id', 'none')}.json") or {}
+        if status == "ok" and pre.get("tree") != tree:
+            status = "not counted: files changed during the same command"
+            msgs.append("Files changed in the same command as ./scripts/verify.sh, so its result does not "
+                        "count; run ./scripts/verify.sh on its own once the edits are done.")
+        save("verify.json", {"tree": tree, "status": status, "full": "--full" in cmd})
         if status == "unknown":
             msgs.append("The ./scripts/verify.sh result was not in the output (run it in the foreground, "
                         "without filtering its last line), so it does not count as verification.")
