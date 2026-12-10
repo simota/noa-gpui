@@ -53,8 +53,7 @@ pub const SECTIONS: [SectionSpec; 8] = [
     },
     SectionSpec {
         title: "Tooltip",
-        lead: "A control's help text, shown beside it. Screen readers get the text as the \
-               control's description.",
+        lead: "A control's help text. Screen readers get the text as the control's description.",
         guide: &[
             (
                 "Rest the pointer on a control for a moment",

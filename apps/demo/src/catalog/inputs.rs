@@ -90,9 +90,10 @@ pub const SECTIONS: [SectionSpec; 9] = [
         lead: "A slider with two knobs picking a range, and a calendar picking a range of days.",
         guide: &[
             ("[Tab]", "Moves to the slider's other knob."),
+            ("Drag across days", "Picks a range of days."),
             (
-                "Drag across days, [Shift] click, or [Shift] with [Left] [Right] [Up] [Down]",
-                "Extends the range of days.",
+                "[Shift] click, or [Shift] with [Left] [Right] [Up] [Down]",
+                "Extends the range.",
             ),
             ("Emits", "RangeChanged and DateRangeChanged."),
         ],

@@ -29,7 +29,7 @@ pub const SECTIONS: [SectionSpec; 12] = [
             ("Drag a header's edge", "Resizes the column."),
             ("Click, [Cmd] click, [Shift] click", "Select rows."),
             (
-                "[Left] [Right] [Up] [Down] [PageUp] [PageDown] [Home] [End]",
+                "[Up] [Down] [PageUp] [PageDown] [Home] [End]",
                 "Move the selection.",
             ),
             ("[Cmd+A]", "Selects all rows."),
@@ -132,7 +132,7 @@ pub const SECTIONS: [SectionSpec; 12] = [
                row of figures.",
         guide: &[
             (
-                "Hover, or focus a chart and [Left] [Right] [Up] [Down]",
+                "Hover, or focus a chart and [Left] [Right]",
                 "Reads a month's values.",
             ),
             ("Click or [Return]", "Acts on the month."),
