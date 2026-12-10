@@ -1,14 +1,16 @@
-use noa_gpui_core::style::{AlignItems, FlexDirection, JustifyContent, Size as LayoutSize, length};
+use noa_gpui_core::style::{
+    AlignItems, FlexDirection, JustifyContent, Size as LayoutSize, length, percent,
+};
 use noa_gpui_core::widgets::{
     Alert, AlertResponse, AlertStyle, Button, ButtonClicked, ColorPanel, Container, FontChoice,
     FontPanel, Label, Panel, PanelClosed, PanelStyle, PopUpButton, Popover, Sheet, SheetClosed,
-    Slider, Switch, TextField, Toolbar, ToolbarDisplay, ToolbarItem, ToolbarSymbol, WindowEvent,
-    WindowManager,
+    Slider, Switch, TextField, Toolbar, ToolbarDisplay, ToolbarItem, ToolbarItemClicked,
+    ToolbarSymbol, WindowEvent, WindowManager,
 };
 use noa_gpui_core::{Edge, Message, OverlayDismissed, Role, Style, WidgetId};
 use noa_gpui_scene::{Color, Point};
 
-use super::kit::{Kit, gap, row_style, window_rect};
+use super::kit::{Kit, gap, result_label, row_style, set_result, window_rect};
 use super::{Demo, DemoCx, SectionSpec};
 
 pub const SECTIONS: [SectionSpec; 8] = [
@@ -84,8 +86,19 @@ pub const SECTIONS: [SectionSpec; 8] = [
 fn note(kit: &mut Kit, parent: WidgetId, text: &str) -> WidgetId {
     kit.tree.insert(
         Some(parent),
-        Label::new(text).font_size(12.0).color(Role::Muted),
+        Label::new(text)
+            .font_size(12.0)
+            .color(Role::Muted)
+            .wrap(true),
     )
+}
+
+fn viewport_size(tree: &noa_gpui_core::UiTree) -> noa_gpui_scene::Size {
+    tree.root()
+        .and_then(|r| tree.window_rect(r))
+        .map_or(noa_gpui_scene::Size::new(1280.0, 800.0), |r| {
+            noa_gpui_scene::Size::new(r.width, r.height)
+        })
 }
 
 fn set_label(cx: &mut DemoCx, label: WidgetId, text: impl Into<String>) {
@@ -252,20 +265,25 @@ impl Demo for SheetDemo {
         } else {
             "Cancelled".to_owned()
         };
-        set_label(cx, self.result, text);
+        set_result(cx.tree, self.result, "Result", text);
         Sheet::close(cx.tree, open.sheet);
         true
     }
 }
 
 fn open_sheet(cx: &mut DemoCx) -> OpenSheet {
+    let vp = viewport_size(cx.tree);
+    let width = 360.0_f32.min((vp.width - 24.0).max(240.0));
     let tree = &mut *cx.tree;
-    let sheet = Sheet::new(360.0).open(tree, cx.content_top);
+    let sheet = Sheet::new(width).open(tree, cx.content_top);
     tree.insert(
         Some(sheet),
         Label::new("New Document").font_size(15.0).weight(700),
     );
-    let name = tree.insert(Some(sheet), TextField::new("Name", 320.0));
+    let name = tree.insert(
+        Some(sheet),
+        TextField::new("Name", (width - 40.0).max(160.0)),
+    );
     tree.set_accessible_label(name, "Name");
     let options = tree.insert(Some(sheet), Container::new(row_style(8.0)));
     tree.insert(Some(options), Label::new("Format:"));
@@ -299,7 +317,7 @@ fn open_sheet(cx: &mut DemoCx) -> OpenSheet {
 fn sheet(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card("Sheet::open · Sheet::close");
     let open_button = kit.tree.insert(Some(card), Button::new("New Document…"));
-    let result = note(kit, card, "—");
+    let result = result_label(kit.tree, card, "Result", "—");
     Box::new(SheetDemo {
         open_button,
         result,
@@ -308,24 +326,38 @@ fn sheet(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 struct DrawerDemo {
-    buttons: Vec<(WidgetId, Edge)>,
-    /// The open drawer and its Done button.
-    open: Option<(WidgetId, WidgetId)>,
+    buttons: Vec<(WidgetId, &'static str, Edge)>,
+    status: WidgetId,
+    /// The open drawer, its edge name, and its Done button.
+    open: Option<(WidgetId, &'static str, WidgetId)>,
 }
 
 impl Demo for DrawerDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
-        if let Some(&(_, edge)) = self.buttons.iter().find(|(b, _)| clicked(message, *b)) {
+        if let Some(&(_, name, edge)) = self.buttons.iter().find(|(b, ..)| clicked(message, *b)) {
             if self.open.is_none() {
-                self.open = Some(open_drawer(cx, edge));
+                let (drawer, done) = open_drawer(cx, edge);
+                self.open = Some((drawer, name, done));
+                set_result(
+                    cx.tree,
+                    self.status,
+                    "Last event",
+                    format!("opened {name} drawer"),
+                );
             }
             return true;
         }
-        let Some((drawer, done)) = self.open else {
+        let Some((drawer, name, done)) = self.open else {
             return false;
         };
         if message.source == drawer && message.downcast_ref::<SheetClosed>().is_some() {
             self.open = None;
+            set_result(
+                cx.tree,
+                self.status,
+                "Last event",
+                format!("closed {name} drawer"),
+            );
             return true;
         }
         if clicked(message, done) {
@@ -337,9 +369,10 @@ impl Demo for DrawerDemo {
 }
 
 fn open_drawer(cx: &mut DemoCx, edge: Edge) -> (WidgetId, WidgetId) {
+    let vp = viewport_size(cx.tree);
     let tree = &mut *cx.tree;
     let extent = match edge {
-        Edge::Left | Edge::Right => 280.0,
+        Edge::Left | Edge::Right => 280.0_f32.min((vp.width - 32.0).max(220.0)),
         Edge::Top | Edge::Bottom => 180.0,
     };
     let drawer = Sheet::drawer(edge, extent).open(tree, cx.content_top);
@@ -370,16 +403,19 @@ fn drawer(kit: &mut Kit) -> Box<dyn Demo> {
         ("Bottom", Edge::Bottom),
     ]
     .into_iter()
-    .map(|(title, edge)| (kit.tree.insert(Some(row), Button::new(title)), edge))
+    .map(|(title, edge)| (kit.tree.insert(Some(row), Button::new(title)), title, edge))
     .collect();
+    let status = result_label(kit.tree, card, "Last event", "—");
     Box::new(DrawerDemo {
         buttons,
+        status,
         open: None,
     })
 }
 
 struct PopoverDemo {
-    buttons: Vec<(WidgetId, Edge)>,
+    buttons: Vec<(WidgetId, &'static str, Edge)>,
+    status: WidgetId,
     open: Option<WidgetId>,
 }
 
@@ -388,9 +424,11 @@ impl Demo for PopoverDemo {
         if self.open == Some(message.source) && message.downcast_ref::<OverlayDismissed>().is_some()
         {
             self.open = None;
+            set_result(cx.tree, self.status, "Last event", "closed popover");
             return true;
         }
-        let Some(&(button, edge)) = self.buttons.iter().find(|(b, _)| clicked(message, *b)) else {
+        let Some(&(button, name, edge)) = self.buttons.iter().find(|(b, ..)| clicked(message, *b))
+        else {
             return false;
         };
         if let Some(open) = self.open.take() {
@@ -412,9 +450,11 @@ impl Demo for PopoverDemo {
             Some(popover),
             Label::new("Click outside or press Escape to close.")
                 .font_size(12.0)
-                .color(Role::Muted),
+                .color(Role::Muted)
+                .wrap(true),
         );
         self.open = Some(popover);
+        set_result(cx.tree, self.status, "Last event", format!("opened {name}"));
         true
     }
 }
@@ -430,31 +470,69 @@ fn popover(kit: &mut Kit) -> Box<dyn Demo> {
     ];
     let buttons = edges
         .iter()
-        .map(|&(label, edge)| (kit.tree.insert(Some(buttons), Button::new(label)), edge))
+        .map(|&(label, edge)| {
+            (
+                kit.tree.insert(Some(buttons), Button::new(label)),
+                label,
+                edge,
+            )
+        })
         .collect();
+    let status = result_label(kit.tree, card, "Last event", "—");
     Box::new(PopoverDemo {
         buttons,
+        status,
         open: None,
     })
 }
 
+struct TooltipDemo {
+    buttons: [(WidgetId, &'static str); 3],
+    buttons_status: WidgetId,
+    toolbar: WidgetId,
+    toolbar_status: WidgetId,
+}
+
+impl Demo for TooltipDemo {
+    fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
+        if let Some(&(_, label)) = self.buttons.iter().find(|&&(id, _)| clicked(message, id)) {
+            set_result(cx.tree, self.buttons_status, "Last event", label);
+            return true;
+        }
+        if message.source == self.toolbar
+            && let Some(&ToolbarItemClicked(i)) = message.downcast_ref()
+        {
+            let names = ["Back", "Forward", "New Item", "Share", "Get Info"];
+            if let Some(&name) = names.get(i) {
+                set_result(cx.tree, self.toolbar_status, "Last event", name);
+            }
+            return true;
+        }
+        false
+    }
+}
+
 fn tooltip(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card("Button::tooltip");
-    let buttons = row(kit, card);
-    for (label, tip) in [
-        ("Save", "Save the document (⌘S)"),
-        ("Share", "Send a copy by Mail, Messages or AirDrop"),
-        (
-            "Archive",
+    let buttons_row = row(kit, card);
+    let save = kit.tree.insert(
+        Some(buttons_row),
+        Button::new("Save").tooltip("Save the document (⌘S)"),
+    );
+    let share = kit.tree.insert(
+        Some(buttons_row),
+        Button::new("Share").tooltip("Send a copy by Mail, Messages or AirDrop"),
+    );
+    let archive = kit.tree.insert(
+        Some(buttons_row),
+        Button::new("Archive").tooltip(
             "Move the selected messages to the Archive mailbox. They stay searchable and \
              can be moved back at any time.",
         ),
-    ] {
-        kit.tree
-            .insert(Some(buttons), Button::new(label).tooltip(tip));
-    }
+    );
+    let buttons_status = result_label(kit.tree, card, "Last event", "—");
     let card = kit.card("Icon-only toolbar items show their names");
-    kit.tree.insert(
+    let toolbar = kit.tree.insert(
         Some(card),
         Toolbar::new(vec![
             ToolbarItem::button("Back").symbol(ToolbarSymbol::Back),
@@ -465,12 +543,19 @@ fn tooltip(kit: &mut Kit) -> Box<dyn Demo> {
         ])
         .display(ToolbarDisplay::IconOnly),
     );
-    Box::new(())
+    let toolbar_status = result_label(kit.tree, card, "Last event", "—");
+    Box::new(TooltipDemo {
+        buttons: [(save, "Save"), (share, "Share"), (archive, "Archive")],
+        buttons_status,
+        toolbar,
+        toolbar_status,
+    })
 }
 
 struct PanelDemo {
     inspector_button: WidgetId,
     hud_button: WidgetId,
+    status: WidgetId,
     #[cfg(feature = "native")]
     window_button: WidgetId,
     inspector: Option<WidgetId>,
@@ -482,11 +567,15 @@ struct PanelDemo {
 impl Demo for PanelDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if message.downcast_ref::<PanelClosed>().is_some() {
-            for slot in [&mut self.inspector, &mut self.hud] {
-                if *slot == Some(message.source) {
-                    *slot = None;
-                    return true;
-                }
+            if self.inspector == Some(message.source) {
+                self.inspector = None;
+                set_result(cx.tree, self.status, "Last event", "closed Inspector");
+                return true;
+            }
+            if self.hud == Some(message.source) {
+                self.hud = None;
+                set_result(cx.tree, self.status, "Last event", "closed HUD");
+                return true;
             }
             return false;
         }
@@ -494,6 +583,7 @@ impl Demo for PanelDemo {
             if self.inspector.is_none() {
                 let at = beside(cx, self.inspector_button);
                 self.inspector = Some(inspector(cx, at));
+                set_result(cx.tree, self.status, "Last event", "opened Inspector");
             }
             return true;
         }
@@ -501,6 +591,7 @@ impl Demo for PanelDemo {
             if self.hud.is_none() {
                 let at = beside(cx, self.hud_button);
                 self.hud = Some(hud(cx, at));
+                set_result(cx.tree, self.status, "Last event", "opened HUD");
             }
             return true;
         }
@@ -524,10 +615,10 @@ impl Demo for PanelDemo {
 }
 
 /// Where to open a panel for `button` (in a row of buttons in a card): right of the
-/// section's cards and level with the button, so it covers none of them.
+/// section's cards when there is room, clamped inside the viewport otherwise.
 fn beside(cx: &DemoCx, button: WidgetId) -> Point {
+    let vp = viewport_size(cx.tree);
     let r = window_rect(cx.tree, button);
-    // button → row → card content → card → the section's cards.
     let cards = cx.tree.ancestors(button).nth(4).unwrap_or(button);
     let right = cx
         .tree
@@ -535,7 +626,12 @@ fn beside(cx: &DemoCx, button: WidgetId) -> Point {
         .iter()
         .map(|&card| window_rect(cx.tree, card).right())
         .fold(r.right(), f32::max);
-    Point::new(right + 16.0, r.y - 40.0)
+    let x = (right + 16.0).min((vp.width - 252.0).max(12.0));
+    let y = (r.y - 40.0).clamp(
+        cx.content_top + 8.0,
+        (vp.height - 220.0).max(cx.content_top + 8.0),
+    );
+    Point::new(x, y)
 }
 
 fn inspector(cx: &mut DemoCx, at: Point) -> WidgetId {
@@ -577,6 +673,7 @@ fn panel(kit: &mut Kit) -> Box<dyn Demo> {
     let buttons = row(kit, card);
     let inspector_button = kit.tree.insert(Some(buttons), Button::new("Inspector"));
     let hud_button = kit.tree.insert(Some(buttons), Button::new("HUD"));
+    let status = result_label(kit.tree, card, "Last event", "—");
     let card = kit.card("A panel in its own window (desktop)");
     let window_button = kit.tree.insert(Some(card), Button::new("Inspector Window"));
     if cfg!(feature = "native") {
@@ -588,6 +685,7 @@ fn panel(kit: &mut Kit) -> Box<dyn Demo> {
     Box::new(PanelDemo {
         inspector_button,
         hud_button,
+        status,
         #[cfg(feature = "native")]
         window_button,
         inspector: None,
@@ -708,7 +806,7 @@ impl Demo for StandardDemo {
             FileDialogResult::Saved(path) => format!("Save to {}", path.display()),
             FileDialogResult::Cancelled => "Cancelled".into(),
         };
-        set_label(cx, self.file_result, text);
+        set_result(cx.tree, self.file_result, "Result", text);
     }
 }
 
@@ -726,7 +824,7 @@ fn standard_panels(kit: &mut Kit) -> Box<dyn Demo> {
         )
     ));
     let status = if available {
-        "—"
+        "Result: —"
     } else {
         "Not available in this build."
     };
@@ -749,7 +847,7 @@ fn standard_panels(kit: &mut Kit) -> Box<dyn Demo> {
         Container::new(Style {
             align_items: AlignItems::CENTER,
             size: LayoutSize {
-                width: length(260.0),
+                width: percent(1.0),
                 height: length(56.0),
             },
             ..Default::default()
@@ -861,7 +959,12 @@ impl Demo for InnerWindowsDemo {
                             titlebar: Default::default(),
                             min_size: None,
                         });
-                        set_label(cx, self.status, "Moved to its own OS window");
+                        set_result(
+                            cx.tree,
+                            self.status,
+                            "Last event",
+                            "Moved to its own OS window",
+                        );
                     }
                 }
                 #[cfg(not(feature = "native"))]
@@ -871,6 +974,12 @@ impl Demo for InnerWindowsDemo {
         }
         if clicked(message, self.new_button) {
             self.open_window(cx.tree);
+            set_result(
+                cx.tree,
+                self.status,
+                "Last event",
+                format!("opened Window {}", self.opened),
+            );
             return true;
         }
         // One sheet or alert per window at a time.
@@ -918,6 +1027,12 @@ impl Demo for InnerWindowsDemo {
                 return true;
             }
             if clicked(message, cancel) || clicked(message, done) {
+                let action = if clicked(message, done) {
+                    "sheet Done"
+                } else {
+                    "sheet Cancel"
+                };
+                set_result(cx.tree, self.status, "Last event", action);
                 Sheet::close(cx.tree, sheet);
                 return true;
             }
@@ -933,7 +1048,7 @@ impl Demo for InnerWindowsDemo {
             } else {
                 "Alert: Cancel"
             };
-            set_label(cx, self.status, text);
+            set_result(cx.tree, self.status, "Last event", text);
             return true;
         }
         false
@@ -944,13 +1059,13 @@ impl Demo for InnerWindowsDemo {
         if let Some(detached) = detached.take() {
             self.manager
                 .adopt(cx.tree, &detached.title, detached.content);
-            set_label(cx, self.status, "Back on the desktop");
+            set_result(cx.tree, self.status, "Last event", "Back on the desktop");
         }
     }
 }
 
 fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card("Desktop · InnerWindow · WindowManager", 720.0);
+    let card = kit.wide_card("Desktop · InnerWindow · WindowManager", 720.0);
     let buttons = row(kit, card);
     let new_button = kit.tree.insert(Some(buttons), Button::new("New Window"));
     let sheet_button = kit
@@ -959,9 +1074,10 @@ fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
     let alert_button = kit
         .tree
         .insert(Some(buttons), Button::new("Alert in Active Window"));
+    let scroll = kit.scrolling_box(card);
     let mut manager = WindowManager::new(
         kit.tree,
-        card,
+        scroll,
         Style {
             size: LayoutSize {
                 width: length(684.0),
@@ -983,7 +1099,7 @@ fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
         Some(noa_gpui_scene::Rect::new(250.0, 110.0, 320.0, 240.0)),
     );
     window_content(kit.tree, second, "Return presses this window's OK.");
-    let status = note(kit, card, "—");
+    let status = result_label(kit.tree, card, "Last event", "—");
     Box::new(InnerWindowsDemo {
         manager,
         new_button,
@@ -1114,5 +1230,84 @@ mod tests {
             &mut text,
         );
         assert!(has_label(&catalog.tree, sheet_card, "Answered: Save"));
+    }
+
+    #[test]
+    fn presentation_cards_and_overlays_fit_at_320px_and_label_readouts() {
+        let (mut catalog, mut text, _) = make_catalog();
+        let narrow = Size::new(320.0, 640.0);
+        Screen::prepare(&mut catalog, narrow, &mut text);
+
+        let view = catalog.tree.window_rect(catalog.scroll).unwrap();
+        let start = catalog.section_index(SECTIONS[0].title).unwrap();
+        let sections =
+            catalog.tree.children(catalog.scroll)[start..start + SECTIONS.len()].to_vec();
+
+        for (spec, &section) in SECTIONS.iter().zip(&sections) {
+            let mut stack = vec![section];
+            while let Some(id) = stack.pop() {
+                if let Some(l) = catalog.tree.get::<Label>(id) {
+                    assert_ne!(
+                        l.text(),
+                        "—",
+                        "section {} has an unlabelled bare dash",
+                        spec.title
+                    );
+                }
+                stack.extend_from_slice(catalog.tree.children(id));
+            }
+            let grid = *catalog.tree.children(section).last().unwrap();
+            for &card in catalog.tree.children(grid) {
+                let cr = catalog.tree.window_rect(card).unwrap();
+                assert!(
+                    cr.right() <= view.right() + 0.5,
+                    "{}: card ends at {:.1}, past viewport {:.1}",
+                    spec.title,
+                    cr.right(),
+                    view.right()
+                );
+            }
+        }
+
+        // Standard panels card 2 sample_box fits inside 320px card inner width.
+        let std_section = sections[6];
+        let std_grid = *catalog.tree.children(std_section).last().unwrap();
+        let color_card = catalog.tree.children(std_grid)[1];
+        let cr = catalog.tree.window_rect(color_card).unwrap();
+        let mut walk = catalog.tree.children(color_card).to_vec();
+        while let Some(id) = walk.pop() {
+            let r = catalog.tree.window_rect(id).unwrap();
+            assert!(
+                r.right() <= cr.right() - 16.0 + 0.5,
+                "Standard panels child ends at {:.1}, past card inner {:.1}",
+                r.right(),
+                cr.right() - 16.0
+            );
+            walk.extend_from_slice(catalog.tree.children(id));
+        }
+
+        // Opening Sheet at 320px keeps the sheet within the 320px window.
+        let sheet_idx = catalog.section_index("Sheet").unwrap();
+        catalog.scroll_to(sheet_idx);
+        Screen::prepare(&mut catalog, narrow, &mut text);
+        let new_doc = all_ids(&catalog.tree)
+            .into_iter()
+            .find(|&id| {
+                catalog
+                    .tree
+                    .get::<Button>(id)
+                    .is_some_and(|b| b.label() == "New Document…")
+            })
+            .expect("New Document button");
+        click(&mut catalog, &mut text, new_doc, narrow);
+        let focused = catalog.tree.focused().expect("focused name field in sheet");
+        let sheet_id = catalog.tree.parent(focused).expect("open sheet");
+        assert!(catalog.tree.get::<Sheet>(sheet_id).is_some());
+        let sr = catalog.tree.window_rect(sheet_id).unwrap();
+        assert!(
+            sr.width <= narrow.width + 0.5,
+            "Sheet width {:.1} exceeds 320px viewport",
+            sr.width
+        );
     }
 }
