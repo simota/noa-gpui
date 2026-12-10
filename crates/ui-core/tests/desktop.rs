@@ -882,3 +882,30 @@ fn a_dock_item_pressed_before_the_desktop_was_disabled_is_not_clicked_by_a_later
     h.pump();
     assert!(h.manager.is_minimized(b), "the press ended when disabled");
 }
+
+#[test]
+fn place_frame_avoids_open_windows_and_reserved_areas_and_cascades_when_full() {
+    let mut h = Harness::new();
+    let size = Size::new(300.0, 200.0);
+    let first = h.manager.place_frame(&h.tree, size, &[]);
+    let a = h.open("A", first);
+    let second = h.manager.place_frame(&h.tree, size, &[]);
+    let overlap = |r1: Rect, r2: Rect| {
+        (r1.right().min(r2.right()) - r1.x.max(r2.x)).max(0.0)
+            * (r1.bottom().min(r2.bottom()) - r1.y.max(r2.y)).max(0.0)
+    };
+    assert_eq!(overlap(first, second), 0.0, "{first:?} vs {second:?}");
+
+    let panel = Rect::new(DESK.width - 260.0, 8.0, 252.0, AREA_H - 16.0);
+    let third = h.manager.place_frame(&h.tree, size, &[panel]);
+    assert_eq!(overlap(third, panel), 0.0, "{third:?} vs {panel:?}");
+    assert_eq!(overlap(third, first), 0.0, "{third:?} vs {first:?}");
+
+    // Maximizing A leaves no free room; subsequent placements cascade.
+    h.manager.zoom(&mut h.tree, a);
+    h.prepare();
+    let c1 = h.manager.place_frame(&h.tree, size, &[]);
+    h.open("C1", c1);
+    let c2 = h.manager.place_frame(&h.tree, size, &[]);
+    assert_ne!((c1.x, c1.y), (c2.x, c2.y));
+}

@@ -42,6 +42,11 @@ const DOUBLE_CLICK: f64 = 0.4;
 const KEEP_VISIBLE: f32 = 48.0;
 /// How far outside the desktop a window must be dropped to be torn off.
 const TEAR_OFF: f32 = 24.0;
+const PLACE_MARGIN: f32 = 12.0;
+const TIGHT_MARGIN: f32 = 8.0;
+const PLACE_GAP: f32 = 12.0;
+const CASCADE_STEP: f32 = 28.0;
+const COINCIDENT_ORIGIN: f32 = 16.0;
 
 /// Pass it to [`WindowManager::handle`]. Offsets are from where the gesture started.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1046,12 +1051,154 @@ impl WindowManager {
         self.windows.iter().any(|w| w.id == window && w.minimized)
     }
 
-    /// Without a `frame` (desktop coordinates) the window is placed a step down and right
-    /// of the previous one. Add its content as children of the returned widget.
+    /// Picks a frame of `size` inside the desktop above the minimized shelf that overlaps
+    /// open windows and `avoid` rectangles (desktop coordinates) as little as possible,
+    /// cascading diagonally only when no free room remains.
+    pub fn place_frame(&self, tree: &UiTree, size: Size, avoid: &[Rect]) -> Rect {
+        let area = self.area(tree);
+        let windows: Vec<Rect> = self
+            .windows
+            .iter()
+            .filter(|w| !w.minimized)
+            .filter_map(|w| self.frame(tree, w.id))
+            .collect();
+        Self::place_window(size, area, &windows, avoid, self.opened)
+    }
+
+    /// Computes a placement for a window of `size` inside `area`, minimizing overlap with
+    /// `avoid` first and `windows` second, and cascading by `cascade` when the area is
+    /// already covered.
+    pub fn place_window(
+        size: Size,
+        area: Size,
+        windows: &[Rect],
+        avoid: &[Rect],
+        cascade: usize,
+    ) -> Rect {
+        let w = if area.width > 0.0 {
+            size.width
+                .min((area.width - 2.0 * TIGHT_MARGIN).max(WINDOW_MIN_SIZE.width))
+                .max(WINDOW_MIN_SIZE.width)
+        } else {
+            size.width.max(WINDOW_MIN_SIZE.width)
+        };
+        let h = if area.height > 0.0 {
+            size.height
+                .min((area.height - 2.0 * TIGHT_MARGIN).max(WINDOW_MIN_SIZE.height))
+                .max(WINDOW_MIN_SIZE.height)
+        } else {
+            size.height.max(WINDOW_MIN_SIZE.height)
+        };
+        if area.width <= 0.0 || area.height <= 0.0 {
+            return Rect::new(PLACE_MARGIN, PLACE_MARGIN, w, h);
+        }
+        let margin_x = if area.width - w >= 2.0 * PLACE_MARGIN {
+            PLACE_MARGIN
+        } else {
+            ((area.width - w) / 2.0).clamp(0.0, TIGHT_MARGIN)
+        };
+        let margin_y = if area.height - h >= 2.0 * PLACE_MARGIN {
+            PLACE_MARGIN
+        } else {
+            ((area.height - h) / 2.0).clamp(0.0, TIGHT_MARGIN)
+        };
+        let min_x = margin_x;
+        let max_x = (area.width - w - margin_x).max(0.0);
+        let min_y = margin_y;
+        let max_y = (area.height - h - margin_y).max(0.0);
+
+        let mut xs = vec![min_x, max_x];
+        let mut ys = vec![min_y, max_y];
+        for r in windows.iter().chain(avoid.iter()) {
+            for x in [
+                r.right() + PLACE_GAP,
+                r.x - PLACE_GAP - w,
+                r.x,
+                r.right() - w,
+            ] {
+                push_unique(&mut xs, x.clamp(min_x, max_x));
+            }
+            for y in [
+                r.bottom() + PLACE_GAP,
+                r.y - PLACE_GAP - h,
+                r.y,
+                r.bottom() - h,
+            ] {
+                push_unique(&mut ys, y.clamp(min_y, max_y));
+            }
+        }
+        xs.sort_by(f32::total_cmp);
+        ys.sort_by(f32::total_cmp);
+
+        let mut best: Option<(u64, u64, bool, Rect)> = None;
+        for &y in &ys {
+            for &x in &xs {
+                let cand = Rect::new(x, y, w, h);
+                let avoid_ov = total_overlap(cand, avoid).round() as u64;
+                let win_ov = total_overlap(cand, windows).round() as u64;
+                let coincident = has_coincident_origin(cand, windows);
+                let better = match best {
+                    None => true,
+                    Some((ba, bw, bc, _)) => (avoid_ov, win_ov, coincident) < (ba, bw, bc),
+                };
+                if better {
+                    best = Some((avoid_ov, win_ov, coincident, cand));
+                }
+            }
+        }
+
+        let full_area = (w * h).round() as u64;
+        if let Some((best_avoid, best_win, _, best_rect)) = best
+            && best_win + 1 < full_area
+        {
+            if best_win == 0 && best_avoid == 0 {
+                return best_rect;
+            }
+            return best_rect;
+        }
+
+        let span_x = (max_x - min_x).max(0.0);
+        let span_y = (max_y - min_y).max(0.0);
+        let mut fallback: Option<(u64, bool, usize, Rect)> = None;
+        for k in 0..8 {
+            let raw = ((cascade + k) % 8) as f32 * CASCADE_STEP;
+            let x = if span_x > 0.0 {
+                min_x + (raw % (span_x + 1.0)).min(span_x)
+            } else {
+                min_x
+            };
+            let y = if span_y > 0.0 {
+                min_y + (raw % (span_y + 1.0)).min(span_y)
+            } else {
+                min_y
+            };
+            let cand = Rect::new(x, y, w, h);
+            let avoid_ov = total_overlap(cand, avoid).round() as u64;
+            let coincident = has_coincident_origin(cand, windows);
+            let better = match fallback {
+                None => true,
+                Some((ba, bc, bk, _)) => (avoid_ov, coincident, k) < (ba, bc, bk),
+            };
+            if better {
+                fallback = Some((avoid_ov, coincident, k, cand));
+            }
+        }
+        fallback.map_or(Rect::new(min_x, min_y, w, h), |(_, _, _, r)| r)
+    }
+
+    /// Without a `frame` (desktop coordinates) the window is placed where it covers
+    /// open windows least once the desktop is laid out, or stepped down and right before
+    /// layout. Add its content as children of the returned widget.
     pub fn open(&mut self, tree: &mut UiTree, title: &str, frame: Option<Rect>) -> WidgetId {
-        let step = (self.opened % 8) as f32 * 26.0;
+        let frame = frame.unwrap_or_else(|| {
+            if self.area(tree).width > 0.0 {
+                self.place_frame(tree, Size::new(360.0, 240.0), &[])
+            } else {
+                let step = (self.opened % 8) as f32 * 26.0;
+                Rect::new(32.0 + step, 24.0 + step, 360.0, 240.0)
+            }
+        });
         self.opened += 1;
-        let frame = frame.unwrap_or(Rect::new(32.0 + step, 24.0 + step, 360.0, 240.0));
         let id = tree.insert(Some(self.desktop), InnerWindow::new(title, frame));
         self.windows.push(Managed {
             id,
@@ -1464,4 +1611,29 @@ fn snap_offset(near: f32, far: f32, limit: f32, others: impl Iterator<Item = (f3
         }
     }
     best.unwrap_or(0.0)
+}
+
+fn push_unique(values: &mut Vec<f32>, value: f32) {
+    if values
+        .iter()
+        .all(|&existing| (existing - value).abs() >= 0.5)
+    {
+        values.push(value);
+    }
+}
+
+fn intersection_area(a: Rect, b: Rect) -> f32 {
+    let x = (a.right().min(b.right()) - a.x.max(b.x)).max(0.0);
+    let y = (a.bottom().min(b.bottom()) - a.y.max(b.y)).max(0.0);
+    x * y
+}
+
+fn total_overlap(cand: Rect, rects: &[Rect]) -> f32 {
+    rects.iter().map(|&r| intersection_area(cand, r)).sum()
+}
+
+fn has_coincident_origin(cand: Rect, windows: &[Rect]) -> bool {
+    windows.iter().any(|w| {
+        (cand.x - w.x).abs() < COINCIDENT_ORIGIN && (cand.y - w.y).abs() < COINCIDENT_ORIGIN
+    })
 }
