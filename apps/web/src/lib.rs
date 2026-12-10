@@ -16,6 +16,36 @@ mod web {
     #[cfg(feature = "webgl2")]
     const BACKENDS: wgpu::Backends = wgpu::Backends::GL;
 
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = ["window", "location"], js_name = assign)]
+        fn open_address(url: &str);
+    }
+
+    fn demo_options(query: &str) -> impl Iterator<Item = &str> {
+        query
+            .trim_start_matches('?')
+            .split('&')
+            .filter(|p| !p.starts_with("view-state="))
+    }
+
+    #[wasm_bindgen(getter_with_clone)]
+    pub struct RejectedParameter {
+        pub parameter: String,
+        pub value: String,
+        pub expected: String,
+    }
+
+    #[wasm_bindgen]
+    pub fn rejected_parameter(query: &str) -> Option<RejectedParameter> {
+        let rejected = Config::parse(demo_options(query)).err()?;
+        Some(RejectedParameter {
+            expected: rejected.accepted(&["view-state"]),
+            parameter: rejected.key,
+            value: rejected.value,
+        })
+    }
+
     /// `query` is `location.search`: the demo's options (see `demo::Config::parse`),
     /// and `view-state=off|NAME` for the view state kept in the browser between
     /// visits. `font` is a font for the characters the bundled Latin font lacks
@@ -38,13 +68,8 @@ mod web {
             .iter()
             .find_map(|p| p.strip_prefix("scene="))
             .unwrap_or("ui");
-        let config = Config::parse(
-            pairs
-                .iter()
-                .copied()
-                .filter(|p| !p.starts_with("view-state=")),
-        )
-        .map_err(|e| JsValue::from_str(&e))?;
+        let config =
+            Config::parse(demo_options(&query)).map_err(|e| JsValue::from_str(&e.to_string()))?;
 
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = BACKENDS;
@@ -56,7 +81,10 @@ mod web {
             .await
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
-        let mut app = demo::app_with_gpu(config, instance, ctx, canvas);
+        let address = query.clone();
+        let mut app = demo::app_with_gpu(config, instance, ctx, canvas, move |scene| {
+            open_address(&format!("?{}", demo::query_for_scene(&address, scene)));
+        });
         if let Some(font) = font {
             app = app.with_font(font);
         }

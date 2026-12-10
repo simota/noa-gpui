@@ -17,6 +17,7 @@ use noa_gpui_scene::{Color, Rect, Size};
 use noa_gpui_text::TextStore;
 
 use crate::bench::Meter;
+use crate::header::DemoScene;
 use noa_gpui_platform::{FrameReport, Screen};
 
 mod notifications;
@@ -421,6 +422,7 @@ pub struct MiniOs {
     /// The viewport the windows were last fitted to.
     fitted: Option<Size>,
     meter: Meter,
+    demo_switch: Option<DemoScene>,
 }
 
 fn column(gap: f32, padding: f32) -> Style {
@@ -607,6 +609,13 @@ fn menus(chrome: Chrome, glyphs: bool) -> Vec<MenuBarMenu> {
                 MenuItem::new("Focus Next Area").shortcut(NEXT_AREA.label(glyphs)),
             ],
         ),
+        MenuBarMenu::new(
+            "Demos",
+            DemoScene::ALL
+                .into_iter()
+                .map(|demo| MenuItem::new(demo.name()).checked(demo == DemoScene::MiniOs))
+                .collect(),
+        ),
     ]
 }
 
@@ -724,6 +733,7 @@ impl MiniOs {
         let badge = tree.insert(Some(bell_slot), Badge::count(0).attached());
         let mut os = Self {
             meter: Meter::default(),
+            demo_switch: None,
             tree,
             manager,
             menu_bar,
@@ -1243,6 +1253,12 @@ impl MiniOs {
         else {
             return;
         };
+        if self.menus[menu].title == "Demos" {
+            self.demo_switch = DemoScene::ALL
+                .into_iter()
+                .find(|demo| demo.name() == label && *demo != DemoScene::MiniOs);
+            return;
+        }
         let active = self.manager.active();
         match label.as_str() {
             "About This Mini OS" => self.about(),
@@ -1736,6 +1752,10 @@ impl MiniOs {
         self.meter = meter;
         self
     }
+
+    pub fn take_demo_switch(&mut self) -> Option<DemoScene> {
+        self.demo_switch.take()
+    }
 }
 
 impl Default for MiniOs {
@@ -1926,6 +1946,42 @@ mod tests {
             "controls without a name:\n{}",
             unnamed.join("\n")
         );
+    }
+
+    #[test]
+    fn the_demos_menu_marks_the_mini_os_and_asks_for_the_demo_chosen() {
+        let (mut os, mut text) = setup();
+        let demos = os.menus.iter().position(|m| m.title == "Demos").unwrap();
+        let items: Vec<(&str, bool)> = os.menus[demos]
+            .items
+            .iter()
+            .map(|i| (i.label(), i.is_checked()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("Benchmark", false),
+                ("UI Catalog", false),
+                ("Mini OS", true)
+            ]
+        );
+        assert_eq!(os.take_demo_switch(), None);
+        os.menu_chosen(demos, 2, &mut text);
+        assert_eq!(os.take_demo_switch(), None, "the mini OS is shown already");
+        os.menu_chosen(demos, 1, &mut text);
+        assert_eq!(os.take_demo_switch(), Some(DemoScene::Catalog));
+        assert_eq!(os.take_demo_switch(), None);
+        assert_eq!(os.manager.windows().len(), 2, "no app was opened for it");
+
+        os.prepare(Size::new(320.0, 640.0), &mut text);
+        let update = os.tree.accessibility_update(1.0);
+        let title = update
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Demos"))
+            .and_then(|(_, node)| node.bounds())
+            .expect("the menu bar lists Demos");
+        assert!(title.x0 >= 0.0 && title.x1 <= 320.0, "{title:?}");
     }
 
     #[test]

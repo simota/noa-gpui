@@ -4,9 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use noa_gpui_core::accesskit::{Action, Node, NodeId, Role};
+use noa_gpui_core::accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId};
 use noa_gpui_core::widgets::Label;
 use noa_gpui_core::{UiTree, WidgetId, access_id, access_item_id};
+use noa_gpui_platform::Screen;
+use noa_gpui_text::TextStore;
 
 fn is_control(node: &Node) -> bool {
     node.supports_action(Action::Focus) || node.supports_action(Action::Click)
@@ -60,4 +62,48 @@ pub fn describe(tree: &UiTree, (id, role): (WidgetId, Role)) -> String {
         at = tree.parent(ancestor);
     }
     format!("{role:?}")
+}
+
+fn node_named(tree: &UiTree, name: &str) -> Option<NodeId> {
+    let update = tree.accessibility_update(1.0);
+    let named = |(_, node): &&(NodeId, Node)| is_control(node) && node.label() == Some(name);
+    update.nodes.iter().find(named).map(|(id, _)| *id)
+}
+
+pub fn has_control(tree: &UiTree, name: &str) -> bool {
+    node_named(tree, name).is_some()
+}
+
+pub fn control_named(tree: &UiTree, name: &str) -> WidgetId {
+    let node = node_named(tree, name).unwrap_or_else(|| panic!("no control named {name:?}"));
+    let mut stack: Vec<WidgetId> = tree.root().into_iter().chain(tree.overlays()).collect();
+    while let Some(id) = stack.pop() {
+        if access_id(id) == node {
+            return id;
+        }
+        stack.extend(tree.children(id));
+    }
+    panic!("{name:?} is a part of a widget");
+}
+
+pub fn press_as_assistive_technology(
+    screen: &mut dyn Screen,
+    text: &mut TextStore,
+    viewport: noa_gpui_scene::Size,
+    name: &str,
+) {
+    let node =
+        node_named(screen.tree(), name).unwrap_or_else(|| panic!("no control named {name:?}"));
+    let request = ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: node,
+        data: None,
+    };
+    screen.tree_mut().accessibility_action(&request, text);
+    for message in screen.tree_mut().take_messages() {
+        screen.handle(message, text);
+    }
+    screen.after_input();
+    screen.prepare(viewport, text);
 }

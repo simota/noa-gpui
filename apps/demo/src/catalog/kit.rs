@@ -11,6 +11,7 @@ use noa_gpui_scene::{Border, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use crate::assets::Assets;
+use crate::header::{HEADER_BUTTON, HEADER_FOCUS, HEADER_PAD, ON_HEADER, ON_HEADER_MUTED};
 
 pub const DIVIDER: Role = Role::Separator;
 
@@ -373,12 +374,6 @@ pub enum HeaderButtonKind {
     Search,
 }
 
-// Fixed colors: the catalog's header is dark in either appearance.
-const ON_HEADER: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xd5dbea);
-const ON_HEADER_MUTED: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0xb8c0d8);
-const HEADER_FOCUS: noa_gpui_scene::Color = noa_gpui_scene::Color::hex(0x9db8ff);
-const HEADER_BUTTON: f32 = 32.0;
-const HEADER_PAD: f32 = 10.0;
 const HEADER_ICON: f32 = 16.0;
 
 /// A button for the catalog's dark header: an icon button or a search box that opens
