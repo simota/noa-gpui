@@ -3,10 +3,72 @@
 //! fresh canvas when that fails. [`start`] rejects if the GPU cannot be initialized,
 //! which triggers the fallback.
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod query {
+    use demo::Config;
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Refused {
+        pub parameter: String,
+        pub value: String,
+        pub expected: String,
+    }
+
+    pub struct Parsed {
+        pub config: Config,
+        pub scene: String,
+        pub view_state: Option<String>,
+    }
+
+    fn key_value(pair: &str) -> (&str, &str) {
+        let pair = pair.trim_start_matches('-');
+        pair.split_once('=').unwrap_or((pair, ""))
+    }
+
+    pub fn parse_query(query: &str) -> Result<Parsed, Refused> {
+        let mut demo_pairs = Vec::new();
+        let mut view_state = None;
+        let mut scene = "ui";
+        for pair in query.trim_start_matches('?').split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            let (key, value) = key_value(pair);
+            if key == "view-state" {
+                if value.is_empty() {
+                    return Err(Refused {
+                        parameter: "view-state".to_owned(),
+                        value: String::new(),
+                        expected: "view-state is off or a name, such as desk".to_owned(),
+                    });
+                }
+                view_state = Some(value.to_owned());
+                continue;
+            }
+            if key == "scene" {
+                scene = value;
+            }
+            demo_pairs.push(pair);
+        }
+        let config = Config::parse(demo_pairs).map_err(|rejected| Refused {
+            expected: rejected.accepted(&["view-state"]),
+            parameter: rejected.key,
+            value: rejected.value,
+        })?;
+        Ok(Parsed {
+            config,
+            scene: scene.to_owned(),
+            view_state,
+        })
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use demo::{Config, GpuContext, wgpu};
+    use demo::{GpuContext, wgpu};
     use wasm_bindgen::prelude::*;
+
+    use crate::query::parse_query;
 
     #[cfg(all(feature = "webgpu", feature = "webgl2"))]
     compile_error!("build the web app with exactly one of the `webgpu` or `webgl2` features");
@@ -22,13 +84,6 @@ mod web {
         fn open_address(url: &str);
     }
 
-    fn demo_options(query: &str) -> impl Iterator<Item = &str> {
-        query
-            .trim_start_matches('?')
-            .split('&')
-            .filter(|p| !p.starts_with("view-state="))
-    }
-
     #[wasm_bindgen(getter_with_clone)]
     pub struct RejectedParameter {
         pub parameter: String,
@@ -38,11 +93,11 @@ mod web {
 
     #[wasm_bindgen]
     pub fn rejected_parameter(query: &str) -> Option<RejectedParameter> {
-        let rejected = Config::parse(demo_options(query)).err()?;
+        let refused = parse_query(query).err()?;
         Some(RejectedParameter {
-            expected: rejected.accepted(&["view-state"]),
-            parameter: rejected.key,
-            value: rejected.value,
+            parameter: refused.parameter,
+            value: refused.value,
+            expected: refused.expected,
         })
     }
 
@@ -60,16 +115,9 @@ mod web {
         console_error_panic_hook::set_once();
         let _ = console_log::init_with_level(log::Level::Info);
 
-        let pairs: Vec<&str> = query.trim_start_matches('?').split('&').collect();
-        // `view-state=off` forgets the arrangement; `view-state=NAME` keeps it under
-        // its own name. By default each scene keeps its own.
-        let view_state = pairs.iter().find_map(|p| p.strip_prefix("view-state="));
-        let scene = pairs
-            .iter()
-            .find_map(|p| p.strip_prefix("scene="))
-            .unwrap_or("ui");
-        let config =
-            Config::parse(demo_options(&query)).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let parsed = parse_query(&query).map_err(|e| {
+            JsValue::from_str(&format!("{}={}: {}", e.parameter, e.value, e.expected))
+        })?;
 
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = BACKENDS;
@@ -82,16 +130,71 @@ mod web {
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
         let address = query.clone();
-        let mut app = demo::app_with_gpu(config, instance, ctx, canvas, move |scene| {
+        let mut app = demo::app_with_gpu(parsed.config, instance, ctx, canvas, move |scene| {
             open_address(&format!("?{}", demo::query_for_scene(&address, scene)));
         });
         if let Some(font) = font {
             app = app.with_font(font);
         }
-        if view_state != Some("off") {
-            let name = view_state.unwrap_or(scene);
+        if parsed.view_state.as_deref() != Some("off") {
+            let name = parsed.view_state.as_deref().unwrap_or(&parsed.scene);
             app = app.autosave_view_state_in_browser(format!("noa-gpui-demo.{name}"));
         }
         app.spawn().map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use demo::SceneKind;
+
+    use crate::query::{Refused, parse_query};
+
+    #[test]
+    fn view_state_accepts_dashed_form_and_bare_view_state_explains_its_value() {
+        let off = parse_query("?--view-state=off&scene=catalog").unwrap();
+        assert_eq!(off.config.scene, SceneKind::Catalog);
+        assert_eq!(off.view_state.as_deref(), Some("off"));
+
+        let named = parse_query("?view-state=desk&--scene=minios").unwrap();
+        assert_eq!(named.config.scene, SceneKind::MiniOs);
+        assert_eq!(named.scene, "minios");
+        assert_eq!(named.view_state.as_deref(), Some("desk"));
+
+        for query in ["?view-state", "?--view-state", "?view-state="] {
+            let refused = parse_query(query).err().expect(query);
+            assert_eq!(
+                refused,
+                Refused {
+                    parameter: "view-state".into(),
+                    value: String::new(),
+                    expected: "view-state is off or a name, such as desk".into(),
+                },
+                "{query}"
+            );
+            assert!(
+                !refused.expected.contains("the options are"),
+                "must not list view-state as an unknown option: {query}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_scene_and_extra_question_marks_are_parsed_consistently() {
+        let err = parse_query("??scene=nope").err().unwrap();
+        assert_eq!(
+            (err.parameter.as_str(), err.value.as_str()),
+            ("scene", "nope")
+        );
+
+        let err = parse_query("?scene=catalog&scene=nope").err().unwrap();
+        assert_eq!(
+            (err.parameter.as_str(), err.value.as_str()),
+            ("scene", "nope")
+        );
+
+        let ok = parse_query("?scene=ui&scene=catalog").unwrap();
+        assert_eq!(ok.config.scene, SceneKind::Catalog);
+        assert_eq!(ok.scene, "catalog");
     }
 }
