@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: The reading decision is fixed in `Reading::composed` through a word-wise kana check placed in `kana.rs`. The mark merging is done inside `normalize_width` by merging into the last output char, which covers both half-width and full-width bases, with no call-site special cases or duplicated logic. J2: There is no suppression and no tests were removed, but the diff adds a new public function `kana::is_reading` even though the task says to keep the public API as it is. The `normalize_width` doc comment, which describes the merging behavior, does not appear to have been updated for the new full-width-base merging. J3: Both regression tests sit in `tests/text.rs` next to the existing reading-capture test. The reading bug is exercised through Harness compose/type events and `TextField::reading()`, and the normalization bug through `kana::normalize_width`, including a keystroke-by-keystroke equivalence check.",
- "total": 9
-}

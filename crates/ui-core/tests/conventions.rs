@@ -591,6 +591,22 @@ fn styling_doc_lists_every_theme_role() {
     );
 }
 
+/// The agent hooks in `.claude/hooks/` (the approval boundary of AGENTS.md before an edit,
+/// and no finishing on unverified files) pass and catch their cases in their self-test.
+#[test]
+fn the_agent_hooks_catch_what_they_are_for() {
+    let out = std::process::Command::new("python3")
+        .arg(root().join(".claude/hooks/test_harness.py"))
+        .output()
+        .expect("python3 (3.11 or later) runs the agent hooks and their self-test");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 // The checks above must fail on the violations they are for.
 
 #[test]

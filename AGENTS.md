@@ -11,4 +11,3 @@
 - Code, tests, and targeted commands per feature: `docs/feature-map.md`
 - Current architecture, invariants, and Web/desktop bridges: `docs/architecture.md`
 - Noa Style CSS reference: `docs/styling.md`
-- Verification command: `./scripts/verify.sh` (`--full` adds wasm clippy, benches, commit check)

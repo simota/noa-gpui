@@ -7,7 +7,7 @@ noa-gpui（Rust 製の GPU UI フレームワーク）の日本語 LP。製品�
 
 ## デザインの見直し（2026-11-15）
 
-テンプレート的な要素を除き、Hero 直下に「フレーム予算の物差し」（60Hz の 1 フレーム 16.7 ms の上に、実測の 0.013 ms と 1.93 ms を同じ縮尺で描く）を置いた版に置き換えた。性能の濃色帯、課題の節、英字の小見出し、背景の格子、スクロールで現れる演出は削除した。置き換える前の 3 ファイルは `pre-deslop/` にある。置き換え後の検査は `screenshots/final/` と `lighthouse/` にある。続けて文面も書き直した（見出しを中身の名前に、重複と言い過ぎを削除）。文面を書き直す前の `index.html` は `pre-deslop-copy/` にある。
+テンプレート的な要素を除き、Hero 直下に「フレーム予算の物差し」（60Hz の 1 フレーム 16.7 ms の上に、実測の 0.013 ms と 1.93 ms を同じ縮尺で描く）を置いた版に置き換えた。性能の濃色帯、課題の節、英字の小見出し、背景の格子、スクロールで現れる演出は削除した。置き換える前の 3 ファイルと文面を書き直す前の `index.html` は git の履歴にある（`git show 59125b8:artifacts/lp/pre-deslop/index.html`、`…/pre-deslop-copy/index.html`）。置き換え後の検査は `screenshots/final/` と `lighthouse/` にある。続けて文面も書き直した（見出しを中身の名前に、重複と言い過ぎを削除）。
 
 ## 起動
 
@@ -53,7 +53,7 @@ python3 artifacts/lp/tools/interact.py http://127.0.0.1:8790/ OUT_DIR   # CTA・
 | `implementation-report.md` | 変更ファイル、CTA の遷移先、既存アプリへの影響 |
 | `pdca-report.md` | 4 サイクルの評価、改善、検証、独立レビュー |
 | `qa-report.md` | テスト結果、Lighthouse、未検証の項目 |
-| `screenshots/` | `initial/`、`iterations/cycle-1〜4/`、`final/` |
+| `screenshots/final/` | 最終版の撮影（途中のサイクルの画像は git の履歴にある） |
 | `lighthouse/` | Lighthouse の JSON（モバイル、デスクトップ） |
 | `tools/` | 画像の制作と検証のスクリプト |
 
