@@ -3,7 +3,7 @@
 A record of the audit that moved the rules in AGENTS.md into checks and then tested, blind, which of the remaining agent text improved an agent's work. This record is for people. Nothing links to it from AGENTS.md.
 
 - Units of text, their class and where each one went: [classification.md](classification.md)
-- Pre-registration, scripts, probes, transcripts, diffs and scores: [experiment/](experiment/)
+- Pre-registration, scripts, probes, transcripts, diffs and scores: `experiment/` at commit 72954d7 (`git show 72954d7:audit/agent-text-2026-12/experiment/prereg/prereg.md`). It was taken out of the tree later because its transcripts and diffs, copies of code, made up almost all of what a repository-wide `grep` returned for the symbols they mention.
 
 ## Outcome
 
@@ -88,4 +88,4 @@ Moved here so they are not lost. They are better filed as issues:
 
 ## Rerunning
 
-The scripts in `experiment/bin/` expect the layout they ran with: the audit directory at `/root/agent-audit`, snapshots in `/exec/snap/<cond>`, and a prebuilt target in `/exec/base-target`. `prereg/prereg.md` gives the order of steps, and the amendments give the exact changes.
+The scripts in `experiment/bin/` (at commit 72954d7) expect the layout they ran with: the audit directory at `/root/agent-audit`, snapshots in `/exec/snap/<cond>`, and a prebuilt target in `/exec/base-target`. `prereg/prereg.md` gives the order of steps, and the amendments give the exact changes.

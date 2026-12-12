@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 3,
- "J3": 3,
- "reasons": "J1: The reading check is moved into a new `kana::is_reading`, which `Reading::composed` now calls, so the reading decision lives in one place. `normalize_width` itself now merges a half-width mark into the last output character, whether that letter was half-width or already full-width, with no call-site special cases or duplicated logic. J2: The diff is limited to the two fixes and their tests, with no lint suppression and no removed tests; `normalize_width`'s doc comment was not edited, but the visible part does not contradict the new behavior. J3: Both regression tests are in `tests/text.rs`, the normalization one right after the existing kana helper test. The reading test goes through the Harness compose/type events and `TextField::reading()`, including the negative cases, and normalization is tested through `kana::normalize_width`, including a keystroke-by-keystroke equivalence check.",
- "total": 10
-}

@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: The reading fix is in the check that decides it, via an `is_reading` helper inside `Reading::composed` that reuses `kana::is_kana`. The width fix is inside `normalize_width` itself, which now merges a voicing mark into the previous output character, whether that character was half-width or already full-width. Neither fix adds call-site special cases or duplicated logic. J2: The changes are focused, with no lint suppression and no removed tests. However, the doc comments for `normalize_width` (whose context is visible in the hunk) and for reading capture are not updated to describe the new behavior (merging into an already full-width letter, and spaced readings), so they are likely stale. J3: Both bugs have regression tests in `tests/text.rs`, next to the existing reading-capture test. The reading test goes through the harness compose and type events and `TextField::reading()`, including the negative cases. The normalization test calls the public `kana::normalize_width`, including a per-keystroke equivalence check.",
- "total": 9
-}

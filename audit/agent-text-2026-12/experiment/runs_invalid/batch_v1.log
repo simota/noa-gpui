@@ -1,5 +1,0 @@
-fatal: bad revision 'start'
-fatal: ambiguous argument 'start': unknown revision or path not in the working tree.
-Use '--' to separate paths from revisions, like this:
-'git <command> [<revision>...] -- [<file>...]'
-done v1-01
