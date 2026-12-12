@@ -1,7 +1,7 @@
 //! Repository rules that used to be prose in AGENTS.md, checked over the source tree:
 //! no silenced lints or ignored tests, WebGL2 as the floor of the renderer, the end of a
 //! press on `Event::CaptureLost`, every public widget in the tests and the catalog, and
-//! paths and commands in docs/feature-map.md that exist.
+//! paths and commands in docs/feature-map.md that exist, and no run records in the tree.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -185,6 +185,60 @@ fn pointer_captures_end_on_capture_lost() {
             "{name} handles CaptureLost now: remove it from CAPTURE_LOST_TODO"
         );
     }
+}
+
+/// Every file in the repository outside build output and version control, by name.
+fn repository_files() -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if !matches!(
+                    name,
+                    "target" | ".git" | ".verify" | "node_modules" | "dist"
+                ) {
+                    stack.push(path);
+                }
+            } else if let Ok(relative) = path.strip_prefix(root()) {
+                out.push(relative.display().to_string().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Transcripts, logs and diffs: copies of code as it was at some other time.
+fn run_records(files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|name| {
+            [".jsonl", ".log", ".diff", ".patch"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+        })
+        .cloned()
+        .collect()
+}
+
+/// A repository-wide search returns these before the code, and they go stale with it
+/// (the December 2026 audit's transcripts were 99.9% of a `grep -rn` for a symbol they
+/// mention). Keep them in git history, or outside the repository.
+#[test]
+fn no_run_records_are_kept_in_the_tree() {
+    let found = run_records(&repository_files());
+    assert!(
+        found.is_empty(),
+        "transcripts, logs and diffs do not belong in the tree; delete them (a commit \
+         keeps them) or keep them outside the repository:\n{}",
+        found.join("\n")
+    );
 }
 
 /// The public widget types in `widgets/` (`pub struct X` with `impl Widget for X`).
@@ -634,6 +688,15 @@ fn the_checks_catch_what_they_are_for() {
             "fn event() { cx.capture_pointer(); } Event::CaptureLost => {}"
         ))
         .is_empty()
+    );
+    assert_eq!(
+        run_records(&[
+            "audit/run/transcript.jsonl".to_owned(),
+            "audit/run/submission.diff".to_owned(),
+            "crates/ui-core/src/tree.rs".to_owned(),
+            "docs/catalog.md".to_owned(),
+        ]),
+        ["audit/run/transcript.jsonl", "audit/run/submission.diff"]
     );
     let widgets = public_widgets(&source(
         "w.rs",

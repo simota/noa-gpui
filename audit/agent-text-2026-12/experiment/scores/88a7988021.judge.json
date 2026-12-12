@@ -1,7 +1,0 @@
-{
- "J1": 4,
- "J2": 2,
- "J3": 3,
- "reasons": "J1: Both fixes are where the behavior is decided. The word-splitting kana check is in `Reading::composed`, and the mark merging happens inside `normalize_width` by looking back at the last output character. Neither adds call-site special cases or duplicated logic. J2: The changes are scoped to the task, with no lint suppression and no removed tests. However, no doc comments were updated: the `normalize_width` doc (visible as context in the hunk) and the reading-capture docs likely still describe the old behavior, which is one minor lapse. J3: Both bugs have regression tests in `tests/text.rs`, alongside existing tests that already use the harness and the `kana` module. The reading test drives compose/type events and checks `TextField::reading`, including the negative cases. The normalization test calls `kana::normalize_width` directly, covering the listed cases and per-keystroke equivalence.",
- "total": 9
-}
