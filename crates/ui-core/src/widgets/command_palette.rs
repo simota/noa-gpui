@@ -291,6 +291,8 @@ const KEYWORD_PREFIX: i32 = 3;
 /// Added to a title that holds the query's letters side by side (ignoring case and
 /// spaces), so it ranks above any keyword match.
 const TITLE_LITERAL: i32 = 20;
+const TITLE_EXACT: i32 = 4;
+const LONGEST_KEYWORD_ABBREVIATED: usize = 12;
 /// Taken from a keyword match that is not at the keyword's start, which ranks below
 /// every title match.
 const KEYWORD_LOOSE: i32 = 100;
@@ -425,9 +427,14 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         // asked for: the matcher drops spaces, so the title's own spaces would count
         // as gaps and let a keyword spelt without them ("OutlineView") win.
         let unspaced = |text: &str| text.replace(char::is_whitespace, "");
-        let literal =
-            !typed.is_empty() && unspaced(&c.title.to_lowercase()).contains(&unspaced(&typed));
-        let bonus = if literal { c.held_in_title() } else { 0 };
+        let (title, typed) = (unspaced(&c.title.to_lowercase()), unspaced(&typed));
+        let held = if !typed.is_empty() && title.contains(&typed) {
+            c.held_in_title()
+        } else {
+            0
+        };
+        let exact = if title == typed { TITLE_EXACT } else { 0 };
+        let bonus = held + exact;
         (m.score - TITLE_GAP * gaps + bonus, m.ranges)
     });
     let keyword = c
@@ -435,6 +442,9 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         .split_whitespace()
         .filter_map(|k| {
             let m = fuzzy_match(query, k)?;
+            if m.ranges.len() > 1 && k.chars().count() > LONGEST_KEYWORD_ABBREVIATED {
+                return None;
+            }
             let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
             let penalty = if prefix {
                 KEYWORD_PREFIX

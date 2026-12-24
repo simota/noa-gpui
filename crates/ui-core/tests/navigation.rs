@@ -1857,3 +1857,51 @@ fn an_anchor_nav_without_anchors_lays_out_with_nothing_highlighted() {
     assert!(!AnchorNav::sync(&mut h.tree, nav), "nothing to highlight");
     h.key(Key::ArrowDown);
 }
+
+#[test]
+fn the_exact_title_comes_first() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Disclosure group"),
+        PaletteCommand::new("Disclosure"),
+        PaletteCommand::new("Tree map view"),
+        PaletteCommand::new("Tree map"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, order) in [
+        ("Disclosure", [1, 0]),
+        ("disclosure", [1, 0]),
+        ("treemap", [3, 2]),
+        (" tree map ", [3, 2]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), order, "{query:?}");
+    }
+    retype(&mut h, "Disclosure");
+    h.key(Key::Enter);
+    assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(1)]);
+}
+
+#[test]
+fn a_long_keyword_is_not_found_by_scattered_letters() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Path control").keywords("PathItemClicked"),
+        PaletteCommand::new("Shortcut recorder").keywords("keybinding"),
+        PaletteCommand::new("Theme"),
+        PaletteCommand::new("The Editor Menu"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("theme");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [2, 3],
+        "titles match letters apart"
+    );
+    retype(&mut h, "itemcl");
+    assert_eq!(palette(&h, id).matches(), [0], "side by side");
+    retype(&mut h, "kbd");
+    assert_eq!(palette(&h, id).matches(), [1], "short for a short keyword");
+}
