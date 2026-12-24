@@ -173,6 +173,29 @@ pub struct AccentWash {
     pub ink: Color,
 }
 
+type Blend = fn(Color, Color) -> Color;
+
+const BLENDS: [Blend; 2] = [over_linear, over];
+
+pub(crate) struct Grounds(Vec<(Blend, Color)>);
+
+impl Grounds {
+    pub(crate) fn under(&self, fill: Color) -> Self {
+        let filled = |&(over, ground): &(Blend, Color)| (over, over(fill, ground));
+        Self(self.0.iter().map(filled).collect())
+    }
+
+    fn opaque_ink(&self, ink: Color, toward: Color) -> Option<Color> {
+        let grounds: Vec<f32> = (self.0.iter())
+            .map(|&(_, ground)| luminance(ground))
+            .collect();
+        steps(ink.with_alpha(1.0), toward).find(|&ink| {
+            let ink = luminance(ink);
+            (grounds.iter()).all(|&ground| luminance_contrast(ink, ground) >= TEXT_CONTRAST)
+        })
+    }
+}
+
 pub const DEFAULT_ACCENT: Color = Color::hex(0x3b6cf6);
 
 pub const NOA_ACCENT: Color = Color::hex(0xe8a33d);
@@ -529,6 +552,19 @@ impl Theme {
     }
 
     pub(crate) fn wash(&self, color: Color, ink: Color, strength: f32) -> AccentWash {
+        (self.wash_on(&self.grounds(&[]), color, ink, strength)).unwrap_or(AccentWash {
+            fill: color.with_alpha(0.0),
+            ink: self.text.with_alpha(1.0),
+        })
+    }
+
+    pub(crate) fn wash_on(
+        &self,
+        grounds: &Grounds,
+        color: Color,
+        ink: Color,
+        strength: f32,
+    ) -> Option<AccentWash> {
         let strength = if strength.is_finite() {
             strength.clamp(0.0, 1.0)
         } else {
@@ -540,29 +576,17 @@ impl Theme {
             .chain([0.0])
             .map(|strength| color.with_alpha(color.a * strength))
             .find_map(|fill| {
-                let ink = self.opaque_ink_on(fill, ink)?;
+                let ink = grounds.under(fill).opaque_ink(ink, self.text)?;
                 Some(AccentWash { fill, ink })
             })
-            .unwrap_or(AccentWash {
-                fill: color.with_alpha(0.0),
-                ink: self.text.with_alpha(1.0),
-            })
     }
 
-    fn opaque_ink_on(&self, fill: Color, ink: Color) -> Option<Color> {
-        let grounds = self.grounds_under(fill).map(luminance);
-        steps(ink.with_alpha(1.0), self.text).find(|&ink| {
-            let ink = luminance(ink);
-            (grounds.iter()).all(|&ground| luminance_contrast(ink, ground) >= TEXT_CONTRAST)
-        })
-    }
-
-    fn grounds_under(&self, fill: Color) -> [Color; 6] {
-        let [linear, srgb] = [over_linear, over].map(|over: fn(Color, Color) -> Color| {
-            [Color::TRANSPARENT, self.surface, self.surface_alt]
-                .map(|surface| over(fill, over(surface, self.background)))
-        });
-        [linear[0], linear[1], linear[2], srgb[0], srgb[1], srgb[2]]
+    pub(crate) fn grounds(&self, rows: &[Color]) -> Grounds {
+        let surfaces = [Color::TRANSPARENT, self.surface, self.surface_alt];
+        let on_background = |over: Blend| {
+            (surfaces.iter().chain(rows)).map(move |&fill| (over, over(fill, self.background)))
+        };
+        Grounds(BLENDS.into_iter().flat_map(on_background).collect())
     }
 
     pub(crate) fn reading_ground(&self, fill: Color, strongest_tint: f32) -> Color {
@@ -572,8 +596,7 @@ impl Theme {
         steps(over_linear(fill, self.background), self.background)
             .find(|&ground| {
                 let ground = mix(ground, self.text, strongest_tint);
-                let blends: [fn(Color, Color) -> Color; 2] = [over_linear, over];
-                (blends.iter())
+                (BLENDS.iter())
                     .all(|over| contrast(over(self.muted, ground), ground) >= TEXT_CONTRAST)
             })
             .unwrap_or(self.background)
@@ -771,7 +794,6 @@ mod tests {
         Some(0xf0f0f0),
     ];
 
-    type Blend = fn(Color, Color) -> Color;
     const BLENDS: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
 
     fn near(color: Color, hex: u32, tolerance: u8) -> bool {

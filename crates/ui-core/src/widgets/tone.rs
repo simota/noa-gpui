@@ -1,6 +1,6 @@
 use noa_gpui_scene::Color;
 
-use crate::theme::{AccentWash, Appearance, Role, Theme, mix, on_fill};
+use crate::theme::{AccentWash, Appearance, Grounds, Role, Theme, mix, on_fill};
 use crate::widget::PaintCx;
 
 /// What a [`super::Badge`], [`super::Tag`] or [`super::NotificationBanner`] says about
@@ -65,10 +65,26 @@ impl Tone {
         cx.color(self.strong_ink_in(cx.theme(), strength))
     }
 
-    pub(crate) fn chosen_or_strong_ink(self, cx: &PaintCx, strength: f32) -> Color {
+    pub(crate) fn ink_on(self, cx: &PaintCx, grounds: &Grounds) -> Color {
+        self.wash_on(cx, grounds, 0.0).ink
+    }
+
+    pub(crate) fn wash_on(self, cx: &PaintCx, grounds: &Grounds, strength: f32) -> AccentWash {
         let theme = cx.theme();
-        let ink = self.chosen_status_color(theme);
-        cx.color(ink.unwrap_or_else(|| self.strong_ink_in(theme, strength)))
+        self.wash_with(theme, Some(grounds), self.tinted(theme), strength)
+            .drawn(cx)
+    }
+
+    pub(crate) fn chosen_or_strong_wash_on(
+        self,
+        cx: &PaintCx,
+        grounds: &Grounds,
+        strength: f32,
+    ) -> AccentWash {
+        let theme = cx.theme();
+        let wash = self.wash_with(theme, Some(grounds), self.strong(theme), strength);
+        let ink = self.chosen_status_color(theme).unwrap_or(wash.ink);
+        AccentWash { ink, ..wash }.drawn(cx)
     }
 
     fn chosen_status_color(self, theme: &Theme) -> Option<Color> {
@@ -83,24 +99,37 @@ impl Tone {
     }
 
     fn strong_ink_in(self, theme: &Theme, strength: f32) -> Color {
-        let ink = match self {
-            Tone::Neutral => theme.muted,
-            _ => self.tinted(theme),
-        };
-        self.wash_with(theme, ink, strength).ink
+        self.wash_with(theme, None, self.strong(theme), strength)
+            .ink
     }
 
     fn wash_in(self, theme: &Theme, strength: f32) -> AccentWash {
-        self.wash_with(theme, self.tinted(theme), strength)
+        self.wash_with(theme, None, self.tinted(theme), strength)
     }
 
-    fn wash_with(self, theme: &Theme, ink: Color, strength: f32) -> AccentWash {
+    fn wash_with(
+        self,
+        theme: &Theme,
+        grounds: Option<&Grounds>,
+        ink: Color,
+        strength: f32,
+    ) -> AccentWash {
         // Saturated colors stand out more against a dark background.
         let strength = match theme.appearance {
             Appearance::Dark => strength * 0.6,
             Appearance::Light => strength,
         };
-        theme.wash(self.base(theme), ink, strength)
+        let color = self.base(theme);
+        grounds
+            .and_then(|grounds| theme.wash_on(grounds, color, ink, strength))
+            .unwrap_or_else(|| theme.wash(color, ink, strength))
+    }
+
+    fn strong(self, theme: &Theme) -> Color {
+        match self {
+            Tone::Neutral => theme.muted,
+            _ => self.tinted(theme),
+        }
     }
 
     fn tinted(self, theme: &Theme) -> Color {
@@ -110,6 +139,15 @@ impl Tone {
             Tone::Accent => mix(self.base(theme), text, 0.15),
             Tone::Warning => mix(self.base(theme), text, 0.6),
             Tone::Success | Tone::Critical => mix(self.base(theme), text, 0.3),
+        }
+    }
+}
+
+impl AccentWash {
+    fn drawn(self, cx: &PaintCx) -> Self {
+        Self {
+            fill: cx.color(self.fill),
+            ink: cx.color(self.ink),
         }
     }
 }

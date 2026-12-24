@@ -27,7 +27,9 @@ use super::value_filter::{
 use super::{CachedText, Icon, MenuItem, Tone, Truncation, focus_ring, view_height};
 use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
-use crate::theme::{Corner, Paint, Role, TEXT_CONTRAST, contrast, mix, over, over_linear};
+use crate::theme::{
+    AccentWash, Corner, Grounds, Paint, Role, TEXT_CONTRAST, contrast, mix, over, over_linear,
+};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -4634,7 +4636,8 @@ impl TableView {
                 colors.selected_ink
             }
             CellLook::Text | CellLook::Buttons | CellLook::Loading => colors.ink,
-            CellLook::Colored(tone) => tone.ink(cx),
+            CellLook::Colored(tone) if spot.in_range => tone.ink_on(cx, &colors.range_grounds),
+            CellLook::Colored(tone) => tone.ink_on(cx, &colors.grounds),
             CellLook::Badge(tone) => {
                 let h = (size.height + 2.0).min(rh - 4.0);
                 let pill = Rect::new(x, y + (rh - h) / 2.0, width, h);
@@ -4648,16 +4651,15 @@ impl TableView {
                 let tag = Rect::new(x, y + (rh - h) / 2.0, width, h);
                 let radius = cx.theme().corner(Corner::Inner, 4.0, h);
                 let edge = tone.color(cx);
-                let fill = tone.wash(cx, 0.14);
-                let ink = if strong {
-                    tone.chosen_or_strong_ink(cx, 0.14)
+                let AccentWash { fill, ink } = if strong {
+                    tone.chosen_or_strong_wash_on(cx, &colors.grounds, 0.14)
                 } else {
-                    tone.ink_on_wash(cx, 0.14)
+                    tone.wash_on(cx, &colors.grounds, 0.14)
                 };
-                // On a selected row the wash would vanish into the selection: put the
-                // table's ground under it.
-                if selected {
-                    cx.rounded_rect(tag, radius, table_surface(cx), Border::default());
+                // On a selected row or cell the wash would vanish into the selection: put
+                // the table's ground under it.
+                if selected || spot.in_range {
+                    cx.rounded_rect(tag, radius, colors.plate, Border::default());
                 }
                 cx.rounded_rect(
                     tag,
@@ -4677,11 +4679,10 @@ impl TableView {
             CellLook::Button => {
                 let h = rh - 4.0;
                 let button = Rect::new(x, y + 2.0, width, h);
-                let surface = table_surface(cx);
                 let fill = if self.press == (Press::Button { row: id, column: c }) {
-                    super::pressed_tint(cx, surface)
+                    super::pressed_tint(cx, colors.plate)
                 } else {
-                    surface
+                    colors.plate
                 };
                 let outline = cx.color(Role::Outline);
                 cx.bezel(
@@ -4853,7 +4854,6 @@ impl TableView {
             ColumnAlign::Trailing => right - self.cell_pad - total,
         };
         cx.push_clip(cell);
-        let surface = table_surface(cx);
         let outline = cx.color(Role::Outline);
         let dim = cx.theme().disabled_opacity;
         let hover = self
@@ -4876,9 +4876,9 @@ impl TableView {
             let mut ink = if label.is_some() {
                 // On the bezel, which is the same on a selected row.
                 let fill = if pressed && button.enabled {
-                    super::pressed_tint(cx, surface)
+                    super::pressed_tint(cx, colors.plate)
                 } else {
-                    surface
+                    colors.plate
                 };
                 cx.bezel(
                     rect,
@@ -4889,7 +4889,7 @@ impl TableView {
                         color: outline,
                     },
                 );
-                button.tone.ink(cx)
+                button.tone.ink_on(cx, &cx.theme().grounds(&[fill]))
             } else {
                 let ink = if place.selected {
                     colors.selected_ink
@@ -5247,6 +5247,9 @@ struct CellColors {
     range_muted: noa_gpui_scene::Color,
     range: noa_gpui_scene::Color,
     focus: noa_gpui_scene::Color,
+    plate: Color,
+    grounds: Grounds,
+    range_grounds: Grounds,
 }
 
 impl Widget for TableView {
@@ -5584,12 +5587,14 @@ impl Widget for TableView {
             mix(background, ink, 0.1)
         };
         let muted = cx.color(Role::Muted);
+        let rows = [background, stripe, hover_fill];
         let range_muted = if range.is_some() {
-            let rows = [background, stripe, hover_fill];
             secondary_ink(cx, Role::Text, &rows, range_fill)
         } else {
             muted
         };
+        let plate = opaque_on_a_card(cx, surface);
+        let grounds = cx.theme().grounds(&[background, stripe, hover_fill, plate]);
         let colors = CellColors {
             rule: cx.color(Role::Outline),
             ink,
@@ -5603,6 +5608,9 @@ impl Widget for TableView {
             } else {
                 cx.color(Role::Muted)
             },
+            plate,
+            range_grounds: grounds.under(range_fill),
+            grounds,
         };
         let passes = [
             (
@@ -6486,11 +6494,15 @@ mod tests {
     use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Size};
     use noa_gpui_text::{FontOptions, TextStore};
 
-    use super::{TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableView, leading_number};
+    use super::{
+        CellButton, CellLook, TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableView,
+        leading_number,
+    };
+    use crate::event::PointerButton;
     use crate::theme::{
         Appearance, Design, Paint, Role, TEXT_CONTRAST, Theme, contrast, over, over_linear,
     };
-    use crate::widgets::Container;
+    use crate::widgets::{Container, Tone};
     use crate::{Event, Key, Modifiers, UiTree, WidgetId};
 
     type Blend = fn(Color, Color) -> Color;
@@ -6540,6 +6552,24 @@ mod tests {
             let row = Point::new(150.0, TABLE_HEADER + (HOVERED as f32 + 0.5) * TABLE_ROW);
             self.tree
                 .dispatch(Event::PointerMove { pos: row }, &mut self.text);
+        }
+
+        fn select_cells_down_to_the_hovered_row(&mut self) {
+            (self.tree).update::<TableView, _>(self.table, |t, cx| t.select_cell(cx, 1, 0));
+            self.tree.set_focus(Some(self.table));
+            let shift = Modifiers {
+                shift: true,
+                ..Default::default()
+            };
+            for _ in 1..HOVERED {
+                let down = Event::KeyDown {
+                    key: Key::ArrowDown,
+                    modifiers: shift,
+                };
+                self.tree.dispatch(down, &mut self.text);
+            }
+            let range = (self.tree.get::<TableView>(self.table).unwrap()).selected_cells();
+            assert_eq!(range.unwrap().rows, 1..HOVERED + 1);
         }
 
         fn holding(table: TableView) -> Self {
@@ -6645,21 +6675,7 @@ mod tests {
             .highlights_hovered_row(true);
         let mut card = TableInACard::holding(table);
         card.hover_a_row();
-        (card.tree).update::<TableView, _>(card.table, |t, cx| t.select_cell(cx, 1, 0));
-        card.tree.set_focus(Some(card.table));
-        let shift = Modifiers {
-            shift: true,
-            ..Default::default()
-        };
-        for _ in 1..HOVERED {
-            let down = Event::KeyDown {
-                key: Key::ArrowDown,
-                modifiers: shift,
-            };
-            card.tree.dispatch(down, &mut card.text);
-        }
-        let range = (card.tree.get::<TableView>(card.table).unwrap()).selected_cells();
-        assert_eq!(range.unwrap().rows, 1..HOVERED + 1);
+        card.select_cells_down_to_the_hovered_row();
         let mut failures = Vec::new();
         for (design, appearance) in (Design::ALL.iter())
             .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
@@ -6687,6 +6703,194 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    struct Looking {
+        look: CellLook,
+        tone: Tone,
+    }
+
+    impl TableData for Looking {
+        fn row_count(&self) -> usize {
+            Names.row_count()
+        }
+
+        fn cell(&self, row: usize, column: usize) -> Cow<'_, str> {
+            Names.cell(row, column)
+        }
+
+        fn cell_look(&self, _row: usize, _column: usize) -> CellLook {
+            self.look
+        }
+
+        fn cell_buttons(&self, row: usize, _column: usize) -> Vec<CellButton> {
+            vec![
+                CellButton::new("open")
+                    .label(format!("Name {row}"))
+                    .tone(self.tone),
+            ]
+        }
+    }
+
+    const TONES: [Tone; 5] = [
+        Tone::Neutral,
+        Tone::Accent,
+        Tone::Success,
+        Tone::Warning,
+        Tone::Critical,
+    ];
+
+    #[test]
+    fn every_look_of_a_cell_reads_on_every_row_of_a_table_in_a_card() {
+        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+        let mut failures = Vec::new();
+        for tone in TONES {
+            let looks = [
+                CellLook::Colored(tone),
+                CellLook::OutlinedBadge(tone),
+                CellLook::StrongOutlinedBadge(tone),
+                CellLook::Buttons,
+            ];
+            for (look, cells) in looks.iter().flat_map(|&l| [false, true].map(|c| (l, c))) {
+                let columns = vec![TableColumn::new("Title", 200.0)];
+                let table = TableView::new(columns, Looking { look, tone })
+                    .height(200.0)
+                    .cell_selection(cells)
+                    .highlights_hovered_row(true);
+                let mut card = TableInACard::holding(table);
+                card.hover_a_row();
+                if cells {
+                    card.select_cells_down_to_the_hovered_row();
+                } else {
+                    (card.tree).update::<TableView, _>(card.table, |t, cx| {
+                        t.select_rows(cx, [SELECTED]);
+                    });
+                }
+                for (design, appearance) in (Design::ALL.iter())
+                    .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
+                {
+                    card.tree.set_theme(Theme::new(design, appearance));
+                    for focus in [None, Some(card.table)] {
+                        card.tree.set_focus(focus);
+                        card.prepare();
+                        for (blend, over) in blends {
+                            let texts = card.texts(over);
+                            let names = texts.iter().filter(|(text, ..)| text.starts_with("Name"));
+                            assert_eq!(names.count(), Names.row_count());
+                            for (text, _, ink, ground) in texts {
+                                let ratio = contrast(ink, ground);
+                                if ratio < TEXT_CONTRAST {
+                                    failures.push(format!(
+                                        "{design:?} {appearance:?} {look:?} {tone:?} cells \
+                                         {cells} focused {}: {text:?} in {blend}: {ratio:.2}",
+                                        focus.is_some(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_button_s_label_reads_while_it_is_pressed() {
+        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+        let pressed = format!("Name {HOVERED}");
+        let mut failures = Vec::new();
+        for tone in TONES {
+            let look = CellLook::Buttons;
+            let columns = vec![TableColumn::new("Title", 200.0)];
+            let table = TableView::new(columns, Looking { look, tone }).height(200.0);
+            let mut card = TableInACard::holding(table);
+            for (design, appearance) in (Design::ALL.iter())
+                .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
+            {
+                card.tree.set_theme(Theme::new(design, appearance));
+                card.prepare();
+                let label = |card: &TableInACard, blend| {
+                    (card.texts(blend).into_iter())
+                        .find(|(text, ..)| *text == pressed)
+                        .unwrap()
+                };
+                let (_, pos, _, resting) = label(&card, over);
+                let button = PointerButton::Primary;
+                (card.tree).dispatch(Event::PointerDown { pos, button }, &mut card.text);
+                card.prepare();
+                assert_ne!(label(&card, over).3, resting, "{design:?} {appearance:?}");
+                for (blend, over) in blends {
+                    let (_, _, ink, ground) = label(&card, over);
+                    let ratio = contrast(ink, ground);
+                    if ratio < TEXT_CONTRAST {
+                        failures.push(format!(
+                            "{design:?} {appearance:?} {tone:?} in {blend}: {ratio:.2}"
+                        ));
+                    }
+                }
+                (card.tree).dispatch(Event::PointerUp { pos, button }, &mut card.text);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    fn badge_paints(commands: &[DrawCommand]) -> Vec<(Color, Color, Color)> {
+        let framed = commands.iter().enumerate().filter_map(|(i, c)| match c {
+            DrawCommand::Quad { color, border, .. } if border.width == 1.0 => {
+                Some((i, *color, border.color))
+            }
+            _ => None,
+        });
+        framed
+            .filter_map(|(i, fill, frame)| {
+                let ink = commands[i..].iter().find_map(|c| match c {
+                    DrawCommand::Text { color, .. } => Some(*color),
+                    _ => None,
+                })?;
+                Some((fill, frame, ink))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_badge_keeps_its_colors_when_its_cell_or_row_is_selected() {
+        let own = Color::hex(0x00a000);
+        for (design, appearance) in (Design::ALL.iter())
+            .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
+        {
+            for cells in [false, true] {
+                for tone in TONES {
+                    let look = CellLook::StrongOutlinedBadge(tone);
+                    let columns = vec![TableColumn::new("Title", 200.0)];
+                    let table = TableView::new(columns, Looking { look, tone })
+                        .height(200.0)
+                        .bordered(false)
+                        .cell_selection(cells);
+                    let mut card = TableInACard::holding(table);
+                    let theme = Theme::new(design, appearance).with_status_colors(own, own, own);
+                    card.tree.set_theme(theme);
+                    card.prepare();
+                    let before = badge_paints(card.tree.display_list().commands());
+                    assert_eq!(before.len(), Names.row_count());
+                    let chosen = !matches!(tone, Tone::Neutral | Tone::Accent);
+                    assert!(before.iter().all(|&(fill, frame, ink)| {
+                        fill.a > 0.05 && frame == ink && (ink == own) == chosen
+                    }));
+                    (card.tree).update::<TableView, _>(card.table, |t, cx| {
+                        if cells {
+                            t.select_cell(cx, SELECTED, 0);
+                        } else {
+                            t.select_rows(cx, [SELECTED]);
+                        }
+                    });
+                    card.tree.set_focus(Some(card.table));
+                    card.prepare();
+                    let after = badge_paints(card.tree.display_list().commands());
+                    assert_eq!(before, after, "{design:?} {appearance:?} {tone:?}");
+                }
+            }
+        }
     }
 
     #[test]
