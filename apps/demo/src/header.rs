@@ -1,13 +1,15 @@
 use noa_gpui_core::style::{
-    AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, length, percent,
+    AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
-use noa_gpui_core::widgets::{Container, Label, MenuItem};
+use noa_gpui_core::widgets::{Container, Label, MenuItem, Truncation};
 use noa_gpui_core::{
     Cursor, Event, EventCx, Key, MeasureCx, MeasureInput, PaintCx, Placement, PointerButton, Role,
-    Style, UiTree, Widget, WidgetId, accesskit,
+    Style, StylePatch, UiTree, Widget, WidgetId, accesskit,
 };
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
+
+use crate::bench::RUN_SHORTCUT;
 
 // Fixed colors: the header is dark in either appearance.
 pub const HEADER_BG: Color = Color::hex(0x1e2230);
@@ -17,6 +19,14 @@ pub const HEADER_FOCUS: Color = Color::hex(0x9db8ff);
 pub const HEADER_HEIGHT: f32 = 44.0;
 pub const HEADER_BUTTON: f32 = 32.0;
 pub const HEADER_PAD: f32 = 10.0;
+const HEADER_LEFT: f32 = 16.0;
+const HEADER_RIGHT: f32 = 16.0;
+const HEADER_GAP: f32 = 12.0;
+const COMPACT_HEADER_GAP: f32 = 8.0;
+const TOOLS_GAP: f32 = 8.0;
+const CHOSEN_FILL: Color = Color::hex(0xe8ebf4);
+const HOVERED_FILL: Color = Color::hex(0x2f3547);
+const PRESSED_FILL: Color = Color::hex(0x3a4157);
 const CHEVRON: f32 = 8.0;
 
 pub fn insert_bar_above_divider(tree: &mut UiTree, root: WidgetId, left: f32) -> WidgetId {
@@ -26,12 +36,12 @@ pub fn insert_bar_above_divider(tree: &mut UiTree, root: WidgetId, left: f32) ->
             flex_direction: FlexDirection::Row,
             align_items: AlignItems::CENTER,
             gap: LayoutSize {
-                width: length(12.0),
+                width: length(HEADER_GAP),
                 height: length(0.0),
             },
             padding: LayoutRect {
                 left: length(left),
-                right: length(16.0),
+                right: length(HEADER_RIGHT),
                 top: length(0.0),
                 bottom: length(0.0),
             },
@@ -75,6 +85,52 @@ pub fn status_spacer() -> Container {
         flex_grow: 1.0,
         ..Default::default()
     })
+}
+
+pub struct Header {
+    pub bar: WidgetId,
+    pub tools: WidgetId,
+    pub status: WidgetId,
+    switcher: Switcher,
+}
+
+impl Header {
+    pub fn insert(tree: &mut UiTree, root: WidgetId, current: DemoScene) -> Self {
+        let bar = insert_bar_above_divider(tree, root, HEADER_LEFT);
+        tree.insert(Some(bar), brand_title());
+        let switcher = Switcher::insert(tree, bar, current);
+        let tools = tree.insert(
+            Some(bar),
+            Container::new(Style {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::CENTER,
+                gap: LayoutSize {
+                    width: length(TOOLS_GAP),
+                    height: length(0.0),
+                },
+                min_size: LayoutSize {
+                    width: length(0.0),
+                    height: auto(),
+                },
+                ..Default::default()
+            }),
+        );
+        tree.insert(Some(bar), status_spacer());
+        let status = tree.insert(Some(bar), renderer_status().truncation(Truncation::Tail));
+        Self {
+            bar,
+            tools,
+            status,
+            switcher,
+        }
+    }
+
+    pub fn set_compact(&self, tree: &mut UiTree, compact: bool) {
+        self.switcher.set_compact(tree, compact);
+        let mut gaps = StylePatch::EMPTY;
+        gaps.column_gap = compact.then_some(COMPACT_HEADER_GAP);
+        tree.set_inline_style(self.bar, gaps);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +229,12 @@ enum Part {
     Menu,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SwitchColors {
+    fill: Color,
+    text: Color,
+}
+
 struct SwitchButton {
     part: Part,
     current: DemoScene,
@@ -194,6 +256,19 @@ impl SwitchButton {
 
     fn shows_current(&self) -> bool {
         self.part == Part::Menu || self.part == Part::Tab(self.current)
+    }
+
+    fn colors(&self, hovered: bool) -> SwitchColors {
+        let (fill, text) = if self.shows_current() {
+            (CHOSEN_FILL, HEADER_BG)
+        } else if self.pressed {
+            (PRESSED_FILL, Color::WHITE)
+        } else if hovered {
+            (HOVERED_FILL, ON_HEADER)
+        } else {
+            (Color::TRANSPARENT, ON_HEADER)
+        };
+        SwitchColors { fill, text }
     }
 
     fn name(&self) -> &'static str {
@@ -264,27 +339,8 @@ impl Widget for SwitchButton {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
-        let white = Color::WHITE;
-        let current = self.shows_current();
-        let fill = if self.pressed || self.open {
-            0.22
-        } else if cx.is_hovered() {
-            0.15
-        } else if current {
-            0.09
-        } else {
-            0.0
-        };
-        let box_marking_the_shown_demo = Border {
-            width: if current { 1.0 } else { 0.0 },
-            color: white.with_alpha(if self.part == Part::Menu { 0.18 } else { 0.45 }),
-        };
-        cx.rounded_rect(
-            bounds,
-            8.0,
-            white.with_alpha(fill),
-            box_marking_the_shown_demo,
-        );
+        let SwitchColors { fill, text } = self.colors(cx.is_hovered());
+        cx.rounded_rect(bounds, 8.0, fill, Border::default());
         if let Some((id, size)) = self.label {
             cx.text(
                 Rect::new(
@@ -294,7 +350,7 @@ impl Widget for SwitchButton {
                     size.height,
                 ),
                 id,
-                if current { white } else { ON_HEADER },
+                text,
             );
         }
         if self.part == Part::Menu {
@@ -307,7 +363,7 @@ impl Widget for SwitchButton {
                 ),
                 Direction::Down,
                 1.6,
-                ON_HEADER,
+                text,
             );
         }
         if cx.is_focused() {
@@ -356,6 +412,9 @@ impl Widget for SwitchButton {
                     cx.set_handled();
                 }
             }
+            Event::KeyDown { key, modifiers }
+                if self.current == DemoScene::Benchmark
+                    && RUN_SHORTCUT.matches(*key, *modifiers) => {}
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
@@ -418,6 +477,188 @@ impl Widget for SwitchButton {
     fn removed(&mut self, text: &mut TextStore) {
         if let Some((id, _)) = self.label.take() {
             text.remove(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noa_gpui_core::Modifiers;
+    use noa_gpui_core::theme::{MARK_CONTRAST, TEXT_CONTRAST, contrast, over};
+    use noa_gpui_text::FontOptions;
+
+    fn laid_out(current: DemoScene, width: f32, compact: bool) -> (UiTree, Header, TextStore) {
+        let mut tree = UiTree::new();
+        let as_wide_as_the_window = Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: percent(1.0),
+                height: percent(1.0),
+            },
+            ..Default::default()
+        };
+        let root = tree.insert(None, Container::new(as_wide_as_the_window));
+        let header = Header::insert(&mut tree, root, current);
+        header.set_compact(&mut tree, compact);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        tree.prepare(Size::new(width, 640.0), &mut text);
+        (tree, header, text)
+    }
+
+    #[test]
+    fn the_chosen_demo_is_a_filled_selection_that_reads() {
+        let button = |part, pressed| SwitchButton {
+            pressed,
+            ..SwitchButton::new(part, DemoScene::Benchmark)
+        };
+        let chosen = Part::Tab(DemoScene::Benchmark);
+        let other = Part::Tab(DemoScene::Catalog);
+        let ink = Color::hex(0xd5dbea);
+        for (state, part, pressed, hovered, fill, text) in [
+            (
+                "chosen",
+                chosen,
+                false,
+                false,
+                Color::hex(0xe8ebf4),
+                HEADER_BG,
+            ),
+            (
+                "menu",
+                Part::Menu,
+                false,
+                false,
+                Color::hex(0xe8ebf4),
+                HEADER_BG,
+            ),
+            ("other", other, false, false, Color::TRANSPARENT, ink),
+            ("hovered", other, false, true, Color::hex(0x2f3547), ink),
+            (
+                "pressed",
+                other,
+                true,
+                true,
+                Color::hex(0x3a4157),
+                Color::WHITE,
+            ),
+        ] {
+            let colors = button(part, pressed).colors(hovered);
+            assert_eq!(colors, SwitchColors { fill, text }, "{state}");
+            let ground = over(colors.fill, HEADER_BG);
+            let reads = contrast(colors.text, ground);
+            assert!(reads >= TEXT_CONTRAST, "{state}: {reads:.2}");
+        }
+        let stands_out = contrast(button(chosen, false).colors(false).fill, HEADER_BG);
+        assert!(stands_out >= MARK_CONTRAST, "{stands_out:.2}");
+    }
+
+    #[test]
+    fn the_brand_and_the_demo_buttons_are_at_the_same_place_in_every_demo() {
+        let places = DemoScene::ALL.map(|demo| {
+            let (tree, header, _text) = laid_out(demo, 1280.0, false);
+            let [brand, tabs, menu, tools, _spacer, status] = tree.children(header.bar) else {
+                panic!("brand, demo buttons, demo menu, tools, spacer and status");
+            };
+            assert_eq!((*tools, *status), (header.tools, header.status));
+            assert!(tree.is_hidden(*menu));
+            let bar = tree.window_rect(header.bar).unwrap();
+            assert_eq!((bar.y, bar.height), (0.0, HEADER_HEIGHT));
+            let brand = tree.window_rect(*brand).unwrap();
+            assert_eq!(brand.x, HEADER_LEFT);
+            (brand, tree.window_rect(*tabs).unwrap().x)
+        });
+        assert_eq!(places[0], places[1]);
+        assert_eq!(places[0], places[2]);
+    }
+
+    #[test]
+    fn a_long_renderer_name_ends_in_an_ellipsis_inside_the_bar() {
+        let name = "WebGL2 (ANGLE Metal Renderer: Apple M3 Max) · 5 widgets";
+        for width in [600.0, 680.0, 760.0] {
+            for demo in DemoScene::ALL {
+                let (mut tree, header, mut text) = laid_out(demo, width, false);
+                let [brand, tabs, ..] = *tree.children(header.bar) else {
+                    panic!("brand and demo buttons");
+                };
+                let mut unshrunk = vec![brand, tabs];
+                unshrunk.extend(tree.children(tabs));
+                let places = |tree: &UiTree| -> Vec<Rect> {
+                    (unshrunk.iter())
+                        .map(|&id| tree.window_rect(id).unwrap())
+                        .collect()
+                };
+                let without_a_status = places(&tree);
+                tree.update::<Label, _>(header.status, |l, cx| l.set_text(cx, name));
+                tree.prepare(Size::new(width, 640.0), &mut text);
+                assert_eq!(places(&tree), without_a_status, "{demo:?} at {width}");
+
+                let status = tree.window_rect(header.status).unwrap();
+                let buttons = tree.window_rect(tabs).unwrap();
+                assert!(
+                    buttons.right() + HEADER_GAP <= status.x
+                        && status.right() <= width - HEADER_RIGHT,
+                    "{demo:?} at {width}: {buttons:?} {status:?}"
+                );
+                let shown = tree.get::<Label>(header.status).unwrap().shown_text();
+                let start = shown.strip_suffix('…').expect(shown);
+                assert!(
+                    start.starts_with("WebGL2") && name.starts_with(start),
+                    "{demo:?} at {width}: {shown}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn return_with_or_without_command_works_the_switcher_outside_the_benchmark() {
+        let command = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        for current in [DemoScene::Catalog, DemoScene::MiniOs] {
+            for modifiers in [Modifiers::default(), command] {
+                let case = format!("{current:?}, {modifiers:?}");
+                let key = Key::Enter;
+
+                let (mut tree, header, mut text) = laid_out(current, 1280.0, false);
+                let benchmark = tree.children(header.switcher.tabs)[0];
+                tree.set_focus(Some(benchmark));
+                tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                let chosen: Vec<DemoChosen> = (tree.take_messages().iter())
+                    .filter_map(|message| message.downcast_ref().copied())
+                    .collect();
+                assert_eq!(chosen, [DemoChosen(DemoScene::Benchmark)], "{case}");
+
+                let (mut tree, header, mut text) = laid_out(current, 320.0, true);
+                tree.set_focus(Some(header.switcher.menu));
+                tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                assert_eq!(tree.overlays().count(), 1, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_compact_header_has_room_for_two_tools_at_320_points() {
+        for demo in DemoScene::ALL {
+            let (mut tree, header, mut text) = laid_out(demo, 320.0, true);
+            tree.set_hidden(header.status, true);
+            for width in [HEADER_BUTTON, HEADER_BUTTON + 4.0] {
+                let tool = Container::row().width(width).height(HEADER_BUTTON);
+                tree.insert(Some(header.tools), tool);
+            }
+            tree.prepare(Size::new(320.0, 640.0), &mut text);
+            let menu = tree.window_rect(header.switcher.menu).unwrap();
+            let tools: Vec<Rect> = (tree.children(header.tools).iter())
+                .map(|&tool| tree.window_rect(tool).unwrap())
+                .collect();
+            assert!(menu.right() <= tools[0].x, "{demo:?}: {menu:?} {tools:?}");
+            assert_eq!(tools[1].x - tools[0].right(), TOOLS_GAP, "{demo:?}");
+            assert_eq!(tools[1].width, HEADER_BUTTON + 4.0, "{demo:?}");
+            assert!(tools[1].right() <= 304.0, "{demo:?}: {tools:?}");
         }
     }
 }
