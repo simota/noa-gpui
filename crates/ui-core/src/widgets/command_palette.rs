@@ -442,13 +442,13 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         // as gaps and let a keyword spelt without them ("OutlineView") win.
         let unspaced = |text: &str| text.replace(char::is_whitespace, "");
         let (title, typed) = (unspaced(&c.title.to_lowercase()), unspaced(&typed));
-        let held = if !typed.is_empty() && title.contains(&typed) {
-            c.held_in_title()
-        } else {
+        let bonus = if typed.is_empty() || !title.contains(&typed) {
             0
+        } else if title == typed {
+            c.held_in_title() + TITLE_EXACT
+        } else {
+            c.held_in_title()
         };
-        let exact = if title == typed { TITLE_EXACT } else { 0 };
-        let bonus = held + exact;
         (m.score - TITLE_GAP * gaps + bonus, m.ranges)
     });
     let keyword = c

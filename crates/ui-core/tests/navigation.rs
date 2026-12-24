@@ -1795,6 +1795,33 @@ fn commands_chosen_lately_come_first_until_something_is_typed() {
 }
 
 #[test]
+fn a_command_without_a_title_does_not_pass_the_one_chosen_lately() {
+    let mut recent = RecentCommands::new(1);
+    recent.note("Open");
+    for title in ["", " "] {
+        for typed in ["", " "] {
+            let commands = vec![
+                PaletteCommand::new("Open"),
+                PaletteCommand::new(title).detail("Other"),
+            ];
+            let mut h = Harness::new();
+            let id = CommandPalette::new(commands)
+                .recent(&recent)
+                .open(&mut h.tree);
+            h.prepare();
+            h.type_text(typed);
+            assert_eq!(
+                palette(&h, id).matches(),
+                [0, 1],
+                "title {title:?}, typed {typed:?}"
+            );
+            h.key(Key::Enter);
+            assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(0)]);
+        }
+    }
+}
+
+#[test]
 fn a_command_chosen_lately_is_told_apart_from_one_with_the_same_title() {
     let commands = || {
         vec![
