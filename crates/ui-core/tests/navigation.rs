@@ -1906,6 +1906,27 @@ fn a_long_keyword_is_not_found_by_scattered_letters() {
     assert_eq!(palette(&h, id).matches(), [1], "short for a short keyword");
 }
 
+#[test]
+fn a_long_keyword_is_found_by_any_letters_it_holds_side_by_side() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Path control").keywords("PathItemClicked"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("ic", true),
+        ("ick", true),
+        ("item cl", true),
+        ("ed", true),
+        ("theme", false),
+        ("pic", false),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches().len(), found as usize, "{query}");
+    }
+}
+
 const LONG_TITLE: &str = "Empty state and status bar";
 const LONGER_TITLE: &str = "Empty state, status bar, toolbar and every other bar of a window";
 

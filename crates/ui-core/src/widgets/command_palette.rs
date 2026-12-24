@@ -168,6 +168,16 @@ pub struct FuzzyMatch {
 /// consecutive runs, and lower for skipped characters. An empty pattern matches
 /// everything with a score of 0.
 pub fn fuzzy_match(pattern: &str, text: &str) -> Option<FuzzyMatch> {
+    best_match(pattern, text, Letters::Apart)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Letters {
+    Apart,
+    SideBySide,
+}
+
+fn best_match(pattern: &str, text: &str, letters: Letters) -> Option<FuzzyMatch> {
     // One character for each one, as for `text` below: some letters have a lowercase
     // of several characters, which would never line up with the text's.
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -219,6 +229,9 @@ pub fn fuzzy_match(pattern: &str, text: &str) -> Option<FuzzyMatch> {
         if at.len() < pattern.len() {
             // Later starts cannot find more.
             break;
+        }
+        if letters == Letters::SideBySide && at.windows(2).any(|w| w[0] + 1 != w[1]) {
+            continue;
         }
         let mut score = 0;
         for (k, &i) in at.iter().enumerate() {
@@ -441,10 +454,12 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         .keywords
         .split_whitespace()
         .filter_map(|k| {
-            let m = fuzzy_match(query, k)?;
-            if m.ranges.len() > 1 && k.chars().count() > LONGEST_KEYWORD_ABBREVIATED {
-                return None;
-            }
+            let letters = if k.chars().count() > LONGEST_KEYWORD_ABBREVIATED {
+                Letters::SideBySide
+            } else {
+                Letters::Apart
+            };
+            let m = best_match(query, k, letters)?;
             let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
             let penalty = if prefix {
                 KEYWORD_PREFIX
