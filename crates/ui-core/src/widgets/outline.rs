@@ -10,11 +10,11 @@ use super::rows::{
     EdgeScroll, Selection, SelectionMode, TextCache, TextQuery, pinned_group, reveal_rect, step,
 };
 use super::scroller::Scroller;
-use super::table::{RowActivated, selection_fill, stripe};
+use super::table::{RowActivated, selection_fill_over, stripe_over, table_surface};
 use super::{Icon, MenuItem, Tone, focus_ring};
 use crate::event::{Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
-use crate::theme::{self, Corner, Paint, Role, mix};
+use crate::theme::{self, Corner, Grounds, Paint, Role, mix};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -1513,7 +1513,14 @@ impl OutlineView {
     }
 
     /// Row `pos` with its top at widget `y`.
-    fn paint_row(&mut self, cx: &mut PaintCx, pos: usize, y: f32, look: &RowLook) {
+    fn paint_row(
+        &mut self,
+        cx: &mut PaintCx,
+        pos: usize,
+        y: f32,
+        look: &RowLook,
+        badge_grounds: &Grounds,
+    ) {
         let RowLook {
             sidebar,
             surface,
@@ -1639,11 +1646,8 @@ impl OutlineView {
                                     selected_ink,
                                 )
                             } else {
-                                (
-                                    tone.wash(cx, 0.14),
-                                    color.with_alpha(color.a * 0.6),
-                                    tone.ink_on_wash(cx, 0.14),
-                                )
+                                let wash = tone.wash_on(cx, badge_grounds, 0.14);
+                                (wash.fill, color.with_alpha(color.a * 0.6), wash.ink)
                             };
                             let radius = cx.corner(Corner::Inner, 4.0, pill.height);
                             let border = Border {
@@ -1821,13 +1825,18 @@ impl Widget for OutlineView {
         self.renamer.begin_paint(cx.text_store());
         let sidebar = self.style == OutlineStyle::Sidebar;
         let bounds = cx.bounds();
-        let surface = cx.color(Role::Surface);
+        let own_ground = self.boxed && !sidebar;
+        let surface = if own_ground {
+            table_surface(cx)
+        } else {
+            cx.color(Role::Surface)
+        };
         let ground = if sidebar {
             let fill = cx.color(Role::SurfaceAlt);
             cx.fill_rect(bounds, fill);
             fill
         } else {
-            if self.boxed {
+            if own_ground {
                 let outline = cx.color(Role::Outline);
                 cx.rounded_rect(
                     bounds,
@@ -1845,8 +1854,9 @@ impl Widget for OutlineView {
         let rh = self.row_height;
         let off = self.scroller.offset.y;
         let focused = cx.is_focused();
-        let (selected_fill, selected_ink) = selection_fill(cx, focused);
-        let stripe = stripe(cx);
+        let (selected_fill, selected_ink) = selection_fill_over(cx, surface, focused);
+        let stripe = stripe_over(cx, table_surface(cx));
+        let badge_grounds = cx.theme().grounds(&[ground, stripe]);
         let look = RowLook {
             sidebar,
             surface,
@@ -1872,12 +1882,12 @@ impl Widget for OutlineView {
         self.badges.begin();
         for pos in range {
             let y = v.y + pos as f32 * rh - off;
-            self.paint_row(cx, pos, y, &look);
+            self.paint_row(cx, pos, y, &look, &badge_grounds);
         }
         if let Some((pos, y)) = self.floating_heading() {
             let fill = cx.color(Role::SurfaceAlt);
             cx.fill_rect(Rect::new(v.x, y, v.width, rh), fill);
-            self.paint_row(cx, pos, y, &look);
+            self.paint_row(cx, pos, y, &look, &badge_grounds);
         }
         self.titles.end(cx.text_store());
         self.badges.end(cx.text_store());
@@ -2141,8 +2151,39 @@ mod tests {
     use noa_gpui_scene::DrawCommand;
     use noa_gpui_text::FontOptions;
 
+    use super::super::tone::drawn::{CARD, PAGE, Stage, TONES, every_theme};
     use super::*;
     use crate::tree::UiTree;
+
+    #[test]
+    fn titles_and_toned_badges_read_on_plain_and_striped_rows() {
+        type Styled = fn(OutlineView) -> OutlineView;
+        let looks: [(&str, Styled, &[Role]); 4] = [
+            ("boxed on the page", |view| view, PAGE),
+            ("boxed in a card", |view| view, CARD),
+            ("borderless", OutlineView::borderless, PAGE),
+            ("sidebar", OutlineView::sidebar, PAGE),
+        ];
+        let mut failures = Vec::new();
+        for tone in TONES {
+            for (look, styled, grounds) in looks {
+                let item = |title: &str, badge: &str| {
+                    OutlineItem::new(title).badge(badge).badge_tone(tone)
+                };
+                let items = [item("one", "1"), item("two", "2")];
+                let section = OutlineItem::new("Section").expanded(true).children(items);
+                let view = OutlineView::new(vec![section]).alternating(true);
+                let mut stage = Stage::on(grounds, styled(view));
+                for theme in every_theme() {
+                    stage.tree.set_theme(theme);
+                    stage.prepare();
+                    let unreadable = stage.hard_to_read_among(&["one", "1", "two", "2"]);
+                    failures.extend(unreadable.iter().map(|t| format!("{look} {tone:?} {t}")));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     fn badge_text_colors(view: OutlineView, badges: &[&str]) -> Vec<Color> {
         let mut tree = UiTree::new();

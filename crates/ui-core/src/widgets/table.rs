@@ -5153,7 +5153,7 @@ pub(crate) fn selection_fill(cx: &PaintCx, focused: bool) -> (noa_gpui_scene::Co
     selection_fill_over(cx, cx.color(Role::Surface), focused)
 }
 
-fn selection_fill_over(cx: &PaintCx, surface: Color, focused: bool) -> (Color, Role) {
+pub(super) fn selection_fill_over(cx: &PaintCx, surface: Color, focused: bool) -> (Color, Role) {
     if focused {
         (cx.color(Role::Accent), Role::OnAccent)
     } else {
@@ -5161,11 +5161,7 @@ fn selection_fill_over(cx: &PaintCx, surface: Color, focused: bool) -> (Color, R
     }
 }
 
-pub(crate) fn stripe(cx: &PaintCx) -> noa_gpui_scene::Color {
-    stripe_over(cx, cx.color(Role::Surface))
-}
-
-fn stripe_over(cx: &PaintCx, surface: Color) -> Color {
+pub(super) fn stripe_over(cx: &PaintCx, surface: Color) -> Color {
     mix(surface, cx.color(Role::Text), 0.035)
 }
 
@@ -5183,7 +5179,7 @@ fn table_fill(cx: &PaintCx, fill: Paint) -> Color {
     }
 }
 
-fn table_surface(cx: &PaintCx) -> Color {
+pub(super) fn table_surface(cx: &PaintCx) -> Color {
     table_fill(cx, Role::Surface.into())
 }
 
