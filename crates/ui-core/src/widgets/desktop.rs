@@ -748,6 +748,7 @@ pub struct Desktop {
     dock_rects: Vec<Rect>,
     dock_label: Option<String>,
     dock_label_text: CachedText,
+    empty_dock_hidden: bool,
     pressed: Option<usize>,
     preview: Option<Rect>,
 }
@@ -764,6 +765,7 @@ impl Desktop {
             dock_rects: Vec::new(),
             dock_label: None,
             dock_label_text: CachedText::default(),
+            empty_dock_hidden: false,
             pressed: None,
             preview: None,
         }
@@ -780,6 +782,17 @@ impl Desktop {
 
     pub fn dock_label(&self) -> Option<&str> {
         self.dock_label.as_deref()
+    }
+
+    pub fn set_empty_dock_hidden(&mut self, cx: &mut UpdateCx, hidden: bool) {
+        if hidden != self.empty_dock_hidden {
+            self.empty_dock_hidden = hidden;
+            cx.request_paint();
+        }
+    }
+
+    fn shows_dock(&self) -> bool {
+        !(self.empty_dock_hidden && self.dock.is_empty())
     }
 
     /// In dock order.
@@ -845,6 +858,10 @@ impl Widget for Desktop {
                 },
             );
         }
+        self.dock_rects.clear();
+        if !self.shows_dock() {
+            return;
+        }
         let top = bounds.height - DESKTOP_DOCK;
         let bar = cx.color(Role::Surface);
         cx.fill_rect(Rect::new(0.0, top, bounds.width, DESKTOP_DOCK), bar);
@@ -852,7 +869,6 @@ impl Widget for Desktop {
         cx.fill_rect(Rect::new(0.0, top, bounds.width, 1.0), line);
         self.dock_texts
             .resize_with(self.dock.len(), CachedText::default);
-        self.dock_rects.clear();
         let mut x = 8.0;
         if let Some(label) = &self.dock_label {
             let size =
@@ -944,7 +960,7 @@ impl Widget for Desktop {
     }
 
     fn claims_pointer(&self, local: Point, size: Size) -> bool {
-        local.y >= size.height - DESKTOP_DOCK
+        self.shows_dock() && local.y >= size.height - DESKTOP_DOCK
     }
 
     fn clips_children(&self) -> bool {

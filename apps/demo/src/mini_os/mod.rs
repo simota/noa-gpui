@@ -1,35 +1,55 @@
 use noa_gpui_core::style::{
-    AlignItems, Display, FlexDirection, GridTemplateComponent, JustifyContent, Position,
+    AlignItems, Display, FlexDirection, FlexWrap, GridTemplateComponent, JustifyContent, Position,
     Rect as LayoutRect, Size as LayoutSize, auto, fr, length, minmax, percent,
 };
+use noa_gpui_core::styling::Length;
 use noa_gpui_core::widgets::{
-    Alert, Badge, Button, ButtonClicked, ButtonStyle, Container, ControlSize, DESKTOP_DOCK,
-    Desktop, InnerWindow, Label, MenuBar, MenuBarChosen, MenuBarMenu, MenuItem, OutlineItem,
-    OutlineView, Pressable, RadioGroup, RowSelectionChanged, ScrollView, SearchField, SegmentMode,
-    SegmentedControl, SelectionChanged, SelectionMode, Separator, TableColumn, TableView, TextArea,
+    Alert, Badge, Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container,
+    ControlSize, DESKTOP_DOCK, Desktop, InnerWindow, Label, Menu, MenuBar, MenuBarChosen,
+    MenuBarMenu, MenuItem, OUTLINE_RAIL_WIDTH, OutlineItem, OutlineView, Pressable, RadioGroup,
+    RowActivated, RowSelectionChanged, ScrollView, SearchField, SegmentMode, SegmentedControl,
+    SelectionChanged, SelectionMode, Separator, SvgIcon, TableColumn, TableView, TextArea,
     TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR, WindowEvent,
     WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
-    Appearance, Design, Event, Key, Message, OverlayDismissed, Placement, Role, Shortcut, Style,
-    Theme, UiTree, WidgetId, WindowCorner,
+    Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
+    Style, StylePatch, Theme, UiTree, Widget, WidgetId, WindowCorner,
 };
-use noa_gpui_scene::{Color, Point, Rect, Size};
+use noa_gpui_scene::{Color, Point, Rect, Size, VectorIcon};
 use noa_gpui_text::TextStore;
 
 use crate::bench::Meter;
-use crate::header::DemoScene;
+use crate::header::{DemoChosen, DemoScene, Header};
 use noa_gpui_platform::{FrameReport, Screen};
 
 mod notifications;
 mod switcher;
+mod viewer;
 
 use notifications::NotificationCenter;
 #[cfg(test)]
 use switcher::SwitcherView;
 use switcher::{SwitchStep, Switcher, SwitcherPicked};
+use viewer::{Picture, VIEWER_SIZE, insert_viewer};
 
 const APPS: [&str; 4] = ["Finder", "Notes", "Calculator", "Settings"];
+
+const FINDER_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18V6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>"#;
+const NOTES_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>"#;
+const CALCULATOR_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>"#;
+const SETTINGS_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg>"#;
+const BELL_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>"#;
+
+const DESKTOP_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>"#;
+const DOCUMENTS_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>"#;
+const DOWNLOADS_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></svg>"#;
+const APPLICATIONS_GLYPH: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>"#;
+
+const DOCK_TILE: f32 = 32.0;
+const DOCK_TILE_RADIUS: f32 = 8.0;
+const DOCK_GLYPH: f32 = 18.0;
+const DOCK_BUTTON_MIN_WIDTH: f32 = 60.0;
 
 /// A file in the Finder: name, kind, size, date modified.
 type File = (&'static str, &'static str, &'static str, &'static str);
@@ -71,6 +91,26 @@ const FOLDERS: [(&str, &[File]); 4] = [
     ),
 ];
 
+const TO_DO_LIST: &str =
+    "todo.txt\nTry the search in the Finder\nOpen a picture\nDelete a note and undo it";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    App(&'static str),
+    Text(&'static str),
+    Picture(Picture),
+    Nothing,
+}
+
+fn opens(name: &'static str, kind: &str) -> Opens {
+    match (name, kind) {
+        (app, "Application") => Opens::App(app),
+        ("Notes", "Folder") => Opens::App("Notes"),
+        ("todo.txt", _) => Opens::Text(TO_DO_LIST),
+        _ => Picture::in_file(name).map_or(Opens::Nothing, Opens::Picture),
+    }
+}
+
 /// The folder the Finder opens on: Documents.
 const START_FOLDER: usize = 1;
 
@@ -105,6 +145,14 @@ const TOO_LARGE: &str = "Result too large";
 
 /// Below this width the dock splits into a launcher row and a status + notifications row.
 const NARROW: f32 = 640.0;
+const COMPACT_HEADER_BELOW: f32 = 600.0;
+const FIRST_WINDOWS_SIDE_BY_SIDE_FROM: f32 = 1040.0;
+const FIRST_WINDOWS_GAP: f32 = 12.0;
+const DATE_COLUMN: usize = 3;
+const FINDER_WIDTH_FOR_EVERY_COLUMN: f32 = 624.0;
+const FINDER_WIDTH_FOR_THE_HINT: f32 = 400.0;
+const FINDER_WIDTH_FOR_FOLDER_NAMES: f32 = 300.0;
+const FINDER_SIDEBAR_WIDTH: f32 = 150.0;
 /// Space kept between a window fitted to the desktop and the desktop's edges.
 const FIT_MARGIN: f32 = 8.0;
 const FOCUS_MENU_BAR: Shortcut = Shortcut {
@@ -340,12 +388,15 @@ struct Deleted {
 enum App {
     Finder {
         sidebar: WidgetId,
+        open: WidgetId,
         search: WidgetId,
         table: WidgetId,
         /// Says why the table is empty.
         empty: WidgetId,
+        how_to_open: WidgetId,
         /// The folder the table lists, as in [`FOLDERS`].
         folder: usize,
+        folders_as_icons: bool,
     },
     Notes(NotesWindow),
     Calculator {
@@ -359,17 +410,23 @@ enum App {
         /// "Default", then [`ACCENTS`].
         accents: Vec<WidgetId>,
         default_swatch: WidgetId,
+        contrast: WidgetId,
+        motion: WidgetId,
+    },
+    Viewer {
+        picture: Picture,
     },
 }
 
 impl App {
-    /// As in [`APPS`].
+    /// As in [`APPS`], and the Viewer, which only a file opens.
     fn name(&self) -> &'static str {
         match self {
             App::Finder { .. } => "Finder",
             App::Notes(_) => "Notes",
             App::Calculator { .. } => "Calculator",
             App::Settings { .. } => "Settings",
+            App::Viewer { .. } => "Viewer",
         }
     }
 
@@ -377,18 +434,22 @@ impl App {
         match self {
             App::Finder {
                 sidebar,
+                open,
                 search,
                 table,
                 ..
-            } => [*sidebar, *search, *table].contains(&id),
+            } => [*sidebar, *open, *search, *table].contains(&id),
             App::Notes(w) => [w.list, w.area, w.search, w.new, w.delete].contains(&id),
             App::Calculator { keys, .. } => keys.contains(&id),
             App::Settings {
                 designs,
                 appearance,
                 accents,
+                contrast,
+                motion,
                 ..
-            } => *designs == id || *appearance == id || accents.contains(&id),
+            } => [*designs, *appearance, *contrast, *motion].contains(&id) || accents.contains(&id),
+            App::Viewer { .. } => false,
         }
     }
 }
@@ -422,6 +483,7 @@ struct DockChrome {
 pub struct MiniOs {
     tree: UiTree,
     manager: WindowManager,
+    header: Header,
     menu_bar: WidgetId,
     menus: Vec<MenuBarMenu>,
     dock: DockChrome,
@@ -576,6 +638,88 @@ fn dock_bell_slot_style(narrow: bool) -> Style {
     }
 }
 
+struct DockButton {
+    button: WidgetId,
+    tile: WidgetId,
+}
+
+fn dock_button(
+    tree: &mut UiTree,
+    slot: WidgetId,
+    name: &str,
+    tooltip: String,
+    glyph: SvgIcon,
+    tile: impl Into<Paint>,
+) -> DockButton {
+    let button = tree.insert(
+        Some(slot),
+        Pressable::new(Style {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::CENTER,
+            gap: LayoutSize {
+                width: length(0.0),
+                height: length(2.0),
+            },
+            padding: LayoutRect {
+                left: length(2.0),
+                right: length(2.0),
+                top: length(0.0),
+                bottom: length(0.0),
+            },
+            min_size: LayoutSize {
+                width: length(DOCK_BUTTON_MIN_WIDTH),
+                height: auto(),
+            },
+            ..Default::default()
+        })
+        .radius(DOCK_TILE_RADIUS)
+        .label(name)
+        .tooltip(tooltip),
+    );
+    let tile = tree.insert(
+        Some(button),
+        Container::new(Style {
+            justify_content: JustifyContent::CENTER,
+            size: LayoutSize {
+                width: length(DOCK_TILE),
+                height: length(DOCK_TILE),
+            },
+            flex_shrink: 0.0,
+            ..row(0.0)
+        })
+        .background(tile)
+        .radius(DOCK_TILE_RADIUS),
+    );
+    tree.insert(Some(tile), glyph);
+    tree.insert(Some(button), Label::new(name).font_size(11.0));
+    DockButton { button, tile }
+}
+
+fn dock_glyph(svg: &str) -> SvgIcon {
+    let icon = VectorIcon::from_svg(svg).expect("the dock's glyphs are valid SVG");
+    SvgIcon::new(icon, DOCK_GLYPH)
+}
+
+fn app_glyph(app: &str) -> &'static str {
+    match app {
+        "Finder" => FINDER_GLYPH,
+        "Notes" => NOTES_GLYPH,
+        "Calculator" => CALCULATOR_GLYPH,
+        _ => SETTINGS_GLYPH,
+    }
+}
+
+fn color_of(app: &str) -> Color {
+    Color::hex(match app {
+        "Finder" => 0x2f7de1,
+        "Notes" => 0xe0a526,
+        "Calculator" => 0xe8762d,
+        "Settings" => 0x7a7f8c,
+        "Viewer" => 0x2f8f83,
+        _ => 0x5b6170,
+    })
+}
+
 /// Takes the space its parent has left along the parent's direction.
 fn grow() -> Style {
     Style {
@@ -645,6 +789,30 @@ fn fit(frame: Rect, area: Size) -> Rect {
     Rect::new(x, y, width, height)
 }
 
+struct FirstWindows {
+    finder: Rect,
+    notes: Rect,
+}
+
+impl FirstWindows {
+    fn side_by_side(area: Size) -> Option<Self> {
+        if area.width < FIRST_WINDOWS_SIDE_BY_SIDE_FROM {
+            return None;
+        }
+        let gap = FIRST_WINDOWS_GAP;
+        let content = area.width - 3.0 * gap;
+        let finder = (content * 0.51).round().clamp(520.0, 880.0);
+        let notes = (content - finder).round().clamp(470.0, 760.0);
+        let height = (area.height * 0.62).round().clamp(300.0, 640.0);
+        let left = ((area.width - finder - gap - notes) / 2.0).round();
+        let top = ((area.height - height) * 0.4).round().max(gap);
+        Some(Self {
+            finder: Rect::new(left, top, finder, height),
+            notes: Rect::new(left + finder + gap, top, notes, height),
+        })
+    }
+}
+
 /// A note's title: its first line that is not blank.
 fn note_title(text: &str) -> String {
     text.lines()
@@ -675,6 +843,56 @@ fn files(folder: usize) -> Vec<Vec<String>> {
             ]
         })
         .collect()
+}
+
+fn folder_glyph(folder: &str) -> &'static str {
+    match folder {
+        "Desktop" => DESKTOP_GLYPH,
+        "Documents" => DOCUMENTS_GLYPH,
+        "Downloads" => DOWNLOADS_GLYPH,
+        _ => APPLICATIONS_GLYPH,
+    }
+}
+
+fn sidebar_items(as_icons: bool) -> Vec<OutlineItem> {
+    let folder = |name: &str| {
+        let item = OutlineItem::new(name);
+        if as_icons {
+            let glyph = VectorIcon::from_svg(folder_glyph(name));
+            item.icon(glyph.expect("the folders' glyphs are valid SVG"))
+        } else {
+            item
+        }
+    };
+    vec![OutlineItem::new("Favorites").children(FOLDERS.iter().map(|(name, _)| folder(name)))]
+}
+
+fn file_table(columns: Vec<TableColumn>, folder: usize) -> TableView {
+    TableView::new(columns, files(folder))
+        .column_chooser(true)
+        .fill_height()
+}
+
+fn list_folder_without_the_last_click(
+    tree: &mut UiTree,
+    text: &mut TextStore,
+    table: WidgetId,
+    folder: usize,
+) {
+    tree.update::<TableView, _>(table, |t, cx| {
+        let search = t.filter_text().to_owned();
+        t.removed(text);
+        *t = file_table(t.columns().to_vec(), folder);
+        t.set_filter_text(cx, &search);
+        cx.request_layout();
+    });
+}
+
+fn selected_row_to_open(tree: &UiTree, table: WidgetId) -> Option<usize> {
+    let view = tree.get::<TableView>(table)?;
+    let selected = |row: &usize| view.is_selected(*row);
+    let first = || view.displayed_rows().iter().copied().find(selected);
+    view.lead_row().filter(selected).or_else(first)
 }
 
 fn welcome_body(glyphs: bool) -> &'static str {
@@ -768,6 +986,8 @@ impl MiniOs {
             open: 0,
             minimized: 0,
         };
+        let header = Header::insert(&mut tree, root, DemoScene::MiniOs);
+        tree.set_hidden(header.tools, true);
         let menus = menus(chrome, tree.shortcut_glyphs(), false);
         let menu_bar = tree.insert(Some(root), MenuBar::new(menus.clone()));
         tree.set_accessible_label(menu_bar, "App menus");
@@ -784,6 +1004,9 @@ impl MiniOs {
                 ..Default::default()
             },
         );
+        tree.update::<Desktop, _>(manager.desktop(), |d, cx| {
+            d.set_empty_dock_hidden(cx, true);
+        });
         tree.insert(Some(root), Separator::horizontal());
         let bar = tree.insert(
             Some(root),
@@ -807,11 +1030,13 @@ impl MiniOs {
                         ..Default::default()
                     }),
                 );
-                let button = tree.insert(
-                    Some(slot),
-                    Button::new(*app)
-                        .style(ButtonStyle::RoundedRect)
-                        .tooltip(format!("Open {app}")),
+                let DockButton { button, .. } = dock_button(
+                    &mut tree,
+                    slot,
+                    app,
+                    format!("Open {app}"),
+                    dock_glyph(app_glyph(app)).color(Color::WHITE),
+                    color_of(app),
                 );
                 let dot = tree.insert(
                     Some(slot),
@@ -840,18 +1065,19 @@ impl MiniOs {
             Label::new("").font_size(11.0).color(Role::Muted),
         );
         let right_sep = tree.insert(Some(utility_group), Separator::vertical());
-        // The unread count sits on the button's corner, as on an app icon.
         let bell_slot = tree.insert(
             Some(utility_group),
             Container::new(dock_bell_slot_style(false)),
         );
-        let bell = tree.insert(
-            Some(bell_slot),
-            Button::new("Notifications")
-                .style(ButtonStyle::RoundedRect)
-                .tooltip("Notification Center"),
+        let DockButton { button: bell, tile } = dock_button(
+            &mut tree,
+            bell_slot,
+            "Notifications",
+            "Notification Center".into(),
+            dock_glyph(BELL_GLYPH),
+            Role::SurfaceAlt,
         );
-        let badge = tree.insert(Some(bell_slot), Badge::count(0).attached());
+        let badge = tree.insert(Some(tile), Badge::count(0).attached());
         let dock = DockChrome {
             bar,
             launcher_group,
@@ -868,6 +1094,7 @@ impl MiniOs {
             demo_switch: None,
             tree,
             manager,
+            header,
             menu_bar,
             menus,
             dock,
@@ -924,11 +1151,7 @@ impl MiniOs {
             return;
         }
         let desktop = self.desktop_rect();
-        let avoid: Vec<Rect> = self
-            .notifications
-            .desktop_rect(desktop)
-            .into_iter()
-            .collect();
+        let avoid = self.kept_clear_of_windows();
         let mut initial_frame = None;
         let mut at = |tree: &UiTree, manager: &WindowManager, w: f32, h: f32| {
             let size = Size::new(w, h);
@@ -971,14 +1194,11 @@ impl MiniOs {
                 );
                 let sidebar = tree.insert(
                     Some(body),
-                    OutlineView::new(vec![
-                        OutlineItem::new("Favorites")
-                            .children(FOLDERS.iter().map(|(name, _)| OutlineItem::new(*name))),
-                    ])
-                    .sidebar()
-                    .selection_mode(SelectionMode::Single)
-                    .width(150.0)
-                    .fill_height(),
+                    OutlineView::new(sidebar_items(false))
+                        .sidebar()
+                        .selection_mode(SelectionMode::Single)
+                        .width(FINDER_SIDEBAR_WIDTH)
+                        .fill_height(),
                 );
                 tree.set_accessible_label(sidebar, "Sidebar");
                 // Item 0 is the "Favorites" group; the folders follow.
@@ -996,9 +1216,28 @@ impl MiniOs {
                         ..column(6.0, 6.0)
                     }),
                 );
+                let toolbar = tree.insert(
+                    Some(content),
+                    Container::new(Style {
+                        justify_content: JustifyContent::END,
+                        size: LayoutSize {
+                            width: percent(1.0),
+                            height: auto(),
+                        },
+                        flex_shrink: 0.0,
+                        flex_wrap: FlexWrap::Wrap,
+                        gap: LayoutSize::length(6.0),
+                        ..row(6.0)
+                    }),
+                );
+                let open = tree.insert(Some(toolbar), Button::new("Open"));
                 let search =
-                    tree.insert(Some(content), SearchField::new("Search this folder", 180.0));
+                    tree.insert(Some(toolbar), SearchField::new("Search this folder", 180.0));
                 tree.set_accessible_label(search, "Search files");
+                let mut shrinks_with_its_window = StylePatch::EMPTY;
+                shrinks_with_its_window.flex_shrink = Some(1.0);
+                shrinks_with_its_window.min_width = Some(Length::Px(0.0));
+                tree.set_inline_style(search, shrinks_with_its_window);
                 let frame = tree.insert(
                     Some(content),
                     Container::new(Style {
@@ -1013,29 +1252,48 @@ impl MiniOs {
                 );
                 let table = tree.insert(
                     Some(frame),
-                    TableView::new(
+                    file_table(
                         vec![
-                            TableColumn::new("Name", 170.0).hideable(false),
+                            TableColumn::new("Name", 170.0).hideable(false).flex(1.0),
                             TableColumn::new("Kind", 110.0),
                             TableColumn::new("Size", 70.0),
                             // Shown from the header's menu (right-click a title).
                             TableColumn::new("Date Modified", 110.0).hidden(true),
                         ],
-                        files(START_FOLDER),
-                    )
-                    .column_chooser(true)
-                    .fill_height(),
+                        START_FOLDER,
+                    ),
                 );
                 tree.set_accessible_label(table, "Files");
                 let empty = empty_state(tree, frame, 34.0);
+                let how_to_open = tree.insert(
+                    Some(content),
+                    Container::new(Style {
+                        size: LayoutSize {
+                            width: percent(1.0),
+                            height: auto(),
+                        },
+                        flex_shrink: 0.0,
+                        ..Default::default()
+                    }),
+                );
+                tree.insert(
+                    Some(how_to_open),
+                    Label::new("Double-click a file, or press Return, to open it.")
+                        .font_size(12.0)
+                        .color(Role::Muted)
+                        .wrap(true),
+                );
                 (
                     window,
                     App::Finder {
                         sidebar,
+                        open,
                         search,
                         table,
                         empty,
+                        how_to_open,
                         folder: START_FOLDER,
+                        folders_as_icons: false,
                     },
                 )
             }
@@ -1205,7 +1463,7 @@ impl MiniOs {
                 )
             }
             _ => {
-                let frame = at(tree, &self.manager, 360.0, 352.0);
+                let frame = at(tree, &self.manager, 360.0, 420.0);
                 let window = self.manager.open(tree, "Settings", frame);
                 // Every choice stays reachable in a window made smaller than its content.
                 let scroll = tree.insert(Some(window), ScrollView::new(scrolling()));
@@ -1338,6 +1596,15 @@ impl MiniOs {
                     RadioGroup::new(Design::ALL.map(Design::name)).control_size(ControlSize::Small),
                 );
                 tree.set_accessible_label(designs, "Style");
+
+                tree.insert(Some(body), Separator::horizontal());
+
+                let [contrast, motion] = ["Increase contrast", "Reduce motion"].map(|label| {
+                    tree.insert(
+                        Some(body),
+                        Checkbox::new(label).control_size(ControlSize::Small),
+                    )
+                });
                 (
                     window,
                     App::Settings {
@@ -1345,6 +1612,8 @@ impl MiniOs {
                         appearance,
                         accents,
                         default_swatch: default_swatch.expect("Default accent exists"),
+                        contrast,
+                        motion,
                     },
                 )
             }
@@ -1380,6 +1649,65 @@ impl MiniOs {
         self.update_status();
     }
 
+    fn open_file(&mut self, table: WidgetId, file: &File) {
+        let &(name, kind, size, _) = file;
+        match opens(name, kind) {
+            Opens::App(app) => self.open_app(app),
+            Opens::Text(text) => self.open_text(text),
+            Opens::Picture(picture) => {
+                self.open_picture(picture, name, format!("{kind} · {size}"));
+            }
+            Opens::Nothing => {
+                self.tree.set_focus(Some(table));
+                let alert = Alert::new(format!("No app here opens “{name}”"))
+                    .informative_text(
+                        "Mini OS opens applications, folders, plain text and pictures. Try \
+                         todo.txt or Screenshot 1.png on the Desktop.",
+                    )
+                    .button("OK")
+                    .cancel_button(0);
+                self.about = Some(alert.open(&mut self.tree));
+            }
+        }
+    }
+
+    fn open_text(&mut self, text: &str) {
+        let title = note_title(text);
+        let row = (self.notes.iter())
+            .position(|note| note_title(note) == title)
+            .unwrap_or_else(|| {
+                self.notes.push(text.to_owned());
+                self.notes.len() - 1
+            });
+        self.open_app("Notes");
+        let window = self.manager.active().expect("Notes is in front");
+        self.show_note(window, row);
+    }
+
+    fn open_picture(&mut self, picture: Picture, file_name: &str, kind_and_size: String) {
+        let shown = self.apps.iter().find_map(|(window, app)| match app {
+            App::Viewer { picture: shown } if *shown == picture => Some(*window),
+            _ => None,
+        });
+        if let Some(window) = shown {
+            self.manager.activate(&mut self.tree, window);
+            return;
+        }
+        let avoid = self.kept_clear_of_windows();
+        let frame = self.manager.place_frame(&self.tree, VIEWER_SIZE, &avoid);
+        let window = self.manager.open(&mut self.tree, file_name, Some(frame));
+        insert_viewer(&mut self.tree, window, picture, file_name, kind_and_size);
+        self.apps.push((window, App::Viewer { picture }));
+        self.update_status();
+    }
+
+    fn kept_clear_of_windows(&self) -> Vec<Rect> {
+        self.notifications
+            .desktop_rect(self.desktop_rect())
+            .into_iter()
+            .collect()
+    }
+
     /// The desktop's rectangle in window coordinates.
     fn desktop_rect(&self) -> Rect {
         self.tree
@@ -1404,14 +1732,8 @@ impl MiniOs {
     }
 
     fn app_color(apps: &[(WidgetId, App)], window: WidgetId) -> Color {
-        let kind = apps.iter().find(|(w, _)| *w == window).map(|(_, a)| a);
-        Color::hex(match kind {
-            Some(App::Finder { .. }) => 0x2f7de1,
-            Some(App::Notes(_)) => 0xe0a526,
-            Some(App::Calculator { .. }) => 0xe8762d,
-            Some(App::Settings { .. }) => 0x7a7f8c,
-            None => 0x5b6170,
-        })
+        let app = apps.iter().find(|(w, _)| *w == window);
+        color_of(app.map_or("", |(_, a)| a.name()))
     }
 
     fn chrome_state(&self) -> Chrome {
@@ -1489,6 +1811,8 @@ impl MiniOs {
                 appearance,
                 accents,
                 default_swatch,
+                contrast,
+                motion,
             } = app
             else {
                 continue;
@@ -1502,6 +1826,14 @@ impl MiniOs {
             self.tree.update::<Container, _>(*default_swatch, |c, cx| {
                 c.set_background(cx, Some(own.into()));
             });
+            for (checkbox, on) in [
+                (*contrast, theme.increased_contrast),
+                (*motion, self.tree.reduces_motion()),
+            ] {
+                let state = if on { CheckState::On } else { CheckState::Off };
+                self.tree
+                    .update::<Checkbox, _>(checkbox, |c, cx| c.set_state(cx, state));
+            }
             let colors =
                 std::iter::once(own).chain(ACCENTS.iter().map(|&(_, hex)| Color::hex(hex)));
             for (&swatch, accent) in accents.iter().zip(colors) {
@@ -1619,6 +1951,10 @@ impl MiniOs {
         id == self.bell || self.launcher.contains(&id)
     }
 
+    fn in_header(&self, id: WidgetId) -> bool {
+        self.tree.ancestors(id).any(|a| a == self.header.bar)
+    }
+
     /// The menu bar, then the dock, then the front window, and around again.
     fn focus_next_area(&mut self) {
         let focused = self.tree.focused();
@@ -1639,8 +1975,10 @@ impl MiniOs {
     /// While the About alert, an open menu or the notification panel is up, every key
     /// goes to it.
     fn keyboard(&mut self, event: &Event) -> bool {
-        let menu_open =
-            (self.tree.get::<MenuBar>(self.menu_bar)).is_some_and(|m| m.open_menu().is_some());
+        if self.open_the_selected_file_on_return(event) {
+            return true;
+        }
+        let menu_open = (self.tree.focused()).is_some_and(|f| self.tree.get::<Menu>(f).is_some());
         if self.about.is_some() || menu_open || self.notifications.is_open() {
             return false;
         }
@@ -1659,15 +1997,37 @@ impl MiniOs {
                 return true;
             }
             if Shortcut::key(Key::Escape).matches(key, modifiers) {
-                let focused = self.tree.focused();
-                let outside =
-                    focused == Some(self.menu_bar) || focused.is_some_and(|f| self.in_dock(f));
+                let outside = (self.tree.focused())
+                    .is_some_and(|f| f == self.menu_bar || self.in_dock(f) || self.in_header(f));
                 if outside && self.focus_window() {
                     return true;
                 }
             }
         }
         self.calculator_keys(event)
+    }
+
+    fn open_the_selected_file_on_return(&mut self, event: &Event) -> bool {
+        if !matches!(
+            event,
+            Event::KeyDown {
+                key: Key::Enter,
+                ..
+            }
+        ) {
+            return false;
+        }
+        let focused = self.tree.focused();
+        let Some((table, folder)) = self.apps.iter().find_map(|(_, app)| match app {
+            App::Finder { table, folder, .. } if Some(*table) == focused => Some((*table, *folder)),
+            _ => None,
+        }) else {
+            return false;
+        };
+        if let Some(row) = selected_row_to_open(&self.tree, table) {
+            self.open_file(table, &FOLDERS[folder].1[row]);
+        }
+        true
     }
 
     /// Digits, operators, Return (=), Backspace (⌫) and Escape (C) work the Calculator
@@ -1718,7 +2078,7 @@ impl MiniOs {
         true
     }
 
-    fn app_message(&mut self, message: &Message) {
+    fn app_message(&mut self, message: &Message, text: &mut TextStore) {
         let source = message.source;
         let clicked = message.downcast_ref::<ButtonClicked>().is_some();
         let Some(index) = self.apps.iter().position(|(_, a)| a.owns(source)) else {
@@ -1727,13 +2087,32 @@ impl MiniOs {
         let window = self.apps[index].0;
         let tree = &mut self.tree;
         match &mut self.apps[index].1 {
-            App::Finder { search, table, .. } => {
+            App::Finder {
+                open,
+                search,
+                table,
+                folder,
+                ..
+            } => {
+                let (table, folder) = (*table, *folder);
                 if source == *search
                     && let Some(TextChanged(query)) = message.downcast_ref()
                 {
-                    tree.update::<TableView, _>(*table, |t, cx| t.set_filter_text(cx, query));
+                    tree.update::<TableView, _>(table, |t, cx| t.set_filter_text(cx, query));
                 }
-                self.sync_finders();
+                let row = if clicked && source == *open {
+                    selected_row_to_open(tree, table)
+                } else {
+                    let files = tree.get::<TableView>(table);
+                    message
+                        .downcast_ref()
+                        .map(|&RowActivated(row)| row)
+                        .filter(|&row| files.is_some_and(|t| t.is_selected(row)))
+                };
+                self.sync_finders(text);
+                if let Some(row) = row {
+                    self.open_file(table, &FOLDERS[folder].1[row]);
+                }
             }
             App::Notes(notes) => {
                 let notes = notes.clone();
@@ -1782,6 +2161,8 @@ impl MiniOs {
                 designs,
                 appearance,
                 accents,
+                contrast,
+                motion,
                 ..
             } => {
                 let theme = tree.theme().clone();
@@ -1804,6 +2185,14 @@ impl MiniOs {
                         None => Theme::new(theme.design, theme.appearance).accent,
                     };
                     tree.set_theme(theme.with_accent(color));
+                    changed = true;
+                } else if let Some(&CheckboxChanged(state)) = message.downcast_ref() {
+                    let on = state == CheckState::On;
+                    if source == *contrast {
+                        tree.set_theme(theme.with_increased_contrast(on));
+                    } else if source == *motion {
+                        tree.set_reduce_motion(on);
+                    }
                     changed = true;
                 }
                 if changed {
@@ -1925,7 +2314,6 @@ impl MiniOs {
 
     /// Puts the deleted note back where it was, shown in the window it was deleted from,
     /// or with that window closed in the front Notes window (Notes opens if none is).
-    /// A search that would hide it is cleared.
     fn undo_delete(&mut self) {
         let Some(deleted) = self.deleted.take() else {
             return;
@@ -1949,6 +2337,10 @@ impl MiniOs {
         } else {
             self.manager.active().expect("Notes is in front")
         };
+        self.show_note(shown_in, row);
+    }
+
+    fn show_note(&mut self, shown_in: WidgetId, row: usize) {
         if let Some((_, App::Notes(window))) = self.apps.iter_mut().find(|(w, _)| *w == shown_in) {
             window.current = Some(row);
             if !holds_words(&self.notes[row], &window.query(&self.tree)) {
@@ -1960,12 +2352,13 @@ impl MiniOs {
     }
 
     /// Each Finder lists the folder its sidebar has selected, keeps a folder selected,
-    /// and says why its table is empty.
-    fn sync_finders(&mut self) {
+    /// says why its table is empty, and offers to open only a file that is selected.
+    fn sync_finders(&mut self, text: &mut TextStore) {
         let tree = &mut self.tree;
         for (_, app) in &mut self.apps {
             let App::Finder {
                 sidebar,
+                open,
                 table,
                 empty,
                 folder,
@@ -1982,7 +2375,7 @@ impl MiniOs {
             match selected {
                 Some(f) if f != *folder => {
                     *folder = f;
-                    tree.update::<TableView, _>(*table, |t, cx| t.set_data(cx, files(f)));
+                    list_folder_without_the_last_click(tree, text, *table, f);
                 }
                 Some(_) => {}
                 None => {
@@ -2008,7 +2401,45 @@ impl MiniOs {
                 set_label(tree, *empty, message);
             }
             tree.set_hidden(*empty, listed);
+            tree.set_enabled(*open, selected_row_to_open(tree, *table).is_some());
         }
+    }
+
+    fn fit_finders(&mut self) -> bool {
+        let mut changed = false;
+        for (window, app) in &mut self.apps {
+            let App::Finder {
+                sidebar,
+                how_to_open,
+                folders_as_icons,
+                ..
+            } = app
+            else {
+                continue;
+            };
+            let how_to_open = *how_to_open;
+            if self.tree.is_hidden(*window) {
+                continue;
+            }
+            let Some(frame) = self.tree.layout(*window).map(|l| l.rect) else {
+                continue;
+            };
+            let too_narrow = frame.width < FINDER_WIDTH_FOR_THE_HINT;
+            changed |= self.tree.is_hidden(how_to_open) != too_narrow;
+            self.tree.set_hidden(how_to_open, too_narrow);
+            let as_icons = frame.width < FINDER_WIDTH_FOR_FOLDER_NAMES;
+            if as_icons != *folders_as_icons {
+                *folders_as_icons = as_icons;
+                changed = true;
+                self.tree.update::<OutlineView, _>(*sidebar, |o, cx| {
+                    o.set_items(cx, sidebar_items(as_icons));
+                });
+                let mut width = StylePatch::EMPTY;
+                width.width = as_icons.then_some(Length::Px(OUTLINE_RAIL_WIDTH));
+                self.tree.set_inline_style(*sidebar, width);
+            }
+        }
+        changed
     }
 
     fn place_initial_windows(&mut self) -> bool {
@@ -2022,11 +2453,7 @@ impl MiniOs {
             return false;
         }
         let area = Size::new(desktop.width, (desktop.height - DESKTOP_DOCK).max(0.0));
-        let avoid: Vec<Rect> = self
-            .notifications
-            .desktop_rect(desktop)
-            .into_iter()
-            .collect();
+        let avoid = self.kept_clear_of_windows();
         let mut placed: Vec<Rect> = self
             .manager
             .windows()
@@ -2044,6 +2471,8 @@ impl MiniOs {
                 _ => self.tree.layout(w).map(|l| l.rect),
             })
             .collect();
+        let first = FirstWindows::side_by_side(area);
+        let both_are_free = placed.is_empty() && avoid.is_empty();
         let mut moved = false;
         for (step, (window, initial)) in pending.into_iter().enumerate() {
             if self.manager.is_minimized(window) {
@@ -2057,14 +2486,27 @@ impl MiniOs {
             if current != initial {
                 continue;
             }
-            let frame = WindowManager::place_window(
-                Size::new(initial.width, initial.height),
-                area,
-                &placed,
-                &avoid,
-                step,
-            );
+            let app = self.apps.iter().find(|(w, _)| *w == window).map(|(_, a)| a);
+            let beside_the_other = first.as_ref().and_then(|first| match app {
+                Some(App::Finder { .. }) => Some(first.finder),
+                Some(App::Notes(_)) => Some(first.notes),
+                _ => None,
+            });
+            let frame = beside_the_other
+                .filter(|side| both_are_free && !placed.contains(side))
+                .unwrap_or_else(|| {
+                    let Rect { width, height, .. } = beside_the_other.unwrap_or(initial);
+                    let size = Size::new(width, height);
+                    WindowManager::place_window(size, area, &placed, &avoid, step)
+                });
             placed.push(frame);
+            if let Some(&App::Finder { table, .. }) = app
+                && frame.width >= FINDER_WIDTH_FOR_EVERY_COLUMN
+            {
+                self.tree.update::<TableView, _>(table, |t, cx| {
+                    t.set_column_visible(cx, DATE_COLUMN, true);
+                });
+            }
             if frame != current {
                 moved = true;
                 self.tree.update::<InnerWindow, _>(window, |w, cx| {
@@ -2073,6 +2515,12 @@ impl MiniOs {
             }
         }
         moved
+    }
+
+    fn fit_header(&mut self, viewport: Size) {
+        let compact = viewport.width < COMPACT_HEADER_BELOW;
+        self.header.set_compact(&mut self.tree, compact);
+        self.tree.set_hidden(self.header.status, compact);
     }
 
     fn sync_dock_layout(&mut self, viewport: Size) {
@@ -2235,6 +2683,10 @@ impl Screen for MiniOs {
 
     fn handle(&mut self, message: Message, text: &mut TextStore) {
         let source = message.source;
+        if let Some(&DemoChosen(demo)) = message.downcast_ref() {
+            self.demo_switch = Some(demo);
+            return;
+        }
         if Some(source) == self.switcher.view() {
             if message.downcast_ref::<OverlayDismissed>().is_some() {
                 self.switcher.dismissed(source);
@@ -2286,7 +2738,7 @@ impl Screen for MiniOs {
             self.open_app(APPS[app]);
             return;
         }
-        self.app_message(&message);
+        self.app_message(&message, text);
     }
 
     /// The OS appearance is the starting point; Settings changes it afterwards.
@@ -2294,6 +2746,12 @@ impl Screen for MiniOs {
         let theme = self.tree.theme().clone().with_appearance(appearance);
         self.tree.set_theme(theme);
         self.sync_settings();
+    }
+
+    fn before_frame(&mut self, _text: &mut TextStore) {
+        let status = self.meter.status();
+        self.tree
+            .update::<Label, _>(self.header.status, |l, cx| l.set_text(cx, status));
     }
 
     fn frame_presented(&mut self, report: &FrameReport<'_>) {
@@ -2343,10 +2801,11 @@ impl Screen for MiniOs {
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         let resized = self.fitted != Some(viewport);
         if resized {
+            self.fit_header(viewport);
             self.sync_dock_layout(viewport);
         }
         // A sidebar restored from saved view state chooses the folder listed.
-        self.sync_finders();
+        self.sync_finders(text);
         let changed = self.tree.prepare(viewport, text).is_some();
         // The windows and the panel follow the desktop when the window is resized. The
         // desktop's position is known only after layout, so they are laid out after it.
@@ -2357,6 +2816,9 @@ impl Screen for MiniOs {
             if placed || fitted {
                 self.tree.prepare(viewport, text);
             }
+        }
+        if self.fit_finders() {
+            self.tree.prepare(viewport, text);
         }
         let desktop = self.desktop_rect();
         if self.notifications.fit(&mut self.tree, desktop) {
@@ -2373,7 +2835,7 @@ impl Screen for MiniOs {
 mod tests {
     use super::*;
     use crate::bench::center_of;
-    use noa_gpui_core::widgets::InnerWindow;
+    use noa_gpui_core::widgets::{InnerWindow, TABLE_HEADER, TABLE_ROW};
     use noa_gpui_core::{Key, Modifiers, PointerButton};
     use noa_gpui_scene::Point;
     use noa_gpui_text::FontOptions;
@@ -4008,5 +4470,789 @@ mod tests {
                 "toast {moved_toast:?} should sit above low title bar {moved_bar:?}"
             );
         }
+    }
+
+    const DOUBLE_CLICK_IS_OVER: f64 = 1.0;
+    const LAPTOP: Size = Size::new(1280.0, 800.0);
+
+    fn setup_at(viewport: Size) -> (MiniOs, TextStore) {
+        let (_, mut text) = setup();
+        let mut os = MiniOs::new();
+        os.prepare(viewport, &mut text);
+        (os, text)
+    }
+
+    fn file(name: &str) -> (usize, usize) {
+        FOLDERS
+            .iter()
+            .enumerate()
+            .find_map(|(folder, (_, files))| {
+                let row = files.iter().position(|f| f.0 == name)?;
+                Some((folder, row))
+            })
+            .unwrap()
+    }
+
+    fn show_file(os: &mut MiniOs, text: &mut TextStore, name: &str) -> Point {
+        let (window, sidebar, _, table) = finder(os);
+        let (folder, row) = file(name);
+        os.manager.activate(&mut os.tree, window);
+        os.tree.update::<OutlineView, _>(sidebar, |o, cx| {
+            o.select_item(cx, Some(folder + 1));
+        });
+        os.tree.set_now(os.tree.now() + 2.0 * DOUBLE_CLICK_IS_OVER);
+        os.prepare(VIEWPORT, text);
+        let files = os.tree.window_rect(table).unwrap();
+        Point::new(
+            files.x + 40.0,
+            files.y + TABLE_HEADER + (row as f32 + 0.5) * TABLE_ROW,
+        )
+    }
+
+    fn click_at(os: &mut MiniOs, text: &mut TextStore, pos: Point) {
+        let button = PointerButton::Primary;
+        send(os, text, Event::PointerDown { pos, button });
+        send(os, text, Event::PointerUp { pos, button });
+    }
+
+    fn double_click_file(os: &mut MiniOs, text: &mut TextStore, name: &str) {
+        let pos = show_file(os, text, name);
+        click_at(os, text, pos);
+        click_at(os, text, pos);
+    }
+
+    fn front_app(os: &MiniOs) -> &'static str {
+        let front = os.manager.active().unwrap();
+        os.apps.iter().find(|(w, _)| *w == front).unwrap().1.name()
+    }
+
+    fn open_button(os: &MiniOs) -> WidgetId {
+        let App::Finder { open, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        open
+    }
+
+    fn labels_in(tree: &UiTree, root: WidgetId) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            found.extend(tree.get::<Label>(id).map(|l| l.text().to_owned()));
+            stack.extend(tree.children(id));
+        }
+        found
+    }
+
+    #[test]
+    fn an_application_opens_from_the_finder() {
+        let (mut os, mut text) = setup();
+        for (app, windows) in [("Calculator", 3), ("Settings", 4), ("Finder", 4)] {
+            double_click_file(&mut os, &mut text, app);
+            assert_eq!((front_app(&os), os.apps.len()), (app, windows));
+        }
+        for (folder, name) in [(1, "the folder"), (3, "the application")] {
+            let row = FOLDERS[folder].1.iter().position(|f| f.0 == "Notes");
+            let row = row.unwrap();
+            let pos = show_file(&mut os, &mut text, FOLDERS[folder].1[0].0);
+            let pos = Point::new(pos.x, pos.y + row as f32 * TABLE_ROW);
+            click_at(&mut os, &mut text, pos);
+            assert_eq!(front_app(&os), "Finder", "one click only selects");
+            click_at(&mut os, &mut text, pos);
+            assert_eq!((front_app(&os), os.apps.len()), ("Notes", 4), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_text_file_opens_as_a_note_that_can_be_edited() {
+        let (mut os, mut text) = setup();
+        double_click_file(&mut os, &mut text, "todo.txt");
+        assert_eq!((front_app(&os), os.apps.len()), ("Notes", 2));
+        assert_eq!(
+            note_list(&os),
+            ["Welcome", "Groceries", "Ideas", "todo.txt"]
+        );
+        let [_, area, ..] = notes(&os).2;
+        let shown = |os: &MiniOs| os.tree.get::<TextArea>(area).unwrap().text().to_owned();
+        assert_eq!(
+            shown(&os),
+            "todo.txt\nTry the search in the Finder\nOpen a picture\nDelete a note and undo it"
+        );
+        os.tree.set_focus(Some(area));
+        send(&mut os, &mut text, Event::Text("one more thing ".into()));
+        assert!(shown(&os).contains("one more thing "));
+        assert_eq!(notes(&os).0[3], shown(&os));
+    }
+
+    #[test]
+    fn opening_a_text_file_twice_shows_the_same_note() {
+        let (mut os, mut text) = setup();
+        double_click_file(&mut os, &mut text, "todo.txt");
+        let [_, _, search, ..] = notes(&os).2;
+        let search_text = |os: &MiniOs| {
+            let field = os.tree.get::<SearchField>(search).unwrap();
+            field.text().to_owned()
+        };
+        for (query, listed, kept) in [("picture", 1, "picture"), ("coffee", 4, "")] {
+            os.tree
+                .update::<SearchField, _>(search, |f, cx| f.set_text(cx, ""));
+            type_into(&mut os, &mut text, search, query);
+            assert_eq!(note_list(&os).len(), 1, "{query}");
+            double_click_file(&mut os, &mut text, "todo.txt");
+            assert_eq!(front_app(&os), "Notes");
+            assert_eq!(notes(&os).0.len(), 4, "no second note");
+            assert_eq!(notes(&os).1, Some(3));
+            assert_eq!(search_text(&os), kept);
+            assert_eq!(note_list(&os).len(), listed);
+        }
+
+        os.launch("Notes");
+        os.prepare(VIEWPORT, &mut text);
+        double_click_file(&mut os, &mut text, "todo.txt");
+        assert_eq!(title(&os, os.manager.active()), "Notes 2");
+        assert_eq!(notes_window(&os, 1).current, Some(3));
+        assert_eq!(os.notes.len(), 4);
+    }
+
+    #[test]
+    fn a_picture_opens_in_a_viewer_once() {
+        use noa_gpui_core::accesskit;
+        let (mut os, mut text) = setup();
+        double_click_file(&mut os, &mut text, "Screenshot 1.png");
+        let viewer = os.manager.active().unwrap();
+        assert_eq!(title(&os, Some(viewer)), "Screenshot 1.png");
+        let frame = os.tree.window_rect(viewer).unwrap();
+        assert_eq!(Size::new(frame.width, frame.height), VIEWER_SIZE);
+        let status = |os: &MiniOs| os.tree.get::<Label>(os.status).unwrap().text().to_owned();
+        assert_eq!(status(&os), "3 windows open");
+        assert_eq!(os.launcher.len(), 4);
+        let update = os.tree.accessibility_update(1.0);
+        let picture = (update.nodes.iter())
+            .find(|(_, node)| node.role() == accesskit::Role::Image)
+            .and_then(|(_, node)| node.label())
+            .unwrap();
+        assert!(picture.starts_with("Screenshot 1.png: ") && picture.contains("two"));
+
+        double_click_file(&mut os, &mut text, "Screenshot 1.png");
+        assert_eq!(os.manager.active(), Some(viewer), "it came forward");
+        assert_eq!(os.apps.len(), 3);
+        double_click_file(&mut os, &mut text, "photo.jpg");
+        assert_eq!(title(&os, os.manager.active()), "photo.jpg");
+        assert_eq!(status(&os), "4 windows open");
+        let photo = os.manager.active().unwrap();
+        os.manager.close(&mut os.tree, &mut text, photo);
+        os.closed(photo);
+        double_click_file(&mut os, &mut text, "photo.jpg");
+        assert_eq!(title(&os, os.manager.active()), "photo.jpg");
+    }
+
+    #[test]
+    fn the_viewer_shows_the_kind_and_size_of_the_row_it_was_opened_from() {
+        for (name, kind_and_size) in [
+            ("Screenshot 1.png", "PNG image · 1.2 MB"),
+            ("Screenshot 2.png", "PNG image · 840 KB"),
+            ("photo.jpg", "JPEG image · 3.1 MB"),
+        ] {
+            let (mut os, mut text) = setup();
+            double_click_file(&mut os, &mut text, name);
+            let (_, _, _, table) = finder(&os);
+            let table = os.tree.get::<TableView>(table).unwrap();
+            let rows = table.export_text(noa_gpui_core::widgets::TableText::Csv);
+            let row = rows.lines().find(|r| r.starts_with(name)).unwrap();
+            let cells: Vec<&str> = row.split(',').collect();
+            let viewer = os.manager.active().unwrap();
+            assert_eq!(labels_in(&os.tree, viewer), [kind_and_size]);
+            assert_eq!(format!("{} · {}", cells[1], cells[2]), kind_and_size);
+        }
+    }
+
+    #[test]
+    fn a_file_no_app_opens_says_so_and_gives_the_focus_back() {
+        let (mut os, mut text) = setup();
+        let (_, _, _, table) = finder(&os);
+        for (answer, from_the_button) in [
+            (Key::Enter, false),
+            (Key::Escape, false),
+            (Key::Space, true),
+        ] {
+            let pos = show_file(&mut os, &mut text, "Resume.pdf");
+            if from_the_button {
+                click_at(&mut os, &mut text, pos);
+                let open = open_button(&os);
+                click(&mut os, &mut text, open);
+            } else {
+                double_click_file(&mut os, &mut text, "Resume.pdf");
+            }
+            let alert = os.about.expect("an alert");
+            assert!(focus_in(&os, alert));
+            let shown = os.tree.get::<Alert>(alert).unwrap();
+            assert_eq!(shown.message(), "No app here opens “Resume.pdf”");
+            assert_eq!(shown.buttons(), ["OK"]);
+            let update = os.tree.accessibility_update(1.0);
+            let explained = update.nodes.iter().any(|(_, node)| {
+                node.description().is_some_and(|text| {
+                    text == "Mini OS opens applications, folders, plain text and pictures. \
+                             Try todo.txt or Screenshot 1.png on the Desktop."
+                })
+            });
+            assert!(explained);
+            key(&mut os, &mut text, Key::F6, Modifiers::default());
+            assert!(focus_in(&os, alert), "the alert keeps the focus");
+            key(&mut os, &mut text, answer, Modifiers::default());
+            assert_eq!(os.about, None, "{answer:?} answers it");
+            os.tree.animate(os.tree.now() + 5.0, &mut text);
+            os.prepare(VIEWPORT, &mut text);
+            assert!(!os.tree.contains(alert));
+            assert_eq!(os.tree.focused(), Some(table), "{answer:?}");
+            let files = os.tree.get::<TableView>(table).unwrap();
+            assert_eq!(files.selected_rows(), [4]);
+            assert_eq!(os.apps.len(), 2);
+        }
+    }
+
+    #[test]
+    fn open_is_disabled_until_a_file_is_selected() {
+        let (mut os, mut text) = setup();
+        let (_, _, search, _) = finder(&os);
+        let open = open_button(&os);
+        assert!(!os.tree.is_enabled(open));
+        let pos = show_file(&mut os, &mut text, "Resume.pdf");
+        assert!(!os.tree.is_enabled(open));
+        click_at(&mut os, &mut text, pos);
+        assert!(os.tree.is_enabled(open));
+        show_file(&mut os, &mut text, "photo.jpg");
+        assert!(!os.tree.is_enabled(open), "nothing is selected there");
+        let pos = show_file(&mut os, &mut text, "Resume.pdf");
+        click_at(&mut os, &mut text, pos);
+        assert!(os.tree.is_enabled(open));
+        type_into(&mut os, &mut text, search, "budget");
+        assert!(!os.tree.is_enabled(open), "the search hides the selection");
+    }
+
+    #[test]
+    fn return_and_the_open_button_do_what_a_double_click_does() {
+        #[derive(Debug, Clone, Copy)]
+        enum By {
+            DoubleClick,
+            Return,
+            OpenButton,
+        }
+        let outcome = |name: &str, by: By| {
+            let (mut os, mut text) = setup();
+            let pos = show_file(&mut os, &mut text, name);
+            click_at(&mut os, &mut text, pos);
+            assert_eq!((front_app(&os), os.apps.len()), ("Finder", 2));
+            match by {
+                By::DoubleClick => click_at(&mut os, &mut text, pos),
+                By::Return => key(&mut os, &mut text, Key::Enter, Modifiers::default()),
+                By::OpenButton => {
+                    let open = open_button(&os);
+                    click(&mut os, &mut text, open);
+                }
+            }
+            let alert = os.about.and_then(|a| os.tree.get::<Alert>(a));
+            (
+                title(&os, os.manager.active()),
+                os.apps.len(),
+                os.notes.len(),
+                alert.map(|a| a.message().to_owned()),
+            )
+        };
+        for (name, front, windows, notes, refused) in [
+            ("Calculator", "Calculator", 3, 3, false),
+            ("todo.txt", "Notes", 2, 4, false),
+            ("photo.jpg", "photo.jpg", 3, 3, false),
+            ("Budget.numbers", "Finder", 2, 3, true),
+        ] {
+            let double_click = outcome(name, By::DoubleClick);
+            let (shown, open, kept, alert) = &double_click;
+            assert_eq!((shown.as_str(), *open, *kept), (front, windows, notes));
+            assert_eq!(alert.is_some(), refused);
+            for by in [By::Return, By::OpenButton] {
+                assert_eq!(outcome(name, by), double_click, "{name} by {by:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn return_and_the_open_button_open_a_file_that_is_still_selected() {
+        let command = Modifiers {
+            command: true,
+            meta: true,
+            command_is_meta: true,
+            ..Default::default()
+        };
+        for searched in [false, true] {
+            for with_return in [false, true] {
+                let (mut os, mut text) = setup();
+                let (_, _, search, table) = finder(&os);
+                let kept = show_file(&mut os, &mut text, "Budget.numbers");
+                click_at(&mut os, &mut text, kept);
+                let dropped = show_file(&mut os, &mut text, "Resume.pdf");
+                hold(&mut os, &mut text, command);
+                click_at(&mut os, &mut text, dropped);
+                let view = os.tree.get::<TableView>(table).unwrap();
+                assert_eq!(view.selected_rows(), [0, 4]);
+                if !searched {
+                    click_at(&mut os, &mut text, dropped);
+                }
+                hold(&mut os, &mut text, Modifiers::default());
+                assert_eq!(os.about, None, "a file just deselected does not open");
+                if searched {
+                    type_into(&mut os, &mut text, search, "budget");
+                }
+                let open = open_button(&os);
+                assert!(os.tree.is_enabled(open));
+                if with_return {
+                    os.tree.set_focus(Some(table));
+                    key(&mut os, &mut text, Key::Enter, Modifiers::default());
+                } else {
+                    click(&mut os, &mut text, open);
+                }
+                let alert = os.about.expect("an alert");
+                assert_eq!(
+                    os.tree.get::<Alert>(alert).unwrap().message(),
+                    "No app here opens “Budget.numbers”",
+                    "searched {searched}, with Return {with_return}"
+                );
+                key(&mut os, &mut text, Key::Enter, Modifiers::default());
+                assert_eq!(os.about, None);
+                let view = os.tree.get::<TableView>(table).unwrap();
+                assert_eq!(view.selected_rows(), [0]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_click_does_not_span_two_folders() {
+        let (mut os, mut text) = setup();
+        let (_, sidebar, _, _) = finder(&os);
+        let first_row = show_file(&mut os, &mut text, "Budget.numbers");
+        let folders = os.tree.window_rect(sidebar).unwrap();
+        let applications = Point::new(folders.x + 60.0, folders.y + 28.0 * 4.5);
+        let start = os.tree.now();
+        click_at(&mut os, &mut text, first_row);
+        os.tree.set_now(start + 0.15);
+        click_at(&mut os, &mut text, applications);
+        os.tree.set_now(start + 0.30);
+        click_at(&mut os, &mut text, first_row);
+        let App::Finder { table, folder, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        assert_eq!(FOLDERS[folder].0, "Applications");
+        let view = os.tree.get::<TableView>(table).unwrap();
+        assert_eq!(view.selected_rows(), [0]);
+        assert_eq!((front_app(&os), os.apps.len()), ("Finder", 2));
+        os.tree.set_now(start + 0.45);
+        click_at(&mut os, &mut text, first_row);
+        assert_eq!((front_app(&os), os.apps.len()), ("Calculator", 3));
+    }
+
+    #[test]
+    fn another_folder_keeps_the_columns_and_the_search() {
+        let (mut os, mut text) = setup();
+        let (_, _, search, table) = finder(&os);
+        os.tree.update::<TableView, _>(table, |t, cx| {
+            t.set_column_width(cx, 1, 140.0);
+            t.set_column_visible(cx, DATE_COLUMN, true);
+        });
+        show_file(&mut os, &mut text, "Resume.pdf");
+        type_into(&mut os, &mut text, search, "installer");
+        show_file(&mut os, &mut text, "installer.dmg");
+        let view = os.tree.get::<TableView>(table).unwrap();
+        assert_eq!(view.displayed_rows(), [0]);
+        assert_eq!(view.filter_text(), "installer");
+        assert_eq!(view.visible_columns(), [0, 1, 2, 3]);
+        assert_eq!(view.column_width(1), 140.0);
+        let saved = os.tree.view_state().to_text();
+        assert!(saved.contains("140"), "{saved}");
+    }
+
+    #[test]
+    fn switching_folders_releases_the_text_of_the_files_left_behind() {
+        let layouts_after = |round_trips: usize| {
+            let (mut os, mut text) = setup();
+            show_file(&mut os, &mut text, "Budget.numbers");
+            for _ in 0..round_trips {
+                show_file(&mut os, &mut text, "Calculator");
+                show_file(&mut os, &mut text, "Budget.numbers");
+            }
+            let shown = text.layouts().len();
+            let root = os.tree.root().unwrap();
+            os.tree.remove(root, &mut text);
+            (shown, text.layouts().len())
+        };
+        assert_eq!(layouts_after(20), layouts_after(0));
+    }
+
+    fn quads(os: &MiniOs) -> impl Iterator<Item = (Rect, Color)> + '_ {
+        (os.tree.display_list().commands().iter()).filter_map(|c| match c {
+            noa_gpui_scene::DrawCommand::Quad { rect, color, .. } => Some((*rect, *color)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_shelf_is_painted_only_while_a_window_is_minimized() {
+        let (mut os, mut text) = setup();
+        let desktop = os.desktop_rect();
+        let shelves = |os: &MiniOs| {
+            quads(os)
+                .filter(|(r, _)| (r.width, r.height) == (desktop.width, DESKTOP_DOCK))
+                .count()
+        };
+        assert_eq!(shelves(&os), 0);
+        let notes = os.manager.active().unwrap();
+        os.manager.minimize(&mut os.tree, notes);
+        os.prepare(VIEWPORT, &mut text);
+        assert_eq!(shelves(&os), 1);
+        assert_eq!(os.desktop_rect(), desktop);
+    }
+
+    #[test]
+    fn the_dock_shows_each_app_as_a_tile_in_its_colour() {
+        let (os, _text) = setup();
+        let tiles: Vec<Color> = quads(&os)
+            .filter(|(r, _)| (r.width, r.height) == (DOCK_TILE, DOCK_TILE))
+            .map(|(_, color)| color)
+            .collect();
+        let bell = os.tree.theme().surface_alt;
+        assert_eq!(tiles[..4], APPS.map(color_of));
+        assert_eq!(tiles[4..], [bell]);
+        for (&button, name) in os
+            .launcher
+            .iter()
+            .chain([&os.bell])
+            .zip((APPS.into_iter()).chain(["Notifications"]))
+        {
+            assert_eq!(labels_in(&os.tree, button), [name]);
+        }
+    }
+
+    #[test]
+    fn a_narrow_finder_keeps_the_open_button_without_the_hint() {
+        let (mut os, mut text) = setup();
+        let (window, sidebar, search, _) = finder(&os);
+        let App::Finder { how_to_open, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        let open = open_button(&os);
+        for (width, hint) in [
+            (400.0, true),
+            (399.0, false),
+            (304.0, false),
+            (180.0, false),
+            (WINDOW_MIN_SIZE.width, false),
+            (520.0, true),
+        ] {
+            os.tree.update::<InnerWindow, _>(window, |w, cx| {
+                let frame = Rect::new(20.0, 20.0, width, 300.0);
+                w.set_placement(cx, WindowPlacement::Frame(frame));
+            });
+            os.prepare(VIEWPORT, &mut text);
+            assert_eq!(!os.tree.is_hidden(how_to_open), hint, "at {width}");
+            let frame = os.tree.window_rect(window).unwrap();
+            let sidebar = os.tree.window_rect(sidebar).unwrap();
+            let shown = [open, search]
+                .into_iter()
+                .chain(hint.then_some(how_to_open));
+            for id in shown {
+                let rect = os.tree.window_rect(id).unwrap();
+                let inside = rect.x >= sidebar.right() && rect.right() <= frame.right();
+                assert!(inside && rect.width > 50.0, "{rect:?} in {frame:?}");
+                assert!(rect.bottom() <= frame.bottom());
+            }
+        }
+    }
+
+    #[test]
+    fn a_finder_too_narrow_for_the_folder_names_shows_their_icons() {
+        let (mut os, mut text) = setup();
+        let (window, sidebar, _, table) = finder(&os);
+        let open = open_button(&os);
+        let titles_shown = |os: &MiniOs| os.tree.get::<OutlineView>(sidebar).unwrap().title_fade();
+        let resize = |os: &mut MiniOs, text: &mut TextStore, width: f32| {
+            os.tree.update::<InnerWindow, _>(window, |w, cx| {
+                let frame = Rect::new(20.0, 20.0, width, 300.0);
+                w.set_placement(cx, WindowPlacement::Frame(frame));
+            });
+            os.prepare(VIEWPORT, text);
+        };
+        show_file(&mut os, &mut text, "photo.jpg");
+        for design in Design::ALL {
+            let theme = os.tree.theme().clone().with_design(design);
+            os.tree.set_theme(theme);
+            for width in [299.0, 180.0, WINDOW_MIN_SIZE.width] {
+                resize(&mut os, &mut text, width);
+                assert_eq!(titles_shown(&os), 0.0, "{design:?} at {width}");
+                let [folders, files, open] =
+                    [sidebar, table, open].map(|id| os.tree.window_rect(id).unwrap());
+                assert!(files.width > 80.0, "{files:?} in {design:?} at {width}");
+                for beside in [files, open] {
+                    assert!(beside.x >= folders.right(), "{beside:?} in {design:?}");
+                }
+            }
+            resize(&mut os, &mut text, 300.0);
+            assert_eq!(titles_shown(&os), 1.0, "{design:?}");
+        }
+        resize(&mut os, &mut text, WINDOW_MIN_SIZE.width);
+        let App::Finder { folder, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        assert_eq!(FOLDERS[folder].0, "Downloads", "the folder stays selected");
+        let folders = os.tree.window_rect(sidebar).unwrap();
+        let applications = Point::new(folders.x + 26.0, folders.y + 28.0 * 4.5);
+        click_at(&mut os, &mut text, applications);
+        let App::Finder { folder, .. } = os.apps[0].1 else {
+            panic!("the Finder opens first");
+        };
+        assert_eq!(FOLDERS[folder].0, "Applications");
+    }
+
+    fn first_two(os: &MiniOs) -> (Rect, Rect) {
+        let rect = |i: usize| os.tree.window_rect(os.apps[i].0).unwrap();
+        (rect(0), rect(1))
+    }
+
+    fn assert_the_finder_shows_every_column(os: &MiniOs) {
+        let (_, _, _, table) = finder(os);
+        let view = os.tree.get::<TableView>(table).unwrap();
+        assert_eq!(view.visible_columns(), [0, 1, 2, 3]);
+        let columns: f32 = (0..4).map(|c| view.column_width(c)).sum();
+        let room = os.tree.window_rect(table).unwrap().width - 2.0;
+        assert!((columns - room).abs() < 0.5, "{columns} in {room}");
+    }
+
+    fn assert_the_first_note_shows_whole(os: &MiniOs) {
+        let area = notes_window(os, 0).area;
+        let scroll = os.tree.parent(os.tree.parent(area).unwrap()).unwrap();
+        assert!(os.tree.get::<ScrollView>(scroll).is_some());
+        let layout = os.tree.layout(scroll).unwrap();
+        assert!(layout.content_size.height <= layout.rect.height + 0.5);
+    }
+
+    #[test]
+    fn at_1280x800_the_first_windows_show_every_column_and_the_whole_note() {
+        let (os, _text) = setup_at(LAPTOP);
+        let desktop = os.desktop_rect();
+        let (finder, notes) = first_two(&os);
+        let top = desktop.y + 95.0;
+        assert_eq!(finder, Rect::new(12.0, top, 634.0, 388.0));
+        assert_eq!(notes, Rect::new(658.0, top, 610.0, 388.0));
+        assert_the_finder_shows_every_column(&os);
+        assert_the_first_note_shows_whole(&os);
+    }
+
+    #[test]
+    fn at_1920x1080_the_first_windows_cover_half_the_desktop_and_stand_centred() {
+        let (os, _text) = setup_at(Size::new(1920.0, 1080.0));
+        let desktop = os.desktop_rect();
+        let usable = desktop.height - DESKTOP_DOCK;
+        let (finder, notes) = first_two(&os);
+        let covered = finder.width * finder.height + notes.width * notes.height;
+        assert!(covered >= 0.5 * desktop.width * usable, "{covered}");
+        let (left, right) = (finder.x - desktop.x, desktop.right() - notes.right());
+        assert!((left - right).abs() <= 1.0, "{left} and {right}");
+        let above = finder.y - desktop.y;
+        let below = desktop.y + usable - finder.bottom();
+        assert!(above >= 12.0 && below > above, "{above} and {below}");
+        assert_eq!((finder.y, finder.height), (notes.y, notes.height));
+        let toast = os.notifications.toasts().next().unwrap();
+        let toast = os.tree.window_rect(toast).unwrap();
+        for (a, b) in [(finder, notes), (finder, toast), (notes, toast)] {
+            assert_eq!(overlap_area(a, b), 0.0, "{a:?} and {b:?}");
+        }
+        assert_the_finder_shows_every_column(&os);
+        assert_the_first_note_shows_whole(&os);
+    }
+
+    #[test]
+    fn a_window_left_elsewhere_keeps_its_frame_and_the_other_avoids_it() {
+        use noa_gpui_core::ViewState;
+        let restored = |window: &str, frame: &str| {
+            let (_, mut text) = setup();
+            let mut os = MiniOs::new();
+            os.tree.restore_view_state(ViewState::from_iter([(
+                format!("minios.{window}"),
+                format!("placement:frame;frame:{frame}"),
+            )]));
+            os.prepare(LAPTOP, &mut text);
+            os
+        };
+        let os = restored("Finder", "700,60,520,300");
+        let desktop = os.desktop_rect();
+        let (left, other) = first_two(&os);
+        assert_eq!(left, Rect::new(700.0, desktop.y + 60.0, 520.0, 300.0));
+        let (_, _, _, table) = finder(&os);
+        let columns = os.tree.get::<TableView>(table).unwrap().visible_columns();
+        assert_eq!(columns, [0, 1, 2], "its columns are left alone");
+        assert_eq!((other.width, other.height), (610.0, 388.0));
+        assert_eq!(overlap_area(left, other), 0.0, "{left:?} {other:?}");
+
+        let os = restored("Notes", "20,200,470,300");
+        let (other, left) = first_two(&os);
+        assert_eq!(left, Rect::new(20.0, desktop.y + 200.0, 470.0, 300.0));
+        assert_eq!((other.width, other.height), (634.0, 388.0));
+        assert_eq!(overlap_area(left, other), 0.0, "{left:?} {other:?}");
+        assert_the_finder_shows_every_column(&os);
+    }
+
+    #[test]
+    fn the_first_windows_leave_an_open_notification_panel_clear() {
+        let (_, mut text) = setup();
+        let mut os = MiniOs::new();
+        os.notifications
+            .open(&mut os.tree, &mut text, Rect::default());
+        os.prepare(Size::new(1920.0, 1080.0), &mut text);
+        let panel = os.notifications.panel().unwrap();
+        let panel = os.tree.window_rect(panel).unwrap();
+        let (finder, notes) = first_two(&os);
+        assert_eq!((finder.width, notes.width), (880.0, 760.0));
+        for window in [finder, notes] {
+            assert_eq!(overlap_area(window, panel), 0.0, "{window:?} {panel:?}");
+        }
+    }
+
+    #[test]
+    fn below_1040_points_the_first_windows_keep_their_smaller_sizes() {
+        for (width, finder_size, notes_size) in [
+            (1039.0, (520.0, 300.0), (470.0, 300.0)),
+            (1040.0, (520.0, 338.0), (484.0, 338.0)),
+        ] {
+            let (os, _text) = setup_at(Size::new(width, 720.0));
+            let (finder, notes) = first_two(&os);
+            assert_eq!((finder.width, finder.height), finder_size, "{width}");
+            assert_eq!((notes.width, notes.height), notes_size, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_header_leads_to_the_other_demos_and_escape_returns_to_the_window() {
+        use crate::a11y_audit::control_named;
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        };
+        let (mut os, mut text) = setup();
+        let notes = os.manager.active().unwrap();
+        for (name, demo) in [
+            ("Benchmark demo", DemoScene::Benchmark),
+            ("UI Catalog demo", DemoScene::Catalog),
+        ] {
+            let button = control_named(&os.tree, name);
+            click(&mut os, &mut text, button);
+            assert_eq!(os.take_demo_switch(), Some(demo));
+        }
+        assert!(os.tree.is_hidden(os.header.tools));
+        assert!(!os.tree.is_hidden(os.header.status));
+
+        key(&mut os, &mut text, Key::F2, CTRL);
+        key(&mut os, &mut text, Key::Tab, shift);
+        let shown = control_named(&os.tree, "Mini OS demo");
+        assert_eq!(os.tree.focused(), Some(shown));
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(focus_in(&os, notes));
+        os.tree.set_focus(Some(shown));
+        key(&mut os, &mut text, Key::F6, Modifiers::default());
+        assert_eq!(os.tree.focused(), Some(os.menu_bar));
+
+        let phone = Size::new(320.0, 640.0);
+        os.prepare(phone, &mut text);
+        assert!(os.tree.is_hidden(os.header.status));
+        let key = |os: &mut MiniOs, text: &mut TextStore, key, modifiers| {
+            os.dispatch(Event::KeyDown { key, modifiers }, text);
+            os.prepare(phone, text);
+        };
+        key(&mut os, &mut text, Key::Tab, shift);
+        let button = control_named(&os.tree, "Demo: Mini OS");
+        assert_eq!(os.tree.focused(), Some(button));
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        let menu = os.tree.focused().unwrap();
+        assert!(os.tree.get::<Menu>(menu).is_some());
+        for (k, modifiers) in [
+            (Key::F2, CTRL),
+            (Key::F3, CTRL),
+            (Key::F6, Modifiers::default()),
+        ] {
+            key(&mut os, &mut text, k, modifiers);
+            assert_eq!(os.tree.focused(), Some(menu), "{k:?} stranded the menu");
+        }
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(!os.tree.contains(menu));
+        assert_eq!(os.tree.focused(), Some(button));
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        assert!(focus_in(&os, notes));
+
+        os.tree.set_focus(Some(button));
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        key(&mut os, &mut text, Key::ArrowUp, Modifiers::default());
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        assert_eq!(os.take_demo_switch(), Some(DemoScene::Catalog));
+    }
+
+    #[test]
+    fn the_header_shows_what_draws_the_screen() {
+        let (mut os, mut text) = setup();
+        os.frame_presented(&FrameReport {
+            backend: "Metal",
+            viewport: noa_gpui_platform::noa_gpui_render_wgpu::Viewport {
+                width: 1100,
+                height: 720,
+                scale_factor: 1.0,
+            },
+            stats: Default::default(),
+            cpu: std::time::Duration::from_millis(1),
+        });
+        os.before_frame(&mut text);
+        let status = os.tree.get::<Label>(os.header.status).unwrap().text();
+        assert!(status.starts_with("Metal · "), "{status}");
+    }
+
+    #[test]
+    fn settings_change_contrast_and_motion() {
+        let (mut os, mut text) = setup();
+        let boxes = |os: &MiniOs| {
+            let App::Settings {
+                contrast, motion, ..
+            } = os.apps.last().unwrap().1
+            else {
+                panic!("Settings opened last");
+            };
+            [contrast, motion]
+        };
+        let checked = |os: &MiniOs| {
+            boxes(os).map(|id| os.tree.get::<Checkbox>(id).unwrap().state() == CheckState::On)
+        };
+        let set = |os: &MiniOs| [os.tree.theme().increased_contrast, os.tree.reduces_motion()];
+        os.launch("Settings");
+        os.prepare(VIEWPORT, &mut text);
+        let window = os.apps.last().unwrap().0;
+        let frame = os.tree.window_rect(window).unwrap();
+        assert_eq!((frame.width, frame.height), (360.0, 420.0));
+        for id in boxes(&os) {
+            assert!(os.tree.window_rect(id).unwrap().bottom() <= frame.bottom());
+        }
+        assert_eq!(set(&os), [false, false]);
+        let [contrast, motion] = boxes(&os);
+        click(&mut os, &mut text, contrast);
+        assert_eq!((set(&os), checked(&os)), ([true, false], [true, false]));
+        click(&mut os, &mut text, motion);
+        assert_eq!((set(&os), checked(&os)), ([true, true], [true, true]));
+        click(&mut os, &mut text, contrast);
+        assert_eq!((set(&os), checked(&os)), ([false, true], [false, true]));
+
+        os.manager.close(&mut os.tree, &mut text, window);
+        os.closed(window);
+        os.launch("Settings");
+        assert_eq!(checked(&os), [false, true], "opened again");
+
+        let window = os.apps.last().unwrap().0;
+        os.tree.update::<InnerWindow, _>(window, |w, cx| {
+            let small = Rect::new(20.0, 20.0, 360.0, 200.0);
+            w.set_placement(cx, WindowPlacement::Frame(small));
+        });
+        os.prepare(VIEWPORT, &mut text);
+        let scroll = os.tree.children(window)[0];
+        let layout = os.tree.layout(scroll).unwrap();
+        assert!(layout.content_size.height > layout.rect.height + 100.0);
     }
 }

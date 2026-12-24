@@ -407,6 +407,53 @@ fn a_dock_label_comes_before_the_minimized_windows() {
 }
 
 #[test]
+fn an_empty_dock_can_be_left_unpainted_and_comes_back_with_a_window() {
+    let mut h = Harness::new();
+    let into_the_strip = Rect::new(40.0, AREA_H - 100.0, 300.0, 120.0);
+    let a = h.open("Alpha", into_the_strip);
+    let desktop = h.manager.desktop();
+    h.tree.update::<Desktop, _>(desktop, |d, cx| {
+        d.set_dock_label(cx, Some("Minimized".into()));
+    });
+    h.prepare();
+    let strip = Size::new(DESK.width, DESKTOP_DOCK);
+    let strips = |h: &Harness| quads_of(h, strip).len();
+    let texts = |h: &Harness| {
+        (h.tree.display_list().commands().iter())
+            .filter(|c| matches!(c, noa_gpui_scene::DrawCommand::Text { .. }))
+            .count()
+    };
+    let in_the_strip = Point::new(100.0, AREA_H + 8.0);
+    let (painted_strips, painted_texts) = (strips(&h), texts(&h));
+    assert_eq!(painted_strips, 1, "an empty dock is painted by default");
+    assert_eq!(h.tree.hit_test(in_the_strip), Some(desktop));
+
+    h.tree
+        .update::<Desktop, _>(desktop, |d, cx| d.set_empty_dock_hidden(cx, true));
+    h.prepare();
+    assert_eq!(strips(&h), 0);
+    assert_eq!(texts(&h), painted_texts - 1, "its label goes with it");
+    assert_eq!(h.tree.hit_test(in_the_strip), Some(a));
+    h.manager.zoom(&mut h.tree, a);
+    h.prepare();
+    let above_the_strip = Rect::new(0.0, 0.0, DESK.width, AREA_H);
+    assert_eq!(h.rect(a), above_the_strip, "the strip stays reserved");
+
+    let b = h.open("Beta", Rect::new(40.0, 40.0, 300.0, 200.0));
+    h.manager.minimize(&mut h.tree, b);
+    h.prepare();
+    assert_eq!(strips(&h), 1);
+    assert_eq!(h.tree.hit_test(in_the_strip), Some(desktop));
+    assert_eq!(h.rect(a), above_the_strip, "no window moves");
+    let item = (h.tree.get::<Desktop>(desktop).unwrap())
+        .dock_item_rect(0)
+        .unwrap();
+    h.click(Point::new(item.x + 5.0, item.y + 5.0));
+    assert!(!h.manager.is_minimized(b));
+    assert_eq!(strips(&h), 0);
+}
+
+#[test]
 fn the_close_button_and_the_keyboard_commands_work_on_the_active_window() {
     let mut h = Harness::new();
     let a = h.open("A", Rect::new(40.0, 40.0, 300.0, 200.0));
