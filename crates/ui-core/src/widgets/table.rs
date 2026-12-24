@@ -4572,6 +4572,8 @@ impl TableView {
         let mut text_y = y + (rh - size.height) / 2.0;
         let muted = if selected {
             colors.selected_muted
+        } else if spot.in_range {
+            colors.range_muted
         } else {
             colors.muted
         };
@@ -5196,7 +5198,7 @@ fn opaque_on_a_card(cx: &PaintCx, fill: Color) -> Color {
     cx.color(over_linear(fill, card))
 }
 
-fn secondary_ink(cx: &PaintCx, ink: Role, fill: Color) -> Color {
+fn secondary_ink(cx: &PaintCx, ink: Role, rows: &[Color], fill: Color) -> Color {
     let ink = cx.theme().color(ink);
     let opacity = (15..20)
         .map(|step| step as f32 / 20.0)
@@ -5204,8 +5206,10 @@ fn secondary_ink(cx: &PaintCx, ink: Role, fill: Color) -> Color {
             let ink = ink.with_alpha(ink.a * opacity);
             let blends: [fn(Color, Color) -> Color; 2] = [over, over_linear];
             blends.iter().all(|over| {
-                let ground = over(fill, cx.theme().background);
-                contrast(over(ink, ground), ground) >= TEXT_CONTRAST
+                rows.iter().all(|&row| {
+                    let ground = over(fill, over(row, cx.theme().background));
+                    contrast(over(ink, ground), ground) >= TEXT_CONTRAST
+                })
             })
         })
         .unwrap_or(1.0);
@@ -5240,6 +5244,7 @@ struct CellColors {
     /// The second line of a cell ([`TableData::cell_detail`]).
     muted: noa_gpui_scene::Color,
     selected_muted: noa_gpui_scene::Color,
+    range_muted: noa_gpui_scene::Color,
     range: noa_gpui_scene::Color,
     focus: noa_gpui_scene::Color,
 }
@@ -5531,7 +5536,7 @@ impl Widget for TableView {
             (self.total_width() + 2.0 * self.content_inset + self.lead_width()).max(v.width);
         let focused = cx.is_focused();
         let (selected_fill, selected_ink) = selection_fill_over(cx, surface, focused);
-        let selected_muted = secondary_ink(cx, selected_ink, selected_fill);
+        let selected_muted = secondary_ink(cx, selected_ink, &[Color::TRANSPARENT], selected_fill);
         let stripe = stripe_over(cx, surface);
         let ink = cx.color(Role::Text);
         let selected_ink = cx.color(selected_ink);
@@ -5573,17 +5578,26 @@ impl Widget for TableView {
         let frozen = self.frozen_column_count();
         let trailing = self.trailing_start();
         let range = self.selected_cells();
+        let range_fill = if focused {
+            cx.color(Role::Accent).with_alpha(0.16)
+        } else {
+            mix(background, ink, 0.1)
+        };
+        let muted = cx.color(Role::Muted);
+        let range_muted = if range.is_some() {
+            let rows = [background, stripe, hover_fill];
+            secondary_ink(cx, Role::Text, &rows, range_fill)
+        } else {
+            muted
+        };
         let colors = CellColors {
             rule: cx.color(Role::Outline),
             ink,
             selected_ink,
-            muted: cx.color(Role::Muted),
+            muted,
             selected_muted,
-            range: if focused {
-                cx.color(Role::Accent).with_alpha(0.16)
-            } else {
-                mix(background, ink, 0.1)
-            },
+            range_muted,
+            range: range_fill,
             focus: if focused {
                 cx.color(Role::Accent)
             } else {
@@ -6477,7 +6491,7 @@ mod tests {
         Appearance, Design, Paint, Role, TEXT_CONTRAST, Theme, contrast, over, over_linear,
     };
     use crate::widgets::Container;
-    use crate::{Event, UiTree, WidgetId};
+    use crate::{Event, Key, Modifiers, UiTree, WidgetId};
 
     type Blend = fn(Color, Color) -> Color;
 
@@ -6508,6 +6522,27 @@ mod tests {
 
     impl TableInACard {
         fn new(header: Option<Role>) -> Self {
+            let mut table = TableView::new(vec![TableColumn::new("Title", 200.0)], Names)
+                .height(200.0)
+                .row_numbers(true)
+                .highlights_hovered_row(true);
+            if let Some(fill) = header {
+                table = table.header_background(fill);
+            }
+            let mut this = Self::holding(table);
+            this.hover_a_row();
+            this.tree
+                .update::<TableView, _>(this.table, |t, cx| t.select_rows(cx, [SELECTED]));
+            this
+        }
+
+        fn hover_a_row(&mut self) {
+            let row = Point::new(150.0, TABLE_HEADER + (HOVERED as f32 + 0.5) * TABLE_ROW);
+            self.tree
+                .dispatch(Event::PointerMove { pos: row }, &mut self.text);
+        }
+
+        fn holding(table: TableView) -> Self {
             let mut tree = UiTree::new();
             let filling = Style {
                 flex_direction: FlexDirection::Column,
@@ -6525,14 +6560,6 @@ mod tests {
                 Some(root),
                 Container::new(filling).background(Role::Surface),
             );
-            let columns = vec![TableColumn::new("Title", 200.0)];
-            let mut table = TableView::new(columns, Names)
-                .height(200.0)
-                .row_numbers(true)
-                .highlights_hovered_row(true);
-            if let Some(fill) = header {
-                table = table.header_background(fill);
-            }
             let table = tree.insert(Some(card), table);
             let text = TextStore::new(FontOptions {
                 locale: "en-US".into(),
@@ -6540,11 +6567,6 @@ mod tests {
             });
             let mut this = Self { tree, text, table };
             this.prepare();
-            let row = Point::new(150.0, TABLE_HEADER + (HOVERED as f32 + 0.5) * TABLE_ROW);
-            this.tree
-                .dispatch(Event::PointerMove { pos: row }, &mut this.text);
-            this.tree
-                .update::<TableView, _>(table, |t, cx| t.select_rows(cx, [SELECTED]));
             this
         }
 
@@ -6605,6 +6627,60 @@ mod tests {
                                     at.y
                                 ));
                             }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn text_and_notes_read_in_selected_cells_of_a_striped_table_in_a_card() {
+        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+        let columns = vec![TableColumn::new("Title", 200.0)];
+        let table = TableView::new(columns, Names)
+            .height(200.0)
+            .cell_selection(true)
+            .highlights_hovered_row(true);
+        let mut card = TableInACard::holding(table);
+        card.hover_a_row();
+        (card.tree).update::<TableView, _>(card.table, |t, cx| t.select_cell(cx, 1, 0));
+        card.tree.set_focus(Some(card.table));
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for _ in 1..HOVERED {
+            let down = Event::KeyDown {
+                key: Key::ArrowDown,
+                modifiers: shift,
+            };
+            card.tree.dispatch(down, &mut card.text);
+        }
+        let range = (card.tree.get::<TableView>(card.table).unwrap()).selected_cells();
+        assert_eq!(range.unwrap().rows, 1..HOVERED + 1);
+        let mut failures = Vec::new();
+        for (design, appearance) in (Design::ALL.iter())
+            .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
+        {
+            card.tree.set_theme(Theme::new(design, appearance));
+            for focus in [None, Some(card.table)] {
+                card.tree.set_focus(focus);
+                card.prepare();
+                for (blend, over) in blends {
+                    let texts = card.texts(over);
+                    let notes = texts.iter().filter(|(text, ..)| text == "note").count();
+                    assert_eq!(notes, Names.row_count());
+                    for (text, at, ink, ground) in texts {
+                        let ratio = contrast(ink, ground);
+                        if ratio < TEXT_CONTRAST {
+                            failures.push(format!(
+                                "{design:?} {appearance:?} focused {}: {text:?} at {:.0} in \
+                                 {blend}: {ratio:.2}",
+                                focus.is_some(),
+                                at.y
+                            ));
                         }
                     }
                 }
