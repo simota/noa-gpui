@@ -4384,11 +4384,10 @@ impl TableView {
         cx.request_paint();
     }
 
-    fn paint_group_row(&mut self, cx: &mut PaintCx, id: usize, y: f32, background: Color) {
+    fn paint_group_row(&mut self, cx: &mut PaintCx, id: usize, y: f32, look: &GroupLook) {
         let v = self.viewport();
         let rh = self.row_height;
-        let ink = cx.color(Role::Text);
-        cx.fill_rect(Rect::new(v.x, y, v.width, rh), mix(background, ink, 0.07));
+        cx.fill_rect(Rect::new(v.x, y, v.width, rh), look.fill);
         if self.group_cells {
             return;
         }
@@ -4399,7 +4398,7 @@ impl TableView {
         }
         let (layout, size) = self.cells.get(cx.text_store(), (id, 0, 0), &text, style);
         let Some(layout) = layout else { return };
-        let muted = cx.color(Role::Muted);
+        let muted = look.muted;
         let mut x = v.x + self.content_inset + self.lead_width() + self.cell_pad;
         let text_y = y + (rh - size.height) / 2.0;
         if let Some(dot) = self.data.cell_dot(id, 0) {
@@ -4450,6 +4449,7 @@ impl TableView {
                 right,
                 y,
                 area,
+                group,
                 in_range: !group && range.is_some_and(|r| r.contains(pos, self.column_places[c])),
             };
             let style = self.cell_style(c, group);
@@ -4477,7 +4477,7 @@ impl TableView {
         let rh = self.row_height;
         let cell = Rect::new(left, y, right - left, rh);
         if spot.in_range {
-            cx.fill_rect(cell, colors.range);
+            cx.fill_rect(cell, colors.range_fill);
         }
         if self.cell_mode && self.cell_focus == Some((id, c)) {
             cx.rounded_rect(
@@ -4574,13 +4574,16 @@ impl TableView {
         let align = self.columns[c].align;
         let x = aligned(align, (left, right), self.cell_pad, room, lead + content) + lead;
         let mut text_y = y + (rh - size.height) / 2.0;
-        let muted = if selected {
-            colors.selected_muted
+        let on = if selected {
+            &colors.selected
         } else if spot.in_range {
-            colors.range_muted
+            &colors.range
+        } else if spot.group {
+            &colors.heading
         } else {
-            colors.muted
+            &colors.plain
         };
+        let muted = on.muted;
         if plain && let Some(detail) = self.data.cell_detail(id, c) {
             let detail_style = self.detail_style(c);
             let fit = Some((room - lead, self.columns[c].truncation));
@@ -4638,8 +4641,7 @@ impl TableView {
                 colors.selected_ink
             }
             CellLook::Text | CellLook::Buttons | CellLook::Loading => colors.ink,
-            CellLook::Colored(tone) if spot.in_range => tone.ink_on(cx, &colors.range_grounds),
-            CellLook::Colored(tone) => tone.ink_on(cx, &colors.grounds),
+            CellLook::Colored(tone) => tone.ink_on(cx, &on.text_grounds),
             CellLook::Badge(tone) => {
                 let h = (size.height + 2.0).min(rh - 4.0);
                 let pill = Rect::new(x, y + (rh - h) / 2.0, width, h);
@@ -4653,10 +4655,15 @@ impl TableView {
                 let tag = Rect::new(x, y + (rh - h) / 2.0, width, h);
                 let radius = cx.theme().corner(Corner::Inner, 4.0, h);
                 let edge = tone.color(cx);
-                let AccentWash { fill, ink } = if strong {
-                    tone.chosen_or_strong_wash_on(cx, &colors.grounds, 0.14)
+                let grounds = if spot.group {
+                    &colors.heading_grounds
                 } else {
-                    tone.wash_on(cx, &colors.grounds, 0.14)
+                    &colors.grounds
+                };
+                let AccentWash { fill, ink } = if strong {
+                    tone.chosen_or_strong_wash_on(cx, grounds, 0.14)
+                } else {
+                    tone.wash_on(cx, grounds, 0.14)
                 };
                 // On a selected row or cell the wash would vanish into the selection: put
                 // the table's ground under it.
@@ -4696,18 +4703,13 @@ impl TableView {
         };
         let rect = Rect::new(x + inset, text_y, size.width, size.height);
         if plain && !shortened && self.filter.marks(c) {
-            let mark = if selected {
-                colors.selected_ink.with_alpha(0.3)
-            } else {
-                cx.theme().accent.with_alpha(0.28)
-            };
             for range in self.filter.query.ranges(&text) {
                 let spans = cx
                     .text_store()
                     .selection_rects(layout, range.start, range.end);
                 for r in spans {
                     let r = Rect::new(rect.x + r.x, rect.y + r.y + 1.0, r.width, r.height - 2.0);
-                    cx.rounded_rect(r, 3.0, mark, Border::default());
+                    cx.rounded_rect(r, 3.0, on.mark, Border::default());
                 }
             }
         }
@@ -5169,6 +5171,10 @@ const PRESSED_TITLE_TINT: f32 = 0.08;
 
 const RANGE_WASH: f32 = 0.16;
 
+const FILTER_MARK: f32 = 0.28;
+
+const SELECTED_FILTER_MARK: f32 = 0.3;
+
 fn table_fill(cx: &PaintCx, fill: Paint) -> Color {
     match fill {
         Paint::Fixed(_) => cx.color(fill),
@@ -5222,6 +5228,7 @@ struct CellSpot {
     right: f32,
     y: f32,
     area: Rect,
+    group: bool,
     in_range: bool,
 }
 
@@ -5239,15 +5246,73 @@ struct CellColors {
     rule: noa_gpui_scene::Color,
     ink: noa_gpui_scene::Color,
     selected_ink: noa_gpui_scene::Color,
-    /// The second line of a cell ([`TableData::cell_detail`]).
-    muted: noa_gpui_scene::Color,
-    selected_muted: noa_gpui_scene::Color,
-    range_muted: noa_gpui_scene::Color,
-    range: noa_gpui_scene::Color,
+    range_fill: noa_gpui_scene::Color,
     focus: noa_gpui_scene::Color,
     plate: Color,
     grounds: Grounds,
-    range_grounds: Grounds,
+    heading_grounds: Grounds,
+    plain: RowInks,
+    selected: RowInks,
+    range: RowInks,
+    heading: RowInks,
+}
+
+struct RowInks {
+    /// The second line of a cell ([`TableData::cell_detail`]).
+    muted: Color,
+    mark: Color,
+    text_grounds: Grounds,
+}
+
+impl RowInks {
+    fn on(
+        cx: &PaintCx,
+        rows: &Grounds,
+        text_grounds: Grounds,
+        muted: Color,
+        filtered: bool,
+    ) -> Self {
+        let theme = cx.theme();
+        let mark = theme.mark_on(rows, theme.accent, theme.text, FILTER_MARK);
+        let text_grounds = if filtered {
+            text_grounds.and(rows.under(mark))
+        } else {
+            text_grounds
+        };
+        Self {
+            muted,
+            mark,
+            text_grounds,
+        }
+    }
+
+    fn on_selection(cx: &PaintCx, grounds: Grounds, ink: Role, muted: Color) -> Self {
+        let theme = cx.theme();
+        let ink = theme.color(ink);
+        Self {
+            muted,
+            mark: cx.color(theme.mark_on(&grounds, ink, ink, SELECTED_FILTER_MARK)),
+            text_grounds: grounds,
+        }
+    }
+}
+
+struct GroupLook {
+    fill: Color,
+    muted: Color,
+    grounds: Grounds,
+}
+
+impl GroupLook {
+    fn on(cx: &PaintCx, background: Color) -> Self {
+        let fill = mix(background, cx.color(Role::Text), 0.07);
+        let grounds = cx.theme().row_grounds(&[background]).under(fill);
+        Self {
+            fill,
+            muted: cx.color(cx.theme().muted_on(&grounds)),
+            grounds,
+        }
+    }
 }
 
 impl Widget for TableView {
@@ -5536,15 +5601,16 @@ impl Widget for TableView {
         let row_width =
             (self.total_width() + 2.0 * self.content_inset + self.lead_width()).max(v.width);
         let focused = cx.is_focused();
-        let (selected_fill, selected_ink) = selection_fill_over(cx, surface, focused);
-        let selected_muted = secondary_ink(cx, selected_ink, &[Color::TRANSPARENT], selected_fill);
+        let (selected_fill, selected_role) = selection_fill_over(cx, surface, focused);
+        let selected_muted = secondary_ink(cx, selected_role, &[background], selected_fill);
         let stripe = stripe_over(cx, surface);
         let ink = cx.color(Role::Text);
-        let selected_ink = cx.color(selected_ink);
+        let selected_ink = cx.color(selected_role);
         let hovered = (self.hover_rows)
             .then(|| self.hover.and_then(|p| self.position_at(p)))
             .flatten();
         let hover_fill = mix(background, ink, 0.06);
+        let group = GroupLook::on(cx, background);
 
         cx.push_clip(v);
         let first = (off.y.max(0.0) / rh) as usize;
@@ -5563,7 +5629,7 @@ impl Widget for TableView {
                 continue;
             };
             if self.groups[id] {
-                self.paint_group_row(cx, id, y, background);
+                self.paint_group_row(cx, id, y, &group);
             } else if row_mode && self.selection.is_selected(id) {
                 cx.fill_rect(row, selected_fill);
             } else if hovered == Some(pos) {
@@ -5594,21 +5660,38 @@ impl Widget for TableView {
         };
         let plate = opaque_on_a_card(cx, surface);
         let grounds = cx.theme().grounds(&[background, stripe, hover_fill, plate]);
+        let filtered = !self.filter.query.is_empty();
+        let range_grounds = row_grounds.under(range_fill);
+        let heading_grounds = grounds.clone().and(group.grounds.clone());
+        let selected_grounds = cx.theme().row_grounds(&[background]).under(selected_fill);
         let colors = CellColors {
             rule: cx.color(Role::Outline),
             ink,
             selected_ink,
-            muted,
-            selected_muted,
-            range_muted,
-            range: range_fill,
+            plain: RowInks::on(cx, &row_grounds, grounds.clone(), muted, filtered),
+            selected: RowInks::on_selection(cx, selected_grounds, selected_role, selected_muted),
+            range: RowInks::on(
+                cx,
+                &range_grounds,
+                range_grounds.clone(),
+                range_muted,
+                filtered,
+            ),
+            heading: RowInks::on(
+                cx,
+                &group.grounds,
+                heading_grounds.clone(),
+                group.muted,
+                filtered,
+            ),
+            heading_grounds,
+            range_fill,
             focus: if focused {
                 cx.color(Role::Accent)
             } else {
                 cx.color(Role::Muted)
             },
             plate,
-            range_grounds: row_grounds.under(range_fill),
             grounds,
         };
         let passes = [
@@ -5684,7 +5767,7 @@ impl Widget for TableView {
         if let Some((pos, y)) = self.floating_group() {
             let id = self.order[pos];
             cx.fill_rect(Rect::new(v.x, y, v.width, rh), background);
-            self.paint_group_row(cx, id, y, background);
+            self.paint_group_row(cx, id, y, &group);
             if self.group_cells {
                 for (area, columns) in passes.clone() {
                     if columns.is_empty() || area.width <= 0.0 {
@@ -5739,6 +5822,9 @@ impl Widget for TableView {
                 line,
             );
             let muted = cx.color(Role::Muted);
+            let pressed_tint = mix(header_fill, ink, PRESSED_TITLE_TINT);
+            let pressed_ground = cx.theme().row_grounds(&[header_fill]).under(pressed_tint);
+            let pressed_muted = cx.color(cx.theme().muted_on(&pressed_ground));
             let mut title_style = TextStyle::new(12.0).weight(600);
             if let Some(family) = self.header_family_id {
                 title_style = title_style.family(family);
@@ -5770,11 +5856,16 @@ impl Widget for TableView {
                         continue;
                     }
                     let (left, right) = spans[c];
-                    if let Press::Header(p, _) | Press::MoveColumn { column: p, .. } = self.press
-                        && p == c
-                    {
-                        let tint = mix(header_fill, ink, PRESSED_TITLE_TINT);
-                        cx.fill_rect(Rect::new(left, 1.0, right - left, TABLE_HEADER - 2.0), tint);
+                    let pressed = matches!(
+                        self.press,
+                        Press::Header(p, _) | Press::MoveColumn { column: p, .. } if p == c
+                    );
+                    let muted = if pressed { pressed_muted } else { muted };
+                    if pressed {
+                        cx.fill_rect(
+                            Rect::new(left, 1.0, right - left, TABLE_HEADER - 2.0),
+                            pressed_tint,
+                        );
                     }
                     let title = &self.columns[c].title;
                     let title = if self.header_uppercase {
@@ -5860,11 +5951,12 @@ impl Widget for TableView {
             if self.row_numbers {
                 let width = self.content_inset + self.numbers_width();
                 let corner = Rect::new(header.x, 0.0, width, TABLE_HEADER);
-                if self.press == Press::Numbers {
-                    let tint = mix(header_fill, ink, PRESSED_TITLE_TINT);
+                let pressed = self.press == Press::Numbers;
+                let muted = if pressed { pressed_muted } else { muted };
+                if pressed {
                     cx.fill_rect(
                         Rect::new(corner.x, 1.0, corner.width, TABLE_HEADER - 2.0),
-                        tint,
+                        pressed_tint,
                     );
                 }
                 let size = self

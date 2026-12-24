@@ -1,6 +1,6 @@
 use noa_gpui_scene::{Border, Color, DrawCommand, Rect, Shape};
 
-use crate::theme::{AccentWash, Appearance, Grounds, Role, Theme, mix, on_fill};
+use crate::theme::{AccentWash, Appearance, Grounds, Role, Theme, mix, on_fill, over_linear};
 use crate::widget::PaintCx;
 
 /// What a [`super::Badge`], [`super::Tag`] or [`super::NotificationBanner`] says about
@@ -148,7 +148,7 @@ impl Tone {
 }
 
 impl AccentWash {
-    fn drawn(self, cx: &PaintCx) -> Self {
+    pub(crate) fn drawn(self, cx: &PaintCx) -> Self {
         Self {
             fill: cx.color(self.fill),
             ink: cx.color(self.ink),
@@ -157,11 +157,51 @@ impl AccentWash {
 }
 
 pub(crate) fn hide_surfaces_behind(cx: &mut PaintCx, rect: Rect, radius: f32) {
-    let theme = cx.theme();
-    if theme.appearance == Appearance::Dark && theme.surface.a < 1.0 {
+    if cx.theme().surfaces_add_up() {
         let page = cx.color(Role::Background);
         cx.rounded_rect(rect, radius, page, Border::default());
     }
+}
+
+pub(crate) fn opaque_on_dark(cx: &mut PaintCx, paint: impl FnOnce(&mut PaintCx)) {
+    let painted = cx.commands.len();
+    paint(cx);
+    let theme = cx.theme();
+    if !theme.surfaces_add_up() {
+        return;
+    }
+    let page = theme.background;
+    for command in &mut cx.commands[painted..] {
+        if let DrawCommand::Quad { color, .. } = command {
+            *color = over_linear(*color, page);
+        }
+    }
+}
+
+pub(crate) fn grounds_painted_since(cx: &PaintCx, painted: usize, area: Rect) -> Grounds {
+    let page_and_surfaces = cx.theme().grounds(&[]);
+    (cx.commands[painted..].iter()).fold(page_and_surfaces, |grounds, command| match command {
+        DrawCommand::Quad { color, .. } => grounds.under(*color),
+        DrawCommand::Backdrop { tint, .. } => grounds.under(*tint),
+        DrawCommand::Shape {
+            shape:
+                Shape::Gradient {
+                    rect,
+                    end,
+                    vertical: true,
+                    ..
+                },
+            color,
+        } => {
+            let gloss_at = |y: f32| {
+                let along = ((y - rect.y) / rect.height).clamp(0.0, 1.0);
+                let opacity = color.a + (end.a - color.a) * along;
+                grounds.under(mix(*color, *end, along).with_alpha(opacity))
+            };
+            gloss_at(area.y).and(gloss_at(area.bottom()))
+        }
+        _ => grounds,
+    })
 }
 
 pub(crate) fn without_gloss_on_dark(cx: &mut PaintCx, paint: impl FnOnce(&mut PaintCx)) {
@@ -252,40 +292,71 @@ pub(crate) mod drawn {
         pub tree: UiTree,
         pub text: TextStore,
         pub widget: WidgetId,
+        size: Size,
     }
 
     impl Stage {
         pub(crate) fn on(grounds: &[Role], widget: impl Widget) -> Self {
+            Self::with(SIZE, grounds, |tree, parent| tree.insert(parent, widget))
+        }
+
+        pub(crate) fn with(
+            size: Size,
+            grounds: &[Role],
+            insert: impl FnOnce(&mut UiTree, Option<WidgetId>) -> WidgetId,
+        ) -> Self {
             let mut tree = UiTree::new();
             let mut parent = None;
             for &ground in grounds {
                 let filling = Style {
                     flex_direction: FlexDirection::Column,
                     size: LayoutSize {
-                        width: length(SIZE.width),
-                        height: length(SIZE.height),
+                        width: length(size.width),
+                        height: length(size.height),
                     },
                     ..Default::default()
                 };
                 parent = Some(tree.insert(parent, Container::new(filling).background(ground)));
             }
-            let widget = tree.insert(parent, widget);
+            let widget = insert(&mut tree, parent);
             let text = TextStore::new(FontOptions {
                 locale: "en-US".into(),
                 load_system_fonts: false,
             });
-            let mut stage = Self { tree, text, widget };
+            let mut stage = Self {
+                tree,
+                text,
+                widget,
+                size,
+            };
             stage.prepare();
             stage
         }
 
         pub(crate) fn prepare(&mut self) {
-            self.tree.prepare(SIZE, &mut self.text);
+            self.tree.prepare(self.size, &mut self.text);
+        }
+
+        pub(crate) fn middle_of(&self, label: &str) -> Point {
+            let texts = self.texts(over);
+            let drawn = texts.iter().find(|t| t.text == label);
+            drawn.unwrap_or_else(|| panic!("no {label:?}")).middle()
+        }
+
+        pub(crate) fn hover_at(&mut self, pos: Point) {
+            (self.tree).dispatch(Event::PointerMove { pos }, &mut self.text);
+            self.prepare();
+        }
+
+        pub(crate) fn press_at(&mut self, pos: Point) {
+            self.hover_at(pos);
+            let button = PointerButton::Primary;
+            (self.tree).dispatch(Event::PointerDown { pos, button }, &mut self.text);
+            self.prepare();
         }
 
         pub(crate) fn click(&mut self, label: &str) {
-            let texts = self.texts(over);
-            let pos = (texts.iter().find(|t| t.text == label)).unwrap().middle();
+            let pos = self.middle_of(label);
             let button = PointerButton::Primary;
             for event in [
                 Event::PointerDown { pos, button },
@@ -323,57 +394,122 @@ pub(crate) mod drawn {
         }
 
         pub(crate) fn texts(&self, blend: Blend) -> Vec<DrawnText> {
-            let mut fills: Vec<(Rect, Color, Color)> = Vec::new();
+            let mut fills: Vec<Fill> = Vec::new();
+            let mut clips: Vec<Option<Rect>> = Vec::new();
             let mut texts = Vec::new();
             for command in self.tree.display_list().commands() {
+                fills.extend(Fill::drawn_by(command));
                 match command {
-                    DrawCommand::Quad { rect, color, .. } => fills.push((*rect, *color, *color)),
-                    DrawCommand::Shape {
-                        shape:
-                            Shape::Gradient {
-                                rect,
-                                end,
-                                vertical: true,
-                                ..
-                            },
-                        color,
-                    } => fills.push((*rect, *color, *end)),
+                    DrawCommand::PushClip { rect } => clips.push(match clips.last() {
+                        Some(outer) => outer.and_then(|outer| outer.intersect(rect)),
+                        None => Some(*rect),
+                    }),
+                    DrawCommand::PopClip => {
+                        clips.pop();
+                    }
                     DrawCommand::Text {
                         rect,
                         color,
                         layout,
                     } => {
-                        let x = rect.x + rect.width / 2.0;
-                        let drawn_at = |y: f32| {
-                            let ground = (fills.iter())
-                                .filter(|(fill, ..)| {
-                                    (fill.x..=fill.right()).contains(&x)
-                                        && (fill.y..=fill.bottom()).contains(&y)
-                                })
-                                .fold(Color::BLACK, |ground, &(fill, top, bottom)| {
-                                    let along = (y - fill.y) / fill.height;
-                                    blend(mix(top, bottom, along), ground)
+                        let shown = match clips.last() {
+                            Some(clip) => clip.and_then(|clip| clip.intersect(rect)),
+                            None => Some(*rect),
+                        };
+                        let Some(shown) = shown else { continue };
+                        let under: Vec<&Fill> = (fills.iter())
+                            .filter(|fill| fill.rect.intersect(&shown).is_some())
+                            .collect();
+                        let drawn_at = |at: Point| {
+                            let ground = (under.iter())
+                                .filter(|fill| fill.covers(at))
+                                .fold(Color::BLACK, |ground, fill| {
+                                    blend(fill.color_at(at), ground)
                                 });
+                            (blend(*color, ground), ground)
+                        };
+                        let least_legible = (places_on(shown, &under).into_iter())
+                            .map(drawn_at)
+                            .min_by(|a, b| contrast(a.0, a.1).total_cmp(&contrast(b.0, b.1)));
+                        texts.extend(least_legible.map(|(ink, ground)| {
                             DrawnText {
-                                text: self.text.layouts().buffer(*layout).lines[0]
-                                    .text()
-                                    .to_owned(),
+                                text: (self.text.layouts().buffer(*layout).lines.iter())
+                                    .map(|line| line.text())
+                                    .collect(),
                                 rect: *rect,
-                                ink: blend(*color, ground),
+                                ink,
                                 ground,
                             }
-                        };
-                        let least_legible = [rect.y, rect.y + rect.height / 2.0, rect.bottom()]
-                            .map(drawn_at)
-                            .into_iter()
-                            .min_by(|a, b| a.contrast().total_cmp(&b.contrast()));
-                        texts.extend(least_legible);
+                        }));
                     }
                     _ => {}
                 }
             }
             texts
         }
+    }
+
+    struct Fill {
+        rect: Rect,
+        start: Color,
+        end: Color,
+        vertical: bool,
+    }
+
+    impl Fill {
+        fn drawn_by(command: &DrawCommand) -> Option<Self> {
+            let (rect, start, end, vertical) = match *command {
+                DrawCommand::Quad { rect, color, .. } => (rect, color, color, true),
+                DrawCommand::Backdrop { rect, tint, .. } => (rect, tint, tint, true),
+                DrawCommand::Shape {
+                    shape:
+                        Shape::Gradient {
+                            rect,
+                            end,
+                            vertical,
+                            ..
+                        },
+                    color,
+                } => (rect, color, end, vertical),
+                _ => return None,
+            };
+            Some(Self {
+                rect,
+                start,
+                end,
+                vertical,
+            })
+        }
+
+        fn covers(&self, at: Point) -> bool {
+            (self.rect.x..=self.rect.right()).contains(&at.x)
+                && (self.rect.y..=self.rect.bottom()).contains(&at.y)
+        }
+
+        fn color_at(&self, at: Point) -> Color {
+            let along = if self.vertical {
+                (at.y - self.rect.y) / self.rect.height
+            } else {
+                (at.x - self.rect.x) / self.rect.width
+            };
+            let opacity = self.start.a + (self.end.a - self.start.a) * along;
+            mix(self.start, self.end, along).with_alpha(opacity)
+        }
+    }
+
+    fn places_on(text: Rect, fills: &[&Fill]) -> Vec<Point> {
+        let mut edges: Vec<f32> = (fills.iter())
+            .flat_map(|fill| [fill.rect.x, fill.rect.right()])
+            .filter(|&x| x > text.x && x < text.right())
+            .chain([text.x, text.right()])
+            .collect();
+        edges.sort_by(f32::total_cmp);
+        (edges.windows(2))
+            .map(|pair| (pair[0] + pair[1]) / 2.0)
+            .flat_map(|x| {
+                [text.y, text.y + text.height / 2.0, text.bottom()].map(|y| Point::new(x, y))
+            })
+            .collect()
     }
 }
 
@@ -548,5 +684,588 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod audit {
+    use std::borrow::Cow;
+    use std::collections::BTreeMap;
+
+    use noa_gpui_scene::{Color, Point, Size};
+
+    use super::Tone;
+    use super::drawn::{BLENDS, CARD, PAGE, Stage, TONES, every_theme, named};
+    use crate::theme::{Role, TEXT_CONTRAST, Theme};
+    use crate::widgets::{
+        AnchorNav, Badge, CellButton, CellLook, ColumnSort, CommandPalette, FindBar, FindOptions,
+        FindStatus, NotificationBanner, OutlineItem, OutlineView, PaletteCommand, SelectionMode,
+        ShortcutRecorder, TableColumn, TableData, TableView, Tag, TagStyle, Toast,
+    };
+    use crate::{Event, Key, Modifiers, Shortcut, Widget};
+
+    type Enter = Box<dyn Fn(&mut Stage) + Send + Sync>;
+    type Build = Box<dyn Fn(&[Role]) -> Stage + Send + Sync>;
+
+    struct Subject {
+        name: String,
+        build: Build,
+        texts: Vec<String>,
+        states: Vec<(String, Enter)>,
+    }
+
+    impl Subject {
+        fn new(
+            name: impl Into<String>,
+            texts: &[&str],
+            build: impl Fn(&[Role]) -> Stage + Send + Sync + 'static,
+        ) -> Self {
+            Self {
+                name: name.into(),
+                build: Box::new(build),
+                texts: texts.iter().map(|&t| t.to_owned()).collect(),
+                states: Vec::new(),
+            }
+        }
+
+        fn of<W: Widget>(
+            name: impl Into<String>,
+            texts: &[&str],
+            widget: impl Fn() -> W + Send + Sync + 'static,
+        ) -> Self {
+            Self::new(name, texts, move |grounds| {
+                Stage::with(ROOM, grounds, |tree, parent| tree.insert(parent, widget()))
+            })
+        }
+
+        fn state(
+            mut self,
+            name: impl Into<String>,
+            enter: impl Fn(&mut Stage) + Send + Sync + 'static,
+        ) -> Self {
+            self.states.push((name.into(), Box::new(enter)));
+            self
+        }
+
+        fn pressed(self, label: &str) -> Self {
+            let (state, label) = (format!("{label} pressed"), label.to_owned());
+            self.state(state, move |stage| stage.press_at(stage.middle_of(&label)))
+        }
+
+        fn hovered(self, label: &str) -> Self {
+            let (state, label) = (format!("{label} hovered"), label.to_owned());
+            self.state(state, move |stage| stage.hover_at(stage.middle_of(&label)))
+        }
+    }
+
+    const ROOM: Size = Size::new(3000.0, 460.0);
+    const ACCENTS: [u32; 3] = [0xffcc00, 0x111111, 0xf0f0f0];
+    const HEADING: usize = 0;
+    const ROWS: usize = 4;
+    const FILTER: &str = "name";
+
+    fn themes() -> Vec<Theme> {
+        every_theme()
+            .flat_map(|own| {
+                let chosen = ACCENTS.map(|accent| own.clone().with_accent(Color::hex(accent)));
+                [own].into_iter().chain(chosen)
+            })
+            .collect()
+    }
+
+    fn focus(stage: &mut Stage) {
+        stage.tree.set_focus(Some(stage.widget));
+        stage.prepare();
+    }
+
+    fn select_all_and_focus(stage: &mut Stage) {
+        focus(stage);
+        let modifiers = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let key = Key::Char('a');
+        (stage.tree).dispatch(Event::KeyDown { key, modifiers }, &mut stage.text);
+        stage.prepare();
+    }
+
+    fn select_all(stage: &mut Stage) {
+        select_all_and_focus(stage);
+        stage.tree.set_focus(None);
+        stage.prepare();
+    }
+
+    fn update<W: Widget>(stage: &mut Stage, change: impl FnOnce(&mut W, &mut crate::UpdateCx)) {
+        stage.tree.update::<W, _>(stage.widget, change).unwrap();
+        stage.prepare();
+    }
+
+    struct Looks(Vec<CellLook>);
+
+    impl Looks {
+        fn every() -> Self {
+            let toned = |tone| {
+                [
+                    CellLook::Colored(tone),
+                    CellLook::Badge(tone),
+                    CellLook::OutlinedBadge(tone),
+                    CellLook::StrongOutlinedBadge(tone),
+                ]
+            };
+            let plain = [CellLook::Text, CellLook::Button, CellLook::Buttons];
+            Self(
+                plain
+                    .into_iter()
+                    .chain(TONES.into_iter().flat_map(toned))
+                    .collect(),
+            )
+        }
+
+        fn columns(&self) -> Vec<TableColumn> {
+            let titles = self.0.iter().enumerate();
+            titles
+                .map(|(c, look)| {
+                    let width = if *look == CellLook::Buttons {
+                        420.0
+                    } else {
+                        110.0
+                    };
+                    TableColumn::new(format!("Title {c}"), width).sort(ColumnSort::Text)
+                })
+                .collect()
+        }
+
+        fn buttons(row: usize) -> Vec<CellButton> {
+            let button = |tone| {
+                let label = format!("{tone:?} {row}");
+                CellButton::new("act").label(label).tone(tone)
+            };
+            TONES.map(button).to_vec()
+        }
+    }
+
+    impl TableData for Looks {
+        fn row_count(&self) -> usize {
+            ROWS
+        }
+
+        fn is_group_row(&self, row: usize) -> bool {
+            row == HEADING
+        }
+
+        fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+            let kind = if row == HEADING { "Group" } else { "Name" };
+            Cow::Owned(format!("{kind} {row}"))
+        }
+
+        fn cell_look(&self, _row: usize, column: usize) -> CellLook {
+            self.0[column]
+        }
+
+        fn cell_note(&self, _row: usize, _column: usize) -> Option<Cow<'_, str>> {
+            Some("note".into())
+        }
+
+        fn cell_detail(&self, row: usize, _column: usize) -> Option<Cow<'_, str>> {
+            (row != HEADING).then(|| "detail".into())
+        }
+
+        fn cell_buttons(&self, row: usize, _column: usize) -> Vec<CellButton> {
+            Self::buttons(row)
+        }
+
+        fn group_row_buttons(&self, row: usize) -> Vec<CellButton> {
+            Self::buttons(row)
+        }
+    }
+
+    fn table() -> TableView {
+        table_of(Looks::every())
+    }
+
+    fn table_of(looks: Looks) -> TableView {
+        TableView::new(looks.columns(), looks)
+            .row_height(36.0)
+            .row_numbers(true)
+            .reorderable_columns(true)
+            .highlights_hovered_row(true)
+    }
+
+    fn filter_table(stage: &mut Stage) {
+        update::<TableView>(stage, |table, cx| table.set_filter_text(cx, FILTER));
+    }
+
+    fn hover_a_row(stage: &mut Stage) {
+        stage.hover_at(stage.middle_of("Name 2"));
+    }
+
+    fn with_selections(subject: Subject, filter: fn(&mut Stage)) -> Subject {
+        subject
+            .state("filtered", filter)
+            .state("selected", select_all)
+            .state("selected with focus", select_all_and_focus)
+            .state("filtered and selected", move |stage| {
+                filter(stage);
+                select_all(stage);
+            })
+            .state("filtered and selected with focus", move |stage| {
+                filter(stage);
+                select_all_and_focus(stage);
+            })
+    }
+
+    fn table_rows(name: &str, texts: &[&str], table: fn() -> TableView) -> Subject {
+        let subject = Subject::of(name, texts, table)
+            .state("hovered", hover_a_row)
+            .state("filtered and hovered", |stage| {
+                filter_table(stage);
+                hover_a_row(stage);
+            });
+        with_selections(subject, filter_table)
+    }
+
+    fn tables() -> Vec<Subject> {
+        let in_a_row = [
+            "Name 1",
+            "Name 2",
+            "note",
+            "detail",
+            "Critical 1",
+            "Title 0",
+        ];
+        let rows = table_rows("table", &in_a_row, table)
+            .state("sorted by two columns", |stage| {
+                update::<TableView>(stage, |table, cx| {
+                    table.sort_by_keys(cx, [(0, true), (1, true)]);
+                });
+            })
+            .state("a column dragged", |stage| {
+                let title = stage.middle_of("Title 0");
+                stage.press_at(title);
+                stage.hover_at(Point::new(title.x + 60.0, title.y));
+            })
+            .pressed("Title 0")
+            .pressed("#");
+        let labels = [HEADING, 1, 2].map(|row| TONES.map(|tone| format!("{tone:?} {row}")));
+        let buttons = Subject::of("table of buttons", &["Name 1", "Critical 0"], || {
+            table_of(Looks(vec![CellLook::Button, CellLook::Buttons]))
+        })
+        .pressed("Name 1")
+        .pressed("Name 2");
+        let buttons = (labels.as_flattened().iter()).fold(buttons, |b, label| b.pressed(label));
+        let cells = table_rows("table of cells", &in_a_row, || table().cell_selection(true));
+        let headed = Subject::of("table with a filled header", &["Title 0", "#"], || {
+            table().header_background(Role::SurfaceAlt)
+        })
+        .pressed("Title 0")
+        .pressed("#");
+        let headings = Subject::of(
+            "table with cells in its headings",
+            &["Group 0", "Name 1"],
+            || table().group_row_cells(true),
+        )
+        .state("filtered", filter_table);
+        vec![rows, buttons, cells, headed, headings]
+    }
+
+    fn outlines() -> Vec<Subject> {
+        fn items() -> Vec<OutlineItem> {
+            let badged = |(i, tone): (usize, Option<Tone>)| {
+                let item = OutlineItem::new(format!("Name {i}")).badge(format!("{i}"));
+                tone.map_or(item.clone(), |tone| item.badge_tone(tone))
+            };
+            let tones: Vec<Option<Tone>> = [None, None, None]
+                .into_iter()
+                .chain(TONES.into_iter().flat_map(|tone| [Some(tone); 2]))
+                .collect();
+            let children = tones.into_iter().enumerate().map(badged);
+            vec![
+                OutlineItem::new("Heading")
+                    .expanded(true)
+                    .children(children),
+            ]
+        }
+        fn filter(stage: &mut Stage) {
+            update::<OutlineView>(stage, |outline, cx| outline.set_filter_text(cx, FILTER));
+        }
+        type Styled = fn(OutlineView) -> OutlineView;
+        let styles: [(&str, Styled); 3] = [
+            ("outline", |outline| outline),
+            ("borderless outline", OutlineView::borderless),
+            ("sidebar outline", OutlineView::sidebar),
+        ];
+        let striped = styles.into_iter().flat_map(|s| [(s, false), (s, true)]);
+        striped
+            .map(|((name, styled), striped)| {
+                let name = format!("{name}{}", if striped { ", striped" } else { "" });
+                let subject = Subject::of(name, &["Heading", "Name 1", "1", "12"], move || {
+                    let outline = OutlineView::new(items()).width(260.0).height(400.0);
+                    styled(outline.alternating(striped)).selection_mode(SelectionMode::Multiple)
+                });
+                with_selections(subject, filter)
+            })
+            .chain(
+                [Subject::of("scrolled sidebar", &["Heading", "Name 1"], || {
+                    OutlineView::new(items())
+                        .sidebar()
+                        .width(260.0)
+                        .height(120.0)
+                })
+                .state("scrolled", |stage| {
+                    update::<OutlineView>(stage, |outline, cx| outline.select_item(cx, Some(12)));
+                    let outline = stage.tree.get::<OutlineView>(stage.widget).unwrap();
+                    assert!(outline.floating_heading_item().is_some());
+                })],
+            )
+            .collect()
+    }
+
+    fn notices() -> Vec<Subject> {
+        let banner = |tone: Tone| {
+            let texts = ["Title", "Message", "Act"];
+            Subject::of(format!("{tone:?} banner"), &texts, move || {
+                (NotificationBanner::new("Message").title("Title"))
+                    .tone(tone)
+                    .action("Act")
+            })
+            .hovered("Act")
+            .pressed("Act")
+        };
+        let toast = Subject::new("toast", &["Message", "Act"], |grounds| {
+            Stage::with(ROOM, grounds, |tree, _| {
+                Toast::new("Message").action("Act").show(tree)
+            })
+        });
+        (TONES.map(banner).into_iter())
+            .chain([toast.hovered("Act").pressed("Act")])
+            .collect()
+    }
+
+    fn fields() -> Vec<Subject> {
+        fn bar(on: bool) -> FindBar {
+            let options = FindOptions {
+                case_sensitive: on,
+                whole_word: on,
+                regex: on,
+            };
+            let bar = FindBar::new().options(options).replacing(true);
+            bar.replace_label("Swap")
+        }
+        let status = |total: usize| {
+            move |stage: &mut Stage| {
+                update::<FindBar>(stage, |bar, cx| {
+                    bar.set_query(cx, "query");
+                    let status = FindStatus {
+                        total,
+                        current: (total > 0).then_some(0),
+                        ..Default::default()
+                    };
+                    bar.set_status(cx, status);
+                });
+            }
+        };
+        let labels = ["Aa", "W", ".*", "Done", "Swap", "All"];
+        let bars = [false, true].map(|on| {
+            let name = if on {
+                "find bar, toggled on"
+            } else {
+                "find bar"
+            };
+            let texts = [labels.as_slice(), &["Find", "Replace"]].concat();
+            let bar = Subject::of(name, &texts, move || bar(on))
+                .state("focused", focus)
+                .state("no results", status(0))
+                .state("results", status(3));
+            labels.iter().fold(bar, |bar, label| bar.pressed(label))
+        });
+        let recorder = |shortcut: Option<Shortcut>, text: &str| {
+            let name = format!("shortcut recorder showing {text:?}");
+            Subject::of(name, &[text], move || {
+                ShortcutRecorder::new(shortcut).glyphs(false)
+            })
+            .state("focused", focus)
+            .state("recording", |stage| {
+                let recorder = stage.tree.window_rect(stage.widget).unwrap();
+                let pos = Point::new(recorder.x + 10.0, recorder.y + 10.0);
+                stage.press_at(pos);
+                assert!(
+                    stage
+                        .texts(BLENDS[0].1)
+                        .iter()
+                        .any(|t| t.text == "Type shortcut…")
+                );
+            })
+        };
+        let shortcut = Shortcut::command('s');
+        bars.into_iter()
+            .chain([
+                recorder(None, "Record Shortcut"),
+                recorder(Some(shortcut), "S"),
+            ])
+            .collect()
+    }
+
+    fn labels() -> Vec<Subject> {
+        let badge = |tone: Tone| {
+            Subject::of(format!("{tone:?} badge"), &["New"], move || {
+                Badge::text("New").tone(tone)
+            })
+        };
+        let looks = [TagStyle::Pill, TagStyle::Outlined, TagStyle::StrongOutlined];
+        let tags = looks.into_iter().flat_map(|look| {
+            TONES.map(|tone| {
+                let over_the_cross = |stage: &Stage| {
+                    let tag = stage.tree.window_rect(stage.widget).unwrap();
+                    Point::new(tag.right() - 11.0, tag.y + tag.height / 2.0)
+                };
+                Subject::of(format!("{tone:?} {look:?} tag"), &["Tag"], move || {
+                    Tag::new("Tag").tone(tone).style(look).removable(true)
+                })
+                .state("focused", focus)
+                .state("cross hovered", move |stage| {
+                    stage.hover_at(over_the_cross(stage));
+                })
+                .state("cross pressed", move |stage| {
+                    stage.press_at(over_the_cross(stage));
+                })
+            })
+        });
+        TONES.map(badge).into_iter().chain(tags).collect()
+    }
+
+    fn lists() -> Vec<Subject> {
+        let anchors = [false, true].map(|wraps| {
+            let name = if wraps {
+                "wrapped anchor list"
+            } else {
+                "anchor list"
+            };
+            Subject::new(name, &["Heading", "First", "Second"], move |grounds| {
+                Stage::with(ROOM, grounds, |tree, parent| {
+                    let page = parent.unwrap();
+                    let nav = (AnchorNav::new(page).wrap_titles(wraps))
+                        .idle_above_first(true)
+                        .heading("Heading")
+                        .anchor("First", page)
+                        .anchor("Second", page);
+                    tree.insert(parent, nav)
+                })
+            })
+            .state("selected", |stage| {
+                update::<AnchorNav>(stage, |nav, cx| nav.set_active(cx, Some(0)));
+            })
+            .state("selected with focus", |stage| {
+                update::<AnchorNav>(stage, |nav, cx| nav.set_active(cx, Some(0)));
+                focus(stage);
+            })
+            .hovered("First")
+            .pressed("First")
+        });
+        let palette = |query: &'static str, texts: &[&str]| {
+            Subject::new(
+                format!("palette asked for {query:?}"),
+                texts,
+                move |grounds| {
+                    Stage::with(ROOM, grounds, |tree, _| {
+                        let command = |title: &str| {
+                            PaletteCommand::new(title)
+                                .detail("Detail")
+                                .keywords("zebra")
+                                .shortcut(Shortcut::command('s'))
+                        };
+                        CommandPalette::new(vec![command("Name one"), command("Name two")])
+                            .query(query)
+                            .open(tree)
+                    })
+                },
+            )
+        };
+        let hover_the_second = |stage: &mut Stage| stage.hover_at(stage.middle_of("Name two"));
+        let found = ["Name one", "Name two", "Detail"];
+        (anchors.into_iter())
+            .chain([
+                palette("", &found).state("hovered", hover_the_second),
+                palette(FILTER, &found).state("hovered", hover_the_second),
+                palette("zebra", &["Name one", "Name two", "zebra"])
+                    .state("hovered", hover_the_second),
+                palette("nothing", &["No matching commands"]),
+            ])
+            .collect()
+    }
+
+    fn worst_texts_below_the_minimum(subject: &Subject) -> Vec<String> {
+        let mut worst: BTreeMap<(String, String), (f32, String)> = BTreeMap::new();
+        for (on, grounds) in [("page", PAGE), ("card", CARD)] {
+            let idle: (String, Enter) = ("idle".into(), Box::new(|_| {}));
+            for (state, enter) in [&idle].into_iter().chain(&subject.states) {
+                let mut stage = (subject.build)(grounds);
+                let at_rest = stage.tree.display_list().commands().to_vec();
+                if *state == "idle" {
+                    let drawn = stage.texts(BLENDS[0].1);
+                    for text in &subject.texts {
+                        let shown = drawn.iter().any(|t| t.text == *text);
+                        assert!(shown, "{}: no {text:?}", subject.name);
+                    }
+                } else {
+                    enter(&mut stage);
+                    let entered = stage.tree.display_list().commands();
+                    assert!(entered != at_rest, "{} {state} looks idle", subject.name);
+                }
+                for theme in themes() {
+                    let theme_name = named(&theme);
+                    stage.tree.set_theme(theme);
+                    stage.prepare();
+                    for (blend, over) in BLENDS {
+                        for text in stage.texts(over) {
+                            let ratio = text.contrast();
+                            if ratio < TEXT_CONTRAST {
+                                let place = format!("{} {state} on the {on}", subject.name);
+                                let found = (ratio, format!("{theme_name} in {blend}"));
+                                (worst.entry((place, text.text)))
+                                    .and_modify(|w| {
+                                        *w = if ratio < w.0 {
+                                            found.clone()
+                                        } else {
+                                            w.clone()
+                                        }
+                                    })
+                                    .or_insert(found);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (worst.into_iter())
+            .map(|((place, text), (ratio, theme))| {
+                format!("{place}: {text:?} {ratio:.2} in {theme}")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_text_of_every_widget_reads_in_every_state() {
+        let subjects: Vec<Subject> = [tables(), outlines(), notices(), fields(), labels(), lists()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failures: Vec<String> = std::thread::scope(|scope| {
+            let audit = || {
+                let mut failures = Vec::new();
+                while let Some(subject) =
+                    subjects.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    failures.extend(worst_texts_below_the_minimum(subject));
+                }
+                failures
+            };
+            let running: Vec<_> = (0..workers).map(|_| scope.spawn(audit)).collect();
+            (running.into_iter())
+                .flat_map(|worker| worker.join().unwrap())
+                .collect()
+        });
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

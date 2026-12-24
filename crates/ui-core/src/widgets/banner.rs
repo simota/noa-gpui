@@ -5,7 +5,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::badge::{centered, cross};
 use super::focus_ring;
-use super::tone::{Tone, hide_surfaces_behind};
+use super::tone::{Tone, grounds_painted_since, hide_surfaces_behind};
 use crate::event::{Event, Key, PointerButton};
 use crate::theme::{Corner, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -244,9 +244,11 @@ impl Widget for NotificationBanner {
             width: 1.0,
             color: tone.with_alpha(tone.a * 0.4),
         };
+        let painted = cx.commands.len();
         hide_surfaces_behind(cx, bounds, radius);
         cx.rounded_rect(bounds, radius, surface, Border::default());
         cx.rounded_rect(bounds, radius, self.tone.wash(cx, 0.12), border);
+        let grounds = grounds_painted_since(cx, painted, bounds);
 
         let line = Self::text_style().line_height;
         let text_top = PAD + ((ACTION_H - line) / 2.0).max(0.0);
@@ -271,14 +273,13 @@ impl Widget for NotificationBanner {
 
         let (action, close) = self.parts(cx.size());
         let highlight = |part: Part, banner: &NotificationBanner| {
-            let alpha = if banner.pressed == Some(part) {
+            if banner.pressed == Some(part) {
                 0.18
             } else if banner.over == Some(part) {
                 0.1
             } else {
                 0.0
-            };
-            ink.with_alpha(ink.a * alpha)
+            }
         };
         if let Some(rect) = action
             && let Some(layout) = self.action_text.layout()
@@ -288,13 +289,16 @@ impl Widget for NotificationBanner {
                 width: 1.0,
                 color: tone.with_alpha(tone.a * 0.5),
             };
-            cx.rounded_rect(rect, r, highlight(Part::Action, self), border);
+            let strength = highlight(Part::Action, self);
             let ink = self.tone.ink_on_wash(cx, 0.12);
-            cx.text(centered(rect, self.action_text.size()), layout, ink);
+            let action = (cx.theme().highlight_on(&grounds, ink, strength)).drawn(cx);
+            cx.rounded_rect(rect, r, action.fill, border);
+            cx.text(centered(rect, self.action_text.size()), layout, action.ink);
         }
         if let Some(rect) = close {
             let r = cx.pill(rect.height);
-            cx.rounded_rect(rect, r, highlight(Part::Close, self), Border::default());
+            let fill = ink.with_alpha(ink.a * highlight(Part::Close, self));
+            cx.rounded_rect(rect, r, fill, Border::default());
             let muted = cx.color(Role::Muted);
             cross(cx, rect, 3.5, 1.5, muted);
         }

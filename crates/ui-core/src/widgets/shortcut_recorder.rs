@@ -6,7 +6,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::text_field::paint_field_box;
-use super::tone::{hide_surfaces_behind, without_gloss_on_dark};
+use super::tone::{hide_surfaces_behind, opaque_on_dark, without_gloss_on_dark};
 use crate::event::{Event, Key, PointerButton};
 use crate::shortcut::Shortcut;
 use crate::theme::{Corner, Paint, Role};
@@ -204,7 +204,7 @@ impl Widget for ShortcutRecorder {
                 PAD + ((room - width) / 2.0).max(0.0),
                 (height - KEYCAP_HEIGHT) / 2.0,
             );
-            paint_keycaps(cx, &self.keycaps, origin);
+            opaque_on_dark(cx, |cx| paint_keycaps(cx, &self.keycaps, origin));
         }
         if self.shows_clear() {
             let rect = self.clear_rect(height);

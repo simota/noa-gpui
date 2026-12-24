@@ -177,12 +177,22 @@ type Blend = fn(Color, Color) -> Color;
 
 const BLENDS: [Blend; 2] = [over_linear, over];
 
+#[derive(Clone)]
 pub(crate) struct Grounds(Vec<(Blend, Color)>);
 
 impl Grounds {
     pub(crate) fn under(&self, fill: Color) -> Self {
         let filled = |&(over, ground): &(Blend, Color)| (over, over(fill, ground));
         Self(self.0.iter().map(filled).collect())
+    }
+
+    pub(crate) fn and(mut self, others: Self) -> Self {
+        self.0.extend(others.0);
+        self
+    }
+
+    fn carry(&self, ink: Color) -> bool {
+        (self.0.iter()).all(|&(over, ground)| contrast(over(ink, ground), ground) >= TEXT_CONTRAST)
     }
 
     fn opaque_ink(&self, ink: Color, toward: Color) -> Option<Color> {
@@ -581,6 +591,35 @@ impl Theme {
             })
     }
 
+    pub(crate) fn highlight_on(&self, grounds: &Grounds, ink: Color, strength: f32) -> AccentWash {
+        (self.wash_on(grounds, self.text, ink, strength)).unwrap_or(AccentWash {
+            fill: self.text.with_alpha(self.text.a * strength),
+            ink: self.text.with_alpha(1.0),
+        })
+    }
+
+    pub(crate) fn muted_on(&self, grounds: &Grounds) -> Color {
+        if grounds.carry(self.muted) {
+            return self.muted;
+        }
+        (grounds.opaque_ink(self.muted, self.text)).unwrap_or(self.text.with_alpha(1.0))
+    }
+
+    pub(crate) fn mark_on(
+        &self,
+        grounds: &Grounds,
+        color: Color,
+        ink: Color,
+        strength: f32,
+    ) -> Color {
+        (0..WASH_STEPS)
+            .map(|step| strength - step as f32 / WASH_STEPS as f32)
+            .take_while(|&weakened| weakened >= strength / 2.0)
+            .map(|weakened| color.with_alpha(color.a * weakened))
+            .find(|&mark| grounds.under(mark).carry(ink))
+            .unwrap_or_else(|| on_fill(ink).with_alpha(strength))
+    }
+
     pub(crate) fn grounds(&self, rows: &[Color]) -> Grounds {
         let surfaces = [Color::TRANSPARENT, self.surface, self.surface_alt];
         self.filled(surfaces.iter().chain(rows))
@@ -598,6 +637,10 @@ impl Theme {
         let on_background =
             |over: Blend| (fills.clone()).map(move |&fill| (over, over(fill, self.background)));
         Grounds(BLENDS.into_iter().flat_map(on_background).collect())
+    }
+
+    pub(crate) fn surfaces_add_up(&self) -> bool {
+        self.appearance == Appearance::Dark && self.surface.a < 1.0
     }
 
     pub(crate) fn reading_ground(&self, fill: Color, strongest_tint: f32) -> Color {

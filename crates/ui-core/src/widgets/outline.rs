@@ -11,10 +11,11 @@ use super::rows::{
 };
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill_over, stripe_over, table_surface};
+use super::tone::hide_surfaces_behind;
 use super::{Icon, MenuItem, Tone, focus_ring};
 use crate::event::{Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
-use crate::theme::{self, Corner, Grounds, Paint, Role, mix};
+use crate::theme::{self, AccentWash, Corner, Grounds, Paint, Role, mix};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -1519,11 +1520,10 @@ impl OutlineView {
         pos: usize,
         y: f32,
         look: &RowLook,
-        badge_grounds: &Grounds,
+        marks: &RowMarks,
     ) {
         let RowLook {
             sidebar,
-            surface,
             selected_fill,
             selected_ink,
             ink,
@@ -1641,12 +1641,12 @@ impl OutlineView {
                             let color = tone.color(cx);
                             let (fill, edge, ink) = if selected {
                                 (
-                                    selected_ink.with_alpha(0.2),
+                                    marks.selected_tag,
                                     selected_ink.with_alpha(0.6),
                                     selected_ink,
                                 )
                             } else {
-                                let wash = tone.wash_on(cx, badge_grounds, 0.14);
+                                let wash = tone.wash_on(cx, &marks.badge_grounds, 0.14);
                                 (wash.fill, color.with_alpha(color.a * 0.6), wash.ink)
                             };
                             let radius = cx.corner(Corner::Inner, 4.0, pill.height);
@@ -1659,12 +1659,14 @@ impl OutlineView {
                             cx.text(label, layout, faded(ink, fade));
                         }
                         None => {
-                            let fill = if selected {
-                                selected_ink.with_alpha(0.25)
+                            let AccentWash { fill, ink } = if selected {
+                                AccentWash {
+                                    fill: marks.selected_pill,
+                                    ink: selected_ink,
+                                }
                             } else {
-                                mix(surface, ink, 0.12)
+                                marks.pill
                             };
-                            let ink = if selected { selected_ink } else { muted };
                             let (fill, ink) = (faded(fill, fade), faded(ink, fade));
                             super::badge::pill(cx, pill, 8.0, fill, Some((layout, size, ink)));
                         }
@@ -1711,9 +1713,9 @@ impl OutlineView {
             }
             if !heading && !self.unmarked && self.filtering() {
                 let mark = if selected {
-                    selected_ink.with_alpha(0.3)
+                    marks.selected_match
                 } else {
-                    cx.theme().accent.with_alpha(0.28)
+                    marks.matched
                 };
                 for range in self.query.ranges(&title) {
                     let spans = cx
@@ -1744,6 +1746,37 @@ struct RowLook {
     ink: noa_gpui_scene::Color,
     muted: noa_gpui_scene::Color,
     stripe: noa_gpui_scene::Color,
+}
+
+struct RowMarks {
+    badge_grounds: Grounds,
+    pill: AccentWash,
+    matched: Color,
+    selected_tag: Color,
+    selected_pill: Color,
+    selected_match: Color,
+}
+
+impl RowMarks {
+    fn new(cx: &PaintCx, look: &RowLook, selected_ink: Role) -> Self {
+        let theme = cx.theme();
+        let rows = theme.grounds(&[look.ground, look.stripe]);
+        let pill = mix(look.surface, look.ink, 0.12);
+        let selected = theme.grounds(&[]).under(look.selected_fill);
+        let ink = theme.color(selected_ink);
+        let on_selected = |strength| cx.color(theme.mark_on(&selected, ink, ink, strength));
+        Self {
+            pill: AccentWash {
+                fill: pill,
+                ink: cx.color(theme.muted_on(&rows.under(pill))),
+            },
+            matched: theme.mark_on(&rows, theme.accent, theme.text, 0.28),
+            selected_tag: on_selected(0.2),
+            selected_pill: on_selected(0.25),
+            selected_match: on_selected(0.3),
+            badge_grounds: rows,
+        }
+    }
 }
 
 impl RowLook {
@@ -1825,48 +1858,53 @@ impl Widget for OutlineView {
         self.renamer.begin_paint(cx.text_store());
         let sidebar = self.style == OutlineStyle::Sidebar;
         let bounds = cx.bounds();
-        let own_ground = self.boxed && !sidebar;
-        let surface = if own_ground {
-            table_surface(cx)
+        let surface = if cx.theme().surfaces_add_up() && (sidebar || !self.boxed) {
+            let role = if sidebar {
+                Role::SurfaceAlt
+            } else {
+                Role::Surface
+            };
+            cx.color(cx.theme().reading_ground(cx.theme().color(role), 0.0))
         } else {
-            cx.color(Role::Surface)
+            table_surface(cx)
         };
         let ground = if sidebar {
             let fill = cx.color(Role::SurfaceAlt);
+            hide_surfaces_behind(cx, bounds, 0.0);
             cx.fill_rect(bounds, fill);
             fill
-        } else {
-            if own_ground {
-                let outline = cx.color(Role::Outline);
-                cx.rounded_rect(
-                    bounds,
-                    0.0,
-                    surface,
-                    Border {
-                        width: 1.0,
-                        color: outline,
-                    },
-                );
-            }
+        } else if self.boxed {
+            let outline = cx.color(Role::Outline);
+            cx.rounded_rect(
+                bounds,
+                0.0,
+                surface,
+                Border {
+                    width: 1.0,
+                    color: outline,
+                },
+            );
             surface
+        } else {
+            cx.color(Role::Surface)
         };
         let v = self.viewport();
         let rh = self.row_height;
         let off = self.scroller.offset.y;
         let focused = cx.is_focused();
-        let (selected_fill, selected_ink) = selection_fill_over(cx, surface, focused);
+        let (selected_fill, selected_role) = selection_fill_over(cx, surface, focused);
         let stripe = stripe_over(cx, table_surface(cx));
-        let badge_grounds = cx.theme().grounds(&[ground, stripe]);
         let look = RowLook {
             sidebar,
             surface,
             ground,
             selected_fill,
-            selected_ink: cx.color(selected_ink),
+            selected_ink: cx.color(selected_role),
             ink: cx.color(Role::Text),
             muted: cx.color(Role::Muted),
             stripe,
         };
+        let marks = RowMarks::new(cx, &look, selected_role);
 
         cx.push_clip(v);
         if self.alternating {
@@ -1882,12 +1920,15 @@ impl Widget for OutlineView {
         self.badges.begin();
         for pos in range {
             let y = v.y + pos as f32 * rh - off;
-            self.paint_row(cx, pos, y, &look, &badge_grounds);
+            self.paint_row(cx, pos, y, &look, &marks);
         }
         if let Some((pos, y)) = self.floating_heading() {
-            let fill = cx.color(Role::SurfaceAlt);
-            cx.fill_rect(Rect::new(v.x, y, v.width, rh), fill);
-            self.paint_row(cx, pos, y, &look, &badge_grounds);
+            let heading = Rect::new(v.x, y, v.width, rh);
+            for ground in [Role::Background, Role::SurfaceAlt] {
+                let fill = cx.color(ground);
+                cx.fill_rect(heading, fill);
+            }
+            self.paint_row(cx, pos, y, &look, &marks);
         }
         self.titles.end(cx.text_store());
         self.badges.end(cx.text_store());
@@ -2151,7 +2192,7 @@ mod tests {
     use noa_gpui_scene::DrawCommand;
     use noa_gpui_text::FontOptions;
 
-    use super::super::tone::drawn::{CARD, PAGE, Stage, TONES, every_theme};
+    use super::super::tone::drawn::{BLENDS, CARD, PAGE, Stage, TONES, every_theme, named};
     use super::*;
     use crate::tree::UiTree;
 
@@ -2179,6 +2220,39 @@ mod tests {
                     stage.prepare();
                     let unreadable = stage.hard_to_read_among(&["one", "1", "two", "2"]);
                     failures.extend(unreadable.iter().map(|t| format!("{look} {tone:?} {t}")));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_selected_row_stands_out_where_dark_surfaces_are_translucent() {
+        type Styled = fn(OutlineView) -> OutlineView;
+        let looks: [(&str, Styled, &[Role]); 5] = [
+            ("boxed", |view| view, PAGE),
+            ("borderless", OutlineView::borderless, PAGE),
+            ("borderless in a card", OutlineView::borderless, CARD),
+            ("sidebar", OutlineView::sidebar, PAGE),
+            ("sidebar in a card", OutlineView::sidebar, CARD),
+        ];
+        let mut failures = Vec::new();
+        for (look, styled, grounds) in looks {
+            let items = ["chosen", "other"].map(OutlineItem::new);
+            let section = OutlineItem::new("Section").expanded(true).children(items);
+            let mut stage = Stage::on(grounds, styled(OutlineView::new(vec![section])));
+            (stage.tree).update::<OutlineView, _>(stage.widget, |v, cx| v.select_item(cx, Some(1)));
+            for theme in every_theme().filter(theme::Theme::surfaces_add_up) {
+                stage.tree.set_theme(theme.clone());
+                stage.prepare();
+                for (blend, over) in BLENDS {
+                    let texts = stage.texts(over);
+                    let ground = |label| texts.iter().find(|t| t.text == label).unwrap().ground;
+                    let ratio = theme::contrast(ground("chosen"), ground("other"));
+                    if ratio < 1.1 {
+                        let theme = named(&theme);
+                        failures.push(format!("{look} in {theme} in {blend}: {ratio:.2}"));
+                    }
                 }
             }
         }
