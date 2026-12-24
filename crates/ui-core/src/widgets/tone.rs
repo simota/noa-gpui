@@ -120,9 +120,13 @@ impl Tone {
             Appearance::Light => strength,
         };
         let color = self.base(theme);
-        grounds
-            .and_then(|grounds| theme.wash_on(grounds, color, ink, strength))
-            .unwrap_or_else(|| theme.wash(color, ink, strength))
+        let Some(grounds) = grounds else {
+            return theme.wash(color, ink, strength);
+        };
+        (theme.wash_on(grounds, color, ink, strength)).unwrap_or_else(|| AccentWash {
+            ink: theme.text.with_alpha(1.0),
+            ..theme.wash(color, ink, strength)
+        })
     }
 
     fn strong(self, theme: &Theme) -> Color {
@@ -475,6 +479,18 @@ mod tests {
         let ground = over(fill, theme.background);
         let ratio = contrast(over(ink, ground), ground);
         assert!(ratio >= TEXT_CONTRAST, "{ratio:.2}");
+    }
+
+    #[test]
+    fn ink_is_the_text_color_on_a_ground_no_ink_reads_on() {
+        let theme = Theme::light();
+        let gray = theme.grounds(&[Color::hex(0x707070)]);
+        for tone in TONES {
+            let ink = tone.tinted(&theme);
+            let wash = tone.wash_with(&theme, Some(&gray), ink, 0.14);
+            assert_eq!(wash.ink, theme.text, "{tone:?}");
+            assert!(wash.fill.a > 0.0, "{tone:?}");
+        }
     }
 
     #[test]

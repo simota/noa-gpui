@@ -29,7 +29,8 @@ use super::{CachedText, Icon, MenuItem, Tone, Truncation, focus_ring, view_heigh
 use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
 use crate::theme::{
-    AccentWash, Corner, Grounds, Paint, Role, TEXT_CONTRAST, contrast, mix, over, over_linear,
+    AccentWash, Corner, Grounds, Paint, Role, TEXT_CONTRAST, Theme, contrast, mix, over,
+    over_linear,
 };
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
@@ -5170,6 +5171,8 @@ fn stripe_over(cx: &PaintCx, surface: Color) -> Color {
 
 const PRESSED_TITLE_TINT: f32 = 0.08;
 
+const RANGE_WASH: f32 = 0.16;
+
 fn table_fill(cx: &PaintCx, fill: Paint) -> Color {
     match fill {
         Paint::Fixed(_) => cx.color(fill),
@@ -5188,6 +5191,13 @@ fn opaque_on_a_card(cx: &PaintCx, fill: Color) -> Color {
     let theme = cx.theme();
     let card = over_linear(theme.surface, theme.background);
     cx.color(over_linear(fill, card))
+}
+
+fn range_wash(theme: &Theme, rows: &Grounds) -> Color {
+    let accent = theme.accent.with_alpha(1.0);
+    theme
+        .wash_on(rows, accent, theme.text, RANGE_WASH)
+        .map_or(accent.with_alpha(RANGE_WASH), |wash| wash.fill)
 }
 
 fn secondary_ink(cx: &PaintCx, ink: Role, rows: &[Color], fill: Color) -> Color {
@@ -5573,13 +5583,14 @@ impl Widget for TableView {
         let frozen = self.frozen_column_count();
         let trailing = self.trailing_start();
         let range = self.selected_cells();
+        let rows = [background, stripe, hover_fill];
+        let row_grounds = cx.theme().row_grounds(&rows);
         let range_fill = if focused {
-            cx.color(Role::Accent).with_alpha(0.16)
+            range_wash(cx.theme(), &row_grounds)
         } else {
             mix(background, ink, 0.1)
         };
         let muted = cx.color(Role::Muted);
-        let rows = [background, stripe, hover_fill];
         let range_muted = if range.is_some() {
             secondary_ink(cx, Role::Text, &rows, range_fill)
         } else {
@@ -5601,7 +5612,7 @@ impl Widget for TableView {
                 cx.color(Role::Muted)
             },
             plate,
-            range_grounds: grounds.under(range_fill),
+            range_grounds: row_grounds.under(range_fill),
             grounds,
         };
         let passes = [
@@ -6483,7 +6494,10 @@ mod tests {
 
     use noa_gpui_scene::{Color, DrawCommand, Point};
 
-    use super::super::tone::drawn::{BLENDS, CARD, DrawnText, Stage, TONES, every_theme, named};
+    use super::super::tone::drawn::{
+        BLENDS, CARD, DrawnText, Stage, TONES, every_theme,
+        every_theme_in_its_own_and_a_light_accent, named,
+    };
     use super::{
         CellButton, CellLook, TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableView,
         leading_number,
@@ -6584,7 +6598,7 @@ mod tests {
         card.hover_a_row();
         card.select_cells_down_to_the_hovered_row();
         let mut failures = Vec::new();
-        for theme in every_theme() {
+        for theme in every_theme_in_its_own_and_a_light_accent() {
             card.tree.set_theme(theme);
             for focus in [None, Some(card.widget)] {
                 card.tree.set_focus(focus);
@@ -6596,6 +6610,41 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn the_fill_of_selected_cells_weakens_only_under_an_accent_too_light_to_read_on() {
+        let table = TableView::new(vec![TableColumn::new("Title", 200.0)], Names)
+            .height(200.0)
+            .cell_selection(true);
+        let mut card = Stage::on(CARD, table);
+        card.select_cells_down_to_the_hovered_row();
+        let mut fill_of_a_cell = |theme: Theme| {
+            let accent = theme.accent;
+            card.tree.set_theme(theme);
+            card.prepare();
+            (card.tree.display_list().commands().iter()).find_map(|command| match command {
+                DrawCommand::Quad { color, .. } if color.with_alpha(1.0) == accent => {
+                    Some(color.a).filter(|&a| a < 1.0)
+                }
+                _ => None,
+            })
+        };
+        for theme in every_theme() {
+            let light = theme.clone().with_accent(Color::hex(0xfefe00));
+            assert_eq!(
+                fill_of_a_cell(theme.clone()),
+                Some(0.16),
+                "{}",
+                named(&theme)
+            );
+            let weakened = fill_of_a_cell(light).unwrap();
+            assert!(
+                (0.05..=0.16).contains(&weakened),
+                "{}: {weakened}",
+                named(&theme)
+            );
+        }
     }
 
     struct Looking {
@@ -6651,7 +6700,7 @@ mod tests {
                         t.select_rows(cx, [SELECTED]);
                     });
                 }
-                for theme in every_theme() {
+                for theme in every_theme_in_its_own_and_a_light_accent() {
                     card.tree.set_theme(theme);
                     for focus in [None, Some(card.widget)] {
                         card.tree.set_focus(focus);

@@ -583,9 +583,20 @@ impl Theme {
 
     pub(crate) fn grounds(&self, rows: &[Color]) -> Grounds {
         let surfaces = [Color::TRANSPARENT, self.surface, self.surface_alt];
-        let on_background = |over: Blend| {
-            (surfaces.iter().chain(rows)).map(move |&fill| (over, over(fill, self.background)))
-        };
+        self.filled(surfaces.iter().chain(rows))
+    }
+
+    pub(crate) fn row_grounds(&self, rows: &[Color]) -> Grounds {
+        if rows.iter().all(|row| row.a >= 1.0) {
+            self.filled(rows.iter())
+        } else {
+            self.grounds(rows)
+        }
+    }
+
+    fn filled<'a>(&self, fills: impl Iterator<Item = &'a Color> + Clone) -> Grounds {
+        let on_background =
+            |over: Blend| (fills.clone()).map(move |&fill| (over, over(fill, self.background)));
         Grounds(BLENDS.into_iter().flat_map(on_background).collect())
     }
 
