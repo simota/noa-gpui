@@ -211,6 +211,7 @@ pub struct Catalog {
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
     drawer_overview_link: Option<WidgetId>,
     drawer_left_for_overview: bool,
+    palette_left_for_overview: bool,
     /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
     /// Keyboard section and its Done button.
     shortcuts_sheet: Option<(WidgetId, WidgetId, WidgetId)>,
@@ -475,6 +476,7 @@ impl Catalog {
             nav_drawer: None,
             drawer_overview_link: None,
             drawer_left_for_overview: false,
+            palette_left_for_overview: false,
             shortcuts_sheet: None,
             cards,
             card_grids,
@@ -705,12 +707,14 @@ impl Catalog {
         self.refresh_menus();
     }
 
-    fn open_palette(&mut self) {
-        if self
-            .palette
+    fn palette_is_open(&self) -> bool {
+        self.palette
             .as_ref()
             .is_some_and(|(id, _)| self.tree.contains(*id))
-        {
+    }
+
+    fn open_palette(&mut self) {
+        if self.palette_is_open() {
             return;
         }
         let mut commands = Vec::new();
@@ -1063,6 +1067,27 @@ impl Catalog {
         toggles
     }
 
+    fn goes_to_the_top_from_the_sections(&mut self, event: &Event, text: &mut TextStore) -> bool {
+        let Event::KeyDown { key, modifiers } = event else {
+            return false;
+        };
+        if !TOP_SHORTCUT.matches(*key, *modifiers) {
+            return false;
+        }
+        let tooltip = self.tree.tooltip_overlay();
+        let on_top = (self.tree.overlays())
+            .filter(|&overlay| Some(overlay) != tooltip)
+            .last();
+        let in_the_sections = match on_top {
+            Some(overlay) => (self.nav_drawer).is_some_and(|(sheet, _, _)| sheet == overlay),
+            None => self.tree.focused() == Some(self.nav),
+        };
+        if in_the_sections {
+            self.perform("Go", "Go to Top", text);
+        }
+        in_the_sections
+    }
+
     /// Help › Keyboard Shortcuts: the catalog's own shortcuts, as the menus give them,
     /// with a way to the Keyboard section, which shows how to add shortcuts.
     fn open_shortcuts(&mut self) {
@@ -1190,8 +1215,9 @@ impl Catalog {
 
     fn scroll_to(&mut self, index: usize) {
         self.drawer_left_for_overview = false;
+        self.palette_left_for_overview = false;
         AnchorNav::scroll_to(&mut self.tree, self.nav, index);
-        self.mark_overview_link();
+        self.mark_what_is_read();
     }
 
     fn go_to_overview(&mut self) {
@@ -1201,8 +1227,9 @@ impl Catalog {
         AnchorNav::sync(&mut self.tree, self.nav);
         self.tree
             .update::<AnchorNav, _>(self.nav, |n, cx| n.set_active(cx, None));
-        self.mark_overview_link();
+        self.mark_what_is_read();
         self.tab_goes_on_from_the_overview();
+        self.palette_left_for_overview = self.palette_is_open();
         if let Some((sheet, _, _)) = self.nav_drawer {
             self.drawer_left_for_overview = true;
             Sheet::close(&mut self.tree, sheet);
@@ -1264,18 +1291,28 @@ impl Catalog {
         AnchorNav::scroll_to(&mut self.tree, self.nav, 0);
     }
 
-    fn mark_overview_link(&mut self) -> bool {
-        let nav = self.tree.get::<AnchorNav>(self.nav);
-        let at_the_overview = nav.is_some_and(|nav| nav.active().is_none());
-        let link = self.tree.get::<NavItem>(self.overview_link);
-        if link.is_some_and(|link| link.is_selected() == at_the_overview) {
-            return false;
+    fn mark_what_is_read(&mut self) -> bool {
+        let read = (self.tree.get::<AnchorNav>(self.nav)).and_then(AnchorNav::active);
+        let mut changed = false;
+        if let Some((_, nav, _)) = self.nav_drawer
+            && (self.tree.get::<AnchorNav>(nav)).is_some_and(|nav| nav.active() != read)
+        {
+            self.tree
+                .update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, read));
+            self.reveal_in_drawer = true;
+            changed = true;
         }
-        self.tree
-            .update::<NavItem, _>(self.overview_link, |link, cx| {
-                link.set_selected(cx, at_the_overview);
-            });
-        true
+        for link in [Some(self.overview_link), self.drawer_overview_link] {
+            let Some(link) = link else {
+                continue;
+            };
+            if (self.tree.get::<NavItem>(link)).is_some_and(|l| l.is_selected() != read.is_none()) {
+                self.tree
+                    .update::<NavItem, _>(link, |l, cx| l.set_selected(cx, read.is_none()));
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The top of the scrolling content in window coordinates.
@@ -1548,7 +1585,7 @@ impl Screen for Catalog {
     }
 
     fn dispatch(&mut self, event: Event, text: &mut TextStore) {
-        if !self.closes_drawer(&event) {
+        if !self.closes_drawer(&event) && !self.goes_to_the_top_from_the_sections(&event, text) {
             self.tree.dispatch(event, text);
         }
         for message in self.tree.take_messages() {
@@ -1565,12 +1602,16 @@ impl Screen for Catalog {
         self.fit_to(viewport.width);
         self.fit_page(viewport.width);
         self.fold_guides(viewport.width);
+        if self.palette_left_for_overview && !self.palette_is_open() {
+            self.palette_left_for_overview = false;
+            self.tab_goes_on_from_the_overview();
+        }
         let mut changed = self.tree.prepare(viewport, text).is_some();
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
         again |= self.follow_moved_sections();
-        again |= self.mark_overview_link();
+        again |= self.mark_what_is_read();
         if std::mem::take(&mut self.reveal_in_sidebar) {
             AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
             again = true;
@@ -1861,7 +1902,7 @@ impl Screen for Catalog {
         // The theme section's buttons change what the View menu checks.
         self.refresh_menus();
         AnchorNav::sync(&mut self.tree, self.nav);
-        self.mark_overview_link();
+        self.mark_what_is_read();
         for demo in &mut self.demos {
             demo.after_input(&mut self.tree);
         }
@@ -4849,6 +4890,219 @@ mod tests {
             assert!(overview_is_marked(&catalog, catalog.overview_link));
             press(&mut catalog, &mut text, Key::Tab, viewport);
             assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+        }
+    }
+
+    fn press_top_shortcut(catalog: &mut Catalog, text: &mut TextStore, viewport: Size) {
+        let modifiers = noa_gpui_core::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let key = Key::ArrowUp;
+        catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+        settle(catalog, text, viewport);
+    }
+
+    fn assert_at_the_overview(catalog: &mut Catalog, text: &mut TextStore, viewport: Size) {
+        assert_eq!(page_offset(catalog), 0.0);
+        assert_eq!(active_section(catalog), None);
+        assert!(overview_is_marked(catalog, catalog.overview_link));
+        assert_eq!(catalog.tree.focused(), None);
+        press(catalog, text, Key::Tab, viewport);
+        assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+    }
+
+    #[test]
+    fn the_top_shortcut_works_from_every_control_around_the_page() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let slider = section_titled("Slider").unwrap();
+        for control in [
+            catalog.sidebar_button,
+            catalog.search_button,
+            catalog.overview_link,
+            catalog.nav,
+        ] {
+            catalog.scroll_to(slider);
+            settle(&mut catalog, &mut text, viewport);
+            catalog.tree.set_focus(Some(control));
+            press_top_shortcut(&mut catalog, &mut text, viewport);
+            assert_at_the_overview(&mut catalog, &mut text, viewport);
+        }
+    }
+
+    #[test]
+    fn the_top_shortcut_leaves_the_drawer_from_every_control_in_it() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        let slider = section_titled("Slider").unwrap();
+        for control in 0..4 {
+            catalog.scroll_to(slider);
+            let button = catalog.sidebar_button;
+            click(&mut catalog, &mut text, button, viewport);
+            settle(&mut catalog, &mut text, viewport);
+            let (sheet, nav, close) = catalog.nav_drawer.unwrap();
+            let controls = [Some(nav), catalog.drawer_overview_link, Some(close), None];
+            catalog.tree.set_focus(controls[control]);
+            press_top_shortcut(&mut catalog, &mut text, viewport);
+            assert!(!catalog.tree.contains(sheet));
+            assert_at_the_overview(&mut catalog, &mut text, viewport);
+        }
+    }
+
+    #[test]
+    fn a_plain_arrow_still_moves_through_the_sections() {
+        for width in [1280.0, 390.0] {
+            let (mut catalog, mut text, viewport) = catalog_at(width);
+            let slider = section_titled("Slider").unwrap();
+            catalog.scroll_to(slider);
+            if width < NARROW {
+                let button = catalog.sidebar_button;
+                click(&mut catalog, &mut text, button, viewport);
+            } else {
+                catalog.tree.set_focus(Some(catalog.nav));
+            }
+            let offset = page_offset(&catalog);
+            press(&mut catalog, &mut text, Key::ArrowUp, viewport);
+            assert_eq!(page_offset(&catalog), offset);
+            press(&mut catalog, &mut text, Key::Enter, viewport);
+            assert_eq!(active_section(&catalog), Some(slider - 1), "{width}");
+        }
+    }
+
+    #[test]
+    fn the_top_shortcut_does_not_reach_past_a_sheet_over_the_sections() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.scroll_to(section_titled("Slider").unwrap());
+        catalog.tree.set_focus(Some(catalog.nav));
+        catalog.open_shortcuts();
+        settle(&mut catalog, &mut text, viewport);
+        let offset = page_offset(&catalog);
+        press_top_shortcut(&mut catalog, &mut text, viewport);
+        assert_eq!(page_offset(&catalog), offset);
+    }
+
+    #[test]
+    fn going_to_the_top_leaves_the_header_control_it_was_chosen_from() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let slider = section_titled("Slider").unwrap();
+        catalog.scroll_to(slider);
+        let search = catalog.search_button;
+        click(&mut catalog, &mut text, search, viewport);
+        catalog.dispatch(Event::Text("Go to Top".into()), &mut text);
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        let (palette, _) = catalog.palette.clone().unwrap();
+        assert!(!catalog.tree.contains(palette));
+        assert_eq!(catalog.tree.focused(), None);
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        assert_eq!(catalog.palette.as_ref().unwrap().0, palette);
+        assert_at_the_overview(&mut catalog, &mut text, viewport);
+
+        catalog.scroll_to(slider);
+        catalog.tree.set_focus(Some(search));
+        let bar = rect(&catalog, catalog.menu_bar);
+        let go = catalog.menus.iter().position(|m| m.title == "Go").unwrap();
+        let button = noa_gpui_core::PointerButton::Primary;
+        let mut x = bar.x;
+        while (catalog.tree.get::<MenuBar>(catalog.menu_bar))
+            .is_some_and(|menu_bar| menu_bar.open_menu() != Some(go))
+        {
+            x += 4.0;
+            assert!(x < bar.right(), "no Go menu in the bar");
+            let pos = Point::new(x, bar.y + bar.height / 2.0);
+            catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+            catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+        }
+        press(&mut catalog, &mut text, Key::ArrowDown, viewport);
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        assert_at_the_overview(&mut catalog, &mut text, viewport);
+    }
+
+    #[test]
+    fn a_section_chosen_while_the_palette_closes_for_the_overview_wins() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let search = catalog.search_button;
+        click(&mut catalog, &mut text, search, viewport);
+        catalog.dispatch(Event::Text("Go to Top".into()), &mut text);
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        let (palette, _) = catalog.palette.clone().unwrap();
+        assert!(catalog.tree.contains(palette), "still fading away");
+        let slider = section_titled("Slider").unwrap();
+        catalog.scroll_to(slider);
+        settle(&mut catalog, &mut text, viewport);
+        assert_eq!(active_section(&catalog), Some(slider));
+        press(&mut catalog, &mut text, Key::Tab, viewport);
+        let focused = catalog.tree.focused().unwrap();
+        let section = section_of(&catalog, "Slider");
+        assert!(catalog.tree.ancestors(focused).any(|a| a == section));
+    }
+
+    fn assert_the_open_drawer_marks(catalog: &Catalog, section: Option<usize>) {
+        let (_, nav, _) = catalog.nav_drawer.expect("an open drawer");
+        assert_eq!(active_section(catalog), section);
+        let in_the_drawer = catalog.tree.get::<AnchorNav>(nav).unwrap().active();
+        assert_eq!(in_the_drawer, section);
+        for link in [Some(catalog.overview_link), catalog.drawer_overview_link] {
+            assert_eq!(
+                overview_is_marked(catalog, link.unwrap()),
+                section.is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn the_open_drawer_marks_what_is_read_after_the_window_is_resized() {
+        let (mut catalog, mut text, _) = catalog_at(800.0);
+        let wide = Size::new(800.0, 800.0);
+        catalog.scroll_to(0);
+        Screen::prepare(&mut catalog, wide, &mut text);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, wide);
+        settle(&mut catalog, &mut text, wide);
+        assert_the_open_drawer_marks(&catalog, Some(0));
+        for (width, read) in [(390.0, None), (800.0, Some(0))] {
+            Screen::prepare(&mut catalog, Size::new(width, 800.0), &mut text);
+            assert_the_open_drawer_marks(&catalog, read);
+        }
+    }
+
+    #[test]
+    fn the_open_drawer_follows_a_page_that_still_glides_and_shows_the_section() {
+        let (mut catalog, mut text, viewport) = catalog_at(600.0);
+        let glide = |catalog: &mut Catalog, text: &mut TextStore, notches: usize| {
+            let pos = center_of(&catalog.tree, catalog.scroll);
+            let mut now = catalog.tree.now();
+            for _ in 0..notches {
+                let delta = Point::new(0.0, -65.0);
+                let glide = true;
+                catalog.dispatch(Event::Wheel { pos, delta, glide }, text);
+                now += 1.0 / 60.0;
+                catalog.tree.animate(now, text);
+                Screen::prepare(catalog, viewport, text);
+            }
+        };
+        glide(&mut catalog, &mut text, 6);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        assert_the_open_drawer_marks(&catalog, None);
+        settle(&mut catalog, &mut text, viewport);
+        assert_the_open_drawer_marks(&catalog, Some(0));
+
+        let (_, nav, _) = catalog.nav_drawer.unwrap();
+        let slider = section_titled("Slider").unwrap();
+        catalog.scroll_to(slider);
+        settle(&mut catalog, &mut text, viewport);
+        assert_the_open_drawer_marks(&catalog, Some(slider));
+        let list = rect(&catalog, catalog.tree.parent(nav).unwrap());
+        let accessibility = catalog.tree.accessibility_update(1.0);
+        let rows: Vec<_> = (accessibility.nodes.iter())
+            .filter(|(_, n)| n.is_selected() == Some(true) && n.label() == Some("Slider"))
+            .filter_map(|(_, n)| n.bounds())
+            .collect();
+        assert!(!rows.is_empty());
+        for row in rows {
+            assert!(row.y0 as f32 >= list.y && row.y1 as f32 <= list.bottom());
         }
     }
 
