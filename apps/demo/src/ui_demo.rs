@@ -23,6 +23,7 @@ const CONTROLS_WIDTH: f32 = 280.0;
 const CONTROLS_PAD: f32 = 16.0;
 const PANEL_CONTENT_WIDTH: f32 = CONTROLS_WIDTH - 2.0 * CONTROLS_PAD;
 const PANEL_GROUP_GAP: f32 = 24.0;
+const SCROLL_PER_FRAME: f32 = 7.0;
 const RUN_PARTS_GAP: f32 = 16.0;
 const RUN_BUTTON_WIDTH_WITH_EITHER_LABEL: f32 = 144.0;
 const WIDEST_RESULT: f32 = 320.0;
@@ -74,6 +75,7 @@ pub struct UiDemo {
     clicks: u32,
     randomized: u32,
     meter: Meter,
+    run_scrolls_back: bool,
 }
 
 fn panel_group(gap: f32) -> Container {
@@ -412,6 +414,7 @@ impl UiDemo {
             clicks: 0,
             randomized: 0,
             meter: Meter::default(),
+            run_scrolls_back: false,
         }
     }
 
@@ -472,8 +475,24 @@ impl UiDemo {
             self.meter.stop_run();
         } else {
             self.meter.start_run();
+            self.tree
+                .update::<ScrollView, _>(self.ids.scroll, |s, cx| s.set_offset(cx, 0.0));
         }
         self.show_run();
+    }
+
+    fn run_scroll_between_the_ends(&mut self) -> f32 {
+        let (offset, end) = (self.list_offset(), self.list_end());
+        if offset >= end {
+            self.run_scrolls_back = true;
+        } else if offset <= 0.0 {
+            self.run_scrolls_back = false;
+        }
+        if self.run_scrolls_back {
+            -offset.min(SCROLL_PER_FRAME)
+        } else {
+            (end - offset).min(SCROLL_PER_FRAME)
+        }
     }
 
     fn show_run(&mut self) {
@@ -543,11 +562,20 @@ impl UiDemo {
         }
     }
 
-    fn visible_rows(&self) -> std::ops::Range<usize> {
-        let offset = self
-            .tree
+    fn list_offset(&self) -> f32 {
+        self.tree
             .get::<ScrollView>(self.ids.scroll)
-            .map_or(0.0, ScrollView::offset);
+            .map_or(0.0, ScrollView::offset)
+    }
+
+    fn list_end(&self) -> f32 {
+        self.tree
+            .layout(self.ids.scroll)
+            .map_or(0.0, |l| (l.content_size.height - l.rect.height).max(0.0))
+    }
+
+    fn visible_rows(&self) -> std::ops::Range<usize> {
+        let offset = self.list_offset();
         let height = self
             .tree
             .layout(self.ids.scroll)
@@ -625,11 +653,16 @@ impl Screen for UiDemo {
 
 impl UiDemo {
     fn bench_step(&mut self, frame: u64, text: &mut TextStore) {
+        let scroll = if self.meter.running() {
+            self.run_scroll_between_the_ends()
+        } else {
+            SCROLL_PER_FRAME
+        };
         let pos = center_of(&self.tree, self.ids.scroll);
         self.dispatch(
             Event::Wheel {
                 pos,
-                delta: Point::new(0.0, -7.0),
+                delta: Point::new(0.0, -scroll),
                 glide: false,
             },
             text,
@@ -870,6 +903,68 @@ mod tests {
         assert!(demo.meter.running(), "Return on the focused button");
         present(&mut demo, &mut text, size, RUN_FRAMES);
         assert_eq!(label(&demo, frames), "300");
+    }
+
+    #[test]
+    fn a_run_scrolls_in_every_frame_from_the_top_wherever_the_list_was() {
+        for rows in [20, 70, 1000] {
+            let mut offsets_of_the_first_run = Vec::new();
+            for start in ["the top", "the last run's end", "the end of the list"] {
+                let case = format!("{rows} rows from {start}");
+                let (mut demo, mut text, size) = demo_with_rows(rows, 1280.0, 800.0);
+                match start {
+                    "the last run's end" => {
+                        command_return(&mut demo, &mut text, size);
+                        present(&mut demo, &mut text, size, RUN_FRAMES);
+                    }
+                    "the end of the list" => {
+                        let pos = center_of(&demo.tree, demo.ids.scroll);
+                        let delta = Point::new(0.0, -1.0e6);
+                        let glide = false;
+                        demo.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+                        demo.prepare(size, &mut text);
+                        assert!(demo.visible_rows().contains(&(rows as usize - 1)));
+                    }
+                    _ => {}
+                }
+
+                command_return(&mut demo, &mut text, size);
+                assert_eq!(demo.list_offset(), 0.0, "{case}");
+                let mut offsets = vec![0.0];
+                for frame in 1..=RUN_FRAMES {
+                    present(&mut demo, &mut text, size, 1);
+                    let offset = demo.list_offset();
+                    let end = demo.list_end();
+                    assert!(
+                        (0.0..=end).contains(&offset),
+                        "{case}, {frame}: {offset} of {end}"
+                    );
+                    assert_ne!(Some(&offset), offsets.last(), "{case}, frame {frame}");
+                    offsets.push(offset);
+                }
+                assert!(!demo.meter.running(), "{case}");
+                if start == "the top" {
+                    offsets_of_the_first_run = offsets;
+                } else {
+                    assert_eq!(offsets, offsets_of_the_first_run, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_launch_benchmark_scrolls_on_from_where_the_list_is() {
+        let (demo, mut text, size) = demo_at(1280.0, 800.0);
+        let mut demo = demo.metered(Meter::new(crate::app::Config {
+            bench_frames: Some(RUN_FRAMES),
+            ..Default::default()
+        }));
+        let scroll = demo.ids.scroll;
+        demo.tree
+            .update::<ScrollView, _>(scroll, |s, cx| s.set_offset(cx, 400.0));
+        demo.prepare(size, &mut text);
+        present(&mut demo, &mut text, size, 10);
+        assert_eq!(demo.list_offset(), 470.0);
     }
 
     #[test]
