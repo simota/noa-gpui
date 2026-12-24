@@ -477,7 +477,7 @@ impl UiDemo {
         self.show_run();
     }
 
-    fn run_scroll_between_the_ends(&mut self) -> f32 {
+    fn next_run_offset_between_the_ends(&mut self) -> f32 {
         let (offset, end) = (self.list_offset(), self.list_end());
         if offset >= end {
             self.run_scrolls_back = true;
@@ -485,9 +485,9 @@ impl UiDemo {
             self.run_scrolls_back = false;
         }
         if self.run_scrolls_back {
-            -offset.min(SCROLL_PER_FRAME)
+            (offset - SCROLL_PER_FRAME).max(0.0)
         } else {
-            (end - offset).min(SCROLL_PER_FRAME)
+            (offset + SCROLL_PER_FRAME).min(end)
         }
     }
 
@@ -649,20 +649,21 @@ impl Screen for UiDemo {
 
 impl UiDemo {
     fn bench_step(&mut self, frame: u64, text: &mut TextStore) {
-        let scroll = if self.meter.running() {
-            self.run_scroll_between_the_ends()
+        if self.meter.running() {
+            let offset = self.next_run_offset_between_the_ends();
+            self.tree
+                .update::<ScrollView, _>(self.ids.scroll, |s, cx| s.set_offset(cx, offset));
         } else {
-            SCROLL_PER_FRAME
-        };
-        let pos = center_of(&self.tree, self.ids.scroll);
-        self.dispatch(
-            Event::Wheel {
-                pos,
-                delta: Point::new(0.0, -scroll),
-                glide: false,
-            },
-            text,
-        );
+            let pos = center_of(&self.tree, self.ids.scroll);
+            self.dispatch(
+                Event::Wheel {
+                    pos,
+                    delta: Point::new(0.0, -SCROLL_PER_FRAME),
+                    glide: false,
+                },
+                text,
+            );
+        }
         let rows = self.visible_rows();
         if !rows.is_empty() {
             let row = rows.start + (frame as usize % rows.len());
@@ -945,6 +946,45 @@ mod tests {
                     assert_eq!(offsets, offsets_of_the_first_run, "{case}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_run_scrolls_by_the_same_amount_whatever_keys_are_held() {
+        let none = Modifiers::default();
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+        let every_modifier = Modifiers {
+            shift: true,
+            ctrl: true,
+            alt: true,
+            command: true,
+            ..none
+        };
+        let offsets_of_a_run_with = |held: Modifiers| -> Vec<f32> {
+            let (mut demo, mut text, size) = demo_at(1280.0, 800.0);
+            command_return(&mut demo, &mut text, size);
+            demo.dispatch(Event::ModifiersChanged(held), &mut text);
+            let offsets = (0..RUN_FRAMES)
+                .map(|_| {
+                    present(&mut demo, &mut text, size, 1);
+                    demo.list_offset()
+                })
+                .collect();
+            assert!(matches!(demo.meter.run(), Run::Finished(_)), "{held:?}");
+            offsets
+        };
+        let scrolled_in_every_frame: Vec<f32> = (1..=RUN_FRAMES)
+            .map(|frame| frame as f32 * SCROLL_PER_FRAME)
+            .collect();
+        for held in [none, shift, every_modifier] {
+            assert_eq!(
+                offsets_of_a_run_with(held),
+                scrolled_in_every_frame,
+                "{held:?}"
+            );
         }
     }
 
