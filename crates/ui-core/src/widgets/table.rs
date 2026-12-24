@@ -4648,7 +4648,7 @@ impl TableView {
                 let edge = tone.color(cx);
                 let fill = tone.wash(cx, 0.14);
                 let ink = if strong {
-                    tone.strong_ink(cx, 0.14)
+                    tone.chosen_or_strong_ink(cx, 0.14)
                 } else {
                     tone.ink_on_wash(cx, 0.14)
                 };
