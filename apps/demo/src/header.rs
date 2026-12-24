@@ -9,6 +9,8 @@ use noa_gpui_core::{
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{TextStore, TextStyle};
 
+use crate::bench::RUN_SHORTCUT;
+
 // Fixed colors: the header is dark in either appearance.
 pub const HEADER_BG: Color = Color::hex(0x1e2230);
 pub const ON_HEADER: Color = Color::hex(0xd5dbea);
@@ -410,10 +412,9 @@ impl Widget for SwitchButton {
                     cx.set_handled();
                 }
             }
-            Event::KeyDown {
-                key: Key::Enter,
-                modifiers,
-            } if modifiers.command => {}
+            Event::KeyDown { key, modifiers }
+                if self.current == DemoScene::Benchmark
+                    && RUN_SHORTCUT.matches(*key, *modifiers) => {}
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
@@ -483,6 +484,7 @@ impl Widget for SwitchButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use noa_gpui_core::Modifiers;
     use noa_gpui_core::theme::{MARK_CONTRAST, TEXT_CONTRAST, contrast, over};
     use noa_gpui_text::FontOptions;
 
@@ -607,6 +609,34 @@ mod tests {
                     start.starts_with("WebGL2") && name.starts_with(start),
                     "{demo:?} at {width}: {shown}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn return_with_or_without_command_works_the_switcher_outside_the_benchmark() {
+        let command = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        for current in [DemoScene::Catalog, DemoScene::MiniOs] {
+            for modifiers in [Modifiers::default(), command] {
+                let case = format!("{current:?}, {modifiers:?}");
+                let key = Key::Enter;
+
+                let (mut tree, header, mut text) = laid_out(current, 1280.0, false);
+                let benchmark = tree.children(header.switcher.tabs)[0];
+                tree.set_focus(Some(benchmark));
+                tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                let chosen: Vec<DemoChosen> = (tree.take_messages().iter())
+                    .filter_map(|message| message.downcast_ref().copied())
+                    .collect();
+                assert_eq!(chosen, [DemoChosen(DemoScene::Benchmark)], "{case}");
+
+                let (mut tree, header, mut text) = laid_out(current, 320.0, true);
+                tree.set_focus(Some(header.switcher.menu));
+                tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                assert_eq!(tree.overlays().count(), 1, "{case}");
             }
         }
     }

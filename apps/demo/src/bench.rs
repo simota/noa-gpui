@@ -1,4 +1,4 @@
-use noa_gpui_core::{UiTree, WidgetId};
+use noa_gpui_core::{Key, Shortcut, UiTree, WidgetId};
 use noa_gpui_platform::FrameReport;
 use noa_gpui_scene::Point;
 
@@ -6,6 +6,10 @@ use crate::app::Config;
 use crate::timing::FrameTimer;
 
 pub const RUN_FRAMES: u32 = 300;
+pub const RUN_SHORTCUT: Shortcut = Shortcut {
+    command: true,
+    ..Shortcut::key(Key::Enter)
+};
 const FRAMES_FOR_AN_INTERVAL: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq)]

@@ -13,7 +13,7 @@ use noa_gpui_scene::{Point, Size};
 use noa_gpui_text::{TextAlign, TextStore};
 
 use crate::assets::Assets;
-use crate::bench::{Meter, RUN_FRAMES, Run, RunResult, center_of};
+use crate::bench::{Meter, RUN_FRAMES, RUN_SHORTCUT, Run, RunResult, center_of};
 use crate::header::{DemoChosen, DemoScene, HEADER_HEIGHT, Header};
 use noa_gpui_platform::{FrameReport, Screen};
 
@@ -27,10 +27,6 @@ const SCROLL_PER_FRAME: f32 = 7.0;
 const RUN_PARTS_GAP: f32 = 16.0;
 const RUN_BUTTON_WIDTH_WITH_EITHER_LABEL: f32 = 144.0;
 const WIDEST_RESULT: f32 = 320.0;
-const RUN_SHORTCUT: Shortcut = Shortcut {
-    command: true,
-    ..Shortcut::key(Key::Enter)
-};
 const RUN_WHILE_FOCUSED: Shortcut = Shortcut::key(Key::Enter);
 const STOP_SHORTCUT: Shortcut = Shortcut::key(Key::Escape);
 const NARROWEST_LIST: f32 = 320.0;
