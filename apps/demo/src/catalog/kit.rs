@@ -1,21 +1,26 @@
+use std::sync::LazyLock;
+
 use noa_gpui_core::style::{
-    AlignItems, Display, FlexDirection, FlexWrap, LengthPercentage, Rect as LayoutRect,
-    RepetitionCount, Size as LayoutSize, auto, fr, length, minmax, percent, repeat,
+    AlignItems, Display, FlexDirection, FlexWrap, GridTemplateComponent, LengthPercentage,
+    Rect as LayoutRect, RepetitionCount, Size as LayoutSize, auto, fr, length, minmax, percent,
+    repeat,
 };
 use noa_gpui_core::widgets::{
     Container, DisclosureGroup, GroupBox, Kbd, Label, ScrollView, ScrollerStyle, Separator,
 };
 use noa_gpui_core::{
-    Event, EventCx, Key, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role, Shortcut,
-    Style, StylePatch, UiTree, Widget, WidgetId,
+    Corner, Event, EventCx, Key, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role,
+    Shortcut, Style, StylePatch, UiTree, Widget, WidgetId,
 };
-use noa_gpui_scene::{Border, Rect, Size, TextLayoutId};
+use noa_gpui_scene::{Border, Color, Rect, Size, TextLayoutId, VectorIcon};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use crate::assets::Assets;
 use crate::header::{HEADER_BUTTON, HEADER_FOCUS, HEADER_PAD, ON_HEADER, ON_HEADER_MUTED};
 
 pub const DIVIDER: Role = Role::Separator;
+
+pub type NominalWidth = f32;
 
 pub struct Kit<'a> {
     pub tree: &'a mut UiTree,
@@ -27,8 +32,7 @@ pub struct Kit<'a> {
     /// The cards' captions, which name the API they show: the command palette finds
     /// the section by them.
     pub captions: Vec<String>,
-    /// The cards made, each with the widest it grows to (see [`fit_card`]).
-    pub cards: Vec<(WidgetId, f32)>,
+    pub cards: Vec<(WidgetId, NominalWidth)>,
 }
 
 impl Kit<'_> {
@@ -37,13 +41,11 @@ impl Kit<'_> {
         self.wide_card(caption, CARD_WIDTH)
     }
 
-    /// A card as wide as the row up to `width`, and never narrower than what it holds:
-    /// what is wider than the window scrolls sideways with the page.
-    pub fn wide_card(&mut self, caption: &str, width: f32) -> WidgetId {
+    pub fn wide_card(&mut self, caption: &str, nominal: NominalWidth) -> WidgetId {
         self.captions.push(caption.to_owned());
-        let content = card_sized(self.tree, self.grid, caption, width);
+        let content = card_sized(self.tree, self.grid, caption, nominal);
         let card = self.tree.parent(content).expect("a card holds its content");
-        self.cards.push((card, width));
+        self.cards.push((card, nominal));
         content
     }
 }
@@ -129,27 +131,79 @@ pub fn fluid_width(tree: &mut UiTree, max: f32, widget: WidgetId) {
     tree.set_inline_style(widget, style);
 }
 
-/// The width of a card, which a row of cards wraps by.
 pub const CARD_WIDTH: f32 = 300.0;
 /// The space between cards, across and down.
 pub const CARD_GAP: f32 = 16.0;
 
-/// Sizes `card` as wide as its row, up to `max` (`None`: the whole row, as in a window
-/// with room for one column only), and no narrower than what it holds needs: a flex
-/// basis rather than a width, which would let the card shrink past its content.
-pub fn fit_card(tree: &mut UiTree, card: WidgetId, max: Option<f32>) {
+pub fn fit_card(tree: &mut UiTree, card: WidgetId, width: f32) {
     let mut style = StylePatch::EMPTY;
     style.width = Some(Length::Auto);
     style.flex_basis = Some(Length::Percent(1.0));
-    style.max_width = max.map(Length::Px);
+    style.max_width = Some(Length::Px(width));
     tree.set_inline_style(card, style);
+}
+
+const WIDEST_ONE_COLUMN_CARD: NominalWidth = 360.0;
+const WIDEST_TWO_COLUMN_CARD: NominalWidth = 600.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardColumns {
+    page_width: f32,
+    pub count: usize,
+}
+
+impl CardColumns {
+    pub fn on_page(page_width: f32, compact: bool) -> Self {
+        let fitting = columns_fitting(page_width, CARD_WIDTH);
+        Self {
+            page_width,
+            count: if compact { 1 } else { fitting },
+        }
+    }
+
+    fn spanned(nominal: NominalWidth) -> usize {
+        if nominal <= WIDEST_ONE_COLUMN_CARD {
+            1
+        } else if nominal <= WIDEST_TWO_COLUMN_CARD {
+            2
+        } else {
+            3
+        }
+    }
+
+    pub fn card_width(self, nominal: NominalWidth) -> f32 {
+        let spanned = Self::spanned(nominal);
+        if spanned >= self.count {
+            return self.page_width;
+        }
+        let column = share_of(self.page_width, self.count);
+        spanned as f32 * (column + CARD_GAP) - CARD_GAP
+    }
+
+    pub fn half_width(self) -> f32 {
+        share_of(self.page_width, 2)
+    }
+
+    pub fn halves_suit(self, cards: &[(WidgetId, NominalWidth)]) -> bool {
+        let mut nominals = cards.iter().map(|(_, nominal)| *nominal);
+        self.count == 3 && cards.len() >= 2 && nominals.all(|n| Self::spanned(n) == 2)
+    }
+}
+
+fn columns_fitting(page_width: f32, least_column: f32) -> usize {
+    let fitting = (page_width + CARD_GAP) / (least_column + CARD_GAP);
+    (fitting as usize).max(1)
+}
+
+fn share_of(page_width: f32, columns: usize) -> f32 {
+    const STEPS_THAT_ADD_UP_WITHOUT_ROUNDING: f32 = 64.0;
+    let share = (page_width - CARD_GAP * (columns - 1) as f32) / columns as f32;
+    (share * STEPS_THAT_ADD_UP_WITHOUT_ROUNDING).floor() / STEPS_THAT_ADD_UP_WITHOUT_ROUNDING
 }
 
 pub type GuideEntry = (&'static str, &'static str);
 
-const LEAD_WIDTH: f32 = 720.0;
-const GUIDE_COLUMN: f32 = 260.0;
-const GUIDE_COLUMN_GAP: f32 = 24.0;
+pub const LEAD_WIDTH: f32 = 500.0;
 const GUIDE_ROWS_SHOWN_UNFOLDED: usize = 3;
 const GUIDE_ROWS_SHOWN_UNFOLDED_IN_A_NARROW_COLUMN: usize = 2;
 const NARROW_GUIDE_COLUMN: f32 = 320.0;
@@ -160,23 +214,71 @@ pub struct Section {
     pub guide: Option<FoldingGuide>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GuideColumns {
+    One,
+    Halves,
+    LikeCards(CardColumns),
+}
+
+impl GuideColumns {
+    fn count(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Halves => 2,
+            Self::LikeCards(columns) => columns.count,
+        }
+    }
+
+    fn grid_style(self) -> Style {
+        let equal_shares = |count| vec![repeat(count, vec![minmax(length(0.0), fr(1.0))])];
+        let columns = match self {
+            Self::One => equal_shares(1),
+            Self::Halves => equal_shares(2),
+            Self::LikeCards(columns) => columns_filling(columns.page_width, CARD_WIDTH),
+        };
+        Style {
+            display: Display::Grid,
+            grid_template_columns: columns,
+            align_items: AlignItems::START,
+            gap: gap(CARD_GAP, 12.0),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn columns_filling(page_width: f32, least_column: f32) -> Vec<GridTemplateComponent<String>> {
+    let share = share_of(page_width, columns_fitting(page_width, least_column));
+    let column = minmax(length(least_column.min(share)), length(share));
+    vec![repeat(RepetitionCount::AutoFill, vec![column])]
+}
+
 pub struct FoldingGuide {
     unfolded_in: WidgetId,
     pub fold: WidgetId,
     pub entries: WidgetId,
     entry_count: usize,
+    columns: GuideColumns,
     folded: bool,
 }
 
 impl FoldingGuide {
-    pub fn folds_in(&self, room_width: f32) -> bool {
-        let columns = (room_width + GUIDE_COLUMN_GAP) / (GUIDE_COLUMN + GUIDE_COLUMN_GAP);
-        let rows = if room_width < NARROW_GUIDE_COLUMN {
+    pub fn set_columns(&mut self, tree: &mut UiTree, columns: GuideColumns) {
+        if columns != self.columns {
+            self.columns = columns;
+            tree.update::<Container, _>(self.entries, |c, cx| {
+                c.set_style(cx, columns.grid_style());
+            });
+        }
+    }
+
+    pub fn folds_in(&self, page_width: f32) -> bool {
+        let rows = if page_width < NARROW_GUIDE_COLUMN {
             GUIDE_ROWS_SHOWN_UNFOLDED_IN_A_NARROW_COLUMN
         } else {
             GUIDE_ROWS_SHOWN_UNFOLDED
         };
-        self.entry_count > (columns as usize).max(1) * rows
+        self.entry_count > self.columns.count() * rows
     }
 
     pub fn is_folded(&self) -> bool {
@@ -221,15 +323,12 @@ pub fn section(
     let lead = tree.insert(Some(text_box), Label::new(lead).wrap(true));
     fluid_width(tree, LEAD_WIDTH, lead);
     let guide = (!guide.is_empty()).then(|| guide_in(tree, text_box, guide));
-    // Each card is as tall as what it holds, its caption right under its example:
-    // stretching the cards of a line to the tallest left short examples in large
-    // empty boxes.
     let grid = tree.insert(
         Some(section),
         Container::new(Style {
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::Wrap,
-            align_items: AlignItems::START,
+            align_items: AlignItems::STRETCH,
             gap: gap(CARD_GAP, CARD_GAP),
             ..Default::default()
         }),
@@ -255,19 +354,14 @@ fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> Foldin
         entries => format!("Guide · {entries} entries"),
     };
     let fold = tree.insert(Some(unfolded_in), DisclosureGroup::new(title));
+    let mut in_line_with_the_cards = StylePatch::EMPTY;
+    in_line_with_the_cards.padding[3] = Some(Length::Px(0.0));
+    tree.set_inline_style(fold, in_line_with_the_cards);
     tree.set_hidden(fold, true);
+    let columns = GuideColumns::One;
     let entries = tree.insert(
         Some(unfolded_in),
-        Container::new(Style {
-            display: Display::Grid,
-            grid_template_columns: vec![repeat(
-                RepetitionCount::AutoFill,
-                vec![minmax(length(GUIDE_COLUMN), fr(1.0))],
-            )],
-            align_items: AlignItems::START,
-            gap: gap(GUIDE_COLUMN_GAP, 12.0),
-            ..Default::default()
-        }),
+        Container::new(columns.grid_style()).clip(true),
     );
     for &(action, effect) in guide {
         let entry = tree.insert(
@@ -315,6 +409,7 @@ fn guide_in(tree: &mut UiTree, parent: WidgetId, guide: &[GuideEntry]) -> Foldin
         fold,
         entries,
         entry_count: guide.len(),
+        columns,
         folded: false,
     }
 }
@@ -447,7 +542,7 @@ fn key_named(name: &str) -> Option<Key> {
 
 fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> WidgetId {
     let card = tree.insert(Some(grid), GroupBox::card("").width(width));
-    fit_card(tree, card, Some(width));
+    fit_card(tree, card, width);
     let content = tree.insert(
         Some(card),
         Container::new(Style {
@@ -458,14 +553,282 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
         }),
     );
     tree.insert(Some(card), Separator::horizontal());
-    tree.insert(
-        Some(card),
-        Label::new(caption)
-            .font_size(12.0)
-            .color(Role::Muted)
-            .wrap(true),
-    );
+    let Caption { code, prose } = Caption::read(caption);
+    if !code.is_empty() {
+        let shown: Vec<String> = code.iter().map(|c| with_tokens_kept_whole(c)).collect();
+        let label = tree.insert(
+            Some(card),
+            Label::new(shown.join("\n"))
+                .font_family("monospace")
+                .font_size(12.0)
+                .color(Role::Text)
+                .wrap(true),
+        );
+        tree.set_accessible_label(label, code.join("\n"));
+    }
+    if !prose.is_empty() {
+        tree.insert(
+            Some(card),
+            Label::new(prose)
+                .font_size(12.0)
+                .color(Role::Muted)
+                .wrap(true),
+        );
+    }
+    if !code.is_empty() {
+        tree.insert(Some(card), CopyButton::new(code.join("\n")));
+    }
     content
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Caption {
+    code: Vec<String>,
+    prose: String,
+}
+
+impl Caption {
+    fn read(caption: &str) -> Self {
+        if !caption.contains('`') {
+            return Self {
+                code: Vec::new(),
+                prose: caption.to_owned(),
+            };
+        }
+        let mut code = Vec::new();
+        let mut prose = Vec::new();
+        for (index, piece) in caption.split('`').enumerate() {
+            if index % 2 == 1 {
+                code.push(piece.to_owned());
+            } else {
+                let without_separators = piece.trim_matches([' ', '·']);
+                if !without_separators.is_empty() {
+                    prose.push(without_separators);
+                }
+            }
+        }
+        Self {
+            code,
+            prose: prose.join(" "),
+        }
+    }
+}
+
+const WORD_JOINER: char = '\u{2060}';
+const ZERO_WIDTH_SPACE: char = '\u{200B}';
+const LONGEST_RUN_THAT_FITS_A_CARD: usize = 36;
+
+fn with_tokens_kept_whole(code: &str) -> String {
+    let breaks_a_token = |c: char| matches!(c, '…' | '-' | '–' | '/' | '"');
+    let runs = code.split(' ').map(|run| {
+        let long = run.chars().count() > LONGEST_RUN_THAT_FITS_A_CARD;
+        let mut whole = String::with_capacity(run.len());
+        let mut rest = run.chars().peekable();
+        while let Some(c) = rest.next() {
+            whole.push(c);
+            let Some(&next) = rest.peek() else {
+                break;
+            };
+            let between_calls = c == ')' && next == '.';
+            let before_arguments = long && c == '(' && next != ')';
+            if between_calls || before_arguments {
+                whole.push(ZERO_WIDTH_SPACE);
+            }
+            if breaks_a_token(c) || breaks_a_token(next) {
+                whole.push(WORD_JOINER);
+            }
+        }
+        whole
+    });
+    runs.collect::<Vec<_>>().join(" ")
+}
+
+const TWO_SHEETS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>"#;
+static COPY_ICON: LazyLock<VectorIcon> =
+    LazyLock::new(|| VectorIcon::from_svg(TWO_SHEETS).expect("valid SVG"));
+
+const COPY_HEIGHT: f32 = 24.0;
+const COPY_PAD: f32 = 6.0;
+const COPY_MARK: f32 = 14.0;
+const COPY_MARK_GAP: f32 = 5.0;
+const COPIED_SHOWS_FOR_SECONDS: f64 = 1.5;
+
+pub struct CopyButton {
+    code: String,
+    copied: bool,
+    pressed: bool,
+    label: Option<(TextLayoutId, Size)>,
+}
+
+impl CopyButton {
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            copied: false,
+            pressed: false,
+            label: None,
+        }
+    }
+
+    fn copy(&mut self, cx: &mut EventCx) {
+        cx.clipboard().write_text(&self.code);
+        cx.request_timer(COPIED_SHOWS_FOR_SECONDS);
+        self.show_copied(cx, true);
+        cx.set_handled();
+    }
+
+    fn show_copied(&mut self, cx: &mut EventCx, copied: bool) {
+        if self.copied != copied {
+            self.copied = copied;
+            cx.request_layout();
+            cx.request_paint();
+        }
+    }
+}
+
+impl Widget for CopyButton {
+    fn style(&self) -> Style {
+        Style {
+            size: LayoutSize {
+                width: auto(),
+                height: length(COPY_HEIGHT),
+            },
+            margin: LayoutRect {
+                left: length(-COPY_PAD),
+                right: length(0.0),
+                top: length(0.0),
+                bottom: length(0.0),
+            },
+            align_self: Some(AlignItems::START),
+            flex_shrink: 0.0,
+            ..Default::default()
+        }
+    }
+
+    fn measures(&self) -> bool {
+        true
+    }
+
+    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
+        if let Some((old, _)) = self.label.take() {
+            cx.text.remove(old);
+        }
+        let shown = if self.copied { "Copied" } else { "Copy" };
+        let id = cx
+            .text
+            .create(shown, TextStyle::new(12.0).weight(500), None);
+        let size = cx.text.size(id);
+        self.label = Some((id, size));
+        let width = 2.0 * COPY_PAD + COPY_MARK + COPY_MARK_GAP + size.width;
+        Size::new(width, COPY_HEIGHT)
+    }
+
+    fn paint(&mut self, cx: &mut PaintCx) {
+        let bounds = cx.bounds();
+        let radius = cx.corner(Corner::Control, 6.0, bounds.height);
+        if self.pressed || cx.is_hovered() {
+            let fill = cx.color(Role::SurfaceAlt);
+            cx.rounded_rect(bounds, radius, fill, Border::default());
+        }
+        let ink = cx.color(if self.pressed || self.copied {
+            Role::Text
+        } else {
+            Role::Muted
+        });
+        let mark = Rect::new(
+            COPY_PAD,
+            (bounds.height - COPY_MARK) / 2.0,
+            COPY_MARK,
+            COPY_MARK,
+        );
+        if self.copied {
+            cx.checkmark(mark, 1.8, ink);
+        } else {
+            cx.icon(mark, &COPY_ICON, ink);
+        }
+        if let Some((id, size)) = self.label {
+            let y = (bounds.height - size.height) / 2.0;
+            let x = mark.right() + COPY_MARK_GAP;
+            cx.text(Rect::new(x, y, size.width, size.height), id, ink);
+        }
+        if cx.is_focused() {
+            focus_ring(cx, radius);
+        }
+    }
+
+    fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        match event {
+            Event::CaptureLost => {
+                if std::mem::take(&mut self.pressed) {
+                    cx.request_paint();
+                }
+            }
+            Event::HoverChanged(_) => cx.request_paint(),
+            Event::PointerDown {
+                button: PointerButton::Primary,
+                ..
+            } => {
+                self.pressed = true;
+                cx.capture_pointer();
+                cx.request_paint();
+                cx.set_handled();
+            }
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed => {
+                self.pressed = false;
+                cx.release_pointer();
+                cx.request_paint();
+                if cx.contains(*pos) {
+                    self.copy(cx);
+                }
+                cx.set_handled();
+            }
+            Event::KeyDown {
+                key: Key::Space | Key::Enter,
+                ..
+            }
+            | Event::Activate => self.copy(cx),
+            Event::Timer { .. } => self.show_copied(cx, false),
+            _ => {}
+        }
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn accessibility_role(&self) -> Option<noa_gpui_core::accesskit::Role> {
+        Some(noa_gpui_core::accesskit::Role::Button)
+    }
+
+    fn accessibility(&self, node: &mut noa_gpui_core::accesskit::Node) {
+        let first_line = self.code.lines().next().unwrap_or_default();
+        node.set_label(if self.copied {
+            "Copied".to_owned()
+        } else {
+            format!("Copy {first_line}")
+        });
+        node.add_action(noa_gpui_core::accesskit::Action::Click);
+    }
+
+    fn removed(&mut self, text: &mut TextStore) {
+        if let Some((id, _)) = self.label.take() {
+            text.remove(id);
+        }
+    }
+}
+
+fn focus_ring(cx: &mut PaintCx, radius: f32) {
+    let bounds = cx.bounds();
+    let color = cx.color(Role::FocusRing);
+    cx.rounded_rect(
+        Rect::new(-3.0, -3.0, bounds.width + 6.0, bounds.height + 6.0),
+        radius + 3.0,
+        Color::TRANSPARENT,
+        Border { width: 3.0, color },
+    );
 }
 
 /// `id`'s rectangle in window coordinates, for anchoring overlays.
@@ -502,6 +865,7 @@ pub fn row_style(gap_x: f32) -> Style {
     Style {
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::CENTER,
+        align_self: Some(AlignItems::STRETCH),
         flex_wrap: FlexWrap::Wrap,
         gap: gap(gap_x, gap_x),
         ..Default::default()
@@ -519,12 +883,13 @@ pub fn zero() -> LengthPercentage {
     length(0.0)
 }
 
-/// Emitted by a [`NavItem`] when it is clicked.
 pub struct NavSelected;
 
 /// Defined here rather than in `noa-gpui-core` to show that apps can implement [`Widget`].
 pub struct NavItem {
     label: String,
+    link: bool,
+    selected: bool,
     pressed: bool,
     layout: Option<TextLayoutId>,
     text_size: Size,
@@ -534,9 +899,33 @@ impl NavItem {
     pub fn new(label: &str) -> Self {
         Self {
             label: label.to_owned(),
+            link: false,
+            selected: false,
             pressed: false,
             layout: None,
             text_size: Size::default(),
+        }
+    }
+
+    pub fn link(mut self) -> Self {
+        self.link = true;
+        self
+    }
+
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn is_selected(&self) -> bool {
+        self.selected
+    }
+
+    pub fn set_selected(&mut self, cx: &mut noa_gpui_core::UpdateCx, selected: bool) {
+        if self.selected != selected {
+            self.selected = selected;
+            cx.request_layout();
+            cx.request_paint();
         }
     }
 }
@@ -567,9 +956,10 @@ impl Widget for NavItem {
         if let Some(old) = self.layout.take() {
             cx.text.remove(old);
         }
+        let weight = if self.selected { 700 } else { 500 };
         let id = cx
             .text
-            .create(&self.label, TextStyle::new(14.0).weight(500), None);
+            .create(&self.label, TextStyle::new(14.0).weight(weight), None);
         self.text_size = cx.text.size(id);
         self.layout = Some(id);
         self.text_size
@@ -577,18 +967,28 @@ impl Widget for NavItem {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
-        if cx.is_hovered() {
+        let mut color = cx.color(Role::Text);
+        if self.selected {
+            let wash = cx.theme().accent_wash(0.14);
+            color = cx.color(wash.ink);
+            cx.rounded_rect(bounds, 6.0, wash.fill, Border::default());
+            let bar = Rect::new(0.0, 6.0, 3.0, bounds.height - 12.0);
+            let accent = cx.color(Role::Accent);
+            cx.rounded_rect(bar, 1.5, accent, Border::default());
+        } else if cx.is_hovered() {
             let fill = cx.color(Role::SurfaceAlt);
             cx.rounded_rect(bounds, 6.0, fill, Border::default());
         }
         if let Some(layout) = self.layout {
             let y = (bounds.height - self.text_size.height) / 2.0;
-            let color = cx.color(Role::Text);
             cx.text(
                 Rect::new(12.0, y, self.text_size.width, self.text_size.height),
                 layout,
                 color,
             );
+        }
+        if cx.is_focused() {
+            focus_ring(cx, 6.0);
         }
     }
 
@@ -615,8 +1015,22 @@ impl Widget for NavItem {
                 }
                 cx.set_handled();
             }
+            Event::KeyDown {
+                key: Key::Space | Key::Enter,
+                ..
+            }
+            | Event::Activate
+                if self.link =>
+            {
+                cx.emit(NavSelected);
+                cx.set_handled();
+            }
             _ => {}
         }
+    }
+
+    fn focusable(&self) -> bool {
+        self.link
     }
 
     fn accessibility_role(&self) -> Option<noa_gpui_core::accesskit::Role> {
@@ -625,6 +1039,9 @@ impl Widget for NavItem {
 
     fn accessibility(&self, node: &mut noa_gpui_core::accesskit::Node) {
         node.set_label(self.label.clone());
+        if self.selected {
+            node.set_selected(true);
+        }
         node.add_action(noa_gpui_core::accesskit::Action::Click);
     }
 
@@ -649,13 +1066,18 @@ pub enum HeaderButtonKind {
 }
 
 const HEADER_ICON: f32 = 16.0;
+const SEARCH_FILL: Color = Color::hex(0x12151f);
+const SEARCH_BORDER: Color = Color::hex(0x7b86a6);
+const SEARCH_BORDER_HOVERED: Color = Color::hex(0xb8c0d8);
+const ICON_TOGGLED: Color = Color::hex(0x3a4157);
+const ICON_HOVERED: Color = Color::hex(0x2f3547);
 
 /// A button for the catalog's dark header: an icon button or a search box that opens
 /// the command palette. Defined here, as [`NavItem`] is, because the standard controls
 /// are drawn for the theme's surfaces, not for a fixed dark bar.
 pub struct HeaderButton {
     kind: HeaderButtonKind,
-    icon: noa_gpui_scene::VectorIcon,
+    icon: VectorIcon,
     label: String,
     /// Shown instead of `label` when that does not fit.
     short_label: String,
@@ -672,7 +1094,7 @@ pub struct HeaderButton {
 
 impl HeaderButton {
     /// `name` is what assistive technology reads.
-    pub fn new(kind: HeaderButtonKind, icon: noa_gpui_scene::VectorIcon, name: &str) -> Self {
+    pub fn new(kind: HeaderButtonKind, icon: VectorIcon, name: &str) -> Self {
         Self {
             kind,
             icon,
@@ -786,31 +1208,28 @@ impl Widget for HeaderButton {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
-        let white = noa_gpui_scene::Color::WHITE;
-        let on = self.toggled == Some(true);
-        let fill = if self.pressed {
-            0.22
-        } else if cx.is_hovered() {
-            0.15
-        } else if on || self.kind == HeaderButtonKind::Search {
-            0.09
-        } else {
-            0.0
-        };
         let radius = 8.0;
-        cx.rounded_rect(
-            bounds,
-            radius,
-            white.with_alpha(fill),
-            Border {
-                width: if self.kind == HeaderButtonKind::Search {
-                    1.0
+        let (fill, border) = match self.kind {
+            HeaderButtonKind::Search => {
+                let color = if self.pressed || cx.is_hovered() {
+                    SEARCH_BORDER_HOVERED
                 } else {
-                    0.0
-                },
-                color: white.with_alpha(0.18),
-            },
-        );
+                    SEARCH_BORDER
+                };
+                (SEARCH_FILL, Border { width: 1.0, color })
+            }
+            HeaderButtonKind::Icon => {
+                let fill = if self.pressed || self.toggled == Some(true) {
+                    ICON_TOGGLED
+                } else if cx.is_hovered() {
+                    ICON_HOVERED
+                } else {
+                    Color::TRANSPARENT
+                };
+                (fill, Border::default())
+            }
+        };
+        cx.rounded_rect(bounds, radius, fill, border);
         let icon_x = match self.kind {
             HeaderButtonKind::Icon => (bounds.width - HEADER_ICON) / 2.0,
             HeaderButtonKind::Search => {
@@ -858,10 +1277,10 @@ impl Widget for HeaderButton {
                     cx.rounded_rect(
                         cap,
                         4.0,
-                        noa_gpui_scene::Color::TRANSPARENT,
+                        Color::TRANSPARENT,
                         Border {
                             width: 1.0,
-                            color: white.with_alpha(0.3),
+                            color: Color::WHITE.with_alpha(0.3),
                         },
                     );
                     cx.text(
@@ -881,7 +1300,7 @@ impl Widget for HeaderButton {
             cx.rounded_rect(
                 Rect::new(-3.0, -3.0, bounds.width + 6.0, bounds.height + 6.0),
                 radius + 3.0,
-                noa_gpui_scene::Color::TRANSPARENT,
+                Color::TRANSPARENT,
                 Border {
                     width: 2.0,
                     color: HEADER_FOCUS,
@@ -920,7 +1339,7 @@ impl Widget for HeaderButton {
                 cx.set_handled();
             }
             Event::KeyDown {
-                key: noa_gpui_core::Key::Space | noa_gpui_core::Key::Enter,
+                key: Key::Space | Key::Enter,
                 ..
             }
             | Event::Activate => {
@@ -964,5 +1383,185 @@ impl Widget for HeaderButton {
 
     fn removed(&mut self, text: &mut TextStore) {
         self.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noa_gpui_core::accesskit;
+    use noa_gpui_text::FontOptions;
+
+    fn text_store() -> TextStore {
+        TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        })
+    }
+
+    fn name_of(tree: &UiTree, id: WidgetId) -> String {
+        let update = tree.accessibility_update(1.0);
+        let mut nodes = update.nodes.iter();
+        let (_, node) = nodes
+            .find(|(node, _)| *node == noa_gpui_core::access_id(id))
+            .unwrap();
+        node.label().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_caption_splits_into_code_and_prose() {
+        for (caption, code, prose) in [
+            ("Unicode", &[][..], "Unicode"),
+            ("Flexbox: grow 1 / 2 / 1", &[], "Flexbox: grow 1 / 2 / 1"),
+            ("Chart · ChartSeries", &[], "Chart · ChartSeries"),
+            (
+                "`Disclosure::triangle(label)` · `Disclosure::button()`",
+                &["Disclosure::triangle(label)", "Disclosure::button()"],
+                "",
+            ),
+            (
+                "`.aspect_ratio(16 / 9 …)` Only the width is set.",
+                &[".aspect_ratio(16 / 9 …)"],
+                "Only the width is set.",
+            ),
+            (
+                "Drag a row. · `Table::new()` · Then drop it.",
+                &["Table::new()"],
+                "Drag a row. Then drop it.",
+            ),
+        ] {
+            let read = Caption::read(caption);
+            assert_eq!(
+                (&read.code[..], &read.prose[..]),
+                (
+                    &code.iter().map(|c| (*c).to_owned()).collect::<Vec<_>>()[..],
+                    prose,
+                ),
+                "{caption}"
+            );
+        }
+    }
+
+    #[test]
+    fn code_breaks_only_between_calls_and_arguments() {
+        let shown = with_tokens_kept_whole;
+        assert_eq!(
+            shown("Container::wrapping_row(column_gap, row_gap)"),
+            "Container::wrapping_row(column_gap, row_gap)"
+        );
+        assert_eq!(shown("Kbd::new(…)"), "Kbd::new(\u{2060}…\u{2060})");
+        assert_eq!(shown("16 / 9"), "16 / 9");
+        assert_eq!(shown("a/b"), "a\u{2060}/\u{2060}b");
+        assert_eq!(shown("a().b()"), "a()\u{200B}.b()");
+
+        let code = "Button::new(\"12-pack\").detail(\"a/b\").detail_font_family(\"monospace\") \
+                    KeyValue::new(first–last, …).selected(true)";
+        let allowed_starts = [
+            "Button::new(",
+            "\"12-pack\")",
+            ".detail(",
+            "\"a/b\")",
+            ".detail_font_family(",
+            "\"monospace\")",
+            "KeyValue::new(",
+            "…)",
+            ".selected(",
+        ];
+        let mut store = text_store();
+        let style = TextStyle::new(12.0).family(store.font_family("monospace"));
+        for width in (140..=600).step_by(20) {
+            let layout = store.create(&with_tokens_kept_whole(code), style, Some(width as f32));
+            let mut lines = 0;
+            for run in store.layouts().buffer(layout).layout_runs() {
+                lines += 1;
+                let start = run.glyphs.first().map_or(0, |glyph| glyph.start);
+                let line: String = (run.text[start..].chars())
+                    .filter(|c| ![WORD_JOINER, ZERO_WIDTH_SPACE].contains(c))
+                    .collect();
+                let line = line.trim_start();
+                assert!(
+                    allowed_starts.iter().any(|start| line.starts_with(start)),
+                    "{width} wide, a line starts with {line:?}"
+                );
+            }
+            assert!(lines > 1 || width > 400, "{width} wide: nothing wrapped");
+            store.remove(layout);
+        }
+    }
+
+    #[test]
+    fn a_card_shows_its_code_then_its_prose_then_copy_and_nothing_absent() {
+        let mut tree = UiTree::new();
+        let grid = tree.insert(None, Container::column());
+        let caption = "`Kbd::new(…)` · `Kbd::shortcut(key)` Keys as keycaps.";
+        let content = card_sized(&mut tree, grid, caption, CARD_WIDTH);
+        let card = tree.parent(content).unwrap();
+        let [_, divider, code, prose, copy] = *tree.children(card) else {
+            panic!("an example, a divider, code, prose and Copy");
+        };
+        assert!(tree.get::<Separator>(divider).is_some());
+        let plain = "Kbd::new(…)\nKbd::shortcut(key)";
+        assert_eq!(tree.accessible_label(code), Some(plain));
+        let prose = tree.get::<Label>(prose).unwrap();
+        assert_eq!(prose.text(), "Keys as keycaps.");
+        assert_eq!(tree.get::<CopyButton>(copy).unwrap().code, plain);
+
+        for (caption, parts) in [("Unicode", 3), ("`Kbd::new(…)`", 4), ("", 2)] {
+            let content = card_sized(&mut tree, grid, caption, CARD_WIDTH);
+            let card = tree.parent(content).unwrap();
+            assert_eq!(tree.children(card).len(), parts, "{caption:?}");
+        }
+    }
+
+    #[test]
+    fn copying_writes_the_plain_code_and_says_so() {
+        let code = "Kbd::new(…)\nKbd::shortcut(key)";
+        let viewport = Size::new(200.0, 100.0);
+        let press = |tree: &mut UiTree, text: &mut TextStore, id: WidgetId, way: usize| {
+            let r = tree.window_rect(id).unwrap();
+            let pos = noa_gpui_scene::Point::new(r.x + 10.0, r.y + 10.0);
+            let button = PointerButton::Primary;
+            let key = |key| Event::KeyDown {
+                key,
+                modifiers: Default::default(),
+            };
+            match way {
+                0 => {
+                    tree.dispatch(Event::PointerDown { pos, button }, text);
+                    tree.dispatch(Event::PointerUp { pos, button }, text);
+                }
+                1 => tree.dispatch(key(Key::Space), text),
+                2 => tree.dispatch(key(Key::Enter), text),
+                _ => {
+                    let request = accesskit::ActionRequest {
+                        action: accesskit::Action::Click,
+                        target_tree: accesskit::TreeId::ROOT,
+                        target_node: noa_gpui_core::access_id(id),
+                        data: None,
+                    };
+                    tree.accessibility_action(&request, text);
+                }
+            }
+        };
+        for way in 0..4 {
+            let mut text = text_store();
+            let mut tree = UiTree::new();
+            let root = tree.insert(None, Container::column().padding(20.0));
+            let copy = tree.insert(Some(root), CopyButton::new(code));
+            tree.prepare(viewport, &mut text);
+            assert_eq!(tree.window_rect(copy).unwrap().height, 24.0);
+            assert_eq!(name_of(&tree, copy), "Copy Kbd::new(…)");
+            tree.set_focus(Some(copy));
+
+            press(&mut tree, &mut text, copy, way);
+            assert_eq!(tree.clipboard().read_text().as_deref(), Some(code), "{way}");
+            tree.prepare(viewport, &mut text);
+            assert_eq!(name_of(&tree, copy), "Copied", "{way}");
+
+            tree.animate(1.4, &mut text);
+            assert_eq!(name_of(&tree, copy), "Copied", "{way}");
+            tree.animate(1.5, &mut text);
+            assert_eq!(name_of(&tree, copy), "Copy Kbd::new(…)", "{way}");
+        }
     }
 }

@@ -10,10 +10,13 @@ mod navigation;
 #[cfg(feature = "native")]
 mod note_window;
 mod notices;
+mod overview;
 mod presentation;
 mod status;
 mod text;
 mod values;
+
+use std::ops::Range;
 
 use noa_gpui_core::style::{
     AlignItems, Dimension, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length,
@@ -22,8 +25,8 @@ use noa_gpui_core::style::{
 use noa_gpui_core::widgets::{
     Alert, AnchorNav, AnchorSelected, Button, ButtonClicked, COMMAND_PALETTE_SHORTCUTS,
     CommandChosen, CommandPalette, Container, Kbd, Label, MenuBar, MenuBarChosen, MenuBarMenu,
-    MenuItem, PaletteCommand, RecentCommands, ScrollView, Sheet, SheetClosed, menu_commands,
-    menu_item,
+    MenuItem, PaletteCommand, RecentCommands, ScrollView, Separator, Sheet, SheetClosed,
+    menu_commands, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Edge, Event, Key, Length, Message, Role, Shortcut, ShortcutPressed, Style,
@@ -34,22 +37,28 @@ use noa_gpui_text::TextStore;
 
 use crate::assets::Assets;
 use crate::bench::{Meter, center_of};
-use crate::header::{self, DemoChosen, DemoScene, Switcher};
+use crate::header::{DemoChosen, DemoScene, Header};
 use kit::{
-    CARD_GAP, CARD_WIDTH, DIVIDER, FoldingGuide, GuideEntry, HeaderButton, HeaderButtonClicked,
-    HeaderButtonKind, Kit, fit_card, fold_guide, gap, words_of_action,
+    CARD_GAP, CARD_WIDTH, CardColumns, DIVIDER, FoldingGuide, GuideColumns, GuideEntry,
+    HeaderButton, HeaderButtonClicked, HeaderButtonKind, Kit, NavItem, NavSelected, NominalWidth,
+    fit_card, fold_guide, gap, words_of_action,
 };
 #[cfg(feature = "native")]
 use noa_gpui_platform::{
     AlertRequest, AlertResult, FileDialogRequest, FileDialogResult, WindowRequest,
 };
 use noa_gpui_platform::{FrameReport, Screen};
+use overview::Overview;
 
 const SECTION_GAP: f32 = 40.0;
 const CONTENT_PAD: f32 = 32.0;
 /// The content's padding in a [`COMPACT`] window, where cards fill the one column.
 const COMPACT_PAD: f32 = 16.0;
 const SIDEBAR_WIDTH: f32 = 200.0;
+const SIDEBAR_PAD: f32 = 12.0;
+const BESIDE_THE_OVERVIEW_DIVIDER: f32 = 8.0;
+const PAGE_WIDTH: f32 = 1040.0;
+const WINDOW_WIDTH_BUILT_FOR: f32 = 1280.0;
 /// Below this window width the sidebar gives its room to the content and the sections
 /// open in a drawer instead: the sidebar docks only beside two columns of cards, so
 /// widening the window never takes a column away.
@@ -157,6 +166,27 @@ const GROUPS: [(&str, &[SectionSpec]); 12] = [
     ("FOUNDATION", &foundation::SECTIONS),
 ];
 
+fn section_count() -> usize {
+    GROUPS.iter().map(|(_, specs)| specs.len()).sum()
+}
+
+fn section_titled(title: &str) -> Option<usize> {
+    let mut sections = GROUPS.iter().flat_map(|(_, specs)| specs.iter());
+    sections.position(|s| s.title == title)
+}
+
+struct CardGrid {
+    cards: Range<usize>,
+    guide: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PageColumn {
+    width: f32,
+    left_pad: f32,
+    right_pad: f32,
+}
+
 pub struct Catalog {
     tree: UiTree,
     /// The app menus drawn in the window (hidden when the system menu bar shows them).
@@ -171,7 +201,7 @@ pub struct Catalog {
     /// The header's sidebar button and search box.
     sidebar_button: WidgetId,
     search_button: WidgetId,
-    switcher: Switcher,
+    header: Header,
     demo_switch: Option<DemoScene>,
     /// The window is narrower than [`NARROW`] / [`COMPACT`] (as of the last frame).
     narrow: bool,
@@ -179,13 +209,14 @@ pub struct Catalog {
     /// The sections in a drawer, open in a narrow window: the sheet, its nav and its
     /// Close button.
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
+    drawer_overview_link: Option<WidgetId>,
     /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
     /// Keyboard section and its Done button.
     shortcuts_sheet: Option<(WidgetId, WidgetId, WidgetId)>,
-    /// Every card, with the widest it grows to in a window with room for more than one
-    /// column.
-    cards: Vec<(WidgetId, f32)>,
+    cards: Vec<(WidgetId, NominalWidth)>,
+    card_grids: Vec<CardGrid>,
     guides: Vec<FoldingGuide>,
+    page_fitted_to: Option<(PageColumn, bool)>,
     guides_fold_for: Option<f32>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
@@ -198,8 +229,9 @@ pub struct Catalog {
     status_item: StatusItem,
     #[cfg(feature = "native")]
     notes_opened: u32,
-    status: WidgetId,
     scroll: WidgetId,
+    overview: Overview,
+    overview_link: WidgetId,
     nav: WidgetId,
     demos: Vec<Box<dyn Demo>>,
     palette: Option<(WidgetId, Vec<PaletteAction>)>,
@@ -253,21 +285,16 @@ impl Catalog {
             .background(Role::Background),
         );
 
-        // The app menus, unless the system menu bar shows them (macOS desktop).
-        let menu_bar = tree.insert(Some(root), MenuBar::new(Vec::new()));
-        tree.set_accessible_label(menu_bar, "App menus");
-        let header = header::insert_bar_above_divider(&mut tree, root, 8.0);
+        let header = Header::insert(&mut tree, root, DemoScene::Catalog);
         let icons = icons::Icons::load();
         let glyphs = tree.shortcut_glyphs();
         let sidebar_button = tree.insert(
-            Some(header),
+            Some(header.tools),
             HeaderButton::new(HeaderButtonKind::Icon, icons.sidebar, "Hide sidebar")
                 .hint(&SIDEBAR_SHORTCUT.label(glyphs)),
         );
-        tree.insert(Some(header), header::brand_title());
-        let switcher = Switcher::insert(&mut tree, header, DemoScene::Catalog);
         let search_button = tree.insert(
-            Some(header),
+            Some(header.tools),
             HeaderButton::new(
                 HeaderButtonKind::Search,
                 icons.search,
@@ -277,10 +304,10 @@ impl Catalog {
             .short_label("Search")
             .hint(&COMMAND_PALETTE_SHORTCUTS[0].label(glyphs)),
         );
-        // Pushes the status to the right end. The search box stays beside the title, so
-        // the status's length (it names the renderer) does not move it.
-        tree.insert(Some(header), header::status_spacer());
-        let status = tree.insert(Some(header), header::renderer_status());
+
+        // The app menus, unless the system menu bar shows them (macOS desktop).
+        let menu_bar = tree.insert(Some(root), MenuBar::new(Vec::new()));
+        tree.set_accessible_label(menu_bar, "App menus");
 
         let body = tree.insert(
             Some(root),
@@ -310,12 +337,28 @@ impl Catalog {
             .background(Role::Surface)
             .border(1.0, DIVIDER),
         );
+        let above_the_sections = tree.insert(
+            Some(sidebar),
+            Container::new(Style {
+                padding: LayoutRect {
+                    bottom: length(BESIDE_THE_OVERVIEW_DIVIDER),
+                    ..LayoutRect::length(SIDEBAR_PAD)
+                },
+                flex_shrink: 0.0,
+                ..Default::default()
+            }),
+        );
+        let overview_link = tree.insert(Some(above_the_sections), overview_link().selected(true));
+        tree.insert(Some(sidebar), Separator::horizontal());
         let nav_list = tree.insert(
             Some(sidebar),
             ScrollView::new(Style {
                 flex_direction: FlexDirection::Column,
                 gap: gap(0.0, 2.0),
-                padding: LayoutRect::length(12.0),
+                padding: LayoutRect {
+                    top: length(BESIDE_THE_OVERVIEW_DIVIDER),
+                    ..LayoutRect::length(SIDEBAR_PAD)
+                },
                 flex_grow: 1.0,
                 flex_basis: length(0.0),
                 min_size: LayoutSize {
@@ -347,17 +390,29 @@ impl Catalog {
 
         // Opens again at the section that was being read (with --view-state).
         tree.set_autosave_name(scroll, "catalog.content");
-        let mut nav = AnchorNav::new(scroll).scroll_margin(CONTENT_PAD);
+        let overview_then_first_section =
+            tree.insert(Some(scroll), Container::column().gap(SECTION_GAP));
+        let overview = Overview::insert(&mut tree, overview_then_first_section);
+        let mut nav = sections_nav(scroll);
         let mut demos = Vec::new();
         let mut keywords = Vec::new();
         let mut cards = Vec::new();
+        let mut card_grids = Vec::new();
         let mut guides = Vec::new();
         for (group, specs) in GROUPS {
             nav = nav.heading(group);
             for spec in specs {
-                let made = kit::section(&mut tree, scroll, spec.title, spec.lead, spec.guide);
+                let parent = if demos.is_empty() {
+                    overview_then_first_section
+                } else {
+                    scroll
+                };
+                let made = kit::section(&mut tree, parent, spec.title, spec.lead, spec.guide);
                 nav = nav.anchor(spec.title, made.section);
-                guides.extend(made.guide);
+                let guide = made.guide.map(|guide| {
+                    guides.push(guide);
+                    guides.len() - 1
+                });
                 let mut kit = Kit {
                     tree: &mut tree,
                     assets,
@@ -368,7 +423,12 @@ impl Catalog {
                 };
                 demos.push((spec.build)(&mut kit));
                 keywords.push(section_keywords(group, spec, &kit.captions));
+                let first_card = cards.len();
                 cards.append(&mut kit.cards);
+                card_grids.push(CardGrid {
+                    cards: first_card..cards.len(),
+                    guide,
+                });
             }
         }
         let nav = tree.insert(Some(nav_list), nav);
@@ -400,14 +460,17 @@ impl Catalog {
             sidebar_visible: true,
             sidebar_button,
             search_button,
-            switcher,
+            header,
             demo_switch: None,
             narrow: false,
             compact: false,
             nav_drawer: None,
+            drawer_overview_link: None,
             shortcuts_sheet: None,
             cards,
+            card_grids,
             guides,
+            page_fitted_to: None,
             guides_fold_for: None,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
@@ -420,8 +483,9 @@ impl Catalog {
             },
             #[cfg(feature = "native")]
             notes_opened: 0,
-            status,
             scroll,
+            overview,
+            overview_link,
             nav,
             demos,
             palette: None,
@@ -567,10 +631,7 @@ impl Catalog {
     }
 
     fn section_index(&self, title: &str) -> Option<usize> {
-        GROUPS
-            .iter()
-            .flat_map(|(_, specs)| specs.iter())
-            .position(|s| s.title == title)
+        section_titled(title)
     }
 
     fn set_appearance(&mut self, choice: &str) {
@@ -614,7 +675,7 @@ impl Catalog {
                 });
             }
             ("File", "Export as PDF…") => self.export_pdf(),
-            ("Go", "Go to Top") => self.scroll_to(0),
+            ("Go", "Go to Top") => self.go_to_overview(),
             ("Help", "About This Catalog") => self.open_about(),
             ("View", "Command Palette…") => self.open_palette(),
             ("Help", "Keyboard Shortcuts") => self.open_shortcuts(),
@@ -767,30 +828,87 @@ impl Catalog {
         }
     }
 
-    fn room_for_guides(&self, window_width: f32) -> f32 {
+    fn pad(&self) -> f32 {
+        if self.compact {
+            COMPACT_PAD
+        } else {
+            CONTENT_PAD
+        }
+    }
+
+    fn room_on_the_page(&self, window_width: f32) -> f32 {
         let sidebar = if self.tree.is_hidden(self.sidebar) {
             0.0
         } else {
             SIDEBAR_WIDTH
         };
-        let pad = if self.compact {
-            COMPACT_PAD
-        } else {
-            CONTENT_PAD
-        };
-        window_width - sidebar - 2.0 * pad
+        (window_width - sidebar - 2.0 * self.pad()).max(0.0)
+    }
+
+    fn page_column(&self, window_width: f32) -> PageColumn {
+        let room = self.room_on_the_page(window_width);
+        let width = room.min(PAGE_WIDTH);
+        let beside_it = room - width;
+        let left = (beside_it / 2.0).floor();
+        PageColumn {
+            width,
+            left_pad: self.pad() + left,
+            right_pad: self.pad() + beside_it - left,
+        }
+    }
+
+    fn fit_page(&mut self, window_width: f32) {
+        let column = self.page_column(window_width);
+        if self.page_fitted_to == Some((column, self.compact)) {
+            return;
+        }
+        self.page_fitted_to = Some((column, self.compact));
+        let mut padding = StylePatch::EMPTY;
+        padding.padding = [self.pad(), column.right_pad, self.pad(), column.left_pad]
+            .map(|p| Some(Length::Px(p)));
+        self.tree.set_inline_style(self.scroll, padding);
+        self.overview.fit(&mut self.tree, column.width);
+        self.fit_cards(window_width);
+    }
+
+    fn fit_cards(&mut self, window_width: f32) {
+        let page_width = self.page_column(window_width).width;
+        let columns = CardColumns::on_page(page_width, self.compact);
+        for grid in &self.card_grids {
+            let cards = &self.cards[grid.cards.clone()];
+            let halves = columns.halves_suit(cards);
+            for &(card, nominal) in cards {
+                let width = if halves {
+                    columns.half_width()
+                } else {
+                    columns.card_width(nominal)
+                };
+                fit_card(&mut self.tree, card, width);
+            }
+            if let Some(guide) = grid.guide {
+                let guide_columns = if self.compact {
+                    GuideColumns::One
+                } else if halves {
+                    GuideColumns::Halves
+                } else {
+                    GuideColumns::LikeCards(columns)
+                };
+                self.guides[guide].set_columns(&mut self.tree, guide_columns);
+            }
+        }
     }
 
     fn fold_guides(&mut self, window_width: f32) {
-        let room = self.room_for_guides(window_width);
+        let room = self.room_on_the_page(window_width);
         if self.guides_fold_for == Some(room) {
             return;
         }
         self.guides_fold_for = Some(room);
+        let page_width = self.page_column(window_width).width;
         let on_a_fold = self.tree.focused();
         for guide in &mut self.guides {
             let keeps_the_focus = guide.is_folded() && on_a_fold == Some(guide.fold);
-            let folded = guide.folds_in(room) || keeps_the_focus;
+            let folded = guide.folds_in(page_width) || keeps_the_focus;
             fold_guide(&mut self.tree, guide, folded);
         }
     }
@@ -801,22 +919,14 @@ impl Catalog {
             self.reveal_in_sidebar = true;
         }
         self.tree.set_hidden(self.sidebar, !shown);
-        self.tree.set_hidden(self.status, self.compact);
-        self.switcher.set_compact(&mut self.tree, self.narrow);
-        // One column fills the window, with the same margin on either side.
-        let pad = if self.compact {
-            COMPACT_PAD
-        } else {
-            CONTENT_PAD
-        };
-        let mut padding = StylePatch::EMPTY;
-        padding.padding = [Some(Length::Px(pad)); 4];
-        self.tree.set_inline_style(self.scroll, padding);
-        for &(card, width) in &self.cards {
-            fit_card(&mut self.tree, card, (!self.compact).then_some(width));
-        }
-        if let Some(viewport) = self.tree.viewport() {
-            self.fold_guides(viewport.width);
+        self.tree.set_hidden(self.header.status, self.compact);
+        self.header.set_compact(&mut self.tree, self.narrow);
+        match self.tree.viewport() {
+            Some(viewport) => {
+                self.fit_page(viewport.width);
+                self.fold_guides(viewport.width);
+            }
+            None => self.fit_page(WINDOW_WIDTH_BUILT_FOR),
         }
         self.sync_sidebar_button();
         if !self.narrow
@@ -877,6 +987,10 @@ impl Catalog {
         );
         // Escape answers it too.
         let close = tree.insert(Some(bar), Button::new("Close").cancel_button(true));
+        let main = tree.get::<AnchorNav>(self.nav).expect("the sidebar's nav");
+        let at_the_overview = main.active().is_none();
+        let overview_link = tree.insert(Some(sheet), overview_link().selected(at_the_overview));
+        tree.insert(Some(sheet), Separator::horizontal());
         let list = tree.insert(
             Some(sheet),
             ScrollView::new(Style {
@@ -891,7 +1005,7 @@ impl Catalog {
             }),
         );
         let main = tree.get::<AnchorNav>(self.nav).expect("the sidebar's nav");
-        let mut nav = AnchorNav::new(self.scroll).scroll_margin(CONTENT_PAD);
+        let mut nav = sections_nav(self.scroll);
         let mut index = 0;
         for (group, specs) in GROUPS {
             nav = nav.heading(group);
@@ -908,6 +1022,7 @@ impl Catalog {
         tree.update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, active));
         tree.set_focus(Some(nav));
         self.nav_drawer = Some((sheet, nav, close));
+        self.drawer_overview_link = Some(overview_link);
         // Shown at the section being read, once the drawer is laid out.
         self.reveal_in_drawer = true;
         self.sync_sidebar_button();
@@ -1050,7 +1165,7 @@ impl Catalog {
 
     /// Help › About This Catalog.
     fn open_about(&mut self) {
-        let sections: usize = GROUPS.iter().map(|(_, specs)| specs.len()).sum();
+        let sections = section_count();
         Alert::new("noa-gpui UI catalog")
             .informative_text(format!(
                 "Version {}. {sections} sections in {} groups show every widget of \
@@ -1065,12 +1180,57 @@ impl Catalog {
 
     fn scroll_to(&mut self, index: usize) {
         AnchorNav::scroll_to(&mut self.tree, self.nav, index);
+        self.mark_overview_link();
+    }
+
+    fn go_to_overview(&mut self) {
+        self.take_focus_from_the_page();
+        self.tree
+            .update::<ScrollView, _>(self.scroll, |s, cx| s.set_offset(cx, 0.0));
+        AnchorNav::sync(&mut self.tree, self.nav);
+        self.tree
+            .update::<AnchorNav, _>(self.nav, |n, cx| n.set_active(cx, None));
+        self.mark_overview_link();
+        self.tree.set_focus(None);
+        self.tree.continue_tab_from(self.overview.page_part);
+        if let Some((sheet, _, _)) = self.nav_drawer {
+            Sheet::close(&mut self.tree, sheet);
+        }
+    }
+
+    fn take_focus_from_the_page(&mut self) {
+        AnchorNav::scroll_to(&mut self.tree, self.nav, 0);
+    }
+
+    fn mark_overview_link(&mut self) -> bool {
+        let nav = self.tree.get::<AnchorNav>(self.nav);
+        let at_the_overview = nav.is_some_and(|nav| nav.active().is_none());
+        let link = self.tree.get::<NavItem>(self.overview_link);
+        if link.is_some_and(|link| link.is_selected() == at_the_overview) {
+            return false;
+        }
+        self.tree
+            .update::<NavItem, _>(self.overview_link, |link, cx| {
+                link.set_selected(cx, at_the_overview);
+            });
+        true
     }
 
     /// The top of the scrolling content in window coordinates.
     fn content_top(&self) -> f32 {
         self.tree.window_rect(self.scroll).map_or(0.0, |r| r.y)
     }
+}
+
+fn overview_link() -> NavItem {
+    NavItem::new("Overview").link()
+}
+
+fn sections_nav(scroll: WidgetId) -> AnchorNav {
+    AnchorNav::new(scroll)
+        .scroll_margin(CONTENT_PAD)
+        .wrap_titles(true)
+        .idle_above_first(true)
 }
 
 /// "DATA" → "Data".
@@ -1341,11 +1501,13 @@ impl Screen for Catalog {
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         self.fit_to(viewport.width);
+        self.fit_page(viewport.width);
         self.fold_guides(viewport.width);
         let mut changed = self.tree.prepare(viewport, text).is_some();
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
+        again |= self.mark_overview_link();
         if std::mem::take(&mut self.reveal_in_sidebar) {
             AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
             again = true;
@@ -1372,7 +1534,7 @@ impl Screen for Catalog {
         }
         let status = self.meter.status();
         self.tree
-            .update::<Label, _>(self.status, |l, cx| l.set_text(cx, status));
+            .update::<Label, _>(self.header.status, |l, cx| l.set_text(cx, status));
     }
 
     fn woken(&mut self, text: &mut TextStore) {
@@ -1407,6 +1569,23 @@ impl Screen for Catalog {
             self.scroll_to(index);
             return;
         }
+        if message.downcast_ref::<NavSelected>().is_some()
+            && (message.source == self.overview_link
+                || Some(message.source) == self.drawer_overview_link)
+        {
+            self.go_to_overview();
+            return;
+        }
+        if message.downcast_ref::<ButtonClicked>().is_some() {
+            if message.source == self.overview.search {
+                self.open_palette();
+                return;
+            }
+            if let Some(index) = self.overview.section_behind(message.source) {
+                self.scroll_to(index);
+                return;
+            }
+        }
         if let Some(&DemoChosen(demo)) = message.downcast_ref() {
             self.demo_switch = Some(demo);
             return;
@@ -1434,6 +1613,7 @@ impl Screen for Catalog {
             }
             if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
                 self.nav_drawer = None;
+                self.drawer_overview_link = None;
                 // Back where the drawer was opened from.
                 self.tree.set_focus(Some(self.sidebar_button));
                 self.sync_sidebar_button();
@@ -1614,6 +1794,7 @@ impl Screen for Catalog {
         // The theme section's buttons change what the View menu checks.
         self.refresh_menus();
         AnchorNav::sync(&mut self.tree, self.nav);
+        self.mark_overview_link();
         for demo in &mut self.demos {
             demo.after_input(&mut self.tree);
         }
@@ -4380,5 +4561,509 @@ mod tests {
             assert!(seen.len() > 250, "{width}: only {} controls", seen.len());
             assert!(escapes > 0, "{width}: the test no longer covers Ctrl+Tab");
         }
+    }
+
+    fn below(tree: &UiTree, root: WidgetId) -> Vec<WidgetId> {
+        let mut found = Vec::new();
+        let mut stack = vec![root];
+        while let Some(id) = stack.pop() {
+            found.push(id);
+            stack.extend(tree.children(id).iter().rev());
+        }
+        found
+    }
+
+    fn texts_below(tree: &UiTree, root: WidgetId) -> Vec<String> {
+        let labels = below(tree, root).into_iter();
+        labels
+            .filter_map(|id| tree.get::<Label>(id).map(|l| l.text().to_owned()))
+            .collect()
+    }
+
+    fn rect(catalog: &Catalog, id: WidgetId) -> noa_gpui_scene::Rect {
+        catalog.tree.window_rect(id).unwrap()
+    }
+
+    fn page_offset(catalog: &Catalog) -> f32 {
+        let page = catalog.tree.get::<ScrollView>(catalog.scroll).unwrap();
+        page.offset()
+    }
+
+    fn active_section(catalog: &Catalog) -> Option<usize> {
+        let nav = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap();
+        nav.active()
+    }
+
+    fn overview_is_marked(catalog: &Catalog, link: WidgetId) -> bool {
+        catalog.tree.get::<NavItem>(link).unwrap().is_selected()
+    }
+
+    fn press(catalog: &mut Catalog, text: &mut TextStore, key: Key, viewport: Size) {
+        let modifiers = Default::default();
+        catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+        Screen::prepare(catalog, viewport, text);
+    }
+
+    fn first_line(catalog: &Catalog, title: &str) -> Vec<noa_gpui_scene::Rect> {
+        let cards: Vec<_> = (cards_of(catalog, title).into_iter())
+            .map(|card| rect(catalog, card))
+            .collect();
+        let top = cards[0].y;
+        cards.into_iter().filter(|card| card.y == top).collect()
+    }
+
+    fn all_sections() -> impl Iterator<Item = &'static SectionSpec> {
+        GROUPS.iter().flat_map(|(_, specs)| specs.iter())
+    }
+
+    #[test]
+    fn the_catalog_opens_on_an_overview_that_counts_what_is_in_it() {
+        use crate::a11y_audit::has_control;
+        let (catalog, _, viewport) = catalog_at(1280.0);
+        assert_eq!(page_offset(&catalog), 0.0);
+        assert_eq!(active_section(&catalog), None);
+        let part = catalog.overview.page_part;
+        let view = rect(&catalog, catalog.scroll);
+        assert_eq!(rect(&catalog, part).y, view.y + CONTENT_PAD);
+        assert!(rect(&catalog, part).bottom() <= viewport.height);
+
+        let sections = GROUPS.iter().map(|(_, specs)| specs.len()).sum::<usize>();
+        let texts = texts_below(&catalog.tree, part);
+        assert_eq!(texts[0], "UI Catalog");
+        assert_eq!(
+            texts[1],
+            format!(
+                "{sections} sections show every widget of noa-gpui, live. Operate a widget in \
+                 its card, then copy the code under it."
+            )
+        );
+        for (group, specs) in GROUPS {
+            let name = title_case(group);
+            let count = format!("{} sections", specs.len());
+            let at = texts.iter().position(|t| *t == name).expect(&name);
+            assert_eq!(texts[at + 1], count, "{name}");
+            let link = format!("Go to {name}, {count}");
+            assert!(has_control(&catalog.tree, &link), "{link}");
+        }
+        for title in ["Table view", "Data grid", "Charts", "Remote rows"] {
+            assert!(texts.iter().any(|t| t == title), "{title}");
+            assert!(has_control(&catalog.tree, &format!("Go to {title}")));
+        }
+
+        let first_section = rect(&catalog, section_of(&catalog, "Container"));
+        let gap = first_section.y - rect(&catalog, part).bottom();
+        assert_eq!(gap, SECTION_GAP);
+    }
+
+    #[test]
+    fn the_overview_fills_whole_lines_and_is_one_column_at_320_points() {
+        use crate::a11y_audit::control_named;
+        let lines = |width: f32, names: &[String]| {
+            let (catalog, _, _) = catalog_at(width);
+            let mut tops: Vec<f32> = names
+                .iter()
+                .map(|name| rect(&catalog, control_named(&catalog.tree, name)).y)
+                .collect();
+            tops.dedup();
+            tops.len()
+        };
+        let cards =
+            ["Table view", "Data grid", "Charts", "Remote rows"].map(|t| format!("Go to {t}"));
+        let links = GROUPS
+            .map(|(group, specs)| format!("Go to {}, {} sections", title_case(group), specs.len()));
+        for (width, card_lines, link_lines) in [
+            (320.0, 4, 12),
+            (1244.0, 1, 2),
+            (1280.0, 1, 2),
+            (1920.0, 1, 2),
+        ] {
+            assert_eq!(lines(width, &cards), card_lines, "{width}");
+            assert_eq!(lines(width, &links), link_lines, "{width}");
+        }
+    }
+
+    #[test]
+    fn the_overview_leads_to_the_data_sections_and_every_group() {
+        use crate::a11y_audit::control_named;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let mut ways: Vec<(String, &str)> = ["Table view", "Data grid", "Charts", "Remote rows"]
+            .map(|title| (format!("Go to {title}"), title))
+            .to_vec();
+        ways.extend(GROUPS.iter().map(|(group, specs)| {
+            let name = format!("Go to {}, {} sections", title_case(group), specs.len());
+            (name, specs[0].title)
+        }));
+        for (name, title) in ways {
+            let link = control_named(&catalog.tree, &name);
+            for by_keyboard in [false, true] {
+                if by_keyboard {
+                    catalog.tree.set_focus(Some(link));
+                    press(&mut catalog, &mut text, Key::Space, viewport);
+                } else {
+                    click(&mut catalog, &mut text, link, viewport);
+                }
+                assert_eq!(active_section(&catalog), section_titled(title), "{name}");
+                let top = rect(&catalog, section_of(&catalog, title)).y;
+                let view = rect(&catalog, catalog.scroll);
+                assert!((top - view.y - CONTENT_PAD).abs() < 1.0, "{name}: {top}");
+                assert_eq!(catalog.tree.focused(), None, "{name}");
+                catalog.perform("Go", "Go to Top", &mut text);
+                Screen::prepare(&mut catalog, viewport, &mut text);
+            }
+        }
+
+        let search = catalog.overview.search;
+        click(&mut catalog, &mut text, search, viewport);
+        assert!(catalog.palette.is_some(), "Search sections opened nothing");
+    }
+
+    #[test]
+    fn the_sidebar_marks_the_overview_until_the_first_section_is_read() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let link = catalog.overview_link;
+        assert!(overview_is_marked(&catalog, link));
+        assert_eq!(active_section(&catalog), None);
+
+        let pos = center_of(&catalog.tree, catalog.scroll);
+        let first = section_of(&catalog, "Container");
+        let mut wheeled = 0;
+        while active_section(&catalog).is_none() {
+            let view = rect(&catalog, catalog.scroll);
+            assert!(
+                rect(&catalog, first).y > view.y + CONTENT_PAD + view.height / 3.0,
+                "the first section is read and the overview still marked"
+            );
+            assert!(overview_is_marked(&catalog, link));
+            let delta = Point::new(0.0, -20.0);
+            let glide = false;
+            catalog.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            wheeled += 1;
+        }
+        assert!(wheeled > 1);
+        assert_eq!(active_section(&catalog), Some(0));
+        assert!(!overview_is_marked(&catalog, link));
+
+        catalog.scroll_to(section_titled("Theme").unwrap());
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        click(&mut catalog, &mut text, link, viewport);
+        assert_eq!(page_offset(&catalog), 0.0);
+        assert!(overview_is_marked(&catalog, link));
+
+        catalog.scroll_to(section_titled("Theme").unwrap());
+        catalog.tree.set_focus(Some(link));
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        assert_eq!(page_offset(&catalog), 0.0);
+        assert_eq!(catalog.tree.focused(), None);
+        press(&mut catalog, &mut text, Key::Tab, viewport);
+        assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+    }
+
+    #[test]
+    fn going_to_the_top_stays_there_whatever_had_the_focus() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for by_palette in [true, false] {
+            let far_down = first_button_in(&catalog, "Theme");
+            catalog.tree.set_focus(Some(far_down));
+            settle(&mut catalog, &mut text, viewport);
+            assert!(page_offset(&catalog) > 0.0);
+            if by_palette {
+                choose_in_palette(&mut catalog, &mut text, "Go to Top");
+            } else {
+                let modifiers = noa_gpui_core::Modifiers {
+                    command: true,
+                    ..Default::default()
+                };
+                let key = Key::ArrowUp;
+                catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            }
+            settle(&mut catalog, &mut text, viewport);
+            assert_eq!(page_offset(&catalog), 0.0, "by the palette: {by_palette}");
+            assert!(overview_is_marked(&catalog, catalog.overview_link));
+            press(&mut catalog, &mut text, Key::Tab, viewport);
+            assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+        }
+    }
+
+    #[test]
+    fn the_drawer_leads_to_the_overview_and_closes() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        for (from, marked) in [(None, true), (section_titled("Slider"), false)] {
+            if let Some(index) = from {
+                catalog.scroll_to(index);
+            }
+            let button = catalog.sidebar_button;
+            click(&mut catalog, &mut text, button, viewport);
+            settle(&mut catalog, &mut text, viewport);
+            let link = catalog.drawer_overview_link.expect("a link above the nav");
+            assert_eq!(overview_is_marked(&catalog, link), marked);
+            let (sheet, nav, _) = catalog.nav_drawer.unwrap();
+            let list = catalog.tree.parent(nav).unwrap();
+            assert!(rect(&catalog, link).bottom() <= rect(&catalog, list).y);
+            click(&mut catalog, &mut text, link, viewport);
+            settle(&mut catalog, &mut text, viewport);
+            assert!(!catalog.tree.contains(sheet));
+            assert_eq!(catalog.drawer_overview_link, None);
+            assert_eq!(page_offset(&catalog), 0.0);
+            assert_eq!(active_section(&catalog), None);
+        }
+    }
+
+    #[test]
+    fn cards_fill_the_page_from_600_to_1920_points() {
+        for width in [600.0, 720.0, 900.0, 1280.0, 1600.0, 1920.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let view = rect(&catalog, catalog.scroll);
+            let line = first_line(&catalog, "Container");
+            let left = line[0].x - view.x;
+            let right = view.right() - line.last().unwrap().right();
+            assert!((left - right).abs() <= 1.0, "{width}: {left} | {right}");
+        }
+    }
+
+    #[test]
+    fn a_line_holds_as_many_cards_as_fit_at_every_width() {
+        let (mut catalog, mut text, _) = catalog_at(560.0);
+        for width in (560..=1400).step_by(9) {
+            let viewport = Size::new(width as f32, 800.0);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            let page = catalog.page_column(viewport.width).width;
+            let columns = CardColumns::on_page(page, false).count;
+            assert_eq!(first_line(&catalog, "Container").len(), columns, "{width}");
+            let layout = catalog.tree.layout(catalog.scroll).unwrap();
+            assert_eq!(
+                layout.content_size.width, layout.rect.width,
+                "{width}: the page scrolls sideways"
+            );
+        }
+    }
+
+    #[test]
+    fn at_1920_points_the_page_keeps_its_width_and_its_edges() {
+        let (catalog, _, _) = catalog_at(1920.0);
+        let tree = &catalog.tree;
+        let column = rect(&catalog, catalog.overview.page_part);
+        let view = rect(&catalog, catalog.scroll);
+        assert_eq!(column.width, PAGE_WIDTH);
+        assert_eq!(
+            (column.x - view.x, view.right() - column.right()),
+            (340.0, 340.0)
+        );
+        let same = |a: f32, b: f32| (a - b).abs() < 0.1;
+
+        for spec in all_sections() {
+            let section = section_of(&catalog, spec.title);
+            let [title, text_box, _grid] = *tree.children(section) else {
+                panic!("{}: a title, its words and its cards", spec.title);
+            };
+            let words = tree.children(text_box);
+            for part in [title, words[0], *words.last().unwrap()] {
+                assert_eq!(rect(&catalog, part).x, column.x, "{}", spec.title);
+            }
+            assert!(rect(&catalog, words[0]).width <= kit::LEAD_WIDTH);
+            let cards = cards_of(&catalog, spec.title);
+            assert_eq!(rect(&catalog, cards[0]).x, column.x, "{}", spec.title);
+            for card in cards {
+                assert!(rect(&catalog, card).width <= PAGE_WIDTH, "{}", spec.title);
+            }
+        }
+
+        let overview = tree.children(catalog.overview.page_part);
+        for &part in &overview[1..] {
+            let grid = *tree.children(part).last().unwrap();
+            let tiles = tree.children(grid);
+            let ends = tiles.iter().map(|&t| rect(&catalog, t).right());
+            assert!(same(ends.fold(0.0, f32::max), column.right()));
+            assert_eq!(rect(&catalog, tiles[0]).x, column.x);
+        }
+        for title in ["Table view", "Data grid", "Charts"] {
+            let line = first_line(&catalog, title);
+            assert!(
+                same(line.last().unwrap().right(), column.right()),
+                "{title}"
+            );
+            let guide = guide_of(&catalog, title);
+            let shown = if folded(&catalog, title) {
+                guide.fold
+            } else {
+                guide.entries
+            };
+            assert!(
+                same(rect(&catalog, shown).right(), column.right()),
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn at_1305_points_the_odd_point_goes_to_the_right() {
+        let (catalog, _, _) = catalog_at(1305.0);
+        let view = rect(&catalog, catalog.scroll);
+        let column = rect(&catalog, catalog.overview.page_part);
+        assert_eq!(column.x - view.x, 32.0);
+        assert_eq!(column.width, 1040.0);
+        assert_eq!(view.right() - column.right(), 33.0);
+    }
+
+    #[test]
+    fn guide_entries_start_where_cards_start() {
+        use noa_gpui_core::widgets::DisclosureGroup;
+        for width in [1280.0, 1305.0, 1920.0] {
+            let (mut catalog, mut text, viewport) = catalog_at(width);
+            for guide in &catalog.guides {
+                let fold = guide.fold;
+                let open = |group: &mut DisclosureGroup, cx: &mut _| group.set_expanded(cx, true);
+                catalog.tree.update::<DisclosureGroup, _>(fold, open);
+            }
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            for spec in all_sections().filter(|spec| !spec.guide.is_empty()) {
+                let entries = guide_of(&catalog, spec.title).entries;
+                let entries: Vec<_> = (catalog.tree.children(entries).iter())
+                    .map(|&entry| rect(&catalog, entry))
+                    .collect();
+                let from_column_to_column = entries[0].width + CARD_GAP;
+                for card in cards_of(&catalog, spec.title) {
+                    let card = rect(&catalog, card);
+                    let columns = (card.x - entries[0].x) / from_column_to_column;
+                    assert!(
+                        (columns - columns.round()).abs() * from_column_to_column < 0.1,
+                        "{} at {width}: a card starts {columns} guide columns in",
+                        spec.title
+                    );
+                }
+                if ["Tab view", "Charts"].contains(&spec.title) {
+                    let cards = first_line(&catalog, spec.title);
+                    assert_eq!(cards.len(), 2, "{} at {width}", spec.title);
+                    assert!((entries[1].x - cards[1].x).abs() < 0.1, "{}", spec.title);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sections_suit_1280_points_as_they_are_built() {
+        let (prepared, _, viewport) = catalog_at(1280.0);
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut built = Catalog::new(&assets);
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        built.tree.prepare(viewport, &mut text);
+        for spec in all_sections() {
+            let places = |catalog: &Catalog| -> Vec<(f32, f32)> {
+                (cards_of(catalog, spec.title).into_iter())
+                    .map(|card| (rect(catalog, card).x, rect(catalog, card).width))
+                    .collect()
+            };
+            assert_eq!(places(&built), places(&prepared), "{}", spec.title);
+        }
+        for title in ["Tab view", "Charts"] {
+            let entries = guide_of(&built, title).entries;
+            let second = rect(&built, built.tree.children(entries)[1]);
+            assert_eq!(second.x, first_line(&built, title)[1].x, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_small_table_keeps_to_one_column() {
+        for (width, column) in [(1280.0, 328.0), (1920.0, 336.0)] {
+            let (catalog, _, _) = catalog_at(width);
+            for name in ["Pantry", "Services"] {
+                let ids = below(&catalog.tree, catalog.scroll);
+                let mut tables = ids.iter();
+                let table = tables.find(|&&id| catalog.tree.accessible_label(id) == Some(name));
+                let table = *table.expect(name);
+                let (card, _) = *(catalog.cards.iter())
+                    .find(|(card, _)| catalog.tree.ancestors(table).any(|a| a == *card))
+                    .unwrap();
+                assert_eq!(rect(&catalog, card).width, column, "{name} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn cards_of_a_line_end_together() {
+        for width in [720.0, 1280.0, 1920.0] {
+            let (catalog, _, _) = catalog_at(width);
+            for spec in all_sections() {
+                let cards: Vec<_> = (cards_of(&catalog, spec.title).into_iter())
+                    .map(|card| rect(&catalog, card))
+                    .collect();
+                for pair in cards.windows(2).filter(|pair| pair[0].y == pair[1].y) {
+                    let (a, b) = (pair[0].bottom(), pair[1].bottom());
+                    assert!((a - b).abs() < 0.1, "{} at {width}: {a} | {b}", spec.title);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_in_a_card_lies_over_what_comes_below_it() {
+        for width in [320.0, 600.0, NARROW, 1280.0, 1920.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let tree = &catalog.tree;
+            for &(card, _) in &catalog.cards {
+                for id in below(tree, card) {
+                    if tree.get::<Container>(id).is_none()
+                        || tree.ancestors(id).any(|a| tree.is_hidden(a))
+                    {
+                        continue;
+                    }
+                    for &child in tree.children(id) {
+                        assert!(
+                            rect(&catalog, child).bottom() <= rect(&catalog, id).bottom() + 0.5,
+                            "{width}: {:?}",
+                            texts_below(tree, card).last()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_box_and_the_chosen_demo_do_not_look_alike() {
+        use crate::a11y_audit::control_named;
+        use noa_gpui_core::theme::{MARK_CONTRAST, TEXT_CONTRAST, contrast};
+        use noa_gpui_scene::{Border, Color, DrawCommand};
+        let (catalog, _, _) = catalog_at(1280.0);
+        let look = |id: WidgetId| -> (Color, Border) {
+            let at = rect(&catalog, id);
+            let mut drawn = catalog.tree.display_list().commands().iter();
+            drawn
+                .find_map(|command| match command {
+                    DrawCommand::Quad {
+                        rect,
+                        color,
+                        border,
+                        ..
+                    } if *rect == at => Some((*color, *border)),
+                    _ => None,
+                })
+                .expect("a box of its own")
+        };
+        let bar = crate::header::HEADER_BG;
+        let (search, border) = look(catalog.search_button);
+        let (chosen, no_border) = look(control_named(&catalog.tree, "UI Catalog demo"));
+        assert_eq!(search, Color::hex(0x12151f));
+        assert_eq!((border.width, border.color), (1.0, Color::hex(0x7b86a6)));
+        assert_eq!(no_border.width, 0.0);
+        assert!(contrast(search, chosen) > 10.0);
+        assert!(contrast(chosen, bar) >= MARK_CONTRAST);
+        assert!(contrast(border.color, bar) >= MARK_CONTRAST);
+        let placeholder = crate::header::ON_HEADER_MUTED;
+        assert!(contrast(placeholder, search) >= TEXT_CONTRAST);
+    }
+
+    #[test]
+    fn a_page_at_rest_is_not_laid_out_again() {
+        let (mut catalog, mut text, viewport) = catalog_at(1920.0);
+        settle(&mut catalog, &mut text, viewport);
+        assert!(!Screen::prepare(&mut catalog, viewport, &mut text));
     }
 }
