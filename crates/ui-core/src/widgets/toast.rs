@@ -6,6 +6,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::appear::{Appear, shadow};
 use super::badge::cross;
+use super::tone::grounds_painted_since;
 use crate::event::{Event, PointerButton};
 use crate::overlay::{OverlayOptions, Placement, WindowCorner};
 use crate::theme::{Corner, Role};
@@ -233,6 +234,7 @@ impl Widget for Toast {
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
         let radius = cx.corner(Corner::Container, RADIUS, bounds.height);
+        let painted = cx.commands.len();
         shadow(cx, bounds, radius);
         let fill = cx.color(Role::Surface);
         let border = Border {
@@ -252,27 +254,32 @@ impl Widget for Toast {
             cx.text(r, layout, ink);
         }
         let (action, close) = self.parts(cx.size());
+        let grounds = grounds_painted_since(cx, painted, action.unwrap_or(close));
         let highlight = |part: Part, toast: &Toast| {
-            let alpha = if toast.pressed == Some(part) {
+            if toast.pressed == Some(part) {
                 0.16
             } else if toast.over == Some(part) {
                 0.08
             } else {
                 0.0
-            };
-            ink.with_alpha(ink.a * alpha)
+            }
         };
         if let Some(rect) = action
             && let Some(layout) = self.action_text.layout()
         {
             let r = cx.corner(Corner::Inner, 6.0, rect.height);
-            cx.rounded_rect(rect, r, highlight(Part::Action, self), Border::default());
+            let theme = cx.theme();
+            let strength = highlight(Part::Action, self);
+            let action = theme
+                .highlight_on(&grounds, theme.accent_text(), strength)
+                .drawn(cx);
+            cx.rounded_rect(rect, r, action.fill, Border::default());
             let size = self.action_text.size();
-            let accent = cx.color(Role::Accent);
-            cx.text(super::badge::centered(rect, size), layout, accent);
+            cx.text(super::badge::centered(rect, size), layout, action.ink);
         }
         let r = cx.pill(close.height);
-        cx.rounded_rect(close, r, highlight(Part::Close, self), Border::default());
+        let fill = ink.with_alpha(ink.a * highlight(Part::Close, self));
+        cx.rounded_rect(close, r, fill, Border::default());
         let muted = cx.color(Role::Muted);
         cross(cx, close, 3.5, 1.5, muted);
     }

@@ -1795,6 +1795,33 @@ fn commands_chosen_lately_come_first_until_something_is_typed() {
 }
 
 #[test]
+fn a_command_without_a_title_does_not_pass_the_one_chosen_lately() {
+    let mut recent = RecentCommands::new(1);
+    recent.note("Open");
+    for title in ["", " "] {
+        for typed in ["", " "] {
+            let commands = vec![
+                PaletteCommand::new("Open"),
+                PaletteCommand::new(title).detail("Other"),
+            ];
+            let mut h = Harness::new();
+            let id = CommandPalette::new(commands)
+                .recent(&recent)
+                .open(&mut h.tree);
+            h.prepare();
+            h.type_text(typed);
+            assert_eq!(
+                palette(&h, id).matches(),
+                [0, 1],
+                "title {title:?}, typed {typed:?}"
+            );
+            h.key(Key::Enter);
+            assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(0)]);
+        }
+    }
+}
+
+#[test]
 fn a_command_chosen_lately_is_told_apart_from_one_with_the_same_title() {
     let commands = || {
         vec![
@@ -1856,4 +1883,210 @@ fn an_anchor_nav_without_anchors_lays_out_with_nothing_highlighted() {
     assert_eq!(h.tree.get::<AnchorNav>(nav).unwrap().active(), None);
     assert!(!AnchorNav::sync(&mut h.tree, nav), "nothing to highlight");
     h.key(Key::ArrowDown);
+}
+
+#[test]
+fn the_exact_title_comes_first() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Disclosure group"),
+        PaletteCommand::new("Disclosure"),
+        PaletteCommand::new("Tree map view"),
+        PaletteCommand::new("Tree map"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, order) in [
+        ("Disclosure", [1, 0]),
+        ("disclosure", [1, 0]),
+        ("treemap", [3, 2]),
+        (" tree map ", [3, 2]),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches(), order, "{query:?}");
+    }
+    retype(&mut h, "Disclosure");
+    h.key(Key::Enter);
+    assert_eq!(values::<CommandChosen>(&h.messages()), [CommandChosen(1)]);
+}
+
+#[test]
+fn a_long_keyword_is_not_found_by_scattered_letters() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Path control").keywords("PathItemClicked"),
+        PaletteCommand::new("Shortcut recorder").keywords("keybinding"),
+        PaletteCommand::new("Theme"),
+        PaletteCommand::new("The Editor Menu"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    h.type_text("theme");
+    assert_eq!(
+        palette(&h, id).matches(),
+        [2, 3],
+        "titles match letters apart"
+    );
+    retype(&mut h, "itemcl");
+    assert_eq!(palette(&h, id).matches(), [0], "side by side");
+    retype(&mut h, "kbd");
+    assert_eq!(palette(&h, id).matches(), [1], "short for a short keyword");
+}
+
+#[test]
+fn a_long_keyword_is_found_by_any_letters_it_holds_side_by_side() {
+    let mut h = Harness::new();
+    let id = CommandPalette::new(vec![
+        PaletteCommand::new("Path control").keywords("PathItemClicked"),
+    ])
+    .open(&mut h.tree);
+    h.prepare();
+    for (query, found) in [
+        ("ic", true),
+        ("ick", true),
+        ("item cl", true),
+        ("ed", true),
+        ("theme", false),
+        ("pic", false),
+    ] {
+        retype(&mut h, query);
+        assert_eq!(palette(&h, id).matches().len(), found as usize, "{query}");
+    }
+}
+
+const LONG_TITLE: &str = "Empty state and status bar";
+const LONGER_TITLE: &str = "Empty state, status bar, toolbar and every other bar of a window";
+
+fn wrapping_nav(h: &mut Harness) -> WidgetId {
+    let (scroll, _, sections) = page(h);
+    let column = h.add(Harness::sized(150.0, 300.0));
+    h.add_to(
+        column,
+        AnchorNav::new(scroll)
+            .wrap_titles(true)
+            .anchor("Toast", sections[0])
+            .anchor(LONG_TITLE, sections[1])
+            .anchor(LONGER_TITLE, sections[2])
+            .anchor("Badge", sections[3]),
+    )
+}
+
+fn highlight(h: &mut Harness, nav: WidgetId, index: Option<usize>) {
+    h.tree
+        .update::<AnchorNav, _>(nav, |n, cx| n.set_active(cx, index));
+    h.prepare();
+}
+
+fn anchor_rows(h: &Harness) -> Vec<(f64, f64)> {
+    (h.tree.accessibility_update(1.0).nodes.iter())
+        .filter(|(_, n)| n.role() == noa_gpui_core::accesskit::Role::Link)
+        .filter_map(|(_, n)| n.bounds())
+        .map(|b| (b.y0, b.y1))
+        .collect()
+}
+
+#[test]
+fn a_long_title_wraps_whole_when_asked() {
+    let mut h = Harness::new();
+    let nav = wrapping_nav(&mut h);
+    let area = h.rect(nav);
+    for active in [0, 1, 2] {
+        highlight(&mut h, nav, Some(active));
+        let texts: Vec<(String, Rect, usize, u16)> = (h.tree.display_list().commands().iter())
+            .filter_map(|c| match c {
+                DrawCommand::Text { rect, layout, .. }
+                    if area.contains(Point::new(rect.x, rect.y)) =>
+                {
+                    let buffer = h.text.layouts().buffer(*layout);
+                    let text = buffer.lines[0].text().to_owned();
+                    let weight = buffer.lines[0].attrs_list().defaults().weight.0;
+                    Some((text, *rect, buffer.layout_runs().count(), weight))
+                }
+                _ => None,
+            })
+            .collect();
+        let lines: Vec<usize> = texts.iter().map(|&(_, _, lines, _)| lines).collect();
+        let bold: Vec<bool> = texts.iter().map(|&(.., weight)| weight == 700).collect();
+        assert_eq!(bold, [0, 1, 2, 3].map(|i| i == active));
+        assert_eq!(lines, [1, 2, 2, 1], "{texts:?}");
+        assert_eq!(texts[1].0, LONG_TITLE);
+        assert!(
+            texts[2].0.ends_with('\u{2026}') && LONGER_TITLE.starts_with(&texts[2].0[..20]),
+            "{texts:?}"
+        );
+        for (text, rect, ..) in &texts {
+            assert!(rect.right() <= area.right() - 12.0 + 0.5, "{text:?}");
+        }
+        for pair in texts.windows(2) {
+            assert!(pair[0].1.bottom() <= pair[1].1.y, "{pair:?} overlap");
+        }
+    }
+    let this = h.tree.get::<AnchorNav>(nav).unwrap();
+    let mut tips: Vec<String> = (0..area.height as i32)
+        .filter_map(|y| this.tooltip(Point::new(20.0, y as f32)))
+        .collect();
+    tips.dedup();
+    assert_eq!(tips, [LONGER_TITLE], "only the cut title has a tooltip");
+}
+
+#[test]
+fn moving_the_highlight_keeps_wrapped_rows_in_place() {
+    let mut h = Harness::new();
+    for width in (60..=260).step_by(5) {
+        let (scroll, _, sections) = page(&mut h);
+        let column = h.add(Harness::sized(width as f32, 300.0));
+        let nav = h.add_to(
+            column,
+            AnchorNav::new(scroll)
+                .wrap_titles(true)
+                .anchor(LONG_TITLE, sections[0])
+                .anchor("Navigation rail", sections[1])
+                .anchor("Toast", sections[2]),
+        );
+        highlight(&mut h, nav, None);
+        let (rows, height) = (anchor_rows(&h), h.rect(nav).height);
+        for active in 0..3 {
+            highlight(&mut h, nav, Some(active));
+            assert_eq!(anchor_rows(&h), rows, "{active} highlighted at {width}");
+            assert_eq!(h.rect(nav).height, height);
+        }
+        let root = h.root;
+        let children: Vec<WidgetId> = h.tree.children(root).to_vec();
+        for child in children {
+            h.tree.remove(child, &mut h.text);
+        }
+    }
+}
+
+#[test]
+fn nothing_is_highlighted_above_the_first_section_when_asked() {
+    let mut h = Harness::new();
+    let scroll = h.add(ScrollView::new(Style {
+        flex_direction: FlexDirection::Column,
+        size: LayoutSize {
+            width: length(400.0),
+            height: length(300.0),
+        },
+        flex_shrink: 0.0,
+        ..Default::default()
+    }));
+    h.add_to(scroll, Harness::sized(400.0, 400.0));
+    let sections: Vec<WidgetId> = (0..3)
+        .map(|_| h.add_to(scroll, Harness::sized(400.0, 300.0)))
+        .collect();
+    let nav_of = |idle: bool| {
+        (sections.iter().enumerate()).fold(
+            AnchorNav::new(scroll).idle_above_first(idle),
+            |nav, (i, &s)| nav.anchor(format!("Section {i}"), s),
+        )
+    };
+    let (idle, usual) = (h.add(nav_of(true)), h.add(nav_of(false)));
+    assert_eq!((active(&h, idle), active(&h, usual)), (None, Some(0)));
+
+    for (dy, expected) in [(250.0, None), (100.0, Some(0)), (-100.0, None)] {
+        scroll_by(&mut h, scroll, dy);
+        AnchorNav::sync(&mut h.tree, idle);
+        AnchorNav::sync(&mut h.tree, usual);
+        assert_eq!((active(&h, idle), active(&h, usual)), (expected, Some(0)));
+    }
 }

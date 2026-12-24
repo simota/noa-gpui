@@ -10,11 +10,12 @@ use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::label::{CandidateSizes, Truncation, fit_measured_line};
 use super::menu::MenuItem;
 use super::menu_bar::{MenuBarChosen, MenuBarMenu};
+use super::tone::{grounds_painted_since, opaque_on_dark};
 use super::{CachedText, Icon};
 use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::overlay::{OverlayOptions, Placement};
 use crate::shortcut::Shortcut;
-use crate::theme::{Corner, Role};
+use crate::theme::{AccentWash, Corner, Grounds, Role, Theme};
 use crate::tree::{UiTree, WidgetId};
 use crate::widget::{EventCx, MeasureCx, PaintCx, Widget};
 
@@ -168,6 +169,16 @@ pub struct FuzzyMatch {
 /// consecutive runs, and lower for skipped characters. An empty pattern matches
 /// everything with a score of 0.
 pub fn fuzzy_match(pattern: &str, text: &str) -> Option<FuzzyMatch> {
+    best_match(pattern, text, Letters::Apart)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Letters {
+    Apart,
+    SideBySide,
+}
+
+fn best_match(pattern: &str, text: &str, letters: Letters) -> Option<FuzzyMatch> {
     // One character for each one, as for `text` below: some letters have a lowercase
     // of several characters, which would never line up with the text's.
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
@@ -219,6 +230,9 @@ pub fn fuzzy_match(pattern: &str, text: &str) -> Option<FuzzyMatch> {
         if at.len() < pattern.len() {
             // Later starts cannot find more.
             break;
+        }
+        if letters == Letters::SideBySide && at.windows(2).any(|w| w[0] + 1 != w[1]) {
+            continue;
         }
         let mut score = 0;
         for (k, &i) in at.iter().enumerate() {
@@ -291,6 +305,8 @@ const KEYWORD_PREFIX: i32 = 3;
 /// Added to a title that holds the query's letters side by side (ignoring case and
 /// spaces), so it ranks above any keyword match.
 const TITLE_LITERAL: i32 = 20;
+const TITLE_EXACT: i32 = 4;
+const LONGEST_KEYWORD_ABBREVIATED: usize = 12;
 /// Taken from a keyword match that is not at the keyword's start, which ranks below
 /// every title match.
 const KEYWORD_LOOSE: i32 = 100;
@@ -425,16 +441,26 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         // asked for: the matcher drops spaces, so the title's own spaces would count
         // as gaps and let a keyword spelt without them ("OutlineView") win.
         let unspaced = |text: &str| text.replace(char::is_whitespace, "");
-        let literal =
-            !typed.is_empty() && unspaced(&c.title.to_lowercase()).contains(&unspaced(&typed));
-        let bonus = if literal { c.held_in_title() } else { 0 };
+        let (title, typed) = (unspaced(&c.title.to_lowercase()), unspaced(&typed));
+        let bonus = if typed.is_empty() || !title.contains(&typed) {
+            0
+        } else if title == typed {
+            c.held_in_title() + TITLE_EXACT
+        } else {
+            c.held_in_title()
+        };
         (m.score - TITLE_GAP * gaps + bonus, m.ranges)
     });
     let keyword = c
         .keywords
         .split_whitespace()
         .filter_map(|k| {
-            let m = fuzzy_match(query, k)?;
+            let letters = if k.chars().count() > LONGEST_KEYWORD_ABBREVIATED {
+                Letters::SideBySide
+            } else {
+                Letters::Apart
+            };
+            let m = best_match(query, k, letters)?;
             let prefix = matches!(m.ranges.as_slice(), [r] if r.start == 0);
             let penalty = if prefix {
                 KEYWORD_PREFIX
@@ -606,6 +632,13 @@ fn match_each_word(words: &[&str], c: &PaletteCommand) -> Option<QueryMatch> {
     score -= WORD_APART * (words.len() as i32 - 1);
     if keywords.is_empty() {
         in_title.sort_by_key(|r| r.start);
+        in_title.dedup_by(|next, run| {
+            let joins = next.start <= run.end;
+            if joins {
+                run.end = run.end.max(next.end);
+            }
+            joins
+        });
         Some(QueryMatch {
             score,
             ranges: in_title,
@@ -956,15 +989,15 @@ impl CommandPalette {
         cx: &mut PaintCx,
         row: Rect,
         found: &Found,
-        highlighted: bool,
         columns: &Columns,
+        look: &RowLook,
     ) {
         let accent = cx.color(Role::Accent);
-        if highlighted {
-            let fill = cx.theme().accent.with_alpha(0.16);
+        if let Some(fill) = look.fill {
             let radius = cx.corner(Corner::Inner, 6.0, row.height);
             cx.rounded_rect(row, radius, fill, Border::default());
         }
+        let muted = cx.color(look.muted);
         let command = &self.commands[found.command];
         let mut x = row.x + ROW_INSET;
         if columns.check {
@@ -987,7 +1020,7 @@ impl CommandPalette {
                 right - keycaps_width(caps),
                 row.y + (row.height - KEYCAP_HEIGHT) / 2.0,
             );
-            paint_keycaps(cx, caps, origin);
+            opaque_on_dark(cx, |cx| paint_keycaps(cx, caps, origin));
         }
         if columns.keys > 0.0 {
             right -= columns.keys + COLUMN_GAP;
@@ -1000,7 +1033,6 @@ impl CommandPalette {
             {
                 let size = detail.size();
                 let y = row.y + (row.height - size.height) / 2.0;
-                let muted = cx.color(Role::Muted);
                 cx.text(Rect::new(right, y, size.width, size.height), layout, muted);
             }
             right -= COLUMN_GAP;
@@ -1019,11 +1051,10 @@ impl CommandPalette {
         let below = keyword.map_or(0.0, |(_, s)| s.height);
         let y = row.y + (row.height - size.height - below) / 2.0;
         cx.push_clip(Rect::new(x, row.y, (right - x).max(0.0), row.height));
-        let (marked, at) = match keyword {
-            Some((layout, _)) => (layout, Point::new(x, y + size.height)),
-            None => (layout, Point::new(x, y)),
+        let (marked, at, mark) = match keyword {
+            Some((layout, _)) => (layout, Point::new(x, y + size.height), look.muted_mark),
+            None => (layout, Point::new(x, y), look.mark),
         };
-        let mark = cx.theme().accent.with_alpha(0.24);
         for range in &found.ranges {
             let rects = cx
                 .text_store()
@@ -1034,12 +1065,40 @@ impl CommandPalette {
             }
         }
         if let Some((layout, s)) = keyword {
-            let muted = cx.color(Role::Muted);
             cx.text(Rect::new(at.x, at.y, s.width, s.height), layout, muted);
         }
         let ink = cx.color(Role::Text);
         cx.text(Rect::new(x, y, size.width, size.height), layout, ink);
         cx.pop_clip();
+    }
+}
+
+struct RowLook {
+    fill: Option<Color>,
+    muted: Color,
+    mark: Color,
+    muted_mark: Color,
+}
+
+impl RowLook {
+    fn plain(theme: &Theme, grounds: &Grounds) -> Self {
+        Self::on(theme, grounds, None, theme.muted_on(grounds))
+    }
+
+    fn highlighted(theme: &Theme, grounds: &Grounds) -> Self {
+        let AccentWash { fill, ink } = (theme.wash_on(grounds, theme.accent, theme.muted, 0.16))
+            .unwrap_or_else(|| theme.wash(theme.accent, theme.muted, 0.16));
+        Self::on(theme, &grounds.under(fill), Some(fill), ink)
+    }
+
+    fn on(theme: &Theme, grounds: &Grounds, fill: Option<Color>, muted: Color) -> Self {
+        let mark = |ink| theme.mark_on(grounds, theme.accent, ink, 0.24);
+        Self {
+            fill,
+            muted,
+            mark: mark(theme.text),
+            muted_mark: mark(muted),
+        }
     }
 }
 
@@ -1120,6 +1179,7 @@ impl Widget for CommandPalette {
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
         let radius = cx.corner(Corner::Container, RADIUS, bounds.height);
+        let painted = cx.commands.len();
         shadow(cx, bounds, radius);
         let fill = cx.color(Role::Surface);
         let border = Border {
@@ -1127,6 +1187,11 @@ impl Widget for CommandPalette {
             color: cx.color(Role::Outline),
         };
         cx.floating_surface(bounds, radius, fill, border);
+
+        let field = Rect::new(0.0, 0.0, self.width, FIELD_H);
+        let list = Rect::new(0.0, FIELD_H, self.width, bounds.height - FIELD_H);
+        let field_grounds = grounds_painted_since(cx, painted, field);
+        let list_grounds = grounds_painted_since(cx, painted, list);
 
         let muted = cx.color(Role::Muted);
         Self::paint_magnifier(cx, muted);
@@ -1137,7 +1202,13 @@ impl Widget for CommandPalette {
             FIELD_H,
         ));
         let focused = cx.is_focused();
-        self.line.edit.paint(cx, self.text_origin(), focused);
+        let typed = if self.line.edit.showing_placeholder() {
+            cx.theme().muted_on(&field_grounds)
+        } else {
+            cx.theme().text
+        };
+        let typed = cx.color(typed);
+        (self.line.edit).paint_colored(cx, self.text_origin(), focused, typed);
         cx.pop_clip();
         let line = cx.color(Role::Separator);
         cx.fill_rect(Rect::new(0.0, FIELD_H, self.width, 1.0), line);
@@ -1150,6 +1221,7 @@ impl Widget for CommandPalette {
                     (self.width - size.width) / 2.0,
                     top + (ROW_H - size.height) / 2.0,
                 );
+                let muted = cx.color(cx.theme().muted_on(&list_grounds));
                 cx.text(
                     Rect::new(at.x, at.y, size.width, size.height),
                     layout,
@@ -1161,6 +1233,8 @@ impl Widget for CommandPalette {
         let rows = self.rows();
         let shown = self.first..(self.first + rows).min(self.found.len());
         let columns = self.columns(shown);
+        let plain = RowLook::plain(cx.theme(), &list_grounds);
+        let highlighted = RowLook::highlighted(cx.theme(), &list_grounds);
         for (row, index) in (self.first..self.found.len()).take(rows).enumerate() {
             let rect = Rect::new(
                 LIST_PAD,
@@ -1168,13 +1242,12 @@ impl Widget for CommandPalette {
                 self.width - 2.0 * LIST_PAD,
                 ROW_H,
             );
-            self.paint_row(
-                cx,
-                rect,
-                &self.found[index],
-                index == self.highlight,
-                &columns,
-            );
+            let look = if index == self.highlight {
+                &highlighted
+            } else {
+                &plain
+            };
+            self.paint_row(cx, rect, &self.found[index], &columns, look);
         }
         if self.found.len() > rows {
             let track = rows as f32 * ROW_H;
@@ -1377,5 +1450,18 @@ mod tests {
         assert_eq!(m.ranges, [0..1, 3..4, 5..6]);
         let m = fuzzy_match("設定", "環境設定を開く").unwrap();
         assert_eq!(m.ranges, vec![6..12]);
+    }
+
+    #[test]
+    fn words_found_at_the_same_letters_make_one_range() {
+        let title = PaletteCommand::new("Name one");
+        for words in [
+            ["name", "na", "one"],
+            ["on", "name", "one"],
+            ["one", "name", "name"],
+        ] {
+            let found = match_each_word(&words, &title).unwrap();
+            assert_eq!(found.ranges, [0..4, 5..8], "{words:?}");
+        }
     }
 }

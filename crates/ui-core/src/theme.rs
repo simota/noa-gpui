@@ -65,6 +65,13 @@ impl Design {
         matches!(self, Design::Aero | Design::Metro | Design::Fluent2)
     }
 
+    pub(crate) fn status_colors(self) -> [Color; 3] {
+        match self {
+            Design::Noa => [NOA_SUCCESS, NOA_WARNING, NOA_CRITICAL],
+            _ => [LEVEL_NORMAL, LEVEL_WARNING, LEVEL_CRITICAL],
+        }
+    }
+
     fn default_accent(self) -> Color {
         match self {
             Design::Aero => Color::hex(0x3399ff),
@@ -158,6 +165,45 @@ pub struct Theme {
     /// Control borders for the "increase contrast" accessibility setting (see
     /// [`Theme::with_increased_contrast`]). Off by default.
     pub increased_contrast: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AccentWash {
+    pub fill: Color,
+    pub ink: Color,
+}
+
+type Blend = fn(Color, Color) -> Color;
+
+const BLENDS: [Blend; 2] = [over_linear, over];
+
+#[derive(Clone)]
+pub(crate) struct Grounds(Vec<(Blend, Color)>);
+
+impl Grounds {
+    pub(crate) fn under(&self, fill: Color) -> Self {
+        let filled = |&(over, ground): &(Blend, Color)| (over, over(fill, ground));
+        Self(self.0.iter().map(filled).collect())
+    }
+
+    pub(crate) fn and(mut self, others: Self) -> Self {
+        self.0.extend(others.0);
+        self
+    }
+
+    fn carry(&self, ink: Color) -> bool {
+        (self.0.iter()).all(|&(over, ground)| contrast(over(ink, ground), ground) >= TEXT_CONTRAST)
+    }
+
+    fn opaque_ink(&self, ink: Color, toward: Color) -> Option<Color> {
+        let grounds: Vec<f32> = (self.0.iter())
+            .map(|&(_, ground)| luminance(ground))
+            .collect();
+        steps(ink.with_alpha(1.0), toward).find(|&ink| {
+            let ink = luminance(ink);
+            (grounds.iter()).all(|&ground| luminance_contrast(ink, ground) >= TEXT_CONTRAST)
+        })
+    }
 }
 
 pub const DEFAULT_ACCENT: Color = Color::hex(0x3b6cf6);
@@ -255,7 +301,7 @@ impl Theme {
                 surface: Color::WHITE.with_alpha(0.1),
                 surface_alt: Color::WHITE.with_alpha(0.06),
                 text: Color::hex(0xf4f5f8),
-                muted: Color::hex(0xa0a6b4),
+                muted: Color::hex(0xd2d5dd),
                 outline: Color::WHITE.with_alpha(0.16),
                 separator: Color::WHITE.with_alpha(0.09),
                 ..Self::dark()
@@ -348,7 +394,7 @@ impl Theme {
                 surface: NOA_EMBER.with_alpha(0.06),
                 surface_alt: NOA_EMBER.with_alpha(0.11),
                 text: NOA_EMBER,
-                muted: Color::hex(0xaaa69d),
+                muted: Color::hex(0xdcdbd4),
                 outline: NOA_EMBER.with_alpha(0.2),
                 separator: NOA_EMBER.with_alpha(0.11),
                 ..Self::dark()
@@ -507,6 +553,109 @@ impl Theme {
         }
     }
 
+    pub fn accent_text(&self) -> Color {
+        self.accent_wash(0.0).ink
+    }
+
+    pub fn accent_wash(&self, strength: f32) -> AccentWash {
+        self.wash(self.accent, self.accent, strength)
+    }
+
+    pub(crate) fn wash(&self, color: Color, ink: Color, strength: f32) -> AccentWash {
+        (self.wash_on(&self.grounds(&[]), color, ink, strength)).unwrap_or(AccentWash {
+            fill: color.with_alpha(0.0),
+            ink: self.text.with_alpha(1.0),
+        })
+    }
+
+    pub(crate) fn wash_on(
+        &self,
+        grounds: &Grounds,
+        color: Color,
+        ink: Color,
+        strength: f32,
+    ) -> Option<AccentWash> {
+        let strength = if strength.is_finite() {
+            strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (0..WASH_STEPS)
+            .map(|step| strength - step as f32 / WASH_STEPS as f32)
+            .take_while(|&strength| strength > 0.0)
+            .chain([0.0])
+            .map(|strength| color.with_alpha(color.a * strength))
+            .find_map(|fill| {
+                let ink = grounds.under(fill).opaque_ink(ink, self.text)?;
+                Some(AccentWash { fill, ink })
+            })
+    }
+
+    pub(crate) fn highlight_on(&self, grounds: &Grounds, ink: Color, strength: f32) -> AccentWash {
+        (self.wash_on(grounds, self.text, ink, strength)).unwrap_or(AccentWash {
+            fill: self.text.with_alpha(self.text.a * strength),
+            ink: self.text.with_alpha(1.0),
+        })
+    }
+
+    pub(crate) fn muted_on(&self, grounds: &Grounds) -> Color {
+        if grounds.carry(self.muted) {
+            return self.muted;
+        }
+        (grounds.opaque_ink(self.muted, self.text)).unwrap_or(self.text.with_alpha(1.0))
+    }
+
+    pub(crate) fn mark_on(
+        &self,
+        grounds: &Grounds,
+        color: Color,
+        ink: Color,
+        strength: f32,
+    ) -> Color {
+        (0..WASH_STEPS)
+            .map(|step| strength - step as f32 / WASH_STEPS as f32)
+            .take_while(|&weakened| weakened >= strength / 2.0)
+            .map(|weakened| color.with_alpha(color.a * weakened))
+            .find(|&mark| grounds.under(mark).carry(ink))
+            .unwrap_or_else(|| on_fill(ink).with_alpha(strength))
+    }
+
+    pub(crate) fn grounds(&self, rows: &[Color]) -> Grounds {
+        let surfaces = [Color::TRANSPARENT, self.surface, self.surface_alt];
+        self.filled(surfaces.iter().chain(rows))
+    }
+
+    pub(crate) fn row_grounds(&self, rows: &[Color]) -> Grounds {
+        if rows.iter().all(|row| row.a >= 1.0) {
+            self.filled(rows.iter())
+        } else {
+            self.grounds(rows)
+        }
+    }
+
+    fn filled<'a>(&self, fills: impl Iterator<Item = &'a Color> + Clone) -> Grounds {
+        let on_background =
+            |over: Blend| (fills.clone()).map(move |&fill| (over, over(fill, self.background)));
+        Grounds(BLENDS.into_iter().flat_map(on_background).collect())
+    }
+
+    pub(crate) fn surfaces_add_up(&self) -> bool {
+        self.appearance == Appearance::Dark && self.surface.a < 1.0
+    }
+
+    pub(crate) fn reading_ground(&self, fill: Color, strongest_tint: f32) -> Color {
+        if self.appearance == Appearance::Light || fill.a >= 1.0 {
+            return fill;
+        }
+        steps(over_linear(fill, self.background), self.background)
+            .find(|&ground| {
+                let ground = mix(ground, self.text, strongest_tint);
+                (BLENDS.iter())
+                    .all(|over| contrast(over(self.muted, ground), ground) >= TEXT_CONTRAST)
+            })
+            .unwrap_or(self.background)
+    }
+
     pub fn color(&self, role: Role) -> Color {
         match role {
             Role::Background => self.background,
@@ -550,28 +699,56 @@ pub const TEXT_CONTRAST: f32 = 4.5;
 /// (WCAG 1.4.11, AA).
 pub const MARK_CONTRAST: f32 = 3.0;
 
+const WASH_STEPS: u32 = 50;
+
+fn to_linear(v: f32) -> f32 {
+    if v <= 0.040_45 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn from_linear(v: f32) -> f32 {
+    if v <= 0.003_130_8 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 /// WCAG 2 relative luminance of an opaque sRGB color.
 fn luminance(c: Color) -> f32 {
-    let lin = |v: f32| {
-        if v <= 0.040_45 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    0.2126 * to_linear(c.r) + 0.7152 * to_linear(c.g) + 0.0722 * to_linear(c.b)
+}
+
+fn luminance_contrast(a: f32, b: f32) -> f32 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 /// WCAG 2 contrast ratio between two opaque colors, from 1 (same) to 21 (black on
 /// white). Alpha is ignored; composite translucent colors with [`over`] first.
 pub fn contrast(a: Color, b: Color) -> f32 {
-    let (la, lb) = (luminance(a), luminance(b));
-    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    luminance_contrast(luminance(a), luminance(b))
 }
 
 /// `fg` composited over `bg` (straight alpha), keeping `bg`'s alpha.
 pub fn over(fg: Color, bg: Color) -> Color {
     mix(bg, fg, fg.a)
+}
+
+pub(crate) fn over_linear(fg: Color, bg: Color) -> Color {
+    if fg.a <= 0.0 || fg.a >= 1.0 {
+        return over(fg, bg);
+    }
+    let blend =
+        |fg_v: f32, bg_v: f32| from_linear(to_linear(bg_v) * (1.0 - fg.a) + to_linear(fg_v) * fg.a);
+    Color {
+        r: blend(fg.r, bg.r),
+        g: blend(fg.g, bg.g),
+        b: blend(fg.b, bg.b),
+        a: bg.a,
+    }
 }
 
 /// White, or [`DARK_INK`] when white text would fall below [`TEXT_CONTRAST`] on
@@ -585,11 +762,14 @@ pub fn on_fill(fill: Color) -> Color {
     }
 }
 
+fn steps(color: Color, toward: Color) -> impl Iterator<Item = Color> {
+    (0..=20).map(move |step| mix(color, toward, step as f32 / 20.0))
+}
+
 /// `color` pulled toward `toward` just far enough (in 5% steps) to reach `min`
 /// contrast against every opaque color in `grounds`; `toward` itself if no step does.
 pub fn readable(color: Color, toward: Color, grounds: &[Color], min: f32) -> Color {
-    (0..=20)
-        .map(|step| mix(color, toward, step as f32 / 20.0))
+    steps(color, toward)
         .find(|c| grounds.iter().all(|&g| contrast(over(*c, g), g) >= min))
         .unwrap_or(toward)
 }
@@ -647,6 +827,195 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The design defaults, the demo's accents, the system colors and mid-tones that
+    /// reach 4.5:1 with neither ink (pink, #007aff, purple, gray).
+    const ACCENTS: [Option<u32>; 15] = [
+        None,
+        Some(0x8e5bd8),
+        Some(0xd6455d),
+        Some(0xe8812d),
+        Some(0x2f9e5b),
+        Some(0x007aff),
+        Some(0xff3b30),
+        Some(0x34c759),
+        Some(0xaf52de),
+        Some(0xff9500),
+        Some(0x5856d6),
+        Some(0x8e8e93),
+        Some(0xffcc00),
+        Some(0x111111),
+        Some(0xf0f0f0),
+    ];
+
+    const BLENDS: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+
+    fn near(color: Color, hex: u32, tolerance: u8) -> bool {
+        let (a, b) = (color.to_rgba8(), Color::hex(hex).to_rgba8());
+        (0..3).all(|i| a[i].abs_diff(b[i]) <= tolerance)
+    }
+
+    #[test]
+    fn linear_grounds_match_the_renderer() {
+        let wash = Color::hex(0x3b6cf6).with_alpha(0.14);
+        let ground = over_linear(wash, Color::WHITE);
+        assert!(near(ground, 0xeff1fe, 1), "{:x?}", ground.to_rgba8());
+    }
+
+    #[test]
+    fn accent_text_reads_on_every_ground_in_both_blend_spaces() {
+        let mut failures = Vec::new();
+        for design in Design::ALL {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                for accent in ACCENTS {
+                    let base = Theme::new(design, appearance);
+                    let t = match accent {
+                        Some(hex) => base.with_accent(Color::hex(hex)),
+                        None => base,
+                    };
+                    assert_eq!(t.accent_text(), t.accent_wash(0.0).ink);
+                    for strength in [0.0, 0.12, 0.14, 0.16, 0.2] {
+                        let AccentWash { fill, ink } = t.accent_wash(strength);
+                        assert!(fill.a <= strength);
+                        for (blend, over) in BLENDS {
+                            let surfaces = [
+                                ("background", t.background),
+                                ("surface", over(t.surface, t.background)),
+                                ("alternate surface", over(t.surface_alt, t.background)),
+                            ];
+                            for (name, surface) in surfaces {
+                                let ratio = contrast(ink, over(fill, surface));
+                                if ratio < TEXT_CONTRAST {
+                                    failures.push(format!(
+                                        "{design:?} {appearance:?} {accent:x?} at {strength} on \
+                                         the {name} in {blend}: {ratio:.2}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_translucent_accent_reads_as_it_is_drawn() {
+        let mut failures = Vec::new();
+        for design in Design::ALL {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                for accent in ACCENTS.into_iter().flatten().chain([0x000000, 0xffffff]) {
+                    for alpha in [0.0, 0.1, 0.5, 0.95] {
+                        let accent = Color::hex(accent).with_alpha(alpha);
+                        let t = Theme::new(design, appearance).with_accent(accent);
+                        for strength in [0.0, 0.14, 0.2, 1.0] {
+                            let AccentWash { fill, ink } = t.accent_wash(strength);
+                            for (blend, over) in BLENDS {
+                                for surface in [Color::TRANSPARENT, t.surface, t.surface_alt] {
+                                    let ground = over(fill, over(surface, t.background));
+                                    let ratio = contrast(over(ink, ground), ground);
+                                    if ratio < TEXT_CONTRAST {
+                                        failures.push(format!(
+                                            "{design:?} {appearance:?} {accent:?} at {strength} \
+                                             in {blend}: {ratio:.2}"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_wash_of_any_strength_is_found_and_stays_within_the_accent() {
+        for accent in [Color::BLACK, Color::WHITE, DEFAULT_ACCENT] {
+            for theme in [Theme::light(), Theme::dark()] {
+                let theme = theme.with_accent(accent);
+                let strongest = theme.accent_wash(1.0);
+                assert!(strongest.fill.a > 0.0 && strongest.fill.a <= 1.0);
+                for strength in [1_000_000.0, 1.5, f32::MAX] {
+                    assert_eq!(theme.accent_wash(strength), strongest, "{strength}");
+                }
+                let none = theme.accent_wash(0.0);
+                assert_eq!(none.fill.a, 0.0);
+                for strength in [
+                    -0.0,
+                    -0.14,
+                    -1_000_000.0,
+                    f32::MIN,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NAN,
+                ] {
+                    assert_eq!(theme.accent_wash(strength), none, "{strength}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dark_table_ground_suits_translucent_muted_text_as_it_is_drawn() {
+        let theme = Theme {
+            muted: Color::WHITE.with_alpha(0.55),
+            ..Theme::new(Design::LiquidGlass, Appearance::Dark)
+        };
+        let ground = theme.reading_ground(theme.surface, 0.0);
+        for (blend, over) in BLENDS {
+            let ratio = contrast(over(theme.muted, ground), ground);
+            assert!(ratio >= TEXT_CONTRAST, "in {blend}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn a_wash_carries_the_accent_pulled_no_further_than_it_must() {
+        let cases = [
+            (Design::BigSur, Appearance::Light, 0x345ac4),
+            (Design::BigSur, Appearance::Dark, 0x92abf3),
+            (Design::LiquidGlass, Appearance::Dark, 0xcfdaf8),
+            (Design::Noa, Appearance::Light, 0x6d532c),
+        ];
+        for (design, appearance, ink) in cases {
+            let theme = Theme::new(design, appearance);
+            let wash = theme.accent_wash(0.14);
+            assert_eq!(wash.fill, theme.accent.with_alpha(0.14));
+            assert!(
+                near(wash.ink, ink, 1),
+                "{design:?} {appearance:?}: {:x?}",
+                wash.ink.to_rgba8()
+            );
+        }
+    }
+
+    #[test]
+    fn muted_text_reads_on_every_ground_in_both_blend_spaces() {
+        let mut failures = Vec::new();
+        for design in Design::ALL {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                let t = Theme::new(design, appearance);
+                for (blend, over) in BLENDS {
+                    let grounds = [
+                        ("background", t.background),
+                        ("surface", over(t.surface, t.background)),
+                        ("alternate surface", over(t.surface_alt, t.background)),
+                    ];
+                    for (name, ground) in grounds {
+                        let ratio = contrast(t.muted, ground);
+                        if ratio < TEXT_CONTRAST {
+                            failures.push(format!(
+                                "{design:?} {appearance:?} on the {name} in {blend}: {ratio:.2}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     #[test]
     fn roles_resolve_per_appearance() {
@@ -782,28 +1151,9 @@ mod tests {
 
     #[test]
     fn text_on_the_accent_stays_legible_when_hovered_and_pressed() {
-        // The design defaults, the demo's accents, the system colors and mid-tones
-        // that reach 4.5:1 with neither ink (pink, #007aff, purple, gray).
-        let accents = [
-            None,
-            Some(0x8e5bd8),
-            Some(0xd6455d),
-            Some(0xe8812d),
-            Some(0x2f9e5b),
-            Some(0x007aff),
-            Some(0xff3b30),
-            Some(0x34c759),
-            Some(0xaf52de),
-            Some(0xff9500),
-            Some(0x5856d6),
-            Some(0x8e8e93),
-            Some(0xffcc00),
-            Some(0x111111),
-            Some(0xf0f0f0),
-        ];
         for design in Design::ALL {
             for appearance in [Appearance::Light, Appearance::Dark] {
-                for accent in accents {
+                for accent in ACCENTS {
                     let base = Theme::new(design, appearance);
                     let t = match accent {
                         Some(hex) => base.with_accent(Color::hex(hex)),
@@ -880,12 +1230,8 @@ mod tests {
                 over(theme.surface_alt, theme.background)
             );
         }
-        let near = |c: Color, hex: u32| {
-            let (a, b) = (c.to_rgba8(), Color::hex(hex).to_rgba8());
-            (0..3).all(|i| a[i].abs_diff(b[i]) <= 4)
-        };
-        assert!(near(over(dark.surface, dark.background), 0x26262b));
-        assert!(near(over(light.surface, light.background), 0xf7f7f2));
+        assert!(near(over(dark.surface, dark.background), 0x26262b, 4));
+        assert!(near(over(light.surface, light.background), 0xf7f7f2, 4));
         assert_eq!(dark.pill(18.0), 2.0);
         assert_eq!(dark.pill(2.0), 1.0);
         assert_eq!(dark.corner(Corner::Control, 6.0, 28.0), 4.0);
