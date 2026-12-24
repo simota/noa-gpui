@@ -632,6 +632,13 @@ fn match_each_word(words: &[&str], c: &PaletteCommand) -> Option<QueryMatch> {
     score -= WORD_APART * (words.len() as i32 - 1);
     if keywords.is_empty() {
         in_title.sort_by_key(|r| r.start);
+        in_title.dedup_by(|next, run| {
+            let joins = next.start <= run.end;
+            if joins {
+                run.end = run.end.max(next.end);
+            }
+            joins
+        });
         Some(QueryMatch {
             score,
             ranges: in_title,
@@ -1443,5 +1450,18 @@ mod tests {
         assert_eq!(m.ranges, [0..1, 3..4, 5..6]);
         let m = fuzzy_match("設定", "環境設定を開く").unwrap();
         assert_eq!(m.ranges, vec![6..12]);
+    }
+
+    #[test]
+    fn words_found_at_the_same_letters_make_one_range() {
+        let title = PaletteCommand::new("Name one");
+        for words in [
+            ["name", "na", "one"],
+            ["on", "name", "one"],
+            ["one", "name", "name"],
+        ] {
+            let found = match_each_word(&words, &title).unwrap();
+            assert_eq!(found.ranges, [0..4, 5..8], "{words:?}");
+        }
     }
 }

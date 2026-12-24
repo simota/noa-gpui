@@ -1186,6 +1186,8 @@ mod audit {
             .chain([
                 palette("", &found).state("hovered", hover_the_second),
                 palette(FILTER, &found).state("hovered", hover_the_second),
+                palette("name na", &found).state("hovered", hover_the_second),
+                palette("name name", &found).state("hovered", hover_the_second),
                 palette("zebra", &["Name one", "Name two", "zebra"])
                     .state("hovered", hover_the_second),
                 palette("nothing", &["No matching commands"]),
