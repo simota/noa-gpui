@@ -121,9 +121,17 @@ impl Meter {
 
     /// `widgets` is the widget count of a tree screen.
     pub fn presented(&mut self, report: &FrameReport<'_>, widgets: Option<usize>) {
+        self.record_run(report);
+        self.presented_without_a_run_step(report, widgets);
+    }
+
+    pub fn presented_without_a_run_step(
+        &mut self,
+        report: &FrameReport<'_>,
+        widgets: Option<usize>,
+    ) {
         self.timer.record(report.cpu);
         self.frame += 1;
-        self.record_run(report);
         self.update_status(report, widgets);
         if let Some(n) = self.config.bench_frames
             && self.timer.frames() >= n as usize

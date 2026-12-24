@@ -72,6 +72,7 @@ pub struct UiDemo {
     randomized: u32,
     meter: Meter,
     run_scrolls_back: bool,
+    run_step_awaits_presentation: bool,
 }
 
 fn panel_group(gap: f32) -> Container {
@@ -411,6 +412,7 @@ impl UiDemo {
             randomized: 0,
             meter: Meter::default(),
             run_scrolls_back: false,
+            run_step_awaits_presentation: false,
         }
     }
 
@@ -471,6 +473,7 @@ impl UiDemo {
             self.meter.stop_run();
         } else {
             self.meter.start_run();
+            self.run_step_awaits_presentation = false;
             self.tree
                 .update::<ScrollView, _>(self.ids.scroll, |s, cx| s.set_offset(cx, 0.0));
         }
@@ -604,14 +607,16 @@ impl Screen for UiDemo {
     }
 
     fn frame_presented(&mut self, report: &FrameReport<'_>) {
-        let widgets = self.widget_count();
-        let was_running = self.meter.running();
-        self.meter.presented(report, Some(widgets));
-        if was_running {
-            self.show_run();
-            if !self.meter.running() {
-                self.ask_for_the_frame_that_shows_the_result();
-            }
+        let widgets = Some(self.widget_count());
+        let shows_a_run_step = std::mem::take(&mut self.run_step_awaits_presentation);
+        if !(self.meter.running() && shows_a_run_step) {
+            self.meter.presented_without_a_run_step(report, widgets);
+            return;
+        }
+        self.meter.presented(report, widgets);
+        self.show_run();
+        if !self.meter.running() {
+            self.ask_for_the_frame_that_shows_the_result();
         }
     }
 
@@ -650,6 +655,9 @@ impl Screen for UiDemo {
 impl UiDemo {
     fn bench_step(&mut self, frame: u64, text: &mut TextStore) {
         if self.meter.running() {
+            if std::mem::replace(&mut self.run_step_awaits_presentation, true) {
+                return;
+            }
             let offset = self.next_run_offset_between_the_ends();
             self.tree
                 .update::<ScrollView, _>(self.ids.scroll, |s, cx| s.set_offset(cx, offset));
@@ -694,7 +702,7 @@ fn value_text(row: u32, seed: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::a11y_audit::{describe, unnamed_controls};
+    use crate::a11y_audit::{describe, press_as_assistive_technology, unnamed_controls};
     use noa_gpui_core::{Modifiers, PointerButton};
     use noa_gpui_scene::{ImageId, Rect};
     use noa_gpui_text::FontOptions;
@@ -986,6 +994,63 @@ mod tests {
                 "{held:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_run_scrolls_once_for_each_frame_it_counts() {
+        type Start = fn(&mut UiDemo, &mut TextStore, Size);
+        let starts: [(&str, Start); 2] = [
+            ("a key between two frames", command_return),
+            ("assistive technology within a frame", |demo, text, size| {
+                demo.before_frame(text);
+                press_as_assistive_technology(demo, text, size, "Run benchmark");
+                demo.frame_presented(&metal_frame());
+                assert_eq!(*demo.meter.run(), Run::Running { done: 0 });
+            }),
+        ];
+        for (started_with, start) in starts {
+            let (mut demo, mut text, size) = demo_at(1280.0, 800.0);
+            for run in 1..=2 {
+                start(&mut demo, &mut text, size);
+                assert_eq!(demo.list_offset(), 0.0, "{started_with}, run {run}");
+                for frame in 1..=RUN_FRAMES {
+                    let case = format!("{started_with}, run {run}, frame {frame}");
+                    let scrolled = frame as f32 * SCROLL_PER_FRAME;
+                    let attempts_without_a_surface = match frame {
+                        1 | 31 => 1,
+                        RUN_FRAMES => 3,
+                        _ => 0,
+                    };
+                    for _ in 0..attempts_without_a_surface {
+                        demo.before_frame(&mut text);
+                        demo.prepare(size, &mut text);
+                        assert_eq!(demo.list_offset(), scrolled, "{case}: not presented");
+                        assert_eq!(*demo.meter.run(), Run::Running { done: frame - 1 });
+                    }
+                    present(&mut demo, &mut text, size, 1);
+                    assert_eq!(demo.list_offset(), scrolled, "{case}");
+                }
+                assert_eq!(label(&demo, demo.ids.run.frames), "300", "{started_with}");
+                assert!(!demo.continuous(), "{started_with}, run {run}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_restarted_before_its_frame_is_presented_scrolls_from_the_top() {
+        let (mut demo, mut text, size) = demo_at(1280.0, 800.0);
+        command_return(&mut demo, &mut text, size);
+        present(&mut demo, &mut text, size, 10);
+        demo.before_frame(&mut text);
+        press_as_assistive_technology(&mut demo, &mut text, size, "Stop");
+        assert_eq!(label(&demo, demo.ids.run.frames), "10 of 300, stopped");
+        press_as_assistive_technology(&mut demo, &mut text, size, "Run benchmark");
+        demo.frame_presented(&metal_frame());
+        assert_eq!(*demo.meter.run(), Run::Running { done: 0 });
+        assert_eq!(demo.list_offset(), 0.0);
+        present(&mut demo, &mut text, size, 1);
+        assert_eq!(*demo.meter.run(), Run::Running { done: 1 });
+        assert_eq!(demo.list_offset(), SCROLL_PER_FRAME);
     }
 
     #[test]
