@@ -559,8 +559,10 @@ impl Widget for AnchorNav {
                     self.follow(cx, pressed);
                 }
             }
-            Event::KeyDown { key, .. } if !self.anchors.is_empty() => match key {
-                Key::ArrowUp | Key::ArrowDown => {
+            Event::KeyDown { key, modifiers } if !self.anchors.is_empty() => match key {
+                Key::ArrowUp | Key::ArrowDown
+                    if !(modifiers.command || modifiers.ctrl || modifiers.alt) =>
+                {
                     let last = self.anchors.len() - 1;
                     let cursor = self.cursor.min(last);
                     self.cursor = if *key == Key::ArrowUp {
