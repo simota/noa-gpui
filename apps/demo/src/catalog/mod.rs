@@ -1209,8 +1209,15 @@ impl Catalog {
         modal.is_some() && modal != drawer
     }
 
+    fn something_open_takes_every_key(&self) -> bool {
+        let focused = self.tree.focused();
+        self.tree.overlays().any(|overlay| {
+            Some(overlay) == focused || self.tree.get::<CommandPalette>(overlay).is_some()
+        })
+    }
+
     fn top_shortcut_pressed(&mut self, text: &mut TextStore) {
-        if !self.palette_is_open() {
+        if !self.something_open_takes_every_key() {
             self.perform("Go", "Go to Top", text);
         }
     }
@@ -3552,15 +3559,19 @@ mod tests {
         nav.target(index).unwrap()
     }
 
-    fn first_button_in(catalog: &Catalog, title: &str) -> WidgetId {
+    fn first_in<W: noa_gpui_core::Widget>(catalog: &Catalog, title: &str) -> WidgetId {
         let mut stack = vec![section_of(catalog, title)];
         while let Some(id) = stack.pop() {
-            if catalog.tree.get::<Button>(id).is_some() {
+            if catalog.tree.get::<W>(id).is_some() {
                 return id;
             }
             stack.extend(catalog.tree.children(id).iter().rev());
         }
-        panic!("{title} has no button");
+        panic!("{title} has no {}", std::any::type_name::<W>());
+    }
+
+    fn first_button_in(catalog: &Catalog, title: &str) -> WidgetId {
+        first_in::<Button>(catalog, title)
     }
 
     fn sidebar_link(catalog: &Catalog, title: &str) -> Point {
@@ -5211,6 +5222,67 @@ mod tests {
         assert!(catalog.palette_is_open() && catalog.nav_drawer.is_some());
     }
 
+    #[derive(Debug, Clone, Copy)]
+    enum TakesEveryKey {
+        EditorPalette,
+        PopUpMenu,
+        ContextMenu,
+        ColorPicker,
+    }
+
+    impl TakesEveryKey {
+        fn open(self, catalog: &mut Catalog, text: &mut TextStore, viewport: Size) -> WidgetId {
+            use noa_gpui_core::PointerButton::{Primary, Secondary};
+            use noa_gpui_core::widgets::{ColorWell, ContextMenuArea, PopUpButton};
+            type Find = fn(&Catalog, &str) -> WidgetId;
+            let (title, find, button): (_, Find, _) = match self {
+                Self::EditorPalette => ("Command palette", first_button_in, Primary),
+                Self::PopUpMenu => ("Pop-up button", first_in::<PopUpButton>, Primary),
+                Self::ContextMenu => ("Context menu", first_in::<ContextMenuArea>, Secondary),
+                Self::ColorPicker => ("Color well", first_in::<ColorWell>, Primary),
+            };
+            catalog.scroll_to(section_titled(title).unwrap());
+            settle(catalog, text, viewport);
+            let pos = center_of(&catalog.tree, find(catalog, title));
+            catalog.dispatch(Event::PointerDown { pos, button }, text);
+            catalog.dispatch(Event::PointerUp { pos, button }, text);
+            settle(catalog, text, viewport);
+            let opened = catalog.tree.overlays().last().expect(title);
+            assert_eq!(catalog.tree.focused(), Some(opened), "{title}");
+            opened
+        }
+    }
+
+    fn assert_the_top_shortcut_does_nothing_while_something_open_takes_every_key(by: ArrivesBy) {
+        for (open, also) in [
+            (TakesEveryKey::EditorPalette, AlsoOnScreen::Nothing),
+            (TakesEveryKey::EditorPalette, AlsoOnScreen::PersistentToast),
+            (TakesEveryKey::EditorPalette, AlsoOnScreen::Tooltip),
+            (TakesEveryKey::PopUpMenu, AlsoOnScreen::Nothing),
+            (TakesEveryKey::ContextMenu, AlsoOnScreen::Nothing),
+            (TakesEveryKey::ColorPicker, AlsoOnScreen::Nothing),
+        ] {
+            let case = format!("{by:?}, {open:?}, on screen: {also:?}");
+            let focus_after_tab = |shortcut_first: bool| {
+                let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+                by.set_up(&mut catalog);
+                let opened = open.open(&mut catalog, &mut text, viewport);
+                let search = catalog.search_button;
+                also.show(&mut catalog, &mut text, viewport, search);
+                if shortcut_first {
+                    let before = place(&catalog);
+                    assert!(before.offset > 0.0, "{case}");
+                    by.press_top_shortcut(&mut catalog, &mut text, viewport);
+                    assert_eq!(place(&catalog), before, "{case}");
+                    assert!(catalog.tree.contains(opened), "{case}");
+                }
+                press(&mut catalog, &mut text, Key::Tab, viewport);
+                catalog.tree.focused()
+            };
+            assert_eq!(focus_after_tab(true), focus_after_tab(false), "{case}");
+        }
+    }
+
     #[test]
     fn the_top_shortcut_works_from_the_list_and_the_page_whatever_else_is_on_screen() {
         assert_the_top_shortcut_works_from_the_list_and_the_page(ArrivesBy::KeyEvent);
@@ -5235,6 +5307,13 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_top_shortcut_does_nothing_while_something_open_takes_every_key() {
+        assert_the_top_shortcut_does_nothing_while_something_open_takes_every_key(
+            ArrivesBy::KeyEvent,
+        );
+    }
+
     #[cfg(all(feature = "native", target_os = "macos"))]
     mod the_top_shortcut_of_the_system_menu {
         use super::*;
@@ -5252,6 +5331,13 @@ mod tests {
         #[test]
         fn does_nothing_while_a_sheet_or_the_palette_is_open() {
             assert_the_top_shortcut_does_nothing_while_a_sheet_or_the_palette_is_open(
+                ArrivesBy::SystemMenu,
+            );
+        }
+
+        #[test]
+        fn does_nothing_while_something_open_takes_every_key() {
+            assert_the_top_shortcut_does_nothing_while_something_open_takes_every_key(
                 ArrivesBy::SystemMenu,
             );
         }
