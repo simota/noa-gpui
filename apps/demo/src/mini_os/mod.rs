@@ -14,7 +14,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
-    Style, StylePatch, Theme, UiTree, WidgetId, WindowCorner,
+    Style, StylePatch, Theme, UiTree, Widget, WidgetId, WindowCorner,
 };
 use noa_gpui_scene::{Color, Point, Rect, Size, VectorIcon};
 use noa_gpui_text::TextStore;
@@ -873,9 +873,15 @@ fn file_table(columns: Vec<TableColumn>, folder: usize) -> TableView {
         .fill_height()
 }
 
-fn list_folder_without_the_last_click(tree: &mut UiTree, table: WidgetId, folder: usize) {
+fn list_folder_without_the_last_click(
+    tree: &mut UiTree,
+    text: &mut TextStore,
+    table: WidgetId,
+    folder: usize,
+) {
     tree.update::<TableView, _>(table, |t, cx| {
         let search = t.filter_text().to_owned();
+        t.removed(text);
         *t = file_table(t.columns().to_vec(), folder);
         t.set_filter_text(cx, &search);
         cx.request_layout();
@@ -2072,7 +2078,7 @@ impl MiniOs {
         true
     }
 
-    fn app_message(&mut self, message: &Message) {
+    fn app_message(&mut self, message: &Message, text: &mut TextStore) {
         let source = message.source;
         let clicked = message.downcast_ref::<ButtonClicked>().is_some();
         let Some(index) = self.apps.iter().position(|(_, a)| a.owns(source)) else {
@@ -2103,7 +2109,7 @@ impl MiniOs {
                         .map(|&RowActivated(row)| row)
                         .filter(|&row| files.is_some_and(|t| t.is_selected(row)))
                 };
-                self.sync_finders();
+                self.sync_finders(text);
                 if let Some(row) = row {
                     self.open_file(table, &FOLDERS[folder].1[row]);
                 }
@@ -2347,7 +2353,7 @@ impl MiniOs {
 
     /// Each Finder lists the folder its sidebar has selected, keeps a folder selected,
     /// says why its table is empty, and offers to open only a file that is selected.
-    fn sync_finders(&mut self) {
+    fn sync_finders(&mut self, text: &mut TextStore) {
         let tree = &mut self.tree;
         for (_, app) in &mut self.apps {
             let App::Finder {
@@ -2369,7 +2375,7 @@ impl MiniOs {
             match selected {
                 Some(f) if f != *folder => {
                     *folder = f;
-                    list_folder_without_the_last_click(tree, *table, f);
+                    list_folder_without_the_last_click(tree, text, *table, f);
                 }
                 Some(_) => {}
                 None => {
@@ -2732,7 +2738,7 @@ impl Screen for MiniOs {
             self.open_app(APPS[app]);
             return;
         }
-        self.app_message(&message);
+        self.app_message(&message, text);
     }
 
     /// The OS appearance is the starting point; Settings changes it afterwards.
@@ -2799,7 +2805,7 @@ impl Screen for MiniOs {
             self.sync_dock_layout(viewport);
         }
         // A sidebar restored from saved view state chooses the folder listed.
-        self.sync_finders();
+        self.sync_finders(text);
         let changed = self.tree.prepare(viewport, text).is_some();
         // The windows and the panel follow the desktop when the window is resized. The
         // desktop's position is known only after layout, so they are laid out after it.
@@ -4859,6 +4865,23 @@ mod tests {
         assert_eq!(view.column_width(1), 140.0);
         let saved = os.tree.view_state().to_text();
         assert!(saved.contains("140"), "{saved}");
+    }
+
+    #[test]
+    fn switching_folders_releases_the_text_of_the_files_left_behind() {
+        let layouts_after = |round_trips: usize| {
+            let (mut os, mut text) = setup();
+            show_file(&mut os, &mut text, "Budget.numbers");
+            for _ in 0..round_trips {
+                show_file(&mut os, &mut text, "Calculator");
+                show_file(&mut os, &mut text, "Budget.numbers");
+            }
+            let shown = text.layouts().len();
+            let root = os.tree.root().unwrap();
+            os.tree.remove(root, &mut text);
+            (shown, text.layouts().len())
+        };
+        assert_eq!(layouts_after(20), layouts_after(0));
     }
 
     fn quads(os: &MiniOs) -> impl Iterator<Item = (Rect, Color)> + '_ {
