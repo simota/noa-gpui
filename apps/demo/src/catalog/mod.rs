@@ -210,6 +210,7 @@ pub struct Catalog {
     /// Close button.
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
     drawer_overview_link: Option<WidgetId>,
+    drawer_left_for_overview: bool,
     /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
     /// Keyboard section and its Done button.
     shortcuts_sheet: Option<(WidgetId, WidgetId, WidgetId)>,
@@ -217,6 +218,7 @@ pub struct Catalog {
     card_grids: Vec<CardGrid>,
     guides: Vec<FoldingGuide>,
     page_fitted_to: Option<(PageColumn, bool)>,
+    section_read_in: Option<PageLayout>,
     guides_fold_for: Option<f32>,
     /// The drawer's nav has yet to scroll to its highlighted section.
     reveal_in_drawer: bool,
@@ -257,6 +259,12 @@ pub struct Catalog {
     #[cfg(feature = "native")]
     alerts: Vec<AlertRequest>,
     meter: Meter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PageLayout {
+    view_height: f32,
+    content: Size,
 }
 
 impl Catalog {
@@ -466,11 +474,13 @@ impl Catalog {
             compact: false,
             nav_drawer: None,
             drawer_overview_link: None,
+            drawer_left_for_overview: false,
             shortcuts_sheet: None,
             cards,
             card_grids,
             guides,
             page_fitted_to: None,
+            section_read_in: None,
             guides_fold_for: None,
             reveal_in_drawer: false,
             reveal_in_sidebar: false,
@@ -1179,6 +1189,7 @@ impl Catalog {
     }
 
     fn scroll_to(&mut self, index: usize) {
+        self.drawer_left_for_overview = false;
         AnchorNav::scroll_to(&mut self.tree, self.nav, index);
         self.mark_overview_link();
     }
@@ -1191,11 +1202,62 @@ impl Catalog {
         self.tree
             .update::<AnchorNav, _>(self.nav, |n, cx| n.set_active(cx, None));
         self.mark_overview_link();
-        self.tree.set_focus(None);
-        self.tree.continue_tab_from(self.overview.page_part);
+        self.tab_goes_on_from_the_overview();
         if let Some((sheet, _, _)) = self.nav_drawer {
+            self.drawer_left_for_overview = true;
             Sheet::close(&mut self.tree, sheet);
         }
+    }
+
+    fn tab_goes_on_from_the_overview(&mut self) {
+        self.tree.set_focus(None);
+        self.tree.continue_tab_from(self.overview.page_part);
+    }
+
+    fn follow_moved_sections(&mut self) -> bool {
+        let (Some(view), Some(page)) = (
+            self.tree.window_rect(self.scroll),
+            self.tree.layout(self.scroll),
+        ) else {
+            return false;
+        };
+        let layout = PageLayout {
+            view_height: view.height,
+            content: page.content_size,
+        };
+        if self.section_read_in.replace(layout) == Some(layout) {
+            return false;
+        }
+        let (Some(nav), Some(offset)) = (
+            self.tree.get::<AnchorNav>(self.nav),
+            (self.tree.get::<ScrollView>(self.scroll)).map(ScrollView::offset),
+        ) else {
+            return false;
+        };
+        let top_in_view = |part| Some(self.tree.window_rect(part)?.y - view.y);
+        let shown = nav.active();
+        let part_shown = match shown {
+            Some(index) => nav.target(index),
+            None => Some(self.overview.page_part),
+        };
+        let still_where_it_was_gone_to = part_shown
+            .and_then(top_in_view)
+            .is_some_and(|top| ((top + offset - CONTENT_PAD).max(0.0) - offset).abs() < 0.5);
+        if still_where_it_was_gone_to {
+            return false;
+        }
+        let reading_line = CONTENT_PAD + view.height / 3.0;
+        let read = (0..nav.anchor_count()).rposition(|index| {
+            let top = nav.target(index).and_then(top_in_view);
+            top.is_some_and(|top| top <= reading_line)
+        });
+        if read == shown {
+            return false;
+        }
+        self.tree
+            .update::<AnchorNav, _>(self.nav, |n, cx| n.set_active(cx, read));
+        AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
+        true
     }
 
     fn take_focus_from_the_page(&mut self) {
@@ -1507,6 +1569,7 @@ impl Screen for Catalog {
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
         let mut again = AnchorNav::sync(&mut self.tree, self.nav);
+        again |= self.follow_moved_sections();
         again |= self.mark_overview_link();
         if std::mem::take(&mut self.reveal_in_sidebar) {
             AnchorNav::reveal_highlighted(&mut self.tree, self.nav);
@@ -1614,8 +1677,12 @@ impl Screen for Catalog {
             if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
                 self.nav_drawer = None;
                 self.drawer_overview_link = None;
-                // Back where the drawer was opened from.
-                self.tree.set_focus(Some(self.sidebar_button));
+                if std::mem::take(&mut self.drawer_left_for_overview) {
+                    self.tab_goes_on_from_the_overview();
+                } else {
+                    // Back where the drawer was opened from.
+                    self.tree.set_focus(Some(self.sidebar_button));
+                }
                 self.sync_sidebar_button();
                 self.refresh_menus();
                 return;
@@ -4806,6 +4873,106 @@ mod tests {
             assert_eq!(catalog.drawer_overview_link, None);
             assert_eq!(page_offset(&catalog), 0.0);
             assert_eq!(active_section(&catalog), None);
+            assert_eq!(catalog.tree.focused(), None);
+            press(&mut catalog, &mut text, Key::Tab, viewport);
+            assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+        }
+    }
+
+    #[test]
+    fn a_section_chosen_while_the_drawer_closes_for_the_overview_wins() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        let link = catalog.drawer_overview_link.unwrap();
+        click(&mut catalog, &mut text, link, viewport);
+        assert!(catalog.nav_drawer.is_some(), "still sliding away");
+        let slider = section_titled("Slider").unwrap();
+        catalog.scroll_to(slider);
+        settle(&mut catalog, &mut text, viewport);
+        assert_eq!(active_section(&catalog), Some(slider));
+        assert_eq!(catalog.tree.focused(), Some(catalog.sidebar_button));
+    }
+
+    #[test]
+    fn the_sidebar_marks_what_is_read_after_the_window_is_resized() {
+        let (mut catalog, mut text, wide) = catalog_at(1280.0);
+        catalog.scroll_to(0);
+        Screen::prepare(&mut catalog, wide, &mut text);
+        assert_eq!(active_section(&catalog), Some(0));
+        let offset = page_offset(&catalog);
+
+        for (width, read) in [(900.0, None), (1280.0, Some(0))] {
+            Screen::prepare(&mut catalog, Size::new(width, 800.0), &mut text);
+            assert_eq!(page_offset(&catalog), offset);
+            let view = rect(&catalog, catalog.scroll);
+            let line = view.y + CONTENT_PAD + view.height / 3.0;
+            let container = rect(&catalog, section_of(&catalog, "Container"));
+            assert_eq!(container.y <= line, read.is_some(), "{width}");
+            assert_eq!(active_section(&catalog), read, "{width}");
+            let marked = overview_is_marked(&catalog, catalog.overview_link);
+            assert_eq!(marked, read.is_none(), "{width}");
+        }
+    }
+
+    #[test]
+    fn a_section_gone_to_stays_marked_when_only_the_height_of_the_window_changes() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let taller = Size::new(1280.0, 1400.0);
+        let mut followed_by_a_section_above_the_line = 0;
+        for index in 0..section_count() - 1 {
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            catalog.scroll_to(index);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            let offset = page_offset(&catalog);
+            Screen::prepare(&mut catalog, taller, &mut text);
+            if page_offset(&catalog) != offset {
+                continue;
+            }
+            assert_eq!(active_section(&catalog), Some(index));
+            let view = rect(&catalog, catalog.scroll);
+            let nav = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap();
+            let next = rect(&catalog, nav.target(index + 1).unwrap());
+            followed_by_a_section_above_the_line +=
+                usize::from(next.y <= view.y + CONTENT_PAD + view.height / 3.0);
+        }
+        assert!(followed_by_a_section_above_the_line > 0);
+    }
+
+    #[test]
+    fn the_first_sections_cards_keep_to_the_window_and_hold_what_they_show() {
+        for (width, height) in [
+            (1280.0, 800.0),
+            (1024.0, 768.0),
+            (900.0, 700.0),
+            (640.0, 480.0),
+            (360.0, 640.0),
+            (320.0, 640.0),
+        ] {
+            let (mut catalog, mut text, _) = catalog_at(width);
+            Screen::prepare(&mut catalog, Size::new(width, height), &mut text);
+            let tree = &catalog.tree;
+            let view = rect(&catalog, catalog.scroll);
+            let first = tree.get::<AnchorNav>(catalog.nav).unwrap().title(0);
+            let cards = cards_of(&catalog, first.unwrap());
+            assert_eq!(cards.len(), 6);
+            for card in cards {
+                assert!(tree.get::<noa_gpui_core::widgets::GroupBox>(card).is_some());
+                let edge = rect(&catalog, card).right();
+                assert!(edge <= view.right() + 0.5, "{width}: a card ends at {edge}");
+                let mut inside = tree.children(card).to_vec();
+                while let Some(id) = inside.pop() {
+                    if tree.is_hidden(id) {
+                        continue;
+                    }
+                    let right = rect(&catalog, id).right();
+                    assert!(right <= edge + 0.5, "{width}: {right} is past {edge}");
+                    if tree.get::<ScrollView>(id).is_none() {
+                        inside.extend_from_slice(tree.children(id));
+                    }
+                }
+            }
         }
     }
 
