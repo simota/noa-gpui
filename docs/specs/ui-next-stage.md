@@ -13,6 +13,7 @@ Pictures and replays named "baseline" are the factory's `shots/base` and `replay
 - [Unit E: Mini OS](#unit-e-mini-os)
 - [Unit F: captions and the Theme section](#unit-f-captions-and-the-theme-section)
 - [Unit G: browser tests and index](#unit-g-browser-tests-and-index)
+- [Checked by the orchestrator in a window](#checked-by-the-orchestrator-in-a-window)
 - [Walls and what removes them](#walls-and-what-removes-them)
 - [Flows and states](#flows-and-states)
 - [Open questions and the defaults taken](#open-questions-and-the-defaults-taken)
@@ -164,6 +165,8 @@ Two opt-in builders on `AnchorNav`; without them nothing changes.
 
 ## Unit B: shared header and Benchmark
 
+Built: taken over by `git cherry-pick 9a10d145..c5b9884`, not implemented again. Units D and E build on the `header.rs` of `c5b9884`.
+
 ### Header
 
 The header is assembled by hand in `ui_demo.rs:76` and `catalog/mod.rs:259`, and the Mini OS has none (`mini_os/mod.rs:772`). The chosen demo is a 9% white box with a border (`header.rs:273`), as is the search box (`catalog/kit.rs:795`).
@@ -239,8 +242,8 @@ The header is assembled by hand in `ui_demo.rs:76` and `catalog/mod.rs:259`, and
 - `ui_demo.rs`: `a_run_can_be_stopped_and_run_again`, `stopping_before_a_frame_says_so`, `return_in_the_name_field_does_not_start_a_run`, `the_run_button_shows_without_scrolling_at_320_points`.
 - `bench.rs`: `a_run_on_the_screen_leaves_the_launch_benchmark_alone`.
 - `header.rs`: `the_chosen_demo_is_a_filled_selection_that_reads`: the four pairs of the table above are at least 4.5:1, and the chosen fill is at least 3:1 against the bar.
-- `target/release/noa-demo --scene=ui --bench=120` prints a report with the same line names as before and exits with 0.
-- Snapshots of `--scene=ui` at 320×640, 600×800, 1280×800 and 1920×1080, idle and after `0.5 key Enter cmd`. A headless replay presents no frames, so the second picture shows `Stop` and `0 of 300 frames`; the finished state is checked by the unit test and in a window.
+- Snapshots of `--scene=ui` at 320×640, 600×800, 1280×800 and 1920×1080, idle and after `0.5 key Enter cmd`. A headless replay presents no frames, so the second picture shows `Stop` and `0 of 300 frames`; the finished state is checked by the unit test.
+- The launch benchmark and a finished run: [in a window](#checked-by-the-orchestrator-in-a-window).
 
 ## Unit C: one look in every demo
 
@@ -266,9 +269,9 @@ The header is assembled by hand in `ui_demo.rs:76` and `catalog/mod.rs:259`, and
 
 ### Shell
 
-1. The root's first child is `Header::insert(…, DemoScene::Catalog)`, then the menu bar, then the body. Today the menu bar is above the header (`catalog/mod.rs:257`).
-2. `tools` holds the sidebar button, then the search box. Both keep their names and hints. The switcher stays compact below `NARROW` (880), and the status hidden below `COMPACT` (560).
-3. In `kit.rs`, the search box reads as an input: fill `#12151f`, a 1 pt border `#7b86a6`, placeholder and keycap text `#b8c0d8`. The placeholder is then 10.04:1 and the border 4.37:1 against the bar. Hovered, the border is `#b8c0d8`. A toggled icon button is `#3a4157`, a hovered one `#2f3547`.
+1. `Header::insert(…, DemoScene::Catalog)` comes first and gives the root two children, the bar and its divider; then the menu bar, then the body. Today the menu bar is above the header (`catalog/mod.rs:257`).
+2. `tools` holds the sidebar button, then the search box. Both keep their names and hints. `Header::set_compact` is on below `NARROW` (880): it shows the demo menu for the buttons and narrows the bar's gap from 12 to 8. It leaves the status alone, so the catalog goes on hiding `Header::status` below `COMPACT` (560).
+3. In `kit.rs`, the search box reads as an input: fill `#12151f`, a 1 pt border `#7b86a6`, placeholder and keycap text `#b8c0d8`. The placeholder is then 10.04:1 and the border 4.37:1 against the bar. Hovered, the border is `#b8c0d8`. A toggled icon button is `#3a4157`, a hovered one `#2f3547`: `kit.rs` names both itself, because `header.rs` keeps its fills private and stays as B leaves it.
 4. The sidebar's `AnchorNav`, and the drawer's (`catalog/mod.rs:894`), use `wrap_titles(true)` and `idle_above_first(true)`.
 5. Above each `AnchorNav` stands a `NavItem` named `Overview`. `NavItem` gains `link()` (focusable, Space and Return, focus ring) and `set_selected`, drawn with `accent_wash(0.14)` and the 3 pt bar as an active anchor is. It is selected while the nav's `active()` is `None`. The menu specimen in `foundation.rs:495` keeps the plain form.
 6. Going to the overview (`NavItem`, Go › Go to Top, ⌘↑) sets the page's offset to 0, sets the nav's highlight to `None`, clears the focus and calls `continue_tab_from` with the overview. In the drawer it also closes the drawer.
@@ -279,10 +282,10 @@ The overview is not an anchor: anchor indexes are section indexes throughout (`c
 
 Everything on the page stands in one column, `content = min(room, PAGE_WIDTH)` wide, with `room` as in `room_for_guides` (`catalog/mod.rs:771`) and `PAGE_WIDTH = 1040`.
 
-1. The column is centred by the padding of the scroll view: left and right are the present pad plus `floor((room − content) / 2)`, set where `apply_width` sets the padding (`catalog/mod.rs:812`) and again when the room changes. The scroll view itself stays as wide as the window allows, so the wheel works beside the column and the scroller stays at the window's edge.
+1. The column is centred by the padding of the scroll view: left is the present pad plus `floor((room − content) / 2)`, right the present pad plus the rest of `room − content`. What the two add to the pads is exactly `room − content`, and an odd point goes to the right: at 1305 pt, 32 and 33. Both are set where `apply_width` sets the padding (`catalog/mod.rs:812`), and again when the room changes. The scroll view itself stays as wide as the window allows, so the wheel works beside the column and the scroller stays at the window's edge.
 2. With the sidebar, the page grows up to a window of 1304 pt and keeps its width from there on. At 1280 pt it is 1016 wide, with the margins of today; at 1920 pt it is 1040 wide with 340 pt free on either side.
 3. Left edge: the title, the lead, the guide, the first card of each line and all parts of the overview start at the column's left edge.
-4. Right edge: a full line of cards, the guide's grid and the overview's two grids end at the column's right edge. The guide uses the columns of the cards (`GUIDE_COLUMN` becomes `CARD_WIDTH`, `GUIDE_COLUMN_GAP` becomes `CARD_GAP`), so its entries start where cards start; when compact it is one `minmax(0, 1fr)` column, because 300 does not fit a page of 288. `folds_in` gets `content`, not `room`.
+4. Right edge: a full line of cards, the guide's grid and the overview's two grids end at the column's right edge. The guide uses the columns of the cards (`GUIDE_COLUMN` becomes `CARD_WIDTH`, `GUIDE_COLUMN_GAP` becomes `CARD_GAP`), so its entries start where cards start. In a section whose cards each take half the page (see [Cards](#cards)), the guide has the same two columns, `repeat(2, minmax(0, 1fr))`, set by `fit_cards` with the cards. When compact it is one `minmax(0, 1fr)` column, because 300 does not fit a page of 288. `folds_in` gets `content`, not `room`, and the number of columns the guide has.
 5. Prose is the exception on the right: `LEAD_WIDTH` goes from 720 to 500, which measures 74 characters a line instead of 106. The overview's lead uses the same constant.
 6. Tests lay the page out at 1280 pt with the tree alone, without `Catalog::prepare` (`catalog/mod.rs:1706`, `catalog/mod.rs:2549`): the styles given when a section is built must already suit that width, so the guide's grid starts with its `AutoFill` columns.
 
@@ -324,7 +327,7 @@ Everything on the page stands in one column, `content = min(room, PAGE_WIDTH)` w
      | up to 600 | 2 | 672 | 688 | Grouping, Remote rows, Outline view |
      | wider | 3 | 1016 | 1040 | Files, Containers, Data grid, Browser, Terminal |
 
-   - with three columns, a section of two or more cards that all span two (Tab view, Empty state and status bar, Charts) gives each half the page, 512 at the full width: two charts stand side by side where each left a third of the line empty.
+   - with three columns, a section of two or more cards that all span two (Tab view, Empty state and status bar, Charts) gives each half the page, 512 at the full width: two charts stand side by side where each left a third of the line empty. The guides of Tab view and Charts take the same halves; Empty state and status bar has no guide.
 
    No table is therefore wider than 1040, against a nominal 640 to 760, and a small one stays small. Columns left over at the end of a line stay empty: no card is stretched over them.
 2. The grid in `kit::section` stretches its cards (`AlignItems::STRETCH`): cards of one line end at the same height. Free space falls below the caption.
@@ -340,18 +343,18 @@ Everything on the page stands in one column, `content = min(room, PAGE_WIDTH)` w
 
 ### Acceptance
 
-- `catalog/mod.rs`: `the_catalog_opens_on_an_overview_that_counts_what_is_in_it`, `the_overview_leads_to_the_data_sections_and_every_group`, `the_sidebar_marks_the_overview_until_the_first_section_is_read`, `cards_fill_the_page_from_600_to_1920_points` (the right margin of the first line equals the left within 1 pt at 600, 720, 900, 1280, 1600 and 1920), `at_1920_points_the_page_keeps_its_width_and_its_edges` (over every section: title, lead, guide and first card share their left edge; the guide and the first line of Table view, Data grid and Charts share their right edge with the overview's cards; no card is wider than 1040), `guide_entries_start_where_cards_start`, `a_small_table_keeps_to_one_column` (Pantry and Services at 1280 and 1920), `cards_of_a_line_end_together`, `the_search_box_and_the_chosen_demo_do_not_look_alike`.
+- `catalog/mod.rs`: `the_catalog_opens_on_an_overview_that_counts_what_is_in_it`, `the_overview_leads_to_the_data_sections_and_every_group`, `the_sidebar_marks_the_overview_until_the_first_section_is_read`, `cards_fill_the_page_from_600_to_1920_points` (the right margin of the first line equals the left within 1 pt at 600, 720, 900, 1280, 1600 and 1920), `at_1920_points_the_page_keeps_its_width_and_its_edges` (over every section: title, lead, guide and first card share their left edge; the guide and the first line of Table view, Data grid and Charts share their right edge with the overview's cards; no card is wider than 1040), `at_1305_points_the_odd_point_goes_to_the_right` (paddings of 32 and 33 around a column of 1040), `guide_entries_start_where_cards_start` (every section with a guide, at 1280, 1305 and 1920: each card's left edge is the left edge of a guide column; in Tab view and Charts the second entry starts where the second card does), `a_small_table_keeps_to_one_column` (Pantry and Services at 1280 and 1920), `cards_of_a_line_end_together`, `the_search_box_and_the_chosen_demo_do_not_look_alike` (both fills read from `UiTree::display_list`, since `header.rs` keeps the chosen one private).
 - `kit.rs`: `a_caption_splits_into_code_and_prose`, `code_breaks_only_between_calls_and_arguments`, `copying_writes_the_plain_code_and_says_so` (clipboard text, the name `Copied`, the name back after 1.5 s).
 - All tests of `catalog/mod.rs` pass unchanged. `cargo test -p demo --features native the_keyboard_reaches_every_control_and_sees_it` covers the new controls at 1280 and 640 pt.
 - Snapshots at 320×640, 600×800, 900×800, 1280×800 and 1920×1080, light and dark: the overview, Container, Form field, Table view, Data grid and Charts. Search placeholder at least 4.5:1. No nav title ends in an ellipsis at 1280×800.
-- `target/release/noa-demo --scene=catalog --bench=300` before and after: CPU p95 stays below 16 ms.
+- CPU time per frame before and after: [in a window](#checked-by-the-orchestrator-in-a-window).
 
 ## Unit E: Mini OS
 
 ### Shell, dock and shelf
 
-1. `Header::insert(…, DemoScene::MiniOs)` comes before the menu bar. `DemoChosen` sets `demo_switch`. The header is compact below 600 pt. The Demos menu stays.
-2. Escape with the focus in the header returns to the front window, as from the menu bar and the dock (`mini_os/mod.rs:1661`). F6 keeps its three stops; the header is reached with Shift+Tab from the menu bar.
+1. `Header::insert(…, DemoScene::MiniOs)` comes before the menu bar. `DemoChosen` sets `demo_switch`. `Header` neither fills nor hides `tools` and `status`. As in the Benchmark, `tools` stays empty and is hidden, `status` shows the meter's status line, and below 600 pt `set_compact` is on and `status` is hidden. The Demos menu stays.
+2. Escape with the focus in the header returns to the front window, as from the menu bar and the dock (`mini_os/mod.rs:1661`). While the compact header's demo menu is open, Escape closes that menu and the focus stays on its button. F6 keeps its three stops; the header is reached with Shift+Tab from the menu bar.
 3. Each launcher button becomes a `Pressable`: a 32×32 tile, radius 8, in the app's colour from `app_color` (`mini_os/mod.rs:1406`) with a white 18 pt glyph, and the app's name in 11 below it. The bell is the same tile on `Role::SurfaceAlt` with its icon in `Role::Text`. The running dot, the accessible labels, tooltips and `ButtonClicked` stay. The glyphs are `VectorIcon`s written as SVG text in `mini_os/mod.rs`, as `catalog/icons.rs` does.
 4. In `desktop.rs` add `Desktop::set_empty_dock_hidden(&mut self, cx, bool)`, false by default. When set and no window is minimized, the strip and its label are not painted and `claims_pointer` leaves the strip to the desktop. The 30 pt stay reserved, so no window moves when the first one is minimized. The Mini OS turns it on; `set_dock_label` goes on as today.
 
@@ -395,7 +398,7 @@ At 1280×800 every column and the whole Welcome note are visible. At 1920×1080 
 
 `mini_os/viewer.rs` holds `Picture` (a small `Copy` enum) and `PictureView`, a widget that paints the picture with `PaintCx::gradient`, `rounded_rect`, `triangle` and `arc`: a desktop with two windows for each screenshot, hills under a sun for the photo. It needs no image, so `MiniOs::new` keeps its signature and `app.rs` stays with unit C.
 
-- `App::Viewer { picture }` opens at 420×340, titled with the file's name. The picture fits the window at 16:10 with a 12 pt margin, and below it stands `PNG image · 1.2 MB` in 12 muted.
+- `App::Viewer { picture }` opens at 420×340, titled with the file's name. The picture fits the window at 16:10 with a 12 pt margin, and below it stand the kind and size of the file that was opened, in 12 muted. They come from the file's entry in `FOLDERS` (`mini_os/mod.rs:37`), which also fills the Finder's row, and are written nowhere else: `PNG image · 1.2 MB` for `Screenshot 1.png`, `PNG image · 840 KB` for `Screenshot 2.png`, `JPEG image · 3.1 MB` for `photo.jpg`.
 - Opening the same file again brings its window forward. The role is `Image`, with a label that names the file and what it shows.
 - Viewer windows count in the dock's status. The launcher keeps its four apps.
 
@@ -405,7 +408,7 @@ Two checkboxes under Style, `Increase contrast` and `Reduce motion`, set `with_i
 
 ### Acceptance
 
-- `mini_os/mod.rs`: `an_application_opens_from_the_finder`, `a_text_file_opens_as_a_note_that_can_be_edited`, `opening_a_text_file_twice_shows_the_same_note`, `a_picture_opens_in_a_viewer_once`, `a_file_no_app_opens_says_so_and_gives_the_focus_back`, `open_is_disabled_until_a_file_is_selected`, `return_and_the_open_button_do_what_a_double_click_does`, `at_1280x800_the_first_windows_show_every_column_and_the_whole_note`, `at_1920x1080_the_first_windows_cover_half_the_desktop_and_stand_centred` (area at least half of the usable desktop, left margin equal to the right within 1 pt, more room below than above, no overlap with each other or the toast), `a_window_left_elsewhere_keeps_its_frame_and_the_other_avoids_it`, `the_header_leads_to_the_other_demos_and_escape_returns_to_the_window`, `settings_change_contrast_and_motion`.
+- `mini_os/mod.rs`: `an_application_opens_from_the_finder`, `a_text_file_opens_as_a_note_that_can_be_edited`, `opening_a_text_file_twice_shows_the_same_note`, `a_picture_opens_in_a_viewer_once`, `the_viewer_shows_the_kind_and_size_of_the_row_it_was_opened_from` (`Screenshot 1.png`, `Screenshot 2.png` and `photo.jpg`, against the cells of the Finder's row and the three texts above), `a_file_no_app_opens_says_so_and_gives_the_focus_back`, `open_is_disabled_until_a_file_is_selected`, `return_and_the_open_button_do_what_a_double_click_does`, `at_1280x800_the_first_windows_show_every_column_and_the_whole_note`, `at_1920x1080_the_first_windows_cover_half_the_desktop_and_stand_centred` (area at least half of the usable desktop, left margin equal to the right within 1 pt, more room below than above, no overlap with each other or the toast), `a_window_left_elsewhere_keeps_its_frame_and_the_other_avoids_it`, `the_header_leads_to_the_other_demos_and_escape_returns_to_the_window` (also with the demo menu open at 320 pt), `settings_change_contrast_and_motion`.
 - `crates/ui-core/tests/desktop.rs`: `an_empty_dock_can_be_left_unpainted_and_comes_back_with_a_window`.
 - All tests of `mini_os/` pass unchanged. `cargo bench -p noa-gpui-core --bench desktop` passes.
 - Snapshots at 320×640, 600×800, 1280×800 and 1920×1080, light and dark: opening state, Calculator, Viewer, alert.
@@ -449,6 +452,14 @@ Acceptance:
 4. `docs/feature-map.md`: add `overview.rs`, `viewer.rs`, `Theme::accent_wash`, the `AnchorNav` builders, the Benchmark run and the carried look, with their tests. `README.md:149`: the Finder opens files, and Settings has contrast and motion.
 5. Delete this file: its content is then in the code, the tests and the commits.
 6. Run `./scripts/verify.sh --full`, both Web builds with every file in `apps/web/tests/`, and the benches against the baseline.
+
+## Checked by the orchestrator in a window
+
+These need an unlocked display that presents frames, so no unit's own run checks them. Each starts from `cargo build -p desktop --release`.
+
+- B, `target/release/noa-demo --scene=ui --bench=120; echo "exit $?"`: the report has the lines `backend`, `scene`, `target`, `draw items`, `batches`, `frames`, `fps`, `frame interval` and `cpu per frame`, as at the baseline, with 120 frames; then `exit 0`.
+- B, `target/release/noa-demo --scene=ui`, then ⌘Return: `Stop` and the progress show while the list scrolls; after 300 frames the four result rows show, `Frames` says 300, the button says `Run benchmark` and the list rests.
+- D, `target/release/noa-demo --scene=catalog --bench=300; echo "exit $?"`, on the commit D starts from and on D's last commit: `p95` in the line `cpu per frame` is below 16 ms both times; then `exit 0`.
 
 ## Walls and what removes them
 
