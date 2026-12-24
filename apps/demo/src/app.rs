@@ -556,19 +556,20 @@ impl Shell {
     }
 
     fn note_choices(&mut self) {
-        self.keep_changed_look();
         self.note_demo_asked_for();
+        if self.keep_look.is_some() && self.look_text() != self.kept_look {
+            self.keep_shown_look();
+        }
     }
 
-    fn keep_changed_look(&mut self) {
-        let Some(keep_look) = &self.keep_look else {
-            return;
-        };
-        let system = self.system_appearance.unwrap_or_default();
-        let text = Look::of(self.demo.tree()).to_text(system);
-        if text != self.kept_look {
-            keep_look(&text);
-            self.kept_look = text;
+    fn look_text(&self) -> String {
+        Look::of(self.demo.tree()).to_text(self.system_appearance.unwrap_or_default())
+    }
+
+    fn keep_shown_look(&mut self) {
+        self.kept_look = self.look_text();
+        if let Some(keep_look) = &self.keep_look {
+            keep_look(&self.kept_look);
         }
     }
 
@@ -578,6 +579,9 @@ impl Shell {
         };
         if self.config.bench_frames.is_some() {
             return;
+        }
+        if self.open_scene_address.is_some() {
+            self.keep_shown_look();
         }
         match &self.open_scene_address {
             Some(open_scene_address) => open_scene_address(demo.parameter()),
@@ -1567,6 +1571,37 @@ mod tests {
             ]
         );
         assert_eq!(shows(&shell), Some(DemoScene::Catalog));
+    }
+
+    #[test]
+    fn a_look_the_storage_refused_is_offered_again_before_another_address_opens() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let storage_works = Rc::new(Cell::new(false));
+        let (shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        let (offered, opened) = (log.clone(), log.clone());
+        let works = storage_works.clone();
+        let mut shell = shell
+            .opening_scene_addresses(move |scene| {
+                opened.borrow_mut().push(format!("open {scene}"));
+            })
+            .with_look(None)
+            .keeping_looks(move |look| {
+                let outcome = if works.get() { "saved" } else { "refused" };
+                offered.borrow_mut().push(format!("{outcome} {look}"));
+            });
+        shell.set_system_appearance(Appearance::Light);
+
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Metro");
+        storage_works.set(true);
+        let pos = Point::new(5.0, 5.0);
+        shell.dispatch(Event::PointerMove { pos }, &mut text);
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Mini OS demo");
+        assert_eq!(
+            log.take(),
+            ["refused design=Metro", "saved design=Metro", "open minios"]
+        );
     }
 
     #[test]
