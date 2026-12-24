@@ -10,7 +10,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     Corner, Event, EventCx, Key, Length, MeasureCx, MeasureInput, PaintCx, PointerButton, Role,
-    Shortcut, Style, StylePatch, UiTree, Widget, WidgetId,
+    Shortcut, ShortcutPressed, Style, StylePatch, UiTree, Widget, WidgetId,
 };
 use noa_gpui_scene::{Border, Color, Rect, Size, TextLayoutId, VectorIcon};
 use noa_gpui_text::{TextStore, TextStyle};
@@ -889,6 +889,7 @@ pub struct NavSelected;
 pub struct NavItem {
     label: String,
     link: bool,
+    shortcut: Option<Shortcut>,
     selected: bool,
     pressed: bool,
     layout: Option<TextLayoutId>,
@@ -900,6 +901,7 @@ impl NavItem {
         Self {
             label: label.to_owned(),
             link: false,
+            shortcut: None,
             selected: false,
             pressed: false,
             layout: None,
@@ -909,6 +911,11 @@ impl NavItem {
 
     pub fn link(mut self) -> Self {
         self.link = true;
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
         self
     }
 
@@ -1025,12 +1032,17 @@ impl Widget for NavItem {
                 cx.emit(NavSelected);
                 cx.set_handled();
             }
+            Event::KeyEquivalent(shortcut) => cx.emit(ShortcutPressed(*shortcut)),
             _ => {}
         }
     }
 
     fn focusable(&self) -> bool {
         self.link
+    }
+
+    fn key_equivalents(&self) -> &[Shortcut] {
+        self.shortcut.as_slice()
     }
 
     fn accessibility_role(&self) -> Option<noa_gpui_core::accesskit::Role> {

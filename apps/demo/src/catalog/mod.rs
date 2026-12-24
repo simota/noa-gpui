@@ -1003,7 +1003,10 @@ impl Catalog {
         let close = tree.insert(Some(bar), Button::new("Close").cancel_button(true));
         let main = tree.get::<AnchorNav>(self.nav).expect("the sidebar's nav");
         let at_the_overview = main.active().is_none();
-        let overview_link = tree.insert(Some(sheet), overview_link().selected(at_the_overview));
+        let overview_link = overview_link()
+            .shortcut(TOP_SHORTCUT)
+            .selected(at_the_overview);
+        let overview_link = tree.insert(Some(sheet), overview_link);
         tree.insert(Some(sheet), Separator::horizontal());
         let list = tree.insert(
             Some(sheet),
@@ -1065,27 +1068,6 @@ impl Catalog {
             Sheet::close(&mut self.tree, sheet);
         }
         toggles
-    }
-
-    fn goes_to_the_top_from_the_sections(&mut self, event: &Event, text: &mut TextStore) -> bool {
-        let Event::KeyDown { key, modifiers } = event else {
-            return false;
-        };
-        if !TOP_SHORTCUT.matches(*key, *modifiers) {
-            return false;
-        }
-        let tooltip = self.tree.tooltip_overlay();
-        let on_top = (self.tree.overlays())
-            .filter(|&overlay| Some(overlay) != tooltip)
-            .last();
-        let in_the_sections = match on_top {
-            Some(overlay) => (self.nav_drawer).is_some_and(|(sheet, _, _)| sheet == overlay),
-            None => self.tree.focused() == Some(self.nav),
-        };
-        if in_the_sections {
-            self.perform("Go", "Go to Top", text);
-        }
-        in_the_sections
     }
 
     /// Help › Keyboard Shortcuts: the catalog's own shortcuts, as the menus give them,
@@ -1585,7 +1567,7 @@ impl Screen for Catalog {
     }
 
     fn dispatch(&mut self, event: Event, text: &mut TextStore) {
-        if !self.closes_drawer(&event) && !self.goes_to_the_top_from_the_sections(&event, text) {
+        if !self.closes_drawer(&event) {
             self.tree.dispatch(event, text);
         }
         for message in self.tree.take_messages() {
@@ -1678,6 +1660,14 @@ impl Screen for Catalog {
                 || Some(message.source) == self.drawer_overview_link)
         {
             self.go_to_overview();
+            return;
+        }
+        if Some(message.source) == self.drawer_overview_link
+            && message.downcast_ref::<ShortcutPressed>().is_some()
+        {
+            if !self.palette_is_open() {
+                self.perform("Go", "Go to Top", text);
+            }
             return;
         }
         if message.downcast_ref::<ButtonClicked>().is_some() {
@@ -4978,6 +4968,192 @@ mod tests {
         let offset = page_offset(&catalog);
         press_top_shortcut(&mut catalog, &mut text, viewport);
         assert_eq!(page_offset(&catalog), offset);
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum AlsoOnScreen {
+        Nothing,
+        PersistentToast,
+        Tooltip,
+    }
+
+    impl AlsoOnScreen {
+        const ALL: [Self; 3] = [Self::Nothing, Self::PersistentToast, Self::Tooltip];
+
+        fn show(
+            self,
+            catalog: &mut Catalog,
+            text: &mut TextStore,
+            viewport: Size,
+            has_a_tooltip: WidgetId,
+        ) {
+            use noa_gpui_core::widgets::Toast;
+            match self {
+                Self::Nothing => {}
+                Self::PersistentToast => {
+                    let toast = Toast::new("Export finished").persistent();
+                    let toast = toast.show(&mut catalog.tree);
+                    settle(catalog, text, viewport);
+                    assert!(catalog.tree.is_visible(toast));
+                }
+                Self::Tooltip => {
+                    let pos = center_of(&catalog.tree, has_a_tooltip);
+                    catalog.dispatch(Event::PointerMove { pos }, text);
+                    settle(catalog, text, viewport);
+                    assert!(catalog.tree.tooltip_overlay().is_some());
+                }
+            }
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Place {
+        offset: f32,
+        section: Option<usize>,
+        focus: Option<WidgetId>,
+    }
+
+    fn place(catalog: &Catalog) -> Place {
+        Place {
+            offset: page_offset(catalog),
+            section: active_section(catalog),
+            focus: catalog.tree.focused(),
+        }
+    }
+
+    const TOP: Place = Place {
+        offset: 0.0,
+        section: None,
+        focus: None,
+    };
+
+    #[test]
+    fn the_top_shortcut_works_from_the_list_and_the_page_whatever_else_is_on_screen() {
+        type Focus = fn(&Catalog) -> Option<WidgetId>;
+        let from: [(&str, Focus); 3] = [
+            ("the list", |catalog| Some(catalog.nav)),
+            ("a button of the page", |catalog| {
+                Some(first_button_in(catalog, "Toast"))
+            }),
+            ("the page", |_| None),
+        ];
+        for also in AlsoOnScreen::ALL {
+            for (from, focus) in from {
+                let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+                catalog.scroll_to(section_titled("Toast").unwrap());
+                settle(&mut catalog, &mut text, viewport);
+                catalog.tree.set_focus(focus(&catalog));
+                let search = catalog.search_button;
+                also.show(&mut catalog, &mut text, viewport, search);
+                assert!(page_offset(&catalog) > 0.0);
+                press_top_shortcut(&mut catalog, &mut text, viewport);
+                assert_eq!(place(&catalog), TOP, "from {from}, on screen: {also:?}");
+                assert_at_the_overview(&mut catalog, &mut text, viewport);
+            }
+        }
+    }
+
+    #[test]
+    fn the_top_shortcut_works_from_the_drawer_whatever_else_is_on_screen() {
+        for (also, before_the_drawer) in [
+            (AlsoOnScreen::Nothing, false),
+            (AlsoOnScreen::PersistentToast, true),
+            (AlsoOnScreen::PersistentToast, false),
+            (AlsoOnScreen::Tooltip, false),
+        ] {
+            for in_the_list in [true, false] {
+                let (mut catalog, mut text, viewport) = catalog_at(390.0);
+                catalog.scroll_to(section_titled("Toast").unwrap());
+                settle(&mut catalog, &mut text, viewport);
+                let button = catalog.sidebar_button;
+                if before_the_drawer {
+                    also.show(&mut catalog, &mut text, viewport, button);
+                }
+                click(&mut catalog, &mut text, button, viewport);
+                let (sheet, nav, _) = catalog.nav_drawer.unwrap();
+                let hinted = Button::new("Hinted").tooltip("A hint");
+                let hinted = catalog.tree.insert(Some(sheet), hinted);
+                settle(&mut catalog, &mut text, viewport);
+                catalog.tree.set_focus(in_the_list.then_some(nav));
+                if !before_the_drawer {
+                    also.show(&mut catalog, &mut text, viewport, hinted);
+                }
+                assert!(page_offset(&catalog) > 0.0);
+                press_top_shortcut(&mut catalog, &mut text, viewport);
+                let case = format!("{also:?}, before the drawer: {before_the_drawer}");
+                assert_eq!(place(&catalog), TOP, "{case}");
+                assert!(!catalog.tree.contains(sheet), "{case}");
+                assert_at_the_overview(&mut catalog, &mut text, viewport);
+            }
+        }
+    }
+
+    #[test]
+    fn the_top_shortcut_does_nothing_while_a_sheet_or_the_palette_is_open() {
+        const LIST: &str = "the list";
+        const PAGE: &str = "the page";
+        const DRAWER: &str = "the drawer";
+        type Open = fn(&mut Catalog);
+        let sheet: Open = Catalog::open_shortcuts;
+        let palette: Open = Catalog::open_palette;
+        for (cover, open, from) in [
+            ("the sheet", sheet, LIST),
+            ("the sheet", sheet, PAGE),
+            ("the sheet", sheet, DRAWER),
+            ("the palette", palette, LIST),
+            ("the palette", palette, PAGE),
+        ] {
+            for also in AlsoOnScreen::ALL {
+                let case = format!("{cover} over {from}, on screen: {also:?}");
+                let width = if from == DRAWER { 390.0 } else { 1280.0 };
+                let (mut catalog, mut text, viewport) = catalog_at(width);
+                catalog.scroll_to(section_titled("Toast").unwrap());
+                settle(&mut catalog, &mut text, viewport);
+                let focus = match from {
+                    LIST => catalog.nav,
+                    PAGE => first_button_in(&catalog, "Toast"),
+                    _ => catalog.sidebar_button,
+                };
+                catalog.tree.set_focus(Some(focus));
+                if from == DRAWER {
+                    press(&mut catalog, &mut text, Key::Enter, viewport);
+                    settle(&mut catalog, &mut text, viewport);
+                }
+                open(&mut catalog);
+                let covering = catalog.tree.overlays().last().unwrap();
+                let hinted = Button::new("Hinted").tooltip("A hint");
+                let hinted = catalog.tree.insert(Some(covering), hinted);
+                settle(&mut catalog, &mut text, viewport);
+                also.show(&mut catalog, &mut text, viewport, hinted);
+                let before = place(&catalog);
+                assert!(before.offset > 0.0, "{case}");
+
+                press_top_shortcut(&mut catalog, &mut text, viewport);
+                assert_eq!(place(&catalog), before, "{case}");
+                assert!(catalog.tree.contains(covering), "{case}");
+                assert_eq!(catalog.nav_drawer.is_some(), from == DRAWER, "{case}");
+                press(&mut catalog, &mut text, Key::Tab, viewport);
+                let focused = catalog.tree.focused().unwrap();
+                let mut around = catalog.tree.ancestors(focused);
+                assert!(around.any(|a| a == covering), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_top_shortcut_does_nothing_while_the_palette_is_open_over_the_drawer() {
+        let (mut catalog, mut text, viewport) = catalog_at(390.0);
+        catalog.scroll_to(section_titled("Toast").unwrap());
+        settle(&mut catalog, &mut text, viewport);
+        let button = catalog.sidebar_button;
+        click(&mut catalog, &mut text, button, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        catalog.perform("View", "Command Palette…", &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        let before = place(&catalog);
+        press_top_shortcut(&mut catalog, &mut text, viewport);
+        assert_eq!(place(&catalog), before);
+        assert!(catalog.palette_is_open() && catalog.nav_drawer.is_some());
     }
 
     #[test]
