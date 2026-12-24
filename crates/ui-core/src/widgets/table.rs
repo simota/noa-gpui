@@ -5613,6 +5613,11 @@ impl Widget for TableView {
         let group = GroupLook::on(cx, background);
 
         cx.push_clip(v);
+        let pinned = self.floating_group();
+        if let Some((_, y)) = pinned {
+            let top = y + rh;
+            cx.push_clip(Rect::new(v.x, top, v.width, (v.bottom() - top).max(0.0)));
+        }
         let first = (off.y.max(0.0) / rh) as usize;
         let last = ((off.y + v.height) / rh).ceil().max(0.0) as usize;
         let row_mode = !self.cell_mode;
@@ -5764,9 +5769,9 @@ impl Widget for TableView {
                 paint_check_box(cx, b, state, self.press == Press::Check(Some(id)), 1.0);
             }
         }
-        if let Some((pos, y)) = self.floating_group() {
+        if let Some((pos, y)) = pinned {
+            cx.pop_clip();
             let id = self.order[pos];
-            cx.fill_rect(Rect::new(v.x, y, v.width, rh), background);
             self.paint_group_row(cx, id, y, &group);
             if self.group_cells {
                 for (area, columns) in passes.clone() {
@@ -6925,6 +6930,64 @@ mod tests {
                 let stacks = appearance == Appearance::Dark && theme.surface.a < 1.0;
                 assert_eq!(fill != theme.surface, stacks, "{design:?} {appearance:?}");
                 assert!(!stacks || fill.a == 1.0, "{design:?} {appearance:?}");
+            }
+        }
+    }
+
+    struct Grouped;
+
+    impl TableData for Grouped {
+        fn row_count(&self) -> usize {
+            Names.row_count()
+        }
+
+        fn is_group_row(&self, row: usize) -> bool {
+            row == 0
+        }
+
+        fn cell(&self, row: usize, column: usize) -> Cow<'_, str> {
+            Names.cell(row, column)
+        }
+
+        fn cell_note(&self, _row: usize, _column: usize) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("note"))
+        }
+    }
+
+    #[test]
+    fn a_pinned_heading_hides_the_row_under_it_and_looks_as_it_does_in_place() {
+        const HEADING: &str = "Name 0";
+        const COVERED: &str = "Name 2";
+        let grays = [Color::BLACK, Color::WHITE].map(|gray| Paint::Fixed(gray.with_alpha(0.3)));
+        let fills = [Paint::Role(Role::Surface)].into_iter().chain(grays);
+        for (fill, cells) in fills.flat_map(|fill| [(fill, false), (fill, true)]) {
+            let table = TableView::new(vec![TableColumn::new("Title", 200.0)], Grouped)
+                .height(TABLE_HEADER + 2.0 * TABLE_ROW)
+                .background(fill)
+                .group_row_cells(cells);
+            let mut card = Stage::on(CARD, table);
+            for theme in every_theme_in_its_own_and_a_light_accent() {
+                card.tree.set_theme(theme.clone());
+                card.tree.set_focus(Some(card.widget));
+                let mut look_scrolled_to = |row: usize, pinned: Option<usize>| {
+                    (card.tree).update::<TableView, _>(card.widget, |t, cx| {
+                        t.select_rows(cx, [2]);
+                        t.scroll_to_row(cx, row);
+                    });
+                    card.prepare();
+                    let table = card.tree.get::<TableView>(card.widget).unwrap();
+                    assert_eq!(table.floating_group_row(), pinned);
+                    BLENDS.map(|(_, over)| {
+                        let texts = card.texts(over);
+                        let covered = texts.iter().any(|t| t.text == COVERED);
+                        assert!(!covered, "{}", named(&theme));
+                        let heading = texts.iter().find(|t| t.text == HEADING).unwrap();
+                        (heading.rect, heading.ink, heading.ground)
+                    })
+                };
+                let in_place = look_scrolled_to(0, None);
+                let pinned = look_scrolled_to(3, Some(0));
+                assert_eq!(pinned, in_place, "{} {fill:?} {cells}", named(&theme));
             }
         }
     }

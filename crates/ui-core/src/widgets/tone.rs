@@ -398,12 +398,12 @@ pub(crate) mod drawn {
             let mut clips: Vec<Option<Rect>> = Vec::new();
             let mut texts = Vec::new();
             for command in self.tree.display_list().commands() {
-                fills.extend(Fill::drawn_by(command));
+                fills.extend(Fill::drawn_by(command).and_then(|fill| {
+                    let shown = unclipped(&clips, &fill.shown)?;
+                    Some(Fill { shown, ..fill })
+                }));
                 match command {
-                    DrawCommand::PushClip { rect } => clips.push(match clips.last() {
-                        Some(outer) => outer.and_then(|outer| outer.intersect(rect)),
-                        None => Some(*rect),
-                    }),
+                    DrawCommand::PushClip { rect } => clips.push(unclipped(&clips, rect)),
                     DrawCommand::PopClip => {
                         clips.pop();
                     }
@@ -412,13 +412,11 @@ pub(crate) mod drawn {
                         color,
                         layout,
                     } => {
-                        let shown = match clips.last() {
-                            Some(clip) => clip.and_then(|clip| clip.intersect(rect)),
-                            None => Some(*rect),
+                        let Some(shown) = unclipped(&clips, rect) else {
+                            continue;
                         };
-                        let Some(shown) = shown else { continue };
                         let under: Vec<&Fill> = (fills.iter())
-                            .filter(|fill| fill.rect.intersect(&shown).is_some())
+                            .filter(|fill| fill.shown.intersect(&shown).is_some())
                             .collect();
                         let drawn_at = |at: Point| {
                             let ground = (under.iter())
@@ -449,8 +447,16 @@ pub(crate) mod drawn {
         }
     }
 
+    fn unclipped(clips: &[Option<Rect>], rect: &Rect) -> Option<Rect> {
+        match clips.last() {
+            Some(clip) => clip.and_then(|clip| clip.intersect(rect)),
+            None => Some(*rect),
+        }
+    }
+
     struct Fill {
         rect: Rect,
+        shown: Rect,
         start: Color,
         end: Color,
         vertical: bool,
@@ -475,6 +481,7 @@ pub(crate) mod drawn {
             };
             Some(Self {
                 rect,
+                shown: rect,
                 start,
                 end,
                 vertical,
@@ -482,8 +489,8 @@ pub(crate) mod drawn {
         }
 
         fn covers(&self, at: Point) -> bool {
-            (self.rect.x..=self.rect.right()).contains(&at.x)
-                && (self.rect.y..=self.rect.bottom()).contains(&at.y)
+            (self.shown.x..=self.shown.right()).contains(&at.x)
+                && (self.shown.y..=self.shown.bottom()).contains(&at.y)
         }
 
         fn color_at(&self, at: Point) -> Color {
@@ -499,7 +506,7 @@ pub(crate) mod drawn {
 
     fn places_on(text: Rect, fills: &[&Fill]) -> Vec<Point> {
         let mut edges: Vec<f32> = (fills.iter())
-            .flat_map(|fill| [fill.rect.x, fill.rect.right()])
+            .flat_map(|fill| [fill.shown.x, fill.shown.right()])
             .filter(|&x| x > text.x && x < text.right())
             .chain([text.x, text.right()])
             .collect();
@@ -700,7 +707,7 @@ mod audit {
     use crate::widgets::{
         AnchorNav, Badge, CellButton, CellLook, ColumnSort, CommandPalette, FindBar, FindOptions,
         FindStatus, NotificationBanner, OutlineItem, OutlineView, PaletteCommand, SelectionMode,
-        ShortcutRecorder, TableColumn, TableData, TableView, Tag, TagStyle, Toast,
+        ShortcutRecorder, TABLE_HEADER, TableColumn, TableData, TableView, Tag, TagStyle, Toast,
     };
     use crate::{Event, Key, Modifiers, Shortcut, Widget};
 
@@ -747,6 +754,18 @@ mod audit {
             self
         }
 
+        fn each_state_then(mut self, last: fn(&mut Stage)) -> Self {
+            let states = self.states.into_iter().map(|(name, enter)| {
+                let enter: Enter = Box::new(move |stage| {
+                    enter(stage);
+                    last(stage);
+                });
+                (name, enter)
+            });
+            self.states = states.collect();
+            self
+        }
+
         fn pressed(self, label: &str) -> Self {
             let (state, label) = (format!("{label} pressed"), label.to_owned());
             self.state(state, move |stage| stage.press_at(stage.middle_of(&label)))
@@ -762,6 +781,8 @@ mod audit {
     const ACCENTS: [u32; 3] = [0xffcc00, 0x111111, 0xf0f0f0];
     const HEADING: usize = 0;
     const ROWS: usize = 4;
+    const ROW_HEIGHT: f32 = 36.0;
+    const OUTLINE_ROW: f32 = 24.0;
     const FILTER: &str = "name";
 
     fn themes() -> Vec<Theme> {
@@ -885,7 +906,7 @@ mod audit {
 
     fn table_of(looks: Looks) -> TableView {
         TableView::new(looks.columns(), looks)
-            .row_height(36.0)
+            .row_height(ROW_HEIGHT)
             .row_numbers(true)
             .reorderable_columns(true)
             .highlights_hovered_row(true)
@@ -922,6 +943,31 @@ mod audit {
                 hover_a_row(stage);
             });
         with_selections(subject, filter_table)
+    }
+
+    fn scroll_rows_under_the_heading(stage: &mut Stage) {
+        update::<TableView>(stage, |table, cx| table.scroll_to_row(cx, ROWS - 1));
+        let table = stage.tree.get::<TableView>(stage.widget).unwrap();
+        assert_eq!(table.floating_group_row(), Some(HEADING));
+    }
+
+    fn pinned_headings() -> impl Iterator<Item = Subject> {
+        type Table = fn() -> TableView;
+        let tables: [(&str, Table); 3] = [
+            ("table", table),
+            ("table with cells in its headings", || {
+                table().group_row_cells(true)
+            }),
+            ("table of cells", || table().cell_selection(true)),
+        ];
+        tables.into_iter().map(|(name, table)| {
+            let name = format!("{name}, scrolled under its heading");
+            let subject = Subject::of(name, &["Group 0", "note"], move || {
+                table().height(TABLE_HEADER + 2.0 * ROW_HEIGHT)
+            })
+            .state("nothing selected", |_| {});
+            with_selections(subject, filter_table).each_state_then(scroll_rows_under_the_heading)
+        })
     }
 
     fn tables() -> Vec<Subject> {
@@ -965,7 +1011,9 @@ mod audit {
             || table().group_row_cells(true),
         )
         .state("filtered", filter_table);
-        vec![rows, buttons, cells, headed, headings]
+        ([rows, buttons, cells, headed, headings].into_iter())
+            .chain(pinned_headings())
+            .collect()
     }
 
     fn outlines() -> Vec<Subject> {
@@ -988,6 +1036,38 @@ mod audit {
         fn filter(stage: &mut Stage) {
             update::<OutlineView>(stage, |outline, cx| outline.set_filter_text(cx, FILTER));
         }
+        fn scrolled_sidebars(filter: fn(&mut Stage)) -> [Subject; 2] {
+            let sidebar = |name| {
+                Subject::of(name, &["Heading", "Name 1"], || {
+                    (OutlineView::new(items()).sidebar())
+                        .row_height(OUTLINE_ROW)
+                        .selection_mode(SelectionMode::Multiple)
+                        .width(260.0)
+                        .height(120.0)
+                })
+            };
+            let to_the_end = sidebar("sidebar scrolled to its end").state("scrolled", |stage| {
+                update::<OutlineView>(stage, |outline, cx| outline.select_item(cx, Some(12)));
+                let outline = stage.tree.get::<OutlineView>(stage.widget).unwrap();
+                assert!(outline.floating_heading_item().is_some());
+            });
+            let by_a_row = sidebar("sidebar scrolled under its heading");
+            let by_a_row = with_selections(by_a_row.state("nothing selected", |_| {}), filter);
+            [
+                to_the_end,
+                by_a_row.each_state_then(scroll_rows_under_the_heading),
+            ]
+        }
+        fn scroll_rows_under_the_heading(stage: &mut Stage) {
+            let pos = stage.middle_of("Name 1");
+            let delta = Point::new(0.0, -OUTLINE_ROW);
+            let glide = false;
+            (stage.tree).dispatch(Event::Wheel { pos, delta, glide }, &mut stage.text);
+            stage.prepare();
+            let outline = stage.tree.get::<OutlineView>(stage.widget).unwrap();
+            assert_eq!(outline.scroll_offset(), OUTLINE_ROW);
+            assert_eq!(outline.floating_heading_item(), Some(HEADING));
+        }
         type Styled = fn(OutlineView) -> OutlineView;
         let styles: [(&str, Styled); 3] = [
             ("outline", |outline| outline),
@@ -1004,19 +1084,7 @@ mod audit {
                 });
                 with_selections(subject, filter)
             })
-            .chain(
-                [Subject::of("scrolled sidebar", &["Heading", "Name 1"], || {
-                    OutlineView::new(items())
-                        .sidebar()
-                        .width(260.0)
-                        .height(120.0)
-                })
-                .state("scrolled", |stage| {
-                    update::<OutlineView>(stage, |outline, cx| outline.select_item(cx, Some(12)));
-                    let outline = stage.tree.get::<OutlineView>(stage.widget).unwrap();
-                    assert!(outline.floating_heading_item().is_some());
-                })],
-            )
+            .chain(scrolled_sidebars(filter))
             .collect()
     }
 
