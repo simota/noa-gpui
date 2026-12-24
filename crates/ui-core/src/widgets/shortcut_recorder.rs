@@ -6,6 +6,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::text_field::paint_field_box;
+use super::tone::without_gloss_on_dark;
 use crate::event::{Event, Key, PointerButton};
 use crate::shortcut::Shortcut;
 use crate::theme::{Corner, Paint, Role};
@@ -170,8 +171,8 @@ impl Widget for ShortcutRecorder {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
-        paint_field_box(cx, Corner::Control, 6.0);
         let height = cx.size().height;
+        without_gloss_on_dark(cx, |cx| paint_field_box(cx, Corner::Control, 6.0));
         let wash = cx.theme().accent_wash(0.12);
         if self.recording {
             let radius = cx.corner(Corner::Control, 6.0, height);
@@ -315,5 +316,26 @@ impl Widget for ShortcutRecorder {
             cached.release(text);
         }
         self.prompt.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tone::drawn::{PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
+    use super::*;
+
+    #[test]
+    fn the_prompt_reads_as_it_is_drawn() {
+        let mut failures = Vec::new();
+        let mut page = Stage::on(PAGE, ShortcutRecorder::new(None));
+        for prompt in [EMPTY, PROMPT] {
+            for theme in every_theme_in_its_own_and_a_light_accent() {
+                page.tree.set_theme(theme);
+                page.prepare();
+                failures.extend(page.hard_to_read_among(&[prompt]));
+            }
+            page.click(prompt);
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }

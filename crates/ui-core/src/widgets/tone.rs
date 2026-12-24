@@ -1,4 +1,4 @@
-use noa_gpui_scene::Color;
+use noa_gpui_scene::{Color, DrawCommand, Shape};
 
 use crate::theme::{AccentWash, Appearance, Grounds, Role, Theme, mix, on_fill};
 use crate::widget::PaintCx;
@@ -152,20 +152,226 @@ impl AccentWash {
     }
 }
 
+pub(crate) fn without_gloss_on_dark(cx: &mut PaintCx, paint: impl FnOnce(&mut PaintCx)) {
+    let painted = cx.commands.len();
+    paint(cx);
+    let gloss = (cx.commands[painted..].iter()).position(|command| {
+        matches!(
+            command,
+            DrawCommand::Shape {
+                shape: Shape::Gradient { .. },
+                ..
+            }
+        )
+    });
+    if let Some(gloss) = gloss.filter(|_| cx.theme().appearance == Appearance::Dark) {
+        cx.commands.remove(painted + gloss);
+    }
+}
+
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::theme::{Design, TEXT_CONTRAST, contrast, over, over_linear};
+pub(crate) mod drawn {
+    use noa_gpui_layout::Style;
+    use noa_gpui_layout::style::{FlexDirection, Size as LayoutSize, length};
+    use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Shape, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
 
-    type Blend = fn(Color, Color) -> Color;
+    use super::Tone;
+    use crate::event::PointerButton;
+    use crate::theme::{
+        Appearance, Design, Role, TEXT_CONTRAST, Theme, contrast, mix, over, over_linear,
+    };
+    use crate::widgets::Container;
+    use crate::{Event, UiTree, Widget, WidgetId};
 
-    const TONES: [Tone; 5] = [
+    pub(crate) type Blend = fn(Color, Color) -> Color;
+
+    pub(crate) const BLENDS: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+
+    pub(crate) const PAGE: &[Role] = &[Role::Background];
+    pub(crate) const CARD: &[Role] = &[Role::Background, Role::Surface];
+
+    pub(crate) const TONES: [Tone; 5] = [
         Tone::Neutral,
         Tone::Accent,
         Tone::Success,
         Tone::Warning,
         Tone::Critical,
     ];
+
+    const SIZE: Size = Size::new(600.0, 300.0);
+
+    pub(crate) fn every_theme() -> impl Iterator<Item = Theme> {
+        (Design::ALL.into_iter()).flat_map(|design| {
+            [Appearance::Light, Appearance::Dark].map(|appearance| Theme::new(design, appearance))
+        })
+    }
+
+    pub(crate) fn every_theme_in_its_own_and_a_light_accent() -> impl Iterator<Item = Theme> {
+        every_theme().flat_map(|theme| [theme.clone(), theme.with_accent(Color::hex(0xffcc00))])
+    }
+
+    pub(crate) fn named(theme: &Theme) -> String {
+        let accent = theme.accent.to_rgba8();
+        format!("{:?} {:?} {accent:x?}", theme.design, theme.appearance)
+    }
+
+    pub(crate) struct DrawnText {
+        pub text: String,
+        pub rect: Rect,
+        pub ink: Color,
+        pub ground: Color,
+    }
+
+    impl DrawnText {
+        pub(crate) fn contrast(&self) -> f32 {
+            contrast(self.ink, self.ground)
+        }
+
+        pub(crate) fn middle(&self) -> Point {
+            Point::new(
+                self.rect.x + self.rect.width / 2.0,
+                self.rect.y + self.rect.height / 2.0,
+            )
+        }
+    }
+
+    pub(crate) struct Stage {
+        pub tree: UiTree,
+        pub text: TextStore,
+        pub widget: WidgetId,
+    }
+
+    impl Stage {
+        pub(crate) fn on(grounds: &[Role], widget: impl Widget) -> Self {
+            let mut tree = UiTree::new();
+            let mut parent = None;
+            for &ground in grounds {
+                let filling = Style {
+                    flex_direction: FlexDirection::Column,
+                    size: LayoutSize {
+                        width: length(SIZE.width),
+                        height: length(SIZE.height),
+                    },
+                    ..Default::default()
+                };
+                parent = Some(tree.insert(parent, Container::new(filling).background(ground)));
+            }
+            let widget = tree.insert(parent, widget);
+            let text = TextStore::new(FontOptions {
+                locale: "en-US".into(),
+                load_system_fonts: false,
+            });
+            let mut stage = Self { tree, text, widget };
+            stage.prepare();
+            stage
+        }
+
+        pub(crate) fn prepare(&mut self) {
+            self.tree.prepare(SIZE, &mut self.text);
+        }
+
+        pub(crate) fn click(&mut self, label: &str) {
+            let texts = self.texts(over);
+            let pos = (texts.iter().find(|t| t.text == label)).unwrap().middle();
+            let button = PointerButton::Primary;
+            for event in [
+                Event::PointerDown { pos, button },
+                Event::PointerUp { pos, button },
+            ] {
+                self.tree.dispatch(event, &mut self.text);
+            }
+            self.prepare();
+        }
+
+        pub(crate) fn hard_to_read(&self) -> Vec<String> {
+            self.below_text_contrast(|_| true)
+        }
+
+        pub(crate) fn hard_to_read_among(&self, labels: &[&str]) -> Vec<String> {
+            let texts = self.texts(over);
+            for label in labels {
+                assert!(texts.iter().any(|t| t.text == *label), "no {label:?}");
+            }
+            self.below_text_contrast(|t| labels.contains(&t.text.as_str()))
+        }
+
+        fn below_text_contrast(&self, asked: impl Fn(&DrawnText) -> bool) -> Vec<String> {
+            let mut failures = Vec::new();
+            for (blend, over) in BLENDS {
+                for t in self.texts(over).iter().filter(|t| asked(t)) {
+                    let ratio = t.contrast();
+                    if ratio < TEXT_CONTRAST {
+                        let theme = named(self.tree.theme());
+                        failures.push(format!("{theme}: {:?} in {blend}: {ratio:.2}", t.text));
+                    }
+                }
+            }
+            failures
+        }
+
+        pub(crate) fn texts(&self, blend: Blend) -> Vec<DrawnText> {
+            let mut fills: Vec<(Rect, Color, Color)> = Vec::new();
+            let mut texts = Vec::new();
+            for command in self.tree.display_list().commands() {
+                match command {
+                    DrawCommand::Quad { rect, color, .. } => fills.push((*rect, *color, *color)),
+                    DrawCommand::Shape {
+                        shape:
+                            Shape::Gradient {
+                                rect,
+                                end,
+                                vertical: true,
+                                ..
+                            },
+                        color,
+                    } => fills.push((*rect, *color, *end)),
+                    DrawCommand::Text {
+                        rect,
+                        color,
+                        layout,
+                    } => {
+                        let x = rect.x + rect.width / 2.0;
+                        let drawn_at = |y: f32| {
+                            let ground = (fills.iter())
+                                .filter(|(fill, ..)| {
+                                    (fill.x..=fill.right()).contains(&x)
+                                        && (fill.y..=fill.bottom()).contains(&y)
+                                })
+                                .fold(Color::BLACK, |ground, &(fill, top, bottom)| {
+                                    let along = (y - fill.y) / fill.height;
+                                    blend(mix(top, bottom, along), ground)
+                                });
+                            DrawnText {
+                                text: self.text.layouts().buffer(*layout).lines[0]
+                                    .text()
+                                    .to_owned(),
+                                rect: *rect,
+                                ink: blend(*color, ground),
+                                ground,
+                            }
+                        };
+                        let least_legible = [rect.y, rect.y + rect.height / 2.0, rect.bottom()]
+                            .map(drawn_at)
+                            .into_iter()
+                            .min_by(|a, b| a.contrast().total_cmp(&b.contrast()));
+                        texts.extend(least_legible);
+                    }
+                    _ => {}
+                }
+            }
+            texts
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn::TONES;
+    use super::*;
+    use crate::theme::{Design, TEXT_CONTRAST, contrast, over, over_linear};
+
+    type Blend = fn(Color, Color) -> Color;
 
     /// Tinted text (tags, banners, error messages) reads at 4.5:1 on the window
     /// background and surfaces in every design and appearance.

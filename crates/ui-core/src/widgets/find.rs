@@ -6,6 +6,7 @@ use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::SingleLine;
+use super::tone::without_gloss_on_dark;
 use super::{CachedText, LogView, TableView, TextArea, TextView};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
 use crate::shortcut::Shortcut;
@@ -520,7 +521,7 @@ impl FindBar {
                 color: cx.color(Role::Outline),
             }
         };
-        cx.bezel(field, radius, fill, border);
+        without_gloss_on_dark(cx, |cx| cx.bezel(field, radius, fill, border));
     }
 }
 
@@ -717,7 +718,7 @@ impl Widget for FindBar {
                 width: 1.0,
                 color: if on { accent } else { outline },
             };
-            cx.bezel(rect, radius, fill, border);
+            without_gloss_on_dark(cx, |cx| cx.bezel(rect, radius, fill, border));
             let color = if on { cx.color(wash.ink) } else { ink };
             match part {
                 Part::Previous | Part::Next => {
@@ -897,7 +898,21 @@ impl Widget for FindBar {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tone::drawn::{PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
     use super::*;
+
+    #[test]
+    fn a_toggle_that_is_on_reads_as_it_is_drawn() {
+        let bar = FindBar::new().options(opts(true, true, true));
+        let mut page = Stage::on(PAGE, bar);
+        let mut failures = Vec::new();
+        for theme in every_theme_in_its_own_and_a_light_accent() {
+            page.tree.set_theme(theme);
+            page.prepare();
+            failures.extend(page.hard_to_read_among(&["Aa", "W", ".*"]));
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     fn opts(case_sensitive: bool, whole_word: bool, regex: bool) -> FindOptions {
         FindOptions {

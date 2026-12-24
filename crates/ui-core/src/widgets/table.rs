@@ -19,6 +19,7 @@ use super::rows::{
 };
 use super::scroller::Scroller;
 use super::toggles::{CheckState, paint_check_box};
+use super::tone::without_gloss_on_dark;
 use super::tsv::TableText;
 use super::value_filter::{
     ColumnValue, PanelRequest, PanelValues, VALUE_LIST_LIMIT, ValueFilterChanged, ValueFilterPanel,
@@ -4684,16 +4685,11 @@ impl TableView {
                 } else {
                     colors.plate
                 };
-                let outline = cx.color(Role::Outline);
-                cx.bezel(
-                    button,
-                    5.0,
-                    fill,
-                    Border {
-                        width: 1.0,
-                        color: outline,
-                    },
-                );
+                let border = Border {
+                    width: 1.0,
+                    color: cx.color(Role::Outline),
+                };
+                without_gloss_on_dark(cx, |cx| cx.bezel(button, 5.0, fill, border));
                 cx.color(Role::Text)
             }
         };
@@ -4880,15 +4876,11 @@ impl TableView {
                 } else {
                     colors.plate
                 };
-                cx.bezel(
-                    rect,
-                    radius,
-                    fill,
-                    Border {
-                        width: 1.0,
-                        color: outline,
-                    },
-                );
+                let border = Border {
+                    width: 1.0,
+                    color: outline,
+                };
+                without_gloss_on_dark(cx, |cx| cx.bezel(rect, radius, fill, border));
                 button.tone.ink_on(cx, &cx.theme().grounds(&[fill]))
             } else {
                 let ink = if place.selected {
@@ -6489,23 +6481,17 @@ impl Widget for TableView {
 mod tests {
     use std::borrow::Cow;
 
-    use noa_gpui_layout::Style;
-    use noa_gpui_layout::style::{FlexDirection, Size as LayoutSize, length};
-    use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Size};
-    use noa_gpui_text::{FontOptions, TextStore};
+    use noa_gpui_scene::{Color, DrawCommand, Point};
 
+    use super::super::tone::drawn::{BLENDS, CARD, DrawnText, Stage, TONES, every_theme, named};
     use super::{
         CellButton, CellLook, TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableView,
         leading_number,
     };
     use crate::event::PointerButton;
-    use crate::theme::{
-        Appearance, Design, Paint, Role, TEXT_CONTRAST, Theme, contrast, over, over_linear,
-    };
-    use crate::widgets::{Container, Tone};
-    use crate::{Event, Key, Modifiers, UiTree, WidgetId};
-
-    type Blend = fn(Color, Color) -> Color;
+    use crate::theme::{Appearance, Design, Paint, Role, TEXT_CONTRAST, Theme, over};
+    use crate::widgets::Tone;
+    use crate::{Event, Key, Modifiers};
 
     struct Names;
 
@@ -6526,14 +6512,8 @@ mod tests {
     const SELECTED: usize = 2;
     const HOVERED: usize = 4;
 
-    struct TableInACard {
-        tree: UiTree,
-        text: TextStore,
-        table: WidgetId,
-    }
-
-    impl TableInACard {
-        fn new(header: Option<Role>) -> Self {
+    impl Stage {
+        fn showing_names(header: Option<Role>) -> Self {
             let mut table = TableView::new(vec![TableColumn::new("Title", 200.0)], Names)
                 .height(200.0)
                 .row_numbers(true)
@@ -6541,10 +6521,10 @@ mod tests {
             if let Some(fill) = header {
                 table = table.header_background(fill);
             }
-            let mut this = Self::holding(table);
+            let mut this = Self::on(CARD, table);
             this.hover_a_row();
             this.tree
-                .update::<TableView, _>(this.table, |t, cx| t.select_rows(cx, [SELECTED]));
+                .update::<TableView, _>(this.widget, |t, cx| t.select_rows(cx, [SELECTED]));
             this
         }
 
@@ -6555,8 +6535,8 @@ mod tests {
         }
 
         fn select_cells_down_to_the_hovered_row(&mut self) {
-            (self.tree).update::<TableView, _>(self.table, |t, cx| t.select_cell(cx, 1, 0));
-            self.tree.set_focus(Some(self.table));
+            (self.tree).update::<TableView, _>(self.widget, |t, cx| t.select_cell(cx, 1, 0));
+            self.tree.set_focus(Some(self.widget));
             let shift = Modifiers {
                 shift: true,
                 ..Default::default()
@@ -6568,97 +6548,25 @@ mod tests {
                 };
                 self.tree.dispatch(down, &mut self.text);
             }
-            let range = (self.tree.get::<TableView>(self.table).unwrap()).selected_cells();
+            let range = (self.tree.get::<TableView>(self.widget).unwrap()).selected_cells();
             assert_eq!(range.unwrap().rows, 1..HOVERED + 1);
-        }
-
-        fn holding(table: TableView) -> Self {
-            let mut tree = UiTree::new();
-            let filling = Style {
-                flex_direction: FlexDirection::Column,
-                size: LayoutSize {
-                    width: length(400.0),
-                    height: length(300.0),
-                },
-                ..Default::default()
-            };
-            let root = tree.insert(
-                None,
-                Container::new(filling.clone()).background(Role::Background),
-            );
-            let card = tree.insert(
-                Some(root),
-                Container::new(filling).background(Role::Surface),
-            );
-            let table = tree.insert(Some(card), table);
-            let text = TextStore::new(FontOptions {
-                locale: "en-US".into(),
-                load_system_fonts: false,
-            });
-            let mut this = Self { tree, text, table };
-            this.prepare();
-            this
-        }
-
-        fn prepare(&mut self) {
-            self.tree.prepare(Size::new(400.0, 300.0), &mut self.text);
-        }
-
-        fn texts(&self, blend: Blend) -> Vec<(String, Point, Color, Color)> {
-            let mut quads: Vec<(Rect, Color)> = Vec::new();
-            let mut texts = Vec::new();
-            for command in self.tree.display_list().commands() {
-                match command {
-                    DrawCommand::Quad { rect, color, .. } => quads.push((*rect, *color)),
-                    DrawCommand::Text {
-                        rect,
-                        color,
-                        layout,
-                    } => {
-                        let middle =
-                            Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-                        let ground = (quads.iter())
-                            .filter(|(rect, _)| rect.contains(middle))
-                            .fold(Color::BLACK, |ground, (_, fill)| blend(*fill, ground));
-                        let line = self.text.layouts().buffer(*layout).lines[0].text();
-                        texts.push((line.to_owned(), middle, blend(*color, ground), ground));
-                    }
-                    _ => {}
-                }
-            }
-            texts
         }
     }
 
     #[test]
     fn text_and_muted_text_read_on_a_striped_table_in_a_card() {
-        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
         let mut failures = Vec::new();
         for header in [None, Some(Role::SurfaceAlt)] {
-            let mut card = TableInACard::new(header);
-            for (design, appearance) in (Design::ALL.iter())
-                .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
-            {
-                card.tree.set_theme(Theme::new(design, appearance));
-                for focus in [None, Some(card.table)] {
+            let mut card = Stage::showing_names(header);
+            for theme in every_theme() {
+                card.tree.set_theme(theme);
+                for focus in [None, Some(card.widget)] {
                     card.tree.set_focus(focus);
                     card.prepare();
-                    for (blend, over) in blends {
-                        let texts = card.texts(over);
-                        let has = |wanted: &str| texts.iter().any(|(text, ..)| text == wanted);
-                        assert!(has("Title") && has("Name 1") && has("note") && has("3"));
-                        for (text, at, ink, ground) in texts {
-                            let ratio = contrast(ink, ground);
-                            if ratio < TEXT_CONTRAST {
-                                failures.push(format!(
-                                    "{design:?} {appearance:?} header {header:?} focused {}: {text:?} at \
-                                     {:.0} in {blend}: {ratio:.2}",
-                                    focus.is_some(),
-                                    at.y
-                                ));
-                            }
-                        }
-                    }
+                    let texts = card.texts(over);
+                    let has = |wanted: &str| texts.iter().any(|t| t.text == wanted);
+                    assert!(has("Title") && has("Name 1") && has("note") && has("3"));
+                    failures.extend(card.hard_to_read());
                 }
             }
         }
@@ -6667,39 +6575,24 @@ mod tests {
 
     #[test]
     fn text_and_notes_read_in_selected_cells_of_a_striped_table_in_a_card() {
-        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
         let columns = vec![TableColumn::new("Title", 200.0)];
         let table = TableView::new(columns, Names)
             .height(200.0)
             .cell_selection(true)
             .highlights_hovered_row(true);
-        let mut card = TableInACard::holding(table);
+        let mut card = Stage::on(CARD, table);
         card.hover_a_row();
         card.select_cells_down_to_the_hovered_row();
         let mut failures = Vec::new();
-        for (design, appearance) in (Design::ALL.iter())
-            .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
-        {
-            card.tree.set_theme(Theme::new(design, appearance));
-            for focus in [None, Some(card.table)] {
+        for theme in every_theme() {
+            card.tree.set_theme(theme);
+            for focus in [None, Some(card.widget)] {
                 card.tree.set_focus(focus);
                 card.prepare();
-                for (blend, over) in blends {
-                    let texts = card.texts(over);
-                    let notes = texts.iter().filter(|(text, ..)| text == "note").count();
-                    assert_eq!(notes, Names.row_count());
-                    for (text, at, ink, ground) in texts {
-                        let ratio = contrast(ink, ground);
-                        if ratio < TEXT_CONTRAST {
-                            failures.push(format!(
-                                "{design:?} {appearance:?} focused {}: {text:?} at {:.0} in \
-                                 {blend}: {ratio:.2}",
-                                focus.is_some(),
-                                at.y
-                            ));
-                        }
-                    }
-                }
+                let texts = card.texts(over);
+                let notes = texts.iter().filter(|t| t.text == "note").count();
+                assert_eq!(notes, Names.row_count());
+                failures.extend(card.hard_to_read());
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
@@ -6732,23 +6625,15 @@ mod tests {
         }
     }
 
-    const TONES: [Tone; 5] = [
-        Tone::Neutral,
-        Tone::Accent,
-        Tone::Success,
-        Tone::Warning,
-        Tone::Critical,
-    ];
-
     #[test]
     fn every_look_of_a_cell_reads_on_every_row_of_a_table_in_a_card() {
-        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
         let mut failures = Vec::new();
         for tone in TONES {
             let looks = [
                 CellLook::Colored(tone),
                 CellLook::OutlinedBadge(tone),
                 CellLook::StrongOutlinedBadge(tone),
+                CellLook::Button,
                 CellLook::Buttons,
             ];
             for (look, cells) in looks.iter().flat_map(|&l| [false, true].map(|c| (l, c))) {
@@ -6757,37 +6642,28 @@ mod tests {
                     .height(200.0)
                     .cell_selection(cells)
                     .highlights_hovered_row(true);
-                let mut card = TableInACard::holding(table);
+                let mut card = Stage::on(CARD, table);
                 card.hover_a_row();
                 if cells {
                     card.select_cells_down_to_the_hovered_row();
                 } else {
-                    (card.tree).update::<TableView, _>(card.table, |t, cx| {
+                    (card.tree).update::<TableView, _>(card.widget, |t, cx| {
                         t.select_rows(cx, [SELECTED]);
                     });
                 }
-                for (design, appearance) in (Design::ALL.iter())
-                    .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
-                {
-                    card.tree.set_theme(Theme::new(design, appearance));
-                    for focus in [None, Some(card.table)] {
+                for theme in every_theme() {
+                    card.tree.set_theme(theme);
+                    for focus in [None, Some(card.widget)] {
                         card.tree.set_focus(focus);
                         card.prepare();
-                        for (blend, over) in blends {
-                            let texts = card.texts(over);
-                            let names = texts.iter().filter(|(text, ..)| text.starts_with("Name"));
-                            assert_eq!(names.count(), Names.row_count());
-                            for (text, _, ink, ground) in texts {
-                                let ratio = contrast(ink, ground);
-                                if ratio < TEXT_CONTRAST {
-                                    failures.push(format!(
-                                        "{design:?} {appearance:?} {look:?} {tone:?} cells \
-                                         {cells} focused {}: {text:?} in {blend}: {ratio:.2}",
-                                        focus.is_some(),
-                                    ));
-                                }
-                            }
-                        }
+                        let texts = card.texts(over);
+                        let names = texts.iter().filter(|t| t.text.starts_with("Name"));
+                        assert_eq!(names.count(), Names.row_count());
+                        let unreadable = card.hard_to_read().into_iter();
+                        failures.extend(unreadable.map(|t| {
+                            let focused = focus.is_some();
+                            format!("{look:?} cells {cells} focused {focused}: {t}")
+                        }));
                     }
                 }
             }
@@ -6797,39 +6673,40 @@ mod tests {
 
     #[test]
     fn a_button_s_label_reads_while_it_is_pressed() {
-        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
-        let pressed = format!("Name {HOVERED}");
+        let name = format!("Name {HOVERED}");
         let mut failures = Vec::new();
         for tone in TONES {
-            let look = CellLook::Buttons;
-            let columns = vec![TableColumn::new("Title", 200.0)];
-            let table = TableView::new(columns, Looking { look, tone }).height(200.0);
-            let mut card = TableInACard::holding(table);
-            for (design, appearance) in (Design::ALL.iter())
-                .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
-            {
-                card.tree.set_theme(Theme::new(design, appearance));
-                card.prepare();
-                let label = |card: &TableInACard, blend| {
-                    (card.texts(blend).into_iter())
-                        .find(|(text, ..)| *text == pressed)
-                        .unwrap()
-                };
-                let (_, pos, _, resting) = label(&card, over);
-                let button = PointerButton::Primary;
-                (card.tree).dispatch(Event::PointerDown { pos, button }, &mut card.text);
-                card.prepare();
-                assert_ne!(label(&card, over).3, resting, "{design:?} {appearance:?}");
-                for (blend, over) in blends {
-                    let (_, _, ink, ground) = label(&card, over);
-                    let ratio = contrast(ink, ground);
-                    if ratio < TEXT_CONTRAST {
-                        failures.push(format!(
-                            "{design:?} {appearance:?} {tone:?} in {blend}: {ratio:.2}"
-                        ));
+            for look in [CellLook::Button, CellLook::Buttons] {
+                let columns = vec![TableColumn::new("Title", 200.0)];
+                let table = TableView::new(columns, Looking { look, tone }).height(200.0);
+                let mut card = Stage::on(CARD, table);
+                for theme in every_theme() {
+                    card.tree.set_theme(theme.clone());
+                    card.prepare();
+                    let label = |card: &Stage, blend| -> DrawnText {
+                        (card.texts(blend).into_iter())
+                            .find(|t| t.text == name)
+                            .unwrap()
+                    };
+                    let resting = label(&card, over);
+                    let (pos, button) = (resting.middle(), PointerButton::Primary);
+                    (card.tree).dispatch(Event::PointerDown { pos, button }, &mut card.text);
+                    card.prepare();
+                    assert_ne!(
+                        label(&card, over).ground,
+                        resting.ground,
+                        "{}",
+                        named(&theme)
+                    );
+                    for (blend, over) in BLENDS {
+                        let ratio = label(&card, over).contrast();
+                        if ratio < TEXT_CONTRAST {
+                            let theme = named(&theme);
+                            failures.push(format!("{theme} {look:?} in {blend}: {ratio:.2}"));
+                        }
                     }
+                    (card.tree).dispatch(Event::PointerUp { pos, button }, &mut card.text);
                 }
-                (card.tree).dispatch(Event::PointerUp { pos, button }, &mut card.text);
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
@@ -6867,7 +6744,7 @@ mod tests {
                         .height(200.0)
                         .bordered(false)
                         .cell_selection(cells);
-                    let mut card = TableInACard::holding(table);
+                    let mut card = Stage::on(CARD, table);
                     let theme = Theme::new(design, appearance).with_status_colors(own, own, own);
                     card.tree.set_theme(theme);
                     card.prepare();
@@ -6877,14 +6754,14 @@ mod tests {
                     assert!(before.iter().all(|&(fill, frame, ink)| {
                         fill.a > 0.05 && frame == ink && (ink == own) == chosen
                     }));
-                    (card.tree).update::<TableView, _>(card.table, |t, cx| {
+                    (card.tree).update::<TableView, _>(card.widget, |t, cx| {
                         if cells {
                             t.select_cell(cx, SELECTED, 0);
                         } else {
                             t.select_rows(cx, [SELECTED]);
                         }
                     });
-                    card.tree.set_focus(Some(card.table));
+                    card.tree.set_focus(Some(card.widget));
                     card.prepare();
                     let after = badge_paints(card.tree.display_list().commands());
                     assert_eq!(before, after, "{design:?} {appearance:?} {tone:?}");
@@ -6898,10 +6775,10 @@ mod tests {
         for design in Design::ALL {
             for appearance in [Appearance::Light, Appearance::Dark] {
                 let theme = Theme::new(design, appearance);
-                let mut card = TableInACard::new(None);
+                let mut card = Stage::showing_names(None);
                 card.tree.set_theme(theme.clone());
                 card.prepare();
-                let bounds = card.tree.window_rect(card.table).unwrap();
+                let bounds = card.tree.window_rect(card.widget).unwrap();
                 let fill = (card.tree.display_list().commands().iter())
                     .find_map(|c| match c {
                         DrawCommand::Quad { rect, color, .. } if *rect == bounds => Some(*color),
@@ -6918,7 +6795,7 @@ mod tests {
     #[test]
     fn a_fill_of_the_application_s_own_color_is_drawn_as_given() {
         let own = Color::WHITE.with_alpha(0.3);
-        let mut card = TableInACard::new(None);
+        let mut card = Stage::showing_names(None);
         card.tree
             .set_theme(Theme::new(Design::LiquidGlass, Appearance::Dark));
         let table = TableView::new(vec![TableColumn::new("Title", 200.0)], Names)
