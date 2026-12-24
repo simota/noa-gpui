@@ -212,6 +212,7 @@ pub struct Catalog {
     drawer_overview_link: Option<WidgetId>,
     drawer_left_for_overview: bool,
     palette_left_for_overview: bool,
+    palette_answered: Option<WidgetId>,
     /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
     /// Keyboard section and its Done button.
     shortcuts_sheet: Option<(WidgetId, WidgetId, WidgetId)>,
@@ -477,6 +478,7 @@ impl Catalog {
             drawer_overview_link: None,
             drawer_left_for_overview: false,
             palette_left_for_overview: false,
+            palette_answered: None,
             shortcuts_sheet: None,
             cards,
             card_grids,
@@ -669,7 +671,20 @@ impl Catalog {
         self.perform(&title, &label, text);
     }
 
+    fn may_perform(&self, title: &str, label: &str) -> bool {
+        match (title, label) {
+            ("Go", "Go to Top") => self.may_go_to_top(),
+            ("View", "Show Sidebar" | "Show Sections") => {
+                !self.a_modal_other_than_the_drawer_is_open()
+            }
+            _ => true,
+        }
+    }
+
     fn perform(&mut self, title: &str, label: &str, text: &mut TextStore) {
+        if !self.may_perform(title, label) {
+            return;
+        }
         match (title, label) {
             #[cfg(feature = "native")]
             ("File", "New Note Window") => {
@@ -819,6 +834,9 @@ impl Catalog {
     /// or in a narrow window, where there is no room for it, open or close the drawer
     /// of sections.
     fn toggle_sidebar(&mut self) {
+        if self.a_modal_other_than_the_drawer_is_open() {
+            return;
+        }
         if self.narrow {
             match self.nav_drawer {
                 Some((sheet, _, _)) => Sheet::close(&mut self.tree, sheet),
@@ -1211,21 +1229,17 @@ impl Catalog {
 
     fn something_open_takes_every_key(&self) -> bool {
         let focused = self.tree.focused();
-        self.tree.overlays().any(|overlay| {
+        let mut unanswered = (self.tree.overlays()).filter(|&o| Some(o) != self.palette_answered);
+        unanswered.any(|overlay| {
             Some(overlay) == focused || self.tree.get::<CommandPalette>(overlay).is_some()
         })
     }
 
-    fn top_shortcut_pressed(&mut self, text: &mut TextStore) {
-        if !self.something_open_takes_every_key() {
-            self.perform("Go", "Go to Top", text);
-        }
+    fn may_go_to_top(&self) -> bool {
+        !self.a_modal_other_than_the_drawer_is_open() && !self.something_open_takes_every_key()
     }
 
     fn go_to_overview(&mut self) {
-        if self.a_modal_other_than_the_drawer_is_open() {
-            return;
-        }
         self.take_focus_from_the_page();
         self.tree
             .update::<ScrollView, _>(self.scroll, |s, cx| s.set_offset(cx, 0.0));
@@ -1682,13 +1696,15 @@ impl Screen for Catalog {
             && (message.source == self.overview_link
                 || Some(message.source) == self.drawer_overview_link)
         {
-            self.go_to_overview();
+            if self.may_go_to_top() {
+                self.go_to_overview();
+            }
             return;
         }
         if Some(message.source) == self.drawer_overview_link
             && message.downcast_ref::<ShortcutPressed>().is_some()
         {
-            self.top_shortcut_pressed(text);
+            self.perform("Go", "Go to Top", text);
             return;
         }
         if message.downcast_ref::<ButtonClicked>().is_some() {
@@ -1765,10 +1781,17 @@ impl Screen for Catalog {
             && message.source == *id
             && let Some(&CommandChosen(i)) = message.downcast_ref()
         {
+            self.palette_answered = Some(*id);
+            let action = actions[i].clone();
+            if let PaletteAction::Menu(title, label) = &action
+                && !self.may_perform(title, label)
+            {
+                return;
+            }
             if let Some(command) = self.palette_commands.get(i) {
                 self.recent.note_command(command);
             }
-            match actions[i].clone() {
+            match action {
                 PaletteAction::Menu(title, label) => self.perform(&title, &label, text),
                 PaletteAction::Section(index) => self.scroll_to(index),
             }
@@ -1813,12 +1836,7 @@ impl Screen for Catalog {
 
     #[cfg(all(feature = "native", target_os = "macos"))]
     fn app_menu_chosen(&mut self, menu: usize, item: usize, text: &mut TextStore) {
-        let chosen = (self.menus.get(menu)).and_then(|m| menu_item(&m.items, item));
-        if chosen.and_then(MenuItem::shortcut_key) == Some(TOP_SHORTCUT) {
-            self.top_shortcut_pressed(text);
-        } else {
-            self.perform_app_menu(menu, item, text);
-        }
+        self.perform_app_menu(menu, item, text);
     }
 
     #[cfg(all(feature = "native", target_os = "macos"))]
@@ -5374,6 +5392,166 @@ mod tests {
         settle(&mut catalog, &mut text, viewport);
         assert!(!catalog.palette_is_open() && catalog.tree.contains(sheet));
         assert_eq!(place(&catalog), before);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct CoveredPage {
+        place: Place,
+        drawer_is_open: bool,
+        sidebar_is_wanted: bool,
+        demos_were_told: String,
+        recent_commands: Vec<String>,
+    }
+
+    fn covered_page(catalog: &Catalog) -> CoveredPage {
+        let mut texts = texts_below(&catalog.tree, catalog.scroll).into_iter();
+        CoveredPage {
+            place: place(catalog),
+            drawer_is_open: catalog.nav_drawer.is_some(),
+            sidebar_is_wanted: catalog.sidebar_visible,
+            demos_were_told: texts.find(|t| t.starts_with("App menus: ")).unwrap(),
+            recent_commands: catalog.recent.titles().to_vec(),
+        }
+    }
+
+    fn read_to_the_end(catalog: &mut Catalog, text: &mut TextStore, viewport: Size) {
+        catalog.scroll_to(section_count() - 1);
+        settle(catalog, text, viewport);
+        let view = rect(catalog, catalog.scroll);
+        let content = catalog.tree.layout(catalog.scroll).unwrap().content_size;
+        let end = content.height - view.height;
+        catalog
+            .tree
+            .update::<ScrollView, _>(catalog.scroll, |s, cx| s.set_offset(cx, end));
+        settle(catalog, text, viewport);
+        assert_eq!(page_offset(catalog), end);
+    }
+
+    fn click_in_the_open_palette(
+        catalog: &mut Catalog,
+        text: &mut TextStore,
+        command: &str,
+        viewport: Size,
+    ) {
+        let shown = catalog.tree.accessibility_update(1.0).nodes;
+        let mut named = shown.iter().map(|(_, node)| node);
+        let row = named.find(|node| node.label() == Some(command));
+        let row = row.and_then(|node| node.bounds()).expect(command);
+        let pos = Point::new(row.x0 as f32 + 1.0, row.y0 as f32 + 1.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, text);
+        catalog.dispatch(Event::PointerUp { pos, button }, text);
+        settle(catalog, text, viewport);
+    }
+
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    mod the_system_menu_over_a_sheet {
+        use super::*;
+
+        const SMALL: Size = Size {
+            width: 320.0,
+            height: 640.0,
+        };
+
+        fn small_catalog() -> (Catalog, TextStore) {
+            let (mut catalog, mut text, _) = catalog_at(SMALL.width);
+            catalog.use_system_menu_bar();
+            settle(&mut catalog, &mut text, SMALL);
+            (catalog, text)
+        }
+
+        fn choose(catalog: &mut Catalog, text: &mut TextStore, title: &str, label: &str) {
+            let menus = catalog.app_menus();
+            let menu = menus.iter().position(|m| m.title == title).expect(title);
+            let labels = (0..).map_while(|i| menu_item(&menus[menu].items, i));
+            let item = labels.map(MenuItem::label).position(|l| l == label);
+            catalog.app_menu_chosen(menu, item.expect(label), text);
+            settle(catalog, text, SMALL);
+        }
+
+        #[test]
+        fn show_sections_and_then_go_to_top_change_nothing() {
+            let (mut catalog, mut text) = small_catalog();
+            catalog.scroll_to(section_titled("Slider").unwrap());
+            choose(&mut catalog, &mut text, "Help", "Keyboard Shortcuts");
+            let (sheet, _, done) = catalog.shortcuts_sheet.unwrap();
+            let before = covered_page(&catalog);
+            assert!(before.place.offset > 0.0);
+            assert_eq!(before.place.focus, Some(done));
+            let after = [("View", "Show Sections"), ("Go", "Go to Top")].map(|(title, label)| {
+                choose(&mut catalog, &mut text, title, label);
+                covered_page(&catalog)
+            });
+            assert!(
+                after.iter().all(|page| *page == before),
+                "before: {before:#?}\nafter each choice: {after:#?}"
+            );
+            assert!(catalog.tree.contains(sheet));
+        }
+
+        #[test]
+        fn go_to_top_tells_no_demo_and_keeps_a_page_read_to_its_end() {
+            let (mut catalog, mut text) = small_catalog();
+            choose(&mut catalog, &mut text, "Help", "Keyboard Shortcuts");
+            let (_, _, done) = catalog.shortcuts_sheet.unwrap();
+            click(&mut catalog, &mut text, done, SMALL);
+            settle(&mut catalog, &mut text, SMALL);
+            assert!(catalog.shortcuts_sheet.is_none());
+            read_to_the_end(&mut catalog, &mut text, SMALL);
+            choose(&mut catalog, &mut text, "Help", "Keyboard Shortcuts");
+            let before = covered_page(&catalog);
+            choose(&mut catalog, &mut text, "Go", "Go to Top");
+            assert_eq!(covered_page(&catalog), before);
+        }
+    }
+
+    #[test]
+    fn showing_the_sections_leaves_everything_as_it_is_while_something_modal_is_open() {
+        type Act = fn(&mut Catalog, &mut TextStore);
+        let covers: [Act; 2] = [
+            |catalog, _| catalog.open_shortcuts(),
+            |catalog, _| catalog.open_about(),
+        ];
+        let ways: [Act; 2] = [
+            |catalog, _| catalog.toggle_sidebar(),
+            |catalog, text| catalog.perform("View", "Show Sections", text),
+        ];
+        for (width, drawer_first) in [(390.0, false), (390.0, true), (1280.0, false)] {
+            for cover in covers {
+                for show_the_sections in ways {
+                    let (mut catalog, mut text, viewport) = catalog_at(width);
+                    catalog.scroll_to(section_titled("Slider").unwrap());
+                    if drawer_first {
+                        catalog.toggle_sidebar();
+                    }
+                    settle(&mut catalog, &mut text, viewport);
+                    cover(&mut catalog, &mut text);
+                    settle(&mut catalog, &mut text, viewport);
+                    let before = covered_page(&catalog);
+                    assert_eq!(before.drawer_is_open, drawer_first);
+                    show_the_sections(&mut catalog, &mut text);
+                    settle(&mut catalog, &mut text, viewport);
+                    assert_eq!(covered_page(&catalog), before, "{width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn go_to_top_refused_in_the_palette_tells_no_demo_and_is_not_a_recent_command() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for command in ["Go to Top", "Slider"] {
+            choose_in_palette(&mut catalog, &mut text, command);
+        }
+        assert_eq!(catalog.recent.titles(), ["Slider", "Go to Top"]);
+        catalog.perform("Help", "Keyboard Shortcuts", &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        let before = covered_page(&catalog);
+        catalog.open_palette();
+        settle(&mut catalog, &mut text, viewport);
+        click_in_the_open_palette(&mut catalog, &mut text, "Go to Top", viewport);
+        assert!(!catalog.palette_is_open());
+        assert_eq!(covered_page(&catalog), before);
     }
 
     #[test]
