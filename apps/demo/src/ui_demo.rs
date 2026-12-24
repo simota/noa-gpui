@@ -914,6 +914,51 @@ mod tests {
     }
 
     #[test]
+    fn command_return_on_a_focused_demo_button_runs_and_stops_without_leaving() {
+        for (width, tabs_to_the_button, demo_plain_return_opens) in [
+            (1280.0, 1, None),
+            (1280.0, 2, Some(DemoScene::Catalog)),
+            (1280.0, 3, Some(DemoScene::MiniOs)),
+            (320.0, 1, None),
+        ] {
+            let case = format!("{width}, {tabs_to_the_button}");
+            let (mut demo, mut text, size) = demo_at(width, 640.0);
+            for _ in 0..tabs_to_the_button {
+                key(&mut demo, &mut text, size, Key::Tab);
+            }
+            let focused = demo.tree.focused().expect("Tab focuses a demo button");
+            assert!(
+                demo.tree
+                    .ancestors(focused)
+                    .any(|above| above == demo.header.bar),
+                "{case}"
+            );
+
+            command_return(&mut demo, &mut text, size);
+            assert!(demo.meter.running(), "{case}");
+            present(&mut demo, &mut text, size, 2);
+            command_return(&mut demo, &mut text, size);
+            assert!(!demo.meter.running(), "{case}");
+            let frames = label(&demo, demo.ids.run.frames);
+            assert_eq!(frames, "2 of 300, stopped", "{case}");
+            assert_eq!(demo.take_demo_switch(), None, "{case}");
+            assert_eq!(demo.tree.focused(), Some(focused), "{case}");
+
+            for plain in [Key::Enter, Key::Space] {
+                demo.tree.set_focus(Some(focused));
+                key(&mut demo, &mut text, size, plain);
+                let opens = demo.take_demo_switch();
+                assert_eq!(opens, demo_plain_return_opens, "{case}: {plain:?}");
+                assert!(!demo.meter.running(), "{case}: {plain:?}");
+                let menu_shows = demo.tree.overlays().count() > 0;
+                assert_eq!(menu_shows, demo.stacked(), "{case}: {plain:?}");
+                key(&mut demo, &mut text, size, Key::Escape);
+                assert_eq!(demo.tree.overlays().count(), 0, "{case}: {plain:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_run_button_shows_without_scrolling_at_320_points() {
         let (mut demo, mut text, size) = demo_at(320.0, 640.0);
         let button = demo.ids.run.button;

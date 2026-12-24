@@ -411,6 +411,10 @@ impl Widget for SwitchButton {
                 }
             }
             Event::KeyDown {
+                key: Key::Enter,
+                modifiers,
+            } if modifiers.command => {}
+            Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
             }
