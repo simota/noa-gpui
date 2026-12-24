@@ -358,20 +358,17 @@ impl Widget for Tag {
                 cx.pill(bounds.height),
                 self.tone.wash(cx, 0.16),
                 tone.with_alpha(tone.a * 0.35),
-                self.tone.ink(cx),
+                self.tone.ink_on_wash(cx, 0.16),
             ),
             TagStyle::Outlined | TagStyle::StrongOutlined => {
                 let radius = cx.corner(Corner::Inner, 4.0, bounds.height);
                 let fill = self.tone.wash(cx, 0.14);
                 if self.look == TagStyle::StrongOutlined {
-                    (radius, fill, tone, tone)
+                    let ink = self.tone.strong_ink(cx, 0.14);
+                    (radius, fill, ink, ink)
                 } else {
-                    (
-                        radius,
-                        fill,
-                        tone.with_alpha(tone.a * 0.6),
-                        self.tone.ink(cx),
-                    )
+                    let ink = self.tone.ink_on_wash(cx, 0.14);
+                    (radius, fill, tone.with_alpha(tone.a * 0.6), ink)
                 }
             }
         };

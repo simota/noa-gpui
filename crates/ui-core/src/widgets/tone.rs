@@ -1,6 +1,6 @@
 use noa_gpui_scene::Color;
 
-use crate::theme::{Appearance, Role, TEXT_CONTRAST, Theme, mix, on_fill, over, readable};
+use crate::theme::{AccentWash, Appearance, Role, Theme, mix, on_fill};
 use crate::widget::PaintCx;
 
 /// What a [`super::Badge`], [`super::Tag`] or [`super::NotificationBanner`] says about
@@ -47,39 +47,71 @@ impl Tone {
 
     /// A light wash of the tone, for backgrounds behind regular text.
     pub(crate) fn wash(self, cx: &PaintCx, strength: f32) -> Color {
-        let color = self.color(cx);
-        // Saturated colors stand out more against a dark background.
-        let strength = match cx.theme().appearance {
-            Appearance::Dark => strength * 0.6,
-            Appearance::Light => strength,
-        };
-        color.with_alpha(color.a * strength)
+        cx.color(self.wash_in(cx.theme(), strength).fill)
     }
 
     /// Text in the tone's color that stays readable on the window background: the
     /// color pulled toward the text color (yellow and green are too light alone), and
     /// further where needed to reach 4.5:1 on the background and surfaces.
     pub(crate) fn ink(self, cx: &PaintCx) -> Color {
-        cx.color(self.ink_in(cx.theme()))
+        self.ink_on_wash(cx, 0.0)
     }
 
-    fn ink_in(self, theme: &Theme) -> Color {
+    pub(crate) fn ink_on_wash(self, cx: &PaintCx, strength: f32) -> Color {
+        cx.color(self.wash_in(cx.theme(), strength).ink)
+    }
+
+    pub(crate) fn strong_ink(self, cx: &PaintCx, strength: f32) -> Color {
+        cx.color(self.strong_ink_in(cx.theme(), strength))
+    }
+
+    fn strong_ink_in(self, theme: &Theme, strength: f32) -> Color {
+        let color = self.base(theme);
+        let [success, warning, critical] = theme.design.status_colors();
+        let own = match self {
+            Tone::Neutral => return self.wash_with(theme, color, strength).ink,
+            Tone::Accent => color,
+            Tone::Success => success,
+            Tone::Warning => warning,
+            Tone::Critical => critical,
+        };
+        if color == own {
+            self.wash_in(theme, strength).ink
+        } else {
+            color
+        }
+    }
+
+    fn wash_in(self, theme: &Theme, strength: f32) -> AccentWash {
+        self.wash_with(theme, self.tinted(theme), strength)
+    }
+
+    fn wash_with(self, theme: &Theme, ink: Color, strength: f32) -> AccentWash {
+        // Saturated colors stand out more against a dark background.
+        let strength = match theme.appearance {
+            Appearance::Dark => strength * 0.6,
+            Appearance::Light => strength,
+        };
+        theme.wash(self.base(theme), ink, strength)
+    }
+
+    fn tinted(self, theme: &Theme) -> Color {
         let text = theme.text;
-        let tinted = match self {
-            Tone::Neutral => return text,
+        match self {
+            Tone::Neutral => text,
             Tone::Accent => mix(self.base(theme), text, 0.15),
             Tone::Warning => mix(self.base(theme), text, 0.6),
             Tone::Success | Tone::Critical => mix(self.base(theme), text, 0.3),
-        };
-        let grounds = [theme.background, over(theme.surface, theme.background)];
-        readable(tinted, text, &grounds, TEXT_CONTRAST)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{Design, contrast};
+    use crate::theme::{Design, TEXT_CONTRAST, contrast, over, over_linear};
+
+    type Blend = fn(Color, Color) -> Color;
 
     const TONES: [Tone; 5] = [
         Tone::Neutral,
@@ -98,7 +130,7 @@ mod tests {
                 let theme = Theme::new(design, appearance);
                 for ground in [theme.background, over(theme.surface, theme.background)] {
                     for tone in TONES {
-                        let ratio = contrast(tone.ink_in(&theme), ground);
+                        let ratio = contrast(tone.wash_in(&theme, 0.0).ink, ground);
                         assert!(
                             ratio >= TEXT_CONTRAST,
                             "{design:?} {appearance:?} {tone:?}: {ratio:.2}"
@@ -106,6 +138,58 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ink_on_a_wash_is_readable_in_every_theme() {
+        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+        let mut failures = Vec::new();
+        for design in Design::ALL {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                let theme = Theme::new(design, appearance);
+                for (tone, strength) in
+                    (TONES.iter()).flat_map(|t| [0.12, 0.14, 0.16].map(|strength| (t, strength)))
+                {
+                    let AccentWash { fill, ink } = tone.wash_in(&theme, strength);
+                    let strong = tone.strong_ink_in(&theme, strength);
+                    assert!(fill.a > 0.0, "{design:?} {appearance:?} {tone:?}: no wash");
+                    for (blend, over) in blends {
+                        for surface in [Color::TRANSPARENT, theme.surface, theme.surface_alt] {
+                            let ground = over(fill, over(surface, theme.background));
+                            let ratio = contrast(ink, ground).min(contrast(strong, ground));
+                            if ratio < TEXT_CONTRAST {
+                                failures.push(format!(
+                                    "{design:?} {appearance:?} {tone:?} at {strength} in \
+                                     {blend}: {ratio:.2}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn the_strong_look_keeps_neutral_gray_and_a_chosen_color_as_it_is() {
+        let theme = Theme::light();
+        let gray = Tone::Neutral.strong_ink_in(&theme, 0.14);
+        assert!(contrast(gray, Color::WHITE) < contrast(theme.text, Color::WHITE) / 2.0);
+        let (green, yellow, red) = (
+            Color::hex(0x00a000),
+            Color::hex(0xc08000),
+            Color::hex(0xc00000),
+        );
+        let chosen = theme.clone().with_status_colors(green, yellow, red);
+        for (tone, color) in [
+            (Tone::Success, green),
+            (Tone::Warning, yellow),
+            (Tone::Critical, red),
+        ] {
+            assert_eq!(tone.strong_ink_in(&chosen, 0.14), color);
+            assert_ne!(tone.strong_ink_in(&theme, 0.14), tone.base(&theme));
         }
     }
 

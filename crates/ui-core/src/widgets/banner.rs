@@ -288,7 +288,7 @@ impl Widget for NotificationBanner {
                 color: tone.with_alpha(tone.a * 0.5),
             };
             cx.rounded_rect(rect, r, highlight(Part::Action, self), border);
-            let ink = self.tone.ink(cx);
+            let ink = self.tone.ink_on_wash(cx, 0.12);
             cx.text(centered(rect, self.action_text.size()), layout, ink);
         }
         if let Some(rect) = close {

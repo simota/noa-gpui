@@ -1642,7 +1642,7 @@ impl OutlineView {
                                 (
                                     tone.wash(cx, 0.14),
                                     color.with_alpha(color.a * 0.6),
-                                    tone.ink(cx),
+                                    tone.ink_on_wash(cx, 0.14),
                                 )
                             };
                             let radius = cx.corner(Corner::Inner, 4.0, pill.height);

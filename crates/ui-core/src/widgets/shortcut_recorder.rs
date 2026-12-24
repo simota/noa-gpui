@@ -8,7 +8,7 @@ use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::text_field::paint_field_box;
 use crate::event::{Event, Key, PointerButton};
 use crate::shortcut::Shortcut;
-use crate::theme::{Corner, Role};
+use crate::theme::{Corner, Paint, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
 
 /// Emitted when the shortcut is recorded or cleared.
@@ -172,18 +172,18 @@ impl Widget for ShortcutRecorder {
     fn paint(&mut self, cx: &mut PaintCx) {
         paint_field_box(cx, Corner::Control, 6.0);
         let height = cx.size().height;
+        let wash = cx.theme().accent_wash(0.12);
         if self.recording {
-            let tint = cx.theme().accent.with_alpha(0.12);
             let radius = cx.corner(Corner::Control, 6.0, height);
-            cx.rounded_rect(cx.bounds(), radius, tint, Border::default());
+            cx.rounded_rect(cx.bounds(), radius, wash.fill, Border::default());
         }
         if self.recording || self.shortcut.is_none() {
             if let Some(layout) = self.prompt.layout() {
                 let size = self.prompt.size();
                 let ink = cx.color(if self.recording {
-                    Role::Accent
+                    Paint::Fixed(wash.ink)
                 } else {
-                    Role::Muted
+                    Paint::Role(Role::Muted)
                 });
                 let at = Point::new(
                     (self.width - size.width) / 2.0,

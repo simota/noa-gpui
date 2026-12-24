@@ -687,6 +687,7 @@ impl Widget for FindBar {
         let surface = cx.color(Role::Surface);
         let outline = cx.color(Role::Outline);
         let accent = cx.color(Role::Accent);
+        let wash = cx.theme().accent_wash(0.2);
         for part in [
             Part::Case,
             Part::Word,
@@ -706,7 +707,7 @@ impl Widget for FindBar {
             let radius = cx.corner(Corner::Control, 5.0, rect.height);
             let on = self.toggled(part);
             let fill = if on {
-                accent.with_alpha(0.2)
+                cx.color(wash.fill)
             } else if self.pressed == Some(part) {
                 super::pressed_tint(cx, surface)
             } else {
@@ -717,7 +718,7 @@ impl Widget for FindBar {
                 color: if on { accent } else { outline },
             };
             cx.bezel(rect, radius, fill, border);
-            let color = if on { accent } else { ink };
+            let color = if on { cx.color(wash.ink) } else { ink };
             match part {
                 Part::Previous | Part::Next => {
                     let dir = if part == Part::Next {

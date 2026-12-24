@@ -268,8 +268,8 @@ impl Widget for Toast {
             let r = cx.corner(Corner::Inner, 6.0, rect.height);
             cx.rounded_rect(rect, r, highlight(Part::Action, self), Border::default());
             let size = self.action_text.size();
-            let accent = cx.color(Role::Accent);
-            cx.text(super::badge::centered(rect, size), layout, accent);
+            let ink = cx.color(cx.theme().accent_text());
+            cx.text(super::badge::centered(rect, size), layout, ink);
         }
         let r = cx.pill(close.height);
         cx.rounded_rect(close, r, highlight(Part::Close, self), Border::default());

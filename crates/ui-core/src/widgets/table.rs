@@ -27,7 +27,7 @@ use super::value_filter::{
 use super::{CachedText, Icon, MenuItem, Tone, Truncation, focus_ring, view_height};
 use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
-use crate::theme::{Corner, Paint, Role, mix};
+use crate::theme::{Corner, Paint, Role, TEXT_CONTRAST, contrast, mix, over, over_linear};
 use crate::view_state;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -191,9 +191,10 @@ pub enum CellLook {
     Colored(Tone),
     Badge(Tone),
     OutlinedBadge(Tone),
-    /// Like [`CellLook::OutlinedBadge`], with the frame and the text in the tone's
-    /// color itself. The text is not pulled toward the text color, so a light tone
-    /// (yellow) can read below 4.5:1 on a light background.
+    /// Like [`CellLook::OutlinedBadge`], with the frame in the color of the text: the
+    /// tone, pulled toward the text color where it must be to read at 4.5:1. A status
+    /// color the application chose itself ([`crate::Theme::with_status_colors`]) is
+    /// drawn as it is.
     StrongOutlinedBadge(Tone),
     /// A button showing the text. A click on it emits [`CellButtonClicked`] and leaves
     /// the selection as it is.
@@ -4570,7 +4571,7 @@ impl TableView {
         let x = aligned(align, (left, right), self.cell_pad, room, lead + content) + lead;
         let mut text_y = y + (rh - size.height) / 2.0;
         let muted = if selected {
-            colors.selected_ink.with_alpha(colors.selected_ink.a * 0.75)
+            colors.selected_muted
         } else {
             colors.muted
         };
@@ -4646,11 +4647,15 @@ impl TableView {
                 let radius = cx.theme().corner(Corner::Inner, 4.0, h);
                 let edge = tone.color(cx);
                 let fill = tone.wash(cx, 0.14);
+                let ink = if strong {
+                    tone.strong_ink(cx, 0.14)
+                } else {
+                    tone.ink_on_wash(cx, 0.14)
+                };
                 // On a selected row the wash would vanish into the selection: put the
-                // surface under it.
+                // table's ground under it.
                 if selected {
-                    let surface = cx.color(Role::Surface);
-                    cx.rounded_rect(tag, radius, surface, Border::default());
+                    cx.rounded_rect(tag, radius, table_surface(cx), Border::default());
                 }
                 cx.rounded_rect(
                     tag,
@@ -4659,18 +4664,18 @@ impl TableView {
                     Border {
                         width: 1.0,
                         color: if strong {
-                            edge
+                            ink
                         } else {
                             edge.with_alpha(edge.a * 0.6)
                         },
                     },
                 );
-                if strong { edge } else { tone.ink(cx) }
+                ink
             }
             CellLook::Button => {
                 let h = rh - 4.0;
                 let button = Rect::new(x, y + 2.0, width, h);
-                let surface = cx.color(Role::Surface);
+                let surface = table_surface(cx);
                 let fill = if self.press == (Press::Button { row: id, column: c }) {
                     super::pressed_tint(cx, surface)
                 } else {
@@ -4846,7 +4851,7 @@ impl TableView {
             ColumnAlign::Trailing => right - self.cell_pad - total,
         };
         cx.push_clip(cell);
-        let surface = cx.color(Role::Surface);
+        let surface = table_surface(cx);
         let outline = cx.color(Role::Outline);
         let dim = cx.theme().disabled_opacity;
         let hover = self
@@ -5150,16 +5155,61 @@ impl SortValues {
 
 /// Background of a selected row: the accent while the view has focus, gray otherwise.
 pub(crate) fn selection_fill(cx: &PaintCx, focused: bool) -> (noa_gpui_scene::Color, Role) {
+    selection_fill_over(cx, cx.color(Role::Surface), focused)
+}
+
+fn selection_fill_over(cx: &PaintCx, surface: Color, focused: bool) -> (Color, Role) {
     if focused {
         (cx.color(Role::Accent), Role::OnAccent)
     } else {
-        let surface = cx.color(Role::Surface);
         (mix(surface, cx.color(Role::Text), 0.12), Role::Text)
     }
 }
 
 pub(crate) fn stripe(cx: &PaintCx) -> noa_gpui_scene::Color {
-    mix(cx.color(Role::Surface), cx.color(Role::Text), 0.035)
+    stripe_over(cx, cx.color(Role::Surface))
+}
+
+fn stripe_over(cx: &PaintCx, surface: Color) -> Color {
+    mix(surface, cx.color(Role::Text), 0.035)
+}
+
+const PRESSED_TITLE_TINT: f32 = 0.08;
+
+fn table_fill(cx: &PaintCx, fill: Paint) -> Color {
+    match fill {
+        Paint::Fixed(_) => cx.color(fill),
+        Paint::Role(role) => {
+            let theme = cx.theme();
+            cx.color(theme.reading_ground(theme.color(role), PRESSED_TITLE_TINT))
+        }
+    }
+}
+
+fn table_surface(cx: &PaintCx) -> Color {
+    table_fill(cx, Role::Surface.into())
+}
+
+fn opaque_on_a_card(cx: &PaintCx, fill: Color) -> Color {
+    let theme = cx.theme();
+    let card = over_linear(theme.surface, theme.background);
+    cx.color(over_linear(fill, card))
+}
+
+fn secondary_ink(cx: &PaintCx, ink: Role, fill: Color) -> Color {
+    let ink = cx.theme().color(ink);
+    let opacity = (15..20)
+        .map(|step| step as f32 / 20.0)
+        .find(|&opacity| {
+            let ink = ink.with_alpha(ink.a * opacity);
+            let blends: [fn(Color, Color) -> Color; 2] = [over, over_linear];
+            blends.iter().all(|over| {
+                let ground = over(fill, cx.theme().background);
+                contrast(over(ink, ground), ground) >= TEXT_CONTRAST
+            })
+        })
+        .unwrap_or(1.0);
+    cx.color(ink.with_alpha(ink.a * opacity))
 }
 
 struct CellSpot {
@@ -5189,6 +5239,7 @@ struct CellColors {
     selected_ink: noa_gpui_scene::Color,
     /// The second line of a cell ([`TableData::cell_detail`]).
     muted: noa_gpui_scene::Color,
+    selected_muted: noa_gpui_scene::Color,
     range: noa_gpui_scene::Color,
     focus: noa_gpui_scene::Color,
 }
@@ -5461,8 +5512,8 @@ impl Widget for TableView {
         self.hits.clear();
         self.editor.begin_paint(cx.text_store());
         let bounds = cx.bounds();
-        let surface = cx.color(Role::Surface);
-        let background = self.fill.map_or(surface, |fill| cx.color(fill));
+        let surface = table_surface(cx);
+        let background = self.fill.map_or(surface, |fill| table_fill(cx, fill));
         let frame = if self.bordered {
             Border {
                 width: 1.0,
@@ -5479,8 +5530,9 @@ impl Widget for TableView {
         let row_width =
             (self.total_width() + 2.0 * self.content_inset + self.lead_width()).max(v.width);
         let focused = cx.is_focused();
-        let (selected_fill, selected_ink) = selection_fill(cx, focused);
-        let stripe = stripe(cx);
+        let (selected_fill, selected_ink) = selection_fill_over(cx, surface, focused);
+        let selected_muted = secondary_ink(cx, selected_ink, selected_fill);
+        let stripe = stripe_over(cx, surface);
         let ink = cx.color(Role::Text);
         let selected_ink = cx.color(selected_ink);
         let hovered = (self.hover_rows)
@@ -5526,6 +5578,7 @@ impl Widget for TableView {
             ink,
             selected_ink,
             muted: cx.color(Role::Muted),
+            selected_muted,
             range: if focused {
                 cx.color(Role::Accent).with_alpha(0.16)
             } else {
@@ -5626,7 +5679,11 @@ impl Widget for TableView {
             cx.fill_rect(Rect::new(v.x, y + rh - 1.0, v.width, 1.0), line);
         }
         if self.row_numbers {
-            self.paint_numbers(cx, first..last.min(self.order.len()), background);
+            let ground = match self.fill {
+                Some(Paint::Fixed(_)) => background,
+                _ => opaque_on_a_card(cx, background),
+            };
+            self.paint_numbers(cx, first..last.min(self.order.len()), ground);
         }
         self.cells.end(cx.text_store());
         if let Press::Row {
@@ -5653,7 +5710,7 @@ impl Widget for TableView {
         if self.header {
             let i = self.inset();
             let header = Rect::new(i, i, bounds.width - 2.0 * i, TABLE_HEADER - i);
-            let header_fill = self.header_fill.map_or(background, |fill| cx.color(fill));
+            let header_fill = (self.header_fill).map_or(background, |fill| table_fill(cx, fill));
             cx.fill_rect(header, header_fill);
             let line = cx.color(Role::Separator);
             cx.fill_rect(
@@ -5695,7 +5752,7 @@ impl Widget for TableView {
                     if let Press::Header(p, _) | Press::MoveColumn { column: p, .. } = self.press
                         && p == c
                     {
-                        let tint = mix(header_fill, ink, 0.08);
+                        let tint = mix(header_fill, ink, PRESSED_TITLE_TINT);
                         cx.fill_rect(Rect::new(left, 1.0, right - left, TABLE_HEADER - 2.0), tint);
                     }
                     let title = &self.columns[c].title;
@@ -5783,7 +5840,7 @@ impl Widget for TableView {
                 let width = self.content_inset + self.numbers_width();
                 let corner = Rect::new(header.x, 0.0, width, TABLE_HEADER);
                 if self.press == Press::Numbers {
-                    let tint = mix(header_fill, ink, 0.08);
+                    let tint = mix(header_fill, ink, PRESSED_TITLE_TINT);
                     cx.fill_rect(
                         Rect::new(corner.x, 1.0, corner.width, TABLE_HEADER - 2.0),
                         tint,
@@ -6408,7 +6465,192 @@ impl Widget for TableView {
 
 #[cfg(test)]
 mod tests {
-    use super::leading_number;
+    use std::borrow::Cow;
+
+    use noa_gpui_layout::Style;
+    use noa_gpui_layout::style::{FlexDirection, Size as LayoutSize, length};
+    use noa_gpui_scene::{Color, DrawCommand, Point, Rect, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    use super::{TABLE_HEADER, TABLE_ROW, TableColumn, TableData, TableView, leading_number};
+    use crate::theme::{
+        Appearance, Design, Paint, Role, TEXT_CONTRAST, Theme, contrast, over, over_linear,
+    };
+    use crate::widgets::Container;
+    use crate::{Event, UiTree, WidgetId};
+
+    type Blend = fn(Color, Color) -> Color;
+
+    struct Names;
+
+    impl TableData for Names {
+        fn row_count(&self) -> usize {
+            6
+        }
+
+        fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+            Cow::Owned(format!("Name {row}"))
+        }
+
+        fn cell_note(&self, _row: usize, _column: usize) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("note"))
+        }
+    }
+
+    const SELECTED: usize = 2;
+    const HOVERED: usize = 4;
+
+    struct TableInACard {
+        tree: UiTree,
+        text: TextStore,
+        table: WidgetId,
+    }
+
+    impl TableInACard {
+        fn new(header: Option<Role>) -> Self {
+            let mut tree = UiTree::new();
+            let filling = Style {
+                flex_direction: FlexDirection::Column,
+                size: LayoutSize {
+                    width: length(400.0),
+                    height: length(300.0),
+                },
+                ..Default::default()
+            };
+            let root = tree.insert(
+                None,
+                Container::new(filling.clone()).background(Role::Background),
+            );
+            let card = tree.insert(
+                Some(root),
+                Container::new(filling).background(Role::Surface),
+            );
+            let columns = vec![TableColumn::new("Title", 200.0)];
+            let mut table = TableView::new(columns, Names)
+                .height(200.0)
+                .row_numbers(true)
+                .highlights_hovered_row(true);
+            if let Some(fill) = header {
+                table = table.header_background(fill);
+            }
+            let table = tree.insert(Some(card), table);
+            let text = TextStore::new(FontOptions {
+                locale: "en-US".into(),
+                load_system_fonts: false,
+            });
+            let mut this = Self { tree, text, table };
+            this.prepare();
+            let row = Point::new(150.0, TABLE_HEADER + (HOVERED as f32 + 0.5) * TABLE_ROW);
+            this.tree
+                .dispatch(Event::PointerMove { pos: row }, &mut this.text);
+            this.tree
+                .update::<TableView, _>(table, |t, cx| t.select_rows(cx, [SELECTED]));
+            this
+        }
+
+        fn prepare(&mut self) {
+            self.tree.prepare(Size::new(400.0, 300.0), &mut self.text);
+        }
+
+        fn texts(&self, blend: Blend) -> Vec<(String, Point, Color, Color)> {
+            let mut quads: Vec<(Rect, Color)> = Vec::new();
+            let mut texts = Vec::new();
+            for command in self.tree.display_list().commands() {
+                match command {
+                    DrawCommand::Quad { rect, color, .. } => quads.push((*rect, *color)),
+                    DrawCommand::Text {
+                        rect,
+                        color,
+                        layout,
+                    } => {
+                        let middle =
+                            Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+                        let ground = (quads.iter())
+                            .filter(|(rect, _)| rect.contains(middle))
+                            .fold(Color::BLACK, |ground, (_, fill)| blend(*fill, ground));
+                        let line = self.text.layouts().buffer(*layout).lines[0].text();
+                        texts.push((line.to_owned(), middle, blend(*color, ground), ground));
+                    }
+                    _ => {}
+                }
+            }
+            texts
+        }
+    }
+
+    #[test]
+    fn text_and_muted_text_read_on_a_striped_table_in_a_card() {
+        let blends: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+        let mut failures = Vec::new();
+        for header in [None, Some(Role::SurfaceAlt)] {
+            let mut card = TableInACard::new(header);
+            for (design, appearance) in (Design::ALL.iter())
+                .flat_map(|&d| [Appearance::Light, Appearance::Dark].map(|a| (d, a)))
+            {
+                card.tree.set_theme(Theme::new(design, appearance));
+                for focus in [None, Some(card.table)] {
+                    card.tree.set_focus(focus);
+                    card.prepare();
+                    for (blend, over) in blends {
+                        let texts = card.texts(over);
+                        let has = |wanted: &str| texts.iter().any(|(text, ..)| text == wanted);
+                        assert!(has("Title") && has("Name 1") && has("note") && has("3"));
+                        for (text, at, ink, ground) in texts {
+                            let ratio = contrast(ink, ground);
+                            if ratio < TEXT_CONTRAST {
+                                failures.push(format!(
+                                    "{design:?} {appearance:?} header {header:?} focused {}: {text:?} at \
+                                     {:.0} in {blend}: {ratio:.2}",
+                                    focus.is_some(),
+                                    at.y
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_table_keeps_the_theme_s_surface_unless_it_would_lighten_a_dark_card() {
+        for design in Design::ALL {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                let theme = Theme::new(design, appearance);
+                let mut card = TableInACard::new(None);
+                card.tree.set_theme(theme.clone());
+                card.prepare();
+                let bounds = card.tree.window_rect(card.table).unwrap();
+                let fill = (card.tree.display_list().commands().iter())
+                    .find_map(|c| match c {
+                        DrawCommand::Quad { rect, color, .. } if *rect == bounds => Some(*color),
+                        _ => None,
+                    })
+                    .unwrap();
+                let stacks = appearance == Appearance::Dark && theme.surface.a < 1.0;
+                assert_eq!(fill != theme.surface, stacks, "{design:?} {appearance:?}");
+                assert!(!stacks || fill.a == 1.0, "{design:?} {appearance:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fill_of_the_application_s_own_color_is_drawn_as_given() {
+        let own = Color::WHITE.with_alpha(0.3);
+        let mut card = TableInACard::new(None);
+        card.tree
+            .set_theme(Theme::new(Design::LiquidGlass, Appearance::Dark));
+        let table = TableView::new(vec![TableColumn::new("Title", 200.0)], Names)
+            .background(Paint::Fixed(own));
+        let root = card.tree.root().unwrap();
+        let table = card.tree.insert(Some(root), table);
+        card.prepare();
+        let bounds = card.tree.window_rect(table).unwrap();
+        assert!(card.tree.display_list().commands().iter().any(
+            |c| matches!(c, DrawCommand::Quad { rect, color, .. } if *rect == bounds && *color == own)
+        ));
+    }
 
     #[test]
     fn leading_numbers_drop_thousands_separators_and_stop_at_whitespace() {
