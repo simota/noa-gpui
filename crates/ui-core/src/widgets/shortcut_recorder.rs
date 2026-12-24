@@ -6,7 +6,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::text_field::paint_field_box;
-use super::tone::without_gloss_on_dark;
+use super::tone::{hide_surfaces_behind, without_gloss_on_dark};
 use crate::event::{Event, Key, PointerButton};
 use crate::shortcut::Shortcut;
 use crate::theme::{Corner, Paint, Role};
@@ -172,6 +172,11 @@ impl Widget for ShortcutRecorder {
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let height = cx.size().height;
+        if cx.styling().background_color.is_none() {
+            let radius = cx.corner(Corner::Control, 6.0, height);
+            let radius = cx.styling().border_radius.unwrap_or(radius);
+            hide_surfaces_behind(cx, cx.bounds(), radius);
+        }
         without_gloss_on_dark(cx, |cx| paint_field_box(cx, Corner::Control, 6.0));
         let wash = cx.theme().accent_wash(0.12);
         if self.recording {
@@ -321,20 +326,23 @@ impl Widget for ShortcutRecorder {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tone::drawn::{PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
+    use super::super::tone::drawn::{CARD, PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
     use super::*;
 
     #[test]
     fn the_prompt_reads_as_it_is_drawn() {
         let mut failures = Vec::new();
-        let mut page = Stage::on(PAGE, ShortcutRecorder::new(None));
-        for prompt in [EMPTY, PROMPT] {
-            for theme in every_theme_in_its_own_and_a_light_accent() {
-                page.tree.set_theme(theme);
-                page.prepare();
-                failures.extend(page.hard_to_read_among(&[prompt]));
+        for grounds in [PAGE, CARD] {
+            let mut stage = Stage::on(grounds, ShortcutRecorder::new(None));
+            for prompt in [EMPTY, PROMPT] {
+                for theme in every_theme_in_its_own_and_a_light_accent() {
+                    stage.tree.set_theme(theme);
+                    stage.prepare();
+                    let unreadable = stage.hard_to_read_among(&[prompt]);
+                    failures.extend(unreadable.iter().map(|t| format!("{grounds:?} {t}")));
+                }
+                stage.click(prompt);
             }
-            page.click(prompt);
         }
         assert!(failures.is_empty(), "{failures:#?}");
     }

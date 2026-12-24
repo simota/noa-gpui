@@ -1,4 +1,4 @@
-use noa_gpui_scene::{Color, DrawCommand, Shape};
+use noa_gpui_scene::{Border, Color, DrawCommand, Rect, Shape};
 
 use crate::theme::{AccentWash, Appearance, Grounds, Role, Theme, mix, on_fill};
 use crate::widget::PaintCx;
@@ -153,6 +153,14 @@ impl AccentWash {
             fill: cx.color(self.fill),
             ink: cx.color(self.ink),
         }
+    }
+}
+
+pub(crate) fn hide_surfaces_behind(cx: &mut PaintCx, rect: Rect, radius: f32) {
+    let theme = cx.theme();
+    if theme.appearance == Appearance::Dark && theme.surface.a < 1.0 {
+        let page = cx.color(Role::Background);
+        cx.rounded_rect(rect, radius, page, Border::default());
     }
 }
 

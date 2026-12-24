@@ -5,7 +5,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::badge::{centered, cross};
 use super::focus_ring;
-use super::tone::Tone;
+use super::tone::{Tone, hide_surfaces_behind};
 use crate::event::{Event, Key, PointerButton};
 use crate::theme::{Corner, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -244,6 +244,7 @@ impl Widget for NotificationBanner {
             width: 1.0,
             color: tone.with_alpha(tone.a * 0.4),
         };
+        hide_surfaces_behind(cx, bounds, radius);
         cx.rounded_rect(bounds, radius, surface, Border::default());
         cx.rounded_rect(bounds, radius, self.tone.wash(cx, 0.12), border);
 
@@ -385,5 +386,35 @@ impl Widget for NotificationBanner {
         self.title_text.release(text);
         self.action_text.release(text);
         self.icon_text.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tone::drawn::{
+        CARD, PAGE, Stage, TONES, every_theme_in_its_own_and_a_light_accent,
+    };
+    use super::NotificationBanner;
+
+    #[test]
+    fn a_banner_reads_on_the_page_and_in_a_card() {
+        let mut failures = Vec::new();
+        for (grounds, tone) in [PAGE, CARD].into_iter().flat_map(|g| TONES.map(|t| (g, t))) {
+            let banner = NotificationBanner::new("Disk full")
+                .tone(tone)
+                .action("Free space");
+            let mut stage = Stage::on(grounds, banner);
+            for theme in every_theme_in_its_own_and_a_light_accent() {
+                stage.tree.set_theme(theme);
+                stage.prepare();
+                let unreadable = stage.hard_to_read_among(&["Disk full", "Free space"]);
+                failures.extend(
+                    unreadable
+                        .iter()
+                        .map(|t| format!("{grounds:?} {tone:?} {t}")),
+                );
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }
