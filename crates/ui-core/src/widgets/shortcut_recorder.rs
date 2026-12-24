@@ -210,7 +210,11 @@ impl Widget for ShortcutRecorder {
             let rect = self.clear_rect(height);
             let muted = cx.color(Role::Muted);
             cx.rounded_rect(rect, CLEAR / 2.0, muted, Border::default());
-            let surface = cx.color(Role::Surface);
+            let surface = cx.color(if cx.theme().surfaces_add_up() {
+                Role::Background
+            } else {
+                Role::Surface
+            });
             let (c, r) = (Point::new(rect.x + CLEAR / 2.0, rect.y + CLEAR / 2.0), 3.0);
             cx.line(
                 Point::new(c.x - r, c.y - r),
