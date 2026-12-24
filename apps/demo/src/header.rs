@@ -1,7 +1,7 @@
 use noa_gpui_core::style::{
     AlignItems, FlexDirection, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
-use noa_gpui_core::widgets::{Container, Label, MenuItem};
+use noa_gpui_core::widgets::{Container, Label, MenuItem, Truncation};
 use noa_gpui_core::{
     Cursor, Event, EventCx, Key, MeasureCx, MeasureInput, PaintCx, Placement, PointerButton, Role,
     Style, StylePatch, UiTree, Widget, WidgetId, accesskit,
@@ -18,6 +18,7 @@ pub const HEADER_HEIGHT: f32 = 44.0;
 pub const HEADER_BUTTON: f32 = 32.0;
 pub const HEADER_PAD: f32 = 10.0;
 const HEADER_LEFT: f32 = 16.0;
+const HEADER_RIGHT: f32 = 16.0;
 const HEADER_GAP: f32 = 12.0;
 const COMPACT_HEADER_GAP: f32 = 8.0;
 const TOOLS_GAP: f32 = 8.0;
@@ -38,7 +39,7 @@ pub fn insert_bar_above_divider(tree: &mut UiTree, root: WidgetId, left: f32) ->
             },
             padding: LayoutRect {
                 left: length(left),
-                right: length(16.0),
+                right: length(HEADER_RIGHT),
                 top: length(0.0),
                 bottom: length(0.0),
             },
@@ -113,7 +114,7 @@ impl Header {
             }),
         );
         tree.insert(Some(bar), status_spacer());
-        let status = tree.insert(Some(bar), renderer_status());
+        let status = tree.insert(Some(bar), renderer_status().truncation(Truncation::Tail));
         Self {
             bar,
             tools,
@@ -483,7 +484,15 @@ mod tests {
 
     fn laid_out(current: DemoScene, width: f32, compact: bool) -> (UiTree, Header, TextStore) {
         let mut tree = UiTree::new();
-        let root = tree.insert(None, Container::column());
+        let as_wide_as_the_window = Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: percent(1.0),
+                height: percent(1.0),
+            },
+            ..Default::default()
+        };
+        let root = tree.insert(None, Container::new(as_wide_as_the_window));
         let header = Header::insert(&mut tree, root, current);
         header.set_compact(&mut tree, compact);
         let mut text = TextStore::new(FontOptions {
@@ -561,9 +570,48 @@ mod tests {
     }
 
     #[test]
+    fn a_long_renderer_name_ends_in_an_ellipsis_inside_the_bar() {
+        let name = "WebGL2 (ANGLE Metal Renderer: Apple M3 Max) · 5 widgets";
+        for width in [600.0, 680.0, 760.0] {
+            for demo in DemoScene::ALL {
+                let (mut tree, header, mut text) = laid_out(demo, width, false);
+                let [brand, tabs, ..] = *tree.children(header.bar) else {
+                    panic!("brand and demo buttons");
+                };
+                let mut unshrunk = vec![brand, tabs];
+                unshrunk.extend(tree.children(tabs));
+                let places = |tree: &UiTree| -> Vec<Rect> {
+                    (unshrunk.iter())
+                        .map(|&id| tree.window_rect(id).unwrap())
+                        .collect()
+                };
+                let without_a_status = places(&tree);
+                tree.update::<Label, _>(header.status, |l, cx| l.set_text(cx, name));
+                tree.prepare(Size::new(width, 640.0), &mut text);
+                assert_eq!(places(&tree), without_a_status, "{demo:?} at {width}");
+
+                let status = tree.window_rect(header.status).unwrap();
+                let buttons = tree.window_rect(tabs).unwrap();
+                assert!(
+                    buttons.right() + HEADER_GAP <= status.x
+                        && status.right() <= width - HEADER_RIGHT,
+                    "{demo:?} at {width}: {buttons:?} {status:?}"
+                );
+                let shown = tree.get::<Label>(header.status).unwrap().shown_text();
+                let start = shown.strip_suffix('…').expect(shown);
+                assert!(
+                    start.starts_with("WebGL2") && name.starts_with(start),
+                    "{demo:?} at {width}: {shown}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_compact_header_has_room_for_two_tools_at_320_points() {
         for demo in DemoScene::ALL {
             let (mut tree, header, mut text) = laid_out(demo, 320.0, true);
+            tree.set_hidden(header.status, true);
             for width in [HEADER_BUTTON, HEADER_BUTTON + 4.0] {
                 let tool = Container::row().width(width).height(HEADER_BUTTON);
                 tree.insert(Some(header.tools), tool);

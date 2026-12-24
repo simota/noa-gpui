@@ -179,7 +179,10 @@ impl RunIds {
         let renderer = insert_result_row(tree, measured, "Renderer");
         tree.insert(
             Some(measured),
-            note("The display's refresh rate limits frames per second."),
+            note(
+                "The display's refresh rate limits frames per second. \
+                 p95 is the CPU time 95% of frames stay under.",
+            ),
         );
         let unmeasured = tree.insert(
             Some(result),
@@ -800,6 +803,12 @@ mod tests {
         assert_eq!(label(&demo, cpu_p95), "1.00 ms");
         assert_eq!(label(&demo, frames), "300");
         assert_eq!(label(&demo, renderer), "Metal");
+        let explanation = *demo.tree.children(measured).last().unwrap();
+        assert_eq!(
+            label(&demo, explanation),
+            "The display's refresh rate limits frames per second. \
+             p95 is the CPU time 95% of frames stay under."
+        );
     }
 
     #[test]
