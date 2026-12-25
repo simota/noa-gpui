@@ -309,8 +309,11 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(appearance, "Appearance");
 
-    let accent =
-        kit.card("`Theme::default()\n.with_accent(Color::hex(0x2f9e5b))` This accent is Green.");
+    let accent = kit.card(
+        "`Theme::default()\n\
+         .with_accent(Color::hex(0x2f9e5b))` This accent is Green. Purple is #8E5BD8, Pink \
+         #D6455D and Orange #E8812D. Blue is the default.",
+    );
     let row = kit
         .tree
         .insert(Some(accent), Container::new(row_style(8.0)));
@@ -1357,9 +1360,10 @@ impl Widget for ShadowSamples {
 
 fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.scrolling_card(
-        "`BoxShadow { color, offset: Point::new(0.0, 4.0), blur: 12.0, spread: 0.0 }` That is \
-         the second card. The first has offset 1 and blur 2, the third 12, 32 and spread -4, \
-         the last only spread 3.",
+        "`BoxShadow { color: Color::rgba(0.0, 0.0, 0.0, 0.25),\n\
+         offset: Point::new(0.0, 4.0), blur: 12.0, spread: 0.0 }` That is the second card. The \
+         first has offset 1 and blur 2, the third 12, 32, spread -4 and alpha 0.3, the last \
+         only spread 3 and alpha 0.2.",
         460.0,
     );
     kit.tree.insert(Some(card), ShadowSamples);

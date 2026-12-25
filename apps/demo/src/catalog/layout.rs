@@ -367,7 +367,8 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
 fn stacks(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`StackView::horizontal(8.0)\n\
-         .alignment(StackAlignment::Center)` The rows are Leading, Center and Trailing.",
+         .alignment(StackAlignment::Center)\n\
+         .edge_insets(4.0)` The rows are Leading, Center and Trailing.",
     );
     for alignment in [
         StackAlignment::Leading,
@@ -389,7 +390,8 @@ fn stacks(kit: &mut Kit) -> Box<dyn Demo> {
     }
     let card = kit.card(
         "`StackView::horizontal(6.0)\n\
-         .distribution(StackDistribution::FillEqually)` The rows are FillEqually, \
+         .distribution(StackDistribution::FillEqually)\n\
+         .fill_parent(true)` The rows are FillEqually, \
          EqualSpacing and EqualCentering.",
     );
     for distribution in [
@@ -477,8 +479,8 @@ impl Demo for HideDemo {
 
 fn grids(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`GridView::new([GridTrack::Auto, GridTrack::Flexible(1.0)])` It lays out a settings \
-         form.",
+        "`GridView::new([GridTrack::Auto, GridTrack::Flexible(1.0)]).column_spacing(12.0)\n\
+         .row_spacing(10.0).fill_width(true)` It lays out a settings form.",
         460.0,
     );
     let grid = kit.tree.insert(
@@ -531,7 +533,7 @@ fn grids(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`GroupBox::new(\"Network\")` · `Separator::horizontal()`");
+    let card = kit.card("`GroupBox::new(\"Network\").fill_width()` · `Separator::horizontal()`");
     let group = kit
         .tree
         .insert(Some(card), GroupBox::new("Network").fill_width());
@@ -541,7 +543,7 @@ fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
         Some(group),
         Label::new("Ethernet: Not connected").color(Role::Muted),
     );
-    let card = kit.card("`GroupBox::card(\"Storage\")` · `GroupBoxStyle::Card`");
+    let card = kit.card("`GroupBox::card(\"Storage\").fill_width()` · `GroupBoxStyle::Card`");
     let inner = kit
         .tree
         .insert(Some(card), GroupBox::card("Storage").fill_width());
@@ -652,7 +654,11 @@ fn splits(kit: &mut Kit) -> Box<dyn Demo> {
     pane(kit, split, "Content", Role::Surface);
     pane(kit, split, "Inspector", Role::SurfaceAlt);
     let label = result_label(kit.tree, card, "Last event", "—");
-    let card = kit.card("`SplitView::vertical()`");
+    let card = kit.card(
+        "`SplitView::vertical()\n\
+         .pane(SplitPane::fixed(70.0).min(40.0))\n\
+         .pane(SplitPane::flexible().min(40.0))`",
+    );
     let frame = framed(kit, card, None, 180.0);
     let vertical = kit.tree.insert(
         Some(frame),
@@ -975,7 +981,8 @@ impl Demo for ResizableDemo {
 
 fn visual_effects(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.scrolling_card(
-        "`VisualEffectView::new(style, Material::Sidebar)` Also Popover, Hud and Titlebar.",
+        "`VisualEffectView::new(style, Material::Sidebar).radius(10.0)` Also Popover, Hud and \
+         Titlebar.",
         560.0,
     );
     // A busy background so the blur shows: the banner with stripes over it. The

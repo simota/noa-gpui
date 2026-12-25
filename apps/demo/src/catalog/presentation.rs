@@ -230,8 +230,9 @@ impl Demo for AlertDemo {
 fn alert(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`Alert::new(\"Software Update\")\n\
-         .button(\"Install\").open(tree)` · `message.downcast_ref::<AlertResponse>()` The \
-         alert fades in at the center.",
+         .button(\"Install\").button(\"Later\")\n\
+         .open(tree)` · `message.downcast_ref::<AlertResponse>()` The \
+         alert fades in at the center. The other one is Critical and has a suppression box.",
     );
     let buttons = row(kit, card);
     let informational = kit
@@ -240,7 +241,10 @@ fn alert(kit: &mut Kit) -> Box<dyn Demo> {
     let critical = kit.tree.insert(Some(buttons), Button::new("Critical…"));
     let result = note(kit, card, "Answered: —");
     let card = kit.card(
-        "`Alert::new(question).button(\"Save\")\n\
+        "`Alert::new(question)\n\
+         .style(AlertStyle::Warning)\n\
+         .button(\"Save\").button(\"Cancel\")\n\
+         .button(\"Don’t Save\")\n\
          .open_as_sheet(tree, top)` The alert slides down.",
     );
     let as_sheet = kit.tree.insert(Some(card), Button::new("Close Document…"));

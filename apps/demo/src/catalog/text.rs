@@ -414,7 +414,7 @@ fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
              work as in the text field.\n\nLine 8\nLine 9\nLine 10\nLine 11\nLine 12",
         )
     });
-    let read_only = kit.card("`TextView::new(80.0).read_only(true)`");
+    let read_only = kit.card("`TextView::new(80.0).width(240.0)\n.read_only(true)`");
     let view = kit.tree.insert(
         Some(read_only),
         TextView::new(80.0).width(240.0).read_only(true),
@@ -705,7 +705,9 @@ impl Widget for CodeLine {
 
 fn rich_text(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
-        "`store.create_rich(text, &spans, style, None)` The store is the window's TextStore.",
+        "`store.create_rich(\n\
+         text, &spans, style, Some(width))` The store is the window's TextStore. The text \
+         wraps at the width.",
     );
     kit.tree.insert(Some(card), CodeLine { shaped: None });
     Box::new(())

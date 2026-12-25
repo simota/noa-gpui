@@ -1529,6 +1529,7 @@ const PLUMBING: &[&str] = &[
     "None",
     "Vec",
     "String",
+    "usize",
 ];
 
 /// What the command palette also finds a section by: its group, other names for what
@@ -6343,6 +6344,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn code_of(tree: &UiTree, card: WidgetId) -> String {
+        let shown = below(tree, card).into_iter();
+        shown
+            .filter(|&id| tree.get::<Label>(id).is_some())
+            .find_map(|id| tree.accessible_label(id).map(str::to_owned))
+            .expect("the card shows code")
+    }
+
+    #[test]
+    fn the_code_of_a_level_says_whether_it_can_be_dragged() {
+        use noa_gpui_core::{access_id, accesskit, widgets::LevelIndicator};
+        let (catalog, _, _) = catalog_at(1280.0);
+        let nodes = catalog.tree.accessibility_update(1.0).nodes;
+        let can_be_dragged = |id: WidgetId| {
+            let node = nodes.iter().find(|(n, _)| *n == access_id(id));
+            node.expect("a level has a node").1.role() == accesskit::Role::Slider
+        };
+        let mut seen = Vec::new();
+        for card in cards_of(&catalog, "Level indicator") {
+            let levels: Vec<bool> = (below(&catalog.tree, card).into_iter())
+                .filter(|&id| catalog.tree.get::<LevelIndicator>(id).is_some())
+                .map(can_be_dragged)
+                .collect();
+            let code = code_of(&catalog.tree, card);
+            let said: Vec<bool> = (code.split("LevelIndicator::new(").skip(1))
+                .map(|made| made.contains(".editable(true)"))
+                .collect();
+            assert_eq!(said, levels, "{code}");
+            seen.extend(levels);
+        }
+        assert_eq!(seen, [true, true, true, false]);
+    }
+
+    #[test]
+    fn the_code_of_new_folder_puts_it_where_the_button_does_with_nothing_selected() {
+        use noa_gpui_core::widgets::{OutlineItem, OutlineView};
+        let top_level = |tree: &UiTree, view: WidgetId| -> Vec<String> {
+            let view = tree.get::<OutlineView>(view).unwrap();
+            let items = view.items();
+            items.iter().map(|item| item.title().to_owned()).collect()
+        };
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.scroll_to(catalog.section_index("Outline view").unwrap());
+        settle(&mut catalog, &mut text, viewport);
+        let shown = first_in::<OutlineView>(&catalog, "Outline view");
+        let view = catalog.tree.get::<OutlineView>(shown).unwrap();
+        assert!(view.selected_items().is_empty());
+
+        let mut tree = UiTree::new();
+        let pasted = tree.insert(None, OutlineView::new(view.items()));
+        tree.update::<OutlineView, _>(pasted, |v, cx| {
+            let item = OutlineItem::new("untitled folder");
+            v.insert_item(cx, None, usize::MAX, item)
+        });
+        let code = code_of(&catalog.tree, cards_of(&catalog, "Outline view")[0]);
+        let call = "v.insert_item(cx, None, usize::MAX, item)";
+        assert!(code.contains(call), "{code}");
+
+        let new_folder = first_button_in(&catalog, "Outline view");
+        let button = catalog.tree.get::<Button>(new_folder).unwrap();
+        assert_eq!(button.label(), "New Folder");
+        click(&mut catalog, &mut text, new_folder, viewport);
+        let after = top_level(&catalog.tree, shown);
+        assert_eq!(after, ["noa-gpui", "untitled folder"]);
+        assert_eq!(top_level(&tree, pasted), after);
     }
 
     #[test]

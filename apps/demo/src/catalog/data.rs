@@ -834,7 +834,10 @@ impl Demo for TableDemo {
 fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "`TableView::new(columns, data).column_chooser(true).value_filters(true)` · \
-         `TableColumn::new(\"Size\", 120.0).sort(ColumnSort::Number)` · \
+         `TableColumn::new(\"Size\", \
+         120.0).sort(ColumnSort::Number).align(ColumnAlign::Trailing)` · \
+         `TableColumn::new(\"Name\", \
+         200.0).sort(ColumnSort::Text).hideable(false).filterable(false)` · \
          `tree.get::<TableView>(table).map(TableView::sort_keys)` · `tree.update::<TableView, \
          _>(table, |t, cx| t.set_filter_text(cx, query))` Shift+click a header to sort by it \
          too. Right-click it to choose columns. Its funnel filters by value.",
@@ -873,8 +876,10 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
 
     let stacks = kit.wide_card(
         "`TableView::new(columns, \
-         data).group_row_cells(true).group_member_indent(14.0).highlights_hovered_row(true)` \
-         · `TableColumn::new(\"Status\", 90.0).font_family(\"monospace\").flex(0.5)` · \
+         data).group_row_cells(true).group_member_indent(14.0).highlights_hovered_row(true)\
+         .alternating(false).header_uppercase(true).header_font_family(\"monospace\")\
+         .header_background(Role::SurfaceAlt).selection_mode(SelectionMode::Single)` · \
+         `TableColumn::new(\"Status\", 90.0).font_family(\"monospace\").flex(0.5)` · \
          `CellLook::OutlinedBadge(Tone::Success)` · `CellLook::Buttons`",
         720.0,
     );
@@ -908,7 +913,9 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let list_card = kit.wide_card(
         "`TableView::new(columns, \
          data).bordered(false).background(Role::Surface).row_separators(true)\n\
-         .content_inset(16.0).group_member_indent_column(1)` · \
+         .content_inset(16.0).group_member_indent(36.0).group_member_indent_column(1)\
+         .alternating(false).floats_group_rows(false).row_height(38.0)\
+         .selection_mode(SelectionMode::Single)` · \
          `TableColumn::new(\"Container\", 200.0).flex(1.0).detail_font_family(\"monospace\")` \
          · `TableData::cell_detail(&data, row, column)` · \
          `CellLook::StrongOutlinedBadge(Tone::Success)` · \
@@ -1240,12 +1247,15 @@ fn project_tree() -> Vec<OutlineItem> {
 
 fn outline(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`OutlineView::new(items).reorderable(true)` · \
+        "`OutlineView::new(items).alternating(true).reorderable(true).renamable(true)` · \
          `OutlineItem::new(\"apps\").child(OutlineItem::new(\"demo\"))` · \
          `tree.update::<OutlineView, _>(view, |v, cx| v.set_filter_text(cx, query))` · \
-         `tree.update::<OutlineView, _>(view, |v, cx| v.insert_item(cx, parent, 0, item))` · \
+         `tree.update::<OutlineView, _>(view, |v, cx| v.insert_item(cx, None, usize::MAX, \
+         item))` · \
          `tree.update::<OutlineView, _>(view, |v, cx| v.remove_items(cx, &selected))` · \
-         `message.downcast_ref::<ItemsMoved>()`",
+         `message.downcast_ref::<ItemsMoved>()` With nothing selected, New Folder goes to the \
+         end of the top level, as here. Otherwise it goes to the end of the selected item's \
+         children, or right after an item that has none.",
         420.0,
     );
     let tools = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
@@ -1514,7 +1524,8 @@ impl Demo for RuleDemo {
 fn rules(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "`RuleEditor::new(fields, 684.0)` · `RuleField::text(\"Name\")` · \
-         `RuleField::number(\"Size\")` The number is the editor's width.",
+         `RuleField::number(\"Size\")` Kind is a text field too. The number is the \
+         editor's width.",
         720.0,
     );
     let scroll = kit.scrolling_box(card);
@@ -1840,7 +1851,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "`TableView::new(columns, \
          rows).cell_selection(true).frozen_columns(1).reorderable_columns(true)` · \
-         `TableColumn::new(\"Jan\", 80.0).editable(true)` · \
+         `TableColumn::new(\"Jan\", 80.0).align(ColumnAlign::Trailing).editable(true)` · \
          `Chart::bar(months).series(series)` · `tree.get::<TableView>(grid).map(|t| \
          t.export_text(TableText::Csv))`",
         640.0,
@@ -1991,7 +2002,8 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let trend_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::bar(labels).format(|v| format!(\"${v:.1}M\"))`",
+        "`Chart::bar(labels).series(ChartSeries::new(\"Revenue\", values))\n\
+         .format(|v| format!(\"${v:.1}M\"))`",
         520.0,
     );
     let mut revenue = curve(12.0, 9.0, 2.0);
@@ -2011,7 +2023,8 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let money_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::bar(labels).stacked(true)` It shows parts of a whole. Click the legend to \
+        "`Chart::bar(labels).series(ChartSeries::new(\"Photos\", values))\n\
+         .stacked(true).format(|v| format!(\"{v:.0} GB\"))` It shows parts of a whole. Click the legend to \
          leave one out.",
         520.0,
     );
@@ -2039,8 +2052,11 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let storage_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::line(labels).range(0.0, 100.0).capacity(30)` · `tree.update::<Chart, \
-         _>(chart, |c, cx| c.push(cx, \"21s\", &values))`",
+        "`Chart::line(labels).series(ChartSeries::new(\"CPU\", values))\n\
+         .range(0.0, 100.0).capacity(30).format(|v| format!(\"{v:.0}%\"))` · \
+         `tree.update::<Chart, _>(chart, |c, cx| c.push(cx, \"21s\", &values))` · \
+         `Chart::line(labels).series(ChartSeries::new(\"Latency\", values))\n\
+         .sparkline().width(90.0).height(22.0)`",
         520.0,
     );
     let samples = 20;
@@ -2133,9 +2149,11 @@ impl Demo for InspectorDemo {
 fn inspector(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "`PropertyGrid::new(\n\
-         tree, parent, Some(90.0))` · `grid.add_number(\n\
-         tree, \"Corner\", 0.0, 64.0, 8.0)` · `grid.add_color(tree, \"Fill\", color)` · \
-         `grid.add_bool(tree, \"Shadow\", true)` · `grid.add_choice(tree, name, options, 0)`",
+         tree, parent, Some(90.0))` · `grid.add_number_with(tree, \"Corner\",\n\
+         NumberInput::new(0.0, 64.0, 8.0)\n\
+         .unit(\"px\"))` · `grid.add_color(tree, \"Fill\", color)` · \
+         `grid.add_bool(tree, \"Shadow\", true)` · `grid.add_choice(\n\
+         tree, \"Shape\", options, 0)` Width goes from 0 to 2000. add_number does without a unit.",
         300.0,
     );
     let mut properties = PropertyGrid::new(kit.tree, card, Some(90.0));
@@ -2176,7 +2194,9 @@ fn inspector(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
     let summary = DescriptionList::new().items(items).insert(kit.tree, card);
     let card = kit.wide_card(
-        "`DescriptionList::new().separators(true)\n.value_font_family(\"monospace\")`",
+        "`DescriptionList::new().separators(true)\n\
+         .value_font_family(\"monospace\")\n\
+         .value_font_size(12.0)`",
         260.0,
     );
     DescriptionList::new()

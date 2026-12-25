@@ -219,7 +219,7 @@ fn numbers(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(input, "Font size");
     echo.watch(kit, card, input);
 
-    let card = kit.card("Scrubbing: drag left or right");
+    let card = kit.card("Scrubbing: drag left or right. This field has no stepper.");
     let line = row(kit, card);
     kit.tree
         .insert(Some(line), Label::new("Opacity").color(Role::Muted));
@@ -386,7 +386,8 @@ fn forms(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn inline(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`InlineEditableLabel::new(\n\"Quarterly Report\")`");
+    let card = kit
+        .card("`InlineEditableLabel::new(\n\"Quarterly Report\")\n.font_size(17.0).weight(600)`");
     let title = kit.tree.insert(
         Some(card),
         InlineEditableLabel::new("Quarterly Report")

@@ -173,7 +173,10 @@ fn progress_controls(
 fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`ProgressBar::new(240.0)\n\
-         .value(40.0, 100.0)` · `ProgressBar::new(240.0).indeterminate()`",
+         .value(40.0, 100.0)` · `ProgressBar::new(240.0).indeterminate()` · \
+         `tree.update::<ProgressBar, _>(\n\
+         id, |b, cx| b.start_animation(cx))` The third bar is \
+         of the Small control size.",
     );
     let determinate = kit
         .tree
@@ -200,7 +203,10 @@ fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
 fn spinners(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`Spinner::new()\n\
-         .control_size(ControlSize::Small)` · `Spinner::new().determinate(40.0, 100.0)`",
+         .control_size(ControlSize::Small)` · `Spinner::new().determinate(40.0, 100.0)` · \
+         `tree.update::<Spinner, _>(\n\
+         id, |s, cx| s.start_animation(cx))` The first one is \
+         Regular.",
     );
     let row = kit.tree.insert(
         Some(card),
@@ -252,7 +258,8 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
         "`LevelIndicator::new(\n\
              LevelStyle::ContinuousCapacity,\n\
              0.0, 100.0, 60.0)\n\
-             .warning(70.0).critical(90.0)` Drag it to change the level.",
+             .warning(70.0).critical(90.0)\n\
+             .editable(true)` Drag it to change the level.",
     );
     watch(
         kit,
@@ -268,7 +275,8 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
         "`LevelIndicator::new(\n\
          LevelStyle::DiscreteCapacity,\n\
          0.0, 10.0, 7.0)\n\
-         .warning(3.0).critical(1.0)` Lower is worse.",
+         .warning(3.0).critical(1.0)\n\
+         .editable(true)` Lower is worse.",
     );
     watch(
         kit,
@@ -282,9 +290,10 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
     );
     let card = kit.card(
         "`LevelIndicator::new(\n\
-             LevelStyle::Rating, 0.0, 5.0, 3.0)` · `LevelIndicator::new(\n\
+             LevelStyle::Rating, 0.0, 5.0, 3.0)\n\
+             .editable(true)` · `LevelIndicator::new(\n\
              LevelStyle::Relevancy, 0.0, 1.0, 0.65)` The rating goes from 0 to 5 stars and \
-             can be edited.",
+             can be edited. The relevancy only shows.",
     );
     watch(
         kit,
@@ -327,7 +336,8 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
     let down = kit.card(
         "`Image::new(icon, Size::new(96.0, 96.0))\n\
              .natural_size(Size::new(32.0, 32.0))\n\
-             .scaling(ImageScaling::FitDown)` The first, Fit, enlarges a 32 × 32 icon, the \
+             .scaling(ImageScaling::FitDown)\n\
+             .frame(ImageFrame::Bezel)` The first, Fit, enlarges a 32 × 32 icon, the \
              second does not.",
     );
     let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
@@ -349,8 +359,8 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
     }
     let modes = kit.wide_card(
         "`Image::new(banner, Size::new(96.0, 72.0)).natural_size(Size::new(256.0, 64.0))\n\
-         .scaling(ImageScaling::Fit)` Also Stretch, Fill and None. A 256 × 64 picture stands \
-         in 96 × 72 boxes.",
+         .scaling(ImageScaling::Fit).frame(ImageFrame::Bezel)` Also Stretch, Fill and None. A \
+         256 × 64 picture stands in 96 × 72 boxes.",
         460.0,
     );
     let row = kit
@@ -378,8 +388,8 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
         );
     }
     let frames = kit.wide_card(
-        "`Image::new(icon, Size::new(96.0, 96.0)).frame(ImageFrame::Photo)` Also Bezel and \
-         Groove.",
+        "`Image::new(icon, Size::new(96.0, 96.0)).natural_size(Size::new(32.0, 32.0))\n\
+         .scaling(ImageScaling::Fill).frame(ImageFrame::Photo)` Also Bezel and Groove.",
         460.0,
     );
     let row = kit
@@ -484,7 +494,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`SvgIcon::new(icon, 24.0)\n\
          .multicolor(true).color(Role::Muted)` The SVG keeps its own colors. The second call \
-         sets its currentColor.",
+         sets its currentColor. The last one makes neither call.",
     );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     let emblem = noa_gpui_scene::VectorIcon::from_svg(EMBLEM).expect("the emblem is valid SVG");
@@ -500,7 +510,8 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
 
     let card = kit.card(
         "`SvgIcon::new(icon, 28.0)\n\
-         .color(Role::Accent)` · `Button::new(\"Favorite\").icon(icon)` The gear is disabled.",
+         .color(Role::Accent)` · `Button::new(\"Favorite\").icon(icon)` That is the \
+         star. The heart is #FF3B30, the bell Muted. The gear is disabled.",
     );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     kit.tree.insert(

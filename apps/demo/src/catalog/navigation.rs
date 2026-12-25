@@ -270,7 +270,8 @@ impl Demo for AnchorDemo {
 
 fn anchors(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`AnchorNav::new(scroll).heading(\"GUIDE\").anchor(\"Overview\", section)` · \
+        "`AnchorNav::new(scroll).heading(\"GUIDE\").scroll_margin(10.0)\n\
+         .anchor(\"Overview\", section)` · \
          `AnchorNav::sync(tree, nav)` · `AnchorNav::scroll_to(tree, nav, index)`",
         460.0,
     );
@@ -396,7 +397,7 @@ impl Demo for RailDemo {
 fn rail(kit: &mut Kit) -> Box<dyn Demo> {
     let icons = Icons::load();
     let card = kit.wide_card(
-        "`SplitPane::fixed(200.0).rail(OUTLINE_RAIL_WIDTH)` · \
+        "`SplitPane::fixed(200.0).min(150.0).rail(OUTLINE_RAIL_WIDTH)` · \
          `OutlineView::new(items).sidebar()`",
         560.0,
     );

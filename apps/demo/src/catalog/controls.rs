@@ -231,8 +231,13 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
         log.watch(id, name, styles_readout);
     }
 
-    let details =
-        kit.card("`Button::new(\"Containers\").detail(\"12\").detail_font_family(\"monospace\").selected(true)`");
+    let details = kit.card(
+        "`Button::new(\"Containers\")\n\
+         .style(ButtonStyle::Recessed)\n\
+         .detail(\"12\")\n\
+         .detail_font_family(\"monospace\")\n\
+         .selected(true)`",
+    );
     let r = row(kit, details);
     let mut selectable = Vec::new();
     let mut detail_buttons = Vec::new();
@@ -317,8 +322,9 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     log.watch(engine, "engine", pressable_readout);
 
     let icons = kit.card(
-        "`Button::new(\"Favorite\").icon(icon)` · `Button::icon_only(icon)\n\
-             .style(ButtonStyle::Circular)` · `Button::help()`",
+        "`Button::new(\"Favorite\").icon(icon)` · `Button::icon_only(icon)` · \
+         `Button::icon_only(icon)\n\
+         .style(ButtonStyle::Circular)` · `Button::help()`",
     );
     let r = row(kit, icons);
     let favorite = kit
@@ -525,7 +531,10 @@ impl Demo for DisclosureDemo {
 }
 
 fn disclosures(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Disclosure::triangle(label)` · `Disclosure::button()`");
+    let card = kit.card(
+        "`Disclosure::triangle(\"Advanced options\")\n\
+         .expanded(true)` · `Disclosure::button()`",
+    );
     let triangle = kit.tree.insert(
         Some(card),
         Disclosure::triangle("Advanced options").expanded(true),
@@ -608,7 +617,8 @@ fn segmented(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`SegmentedControl::new(\n\
          labels, SegmentMode::SelectOne)\n\
-         .style(SegmentStyle::Underline)` The other modes are SelectAny and Momentary.",
+         .style(SegmentStyle::Underline)` This is the last. The others are Bezel: \
+         SelectOne, SelectAny and Momentary.",
     );
     let list = column(kit, card, 10.0);
     let view = kit.tree.insert(

@@ -155,7 +155,10 @@ fn column(kit: &mut Kit, parent: WidgetId) -> WidgetId {
 
 fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
-    let card = kit.card("`Slider::new(0.0, 100.0, 40.0)\n.length(220.0)`");
+    let card = kit.card(
+        "`Slider::new(0.0, 100.0, 40.0)\n\
+         .length(220.0)` The second goes from 0 to 1, stands at 0.7 and is disabled.",
+    );
     let volume = kit
         .tree
         .insert(Some(card), Slider::new(0.0, 100.0, 40.0).length(220.0));
@@ -167,7 +170,11 @@ fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(off, "Opacity");
     kit.tree.set_enabled(off, false);
 
-    let card = kit.card("`Slider::new(0.0, 10.0, 3.0)\n.tick_marks(11).snap_to_ticks(true)`");
+    let card = kit.card(
+        "`Slider::new(0.0, 10.0, 3.0)\n\
+         .tick_marks(11).snap_to_ticks(true)` · `Slider::new(0.0, 1.0, 0.5)\n\
+         .tick_marks(5)` Free does not snap to its ticks.",
+    );
     let snapped = kit.tree.insert(
         Some(card),
         Slider::new(0.0, 10.0, 3.0)
@@ -187,7 +194,7 @@ fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.card(
         "`Slider::new(0.0, 100.0, 60.0)\n\
          .vertical(true)` · `Slider::new(0.0, 360.0, 90.0)\n\
-         .circular()`",
+         .circular()` The two with ticks have 5 and 9 and snap to them.",
     );
     let r = row(kit, card);
     let vertical = kit.tree.insert(
@@ -301,7 +308,10 @@ fn steppers(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn colors(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
-    let card = kit.card("`ColorWell::new(Color::hex(0x007aff))` Click it to open the picker.");
+    let card = kit.card(
+        "`ColorWell::new(Color::hex(0x007aff))` Click it to open the picker. Stroke starts as \
+         #FF9500. Shadow is #34C759 and disabled.",
+    );
     let r = row(kit, card);
     let fill = kit
         .tree
@@ -397,7 +407,8 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
 
     let card = kit.card(
         "`DatePicker::new(date)\n\
-             .format(DateFormat::for_locale(\"ja-JP\"))` Your locale, ja-JP, de-DE and en-US.",
+         .elements(DateElements::DateAndTime)\n\
+         .format(DateFormat::for_locale(\"ja-JP\"))` Your locale, ja-JP, de-DE and en-US.",
     );
     let own = noa_gpui_text::FontOptions::default().locale;
     let mut locales: Vec<(String, String)> = vec![(format!("System ({own})"), own.clone())];
