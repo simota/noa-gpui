@@ -522,7 +522,7 @@ fn hover_card(kit: &mut Kit) -> Box<dyn Demo> {
     let hover = kit.tree.insert(Some(row), HoverCard::new());
     kit.tree.insert(
         Some(hover),
-        Label::new("@ada").color(Role::Accent).weight(600),
+        Label::new("@ada").color(Role::Text).weight(600),
     );
     let content = kit.tree.insert(
         Some(hover),
