@@ -250,6 +250,28 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
         log.watch(id, name, details_readout);
     }
 
+    let dialog = kit.card(
+        "`.default_button(true)` · `.cancel_button(true)` · \
+         `.shortcut(Shortcut::command('d'))` Press Return, Escape or Cmd/Ctrl+D.",
+    );
+    let r = row(kit, dialog);
+    let dont_save = kit.tree.insert(
+        Some(r),
+        Button::new("Don't Save").shortcut(Shortcut::command('d')),
+    );
+    let cancel = kit
+        .tree
+        .insert(Some(r), Button::new("Cancel").cancel_button(true));
+    let save = kit
+        .tree
+        .insert(Some(r), Button::new("Save").default_button(true));
+    let disabled = kit.tree.insert(Some(dialog), Button::new("Disabled"));
+    kit.tree.set_enabled(disabled, false);
+    let dialog_readout = EventLog::readout(kit, dialog);
+    log.watch(dont_save, "Don't Save", dialog_readout);
+    log.watch(cancel, "Cancel", dialog_readout);
+    log.watch(save, "Save", dialog_readout);
+
     let pressable = kit.card(
         "`Pressable::new(style)` · `.label(…)` · `.tooltip(…)` Its children only show; the \
          whole box is the button.",
@@ -310,28 +332,6 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     log.watch(ring, "icon only", icons_readout);
     log.watch(gradient, "circular", icons_readout);
     log.watch(help, "help", icons_readout);
-
-    let dialog = kit.card(
-        "`.default_button(true)` · `.cancel_button(true)` · \
-         `.shortcut(Shortcut::command('d'))` Press Return, Escape or Cmd/Ctrl+D.",
-    );
-    let r = row(kit, dialog);
-    let dont_save = kit.tree.insert(
-        Some(r),
-        Button::new("Don't Save").shortcut(Shortcut::command('d')),
-    );
-    let cancel = kit
-        .tree
-        .insert(Some(r), Button::new("Cancel").cancel_button(true));
-    let save = kit
-        .tree
-        .insert(Some(r), Button::new("Save").default_button(true));
-    let disabled = kit.tree.insert(Some(dialog), Button::new("Disabled"));
-    kit.tree.set_enabled(disabled, false);
-    let dialog_readout = EventLog::readout(kit, dialog);
-    log.watch(dont_save, "Don't Save", dialog_readout);
-    log.watch(cancel, "Cancel", dialog_readout);
-    log.watch(save, "Save", dialog_readout);
     Box::new(ButtonDemo { log, selectable })
 }
 

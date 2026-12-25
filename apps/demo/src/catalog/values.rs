@@ -316,9 +316,35 @@ fn colors(kit: &mut Kit) -> Box<dyn Demo> {
     Box::new(readouts)
 }
 
+const CALENDAR_AND_CLOCK_CARD: f32 = 410.0;
+const CLOCK_REACHES_INTO_THE_PADDING: f32 = 4.0;
+
 fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
     let initial = "2026-11-12 14:30";
+    let card = kit.wide_card(
+        "`Graphical` · `DateAndTime` Tab moves from the calendar to the clock.",
+        CALENDAR_AND_CLOCK_CARD,
+    );
+    let strip = kit.scrolling_box(card);
+    kit.widen_into_the_padding(strip, CLOCK_REACHES_INTO_THE_PADDING);
+    let clock = kit.tree.insert(
+        Some(strip),
+        DatePicker::new(TODAY)
+            .style(DatePickerStyle::Graphical)
+            .elements(DateElements::DateAndTime),
+    );
+    kit.tree.set_accessible_label(clock, "Appointment");
+    readouts.watch(kit, card, clock, "Value", initial);
+
+    let card = kit.card("`DatePickerStyle::Graphical`");
+    let calendar = kit.tree.insert(
+        Some(card),
+        DatePicker::new(TODAY).style(DatePickerStyle::Graphical),
+    );
+    kit.tree.set_accessible_label(calendar, "Date");
+    readouts.watch(kit, card, calendar, "Value", initial);
+
     let card = kit.card("`DatePickerStyle::TextField` · `DateElements::DateAndTime`");
     let list = column(kit, card);
     let both = kit.tree.insert(
@@ -376,28 +402,6 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
         .insert(Some(card), DatePicker::new(TODAY).calendar_popover(true));
     kit.tree.set_accessible_label(popover, "Start date");
     readouts.watch(kit, card, popover, "Value", initial);
-
-    let card = kit.card("`DatePickerStyle::Graphical`");
-    let calendar = kit.tree.insert(
-        Some(card),
-        DatePicker::new(TODAY).style(DatePickerStyle::Graphical),
-    );
-    kit.tree.set_accessible_label(calendar, "Date");
-    readouts.watch(kit, card, calendar, "Value", initial);
-
-    let card = kit.wide_card(
-        "`Graphical` · `DateAndTime` Tab moves from the calendar to the clock.",
-        420.0,
-    );
-    let strip = kit.scrolling_box(card);
-    let clock = kit.tree.insert(
-        Some(strip),
-        DatePicker::new(TODAY)
-            .style(DatePickerStyle::Graphical)
-            .elements(DateElements::DateAndTime),
-    );
-    kit.tree.set_accessible_label(clock, "Appointment");
-    readouts.watch(kit, card, clock, "Value", initial);
     Box::new(readouts)
 }
 

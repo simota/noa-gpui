@@ -870,6 +870,76 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_autosave_name(table, "catalog.files");
     let status = status_label(kit, card, "100000 rows · 0 selected");
 
+    let stacks = kit.wide_card(
+        "`CellLook::{Buttons, OutlinedBadge}` · `TableColumn::flex` · \
+         `TableColumn::font_family` · `.group_row_cells(true)` · `.group_member_indent(14)` \
+         · `.highlights_hovered_row(true)`",
+        720.0,
+    );
+    let containers = kit.tree.insert(
+        Some(stacks),
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 140.0).flex(1.0),
+                TableColumn::new("ID", 110.0).font_family("monospace"),
+                TableColumn::new("Ports", 120.0).font_family("monospace"),
+                TableColumn::new("Status", 90.0)
+                    .font_family("monospace")
+                    .flex(0.5),
+                TableColumn::new("", 170.0).align(ColumnAlign::Trailing),
+            ],
+            Containers::load(),
+        )
+        .group_row_cells(true)
+        .group_member_indent(14.0)
+        .highlights_hovered_row(true)
+        .alternating(false)
+        .header_uppercase(true)
+        .header_font_family("monospace")
+        .header_background(Role::SurfaceAlt)
+        .selection_mode(noa_gpui_core::widgets::SelectionMode::Single)
+        .height(TABLE_HEADER_ROWS),
+    );
+    kit.tree.set_accessible_label(containers, "Containers");
+    let containers_status = status_label(kit, stacks, "click a button in a row");
+
+    let list_card = kit.wide_card(
+        "`.bordered(false)` · `.background(..)` · `.row_separators(true)` · \
+         `.content_inset(16)` · `.group_member_indent_column(1)` · `TableData::{cell_detail, \
+         cell_note, cell_dot, group_row_buttons, row_separator}` · `CellButton::height` · \
+         `CellLook::StrongOutlinedBadge` · `TableColumn::detail_font_family` · \
+         `GroupRowClicked`",
+        720.0,
+    );
+    let collapsed = vec![false; CONTAINERS.len()];
+    let stack_list = kit.tree.insert(
+        Some(list_card),
+        TableView::new(
+            vec![
+                TableColumn::new("Status", 100.0).font_family("monospace"),
+                TableColumn::new("Container", 200.0)
+                    .flex(1.0)
+                    .detail_font_family("monospace"),
+                TableColumn::new("Ports", 140.0).font_family("monospace"),
+            ],
+            StackList::new(collapsed.clone()),
+        )
+        .content_inset(16.0)
+        .group_member_indent(36.0)
+        .group_member_indent_column(1)
+        .bordered(false)
+        // The card's color, so the table reads as a list on it.
+        .background(Role::Surface)
+        .row_separators(true)
+        .alternating(false)
+        .floats_group_rows(false)
+        .row_height(38.0)
+        .selection_mode(noa_gpui_core::widgets::SelectionMode::Single)
+        .height(noa_gpui_core::widgets::TABLE_HEADER + 6.0 * 38.0),
+    );
+    kit.tree.set_accessible_label(stack_list, "Stacks");
+    let stack_list_status = status_label(kit, list_card, "click a stack to fold it");
+
     let small = kit.card("`.reorderable(true)` · `.alternating(false)`");
     let tasks = vec![
         "Plan", "Design", "Build", "Test", "Review", "Ship", "Measure",
@@ -943,76 +1013,6 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(services, "Services");
     let services_status = status_label(kit, looks, "click a Restart button");
-
-    let stacks = kit.wide_card(
-        "`CellLook::{Buttons, OutlinedBadge}` · `TableColumn::flex` · \
-         `TableColumn::font_family` · `.group_row_cells(true)` · `.group_member_indent(14)` \
-         · `.highlights_hovered_row(true)`",
-        720.0,
-    );
-    let containers = kit.tree.insert(
-        Some(stacks),
-        TableView::new(
-            vec![
-                TableColumn::new("Name", 140.0).flex(1.0),
-                TableColumn::new("ID", 110.0).font_family("monospace"),
-                TableColumn::new("Ports", 120.0).font_family("monospace"),
-                TableColumn::new("Status", 90.0)
-                    .font_family("monospace")
-                    .flex(0.5),
-                TableColumn::new("", 170.0).align(ColumnAlign::Trailing),
-            ],
-            Containers::load(),
-        )
-        .group_row_cells(true)
-        .group_member_indent(14.0)
-        .highlights_hovered_row(true)
-        .alternating(false)
-        .header_uppercase(true)
-        .header_font_family("monospace")
-        .header_background(Role::SurfaceAlt)
-        .selection_mode(noa_gpui_core::widgets::SelectionMode::Single)
-        .height(TABLE_HEADER_ROWS),
-    );
-    kit.tree.set_accessible_label(containers, "Containers");
-    let containers_status = status_label(kit, stacks, "click a button in a row");
-
-    let list_card = kit.wide_card(
-        "`.bordered(false)` · `.background(..)` · `.row_separators(true)` · \
-         `.content_inset(16)` · `.group_member_indent_column(1)` · `TableData::{cell_detail, \
-         cell_note, cell_dot, group_row_buttons, row_separator}` · `CellButton::height` · \
-         `CellLook::StrongOutlinedBadge` · `TableColumn::detail_font_family` · \
-         `GroupRowClicked`",
-        720.0,
-    );
-    let collapsed = vec![false; CONTAINERS.len()];
-    let stack_list = kit.tree.insert(
-        Some(list_card),
-        TableView::new(
-            vec![
-                TableColumn::new("Status", 100.0).font_family("monospace"),
-                TableColumn::new("Container", 200.0)
-                    .flex(1.0)
-                    .detail_font_family("monospace"),
-                TableColumn::new("Ports", 140.0).font_family("monospace"),
-            ],
-            StackList::new(collapsed.clone()),
-        )
-        .content_inset(16.0)
-        .group_member_indent(36.0)
-        .group_member_indent_column(1)
-        .bordered(false)
-        // The card's color, so the table reads as a list on it.
-        .background(Role::Surface)
-        .row_separators(true)
-        .alternating(false)
-        .floats_group_rows(false)
-        .row_height(38.0)
-        .selection_mode(noa_gpui_core::widgets::SelectionMode::Single)
-        .height(noa_gpui_core::widgets::TABLE_HEADER + 6.0 * 38.0),
-    );
-    kit.tree.set_accessible_label(stack_list, "Stacks");
-    let stack_list_status = status_label(kit, list_card, "click a stack to fold it");
     Box::new(TableDemo {
         table,
         search,

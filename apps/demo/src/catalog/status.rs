@@ -304,6 +304,25 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
         Image::new(kit.assets.banner, Size::new(256.0, 64.0)),
     );
     fluid_width(kit.tree, 256.0, img);
+    let down = kit
+        .card("`.scaling(Fit | FitDown)` The first enlarges a 32 × 32 icon, the second does not.");
+    let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
+    for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
+        let column = kit.tree.insert(Some(row), Container::new(column_style()));
+        kit.tree.insert(
+            Some(column),
+            Image::new(kit.assets.icons[2], Size::new(96.0, 96.0))
+                .natural_size(Size::new(32.0, 32.0))
+                .scaling(scaling)
+                .frame(ImageFrame::Bezel),
+        );
+        kit.tree.insert(
+            Some(column),
+            Label::new(format!("{scaling:?}"))
+                .font_size(12.0)
+                .color(Role::Muted),
+        );
+    }
     let modes = kit.wide_card(
         "`.scaling(Stretch | Fit | Fill | None)` A 256 × 64 picture stands in 96 × 72 boxes.",
         460.0,
@@ -322,25 +341,6 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
             Some(column),
             Image::new(kit.assets.banner, Size::new(96.0, 72.0))
                 .natural_size(Size::new(256.0, 64.0))
-                .scaling(scaling)
-                .frame(ImageFrame::Bezel),
-        );
-        kit.tree.insert(
-            Some(column),
-            Label::new(format!("{scaling:?}"))
-                .font_size(12.0)
-                .color(Role::Muted),
-        );
-    }
-    let down = kit
-        .card("`.scaling(Fit | FitDown)` The first enlarges a 32 × 32 icon, the second does not.");
-    let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
-    for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
-        let column = kit.tree.insert(Some(row), Container::new(column_style()));
-        kit.tree.insert(
-            Some(column),
-            Image::new(kit.assets.icons[2], Size::new(96.0, 96.0))
-                .natural_size(Size::new(32.0, 32.0))
                 .scaling(scaling)
                 .frame(ImageFrame::Bezel),
         );
@@ -492,7 +492,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(search, "Search");
     let buttons_status = result_label(kit.tree, card, "Last event", "—");
 
-    let card = kit.wide_card("`ToolbarItem::button(..).image(vector_icon)`", 420.0);
+    let card = kit.card("`ToolbarItem::button(..).image(vector_icon)`");
     let toolbar = kit.tree.insert(
         Some(card),
         Toolbar::new(vec![

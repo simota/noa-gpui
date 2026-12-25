@@ -103,6 +103,17 @@ impl Kit<'_> {
             }),
         )
     }
+
+    pub fn widen_into_the_padding(&mut self, scrolling_box: WidgetId, by: f32) {
+        let scroll = self.tree.parent(scrolling_box);
+        let row = scroll.and_then(|scroll| self.tree.parent(scroll));
+        let mut wider = StylePatch::EMPTY;
+        wider.width = Some(Length::Auto);
+        wider.align_self = Some(AlignItems::STRETCH);
+        wider.margin[1] = Some(Length::Px(-by));
+        self.tree
+            .set_inline_style(row.expect("a scrolling box stands in a row"), wider);
+    }
 }
 
 /// A muted, wrapping line reporting an example's latest event or state (`label: value`).
@@ -172,11 +183,15 @@ impl CardColumns {
     }
 
     pub fn card_width(self, nominal: NominalWidth) -> f32 {
-        let spanned = Self::spanned(nominal);
+        let column = share_of(self.page_width, self.count);
+        let spanned = if nominal <= column {
+            1
+        } else {
+            Self::spanned(nominal)
+        };
         if spanned >= self.count {
             return self.page_width;
         }
-        let column = share_of(self.page_width, self.count);
         spanned as f32 * (column + CARD_GAP) - CARD_GAP
     }
 
@@ -1639,6 +1654,15 @@ mod tests {
                 assert_eq!(reached, [field, button, copy]);
             }
         }
+    }
+
+    #[test]
+    fn a_card_takes_one_column_where_the_column_holds_it() {
+        let page = |width| CardColumns::on_page(width, false);
+        assert_eq!(page(836.0).card_width(410.0), 410.0);
+        assert_eq!(page(836.0).card_width(411.0), 836.0);
+        assert_eq!(page(1016.0).card_width(410.0), 672.0);
+        assert_eq!(page(1016.0).card_width(CARD_WIDTH), 328.0);
     }
 
     #[test]

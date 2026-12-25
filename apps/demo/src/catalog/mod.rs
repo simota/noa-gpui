@@ -6210,6 +6210,78 @@ mod tests {
         }
     }
 
+    fn lines_of_cards(catalog: &Catalog, title: &str) -> Vec<Vec<noa_gpui_scene::Rect>> {
+        let mut lines: Vec<Vec<noa_gpui_scene::Rect>> = Vec::new();
+        for card in cards_of(catalog, title) {
+            let card = rect(catalog, card);
+            match lines.last_mut() {
+                Some(line) if line[0].y == card.y => line.push(card),
+                _ => lines.push(vec![card]),
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn only_the_last_line_of_cards_leaves_room() {
+        for width in [900.0, 1100.0, 1280.0, 1920.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let page = rect(&catalog, catalog.overview.page_part);
+            for spec in all_sections() {
+                let lines = lines_of_cards(&catalog, spec.title);
+                for pair in lines.windows(2) {
+                    let blank = page.right() - pair[0].last().unwrap().right();
+                    assert!(
+                        blank < 1.0,
+                        "{} at {width}: {blank} pt are blank before a card of {} pt",
+                        spec.title,
+                        pair[1][0].width
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_date_picker_shows_its_calendars_first() {
+        use noa_gpui_core::widgets::DatePicker;
+        for viewport in [Size::new(1280.0, 800.0), Size::new(1100.0, 760.0)] {
+            let (mut catalog, mut text, _) = catalog_at(viewport.width);
+            catalog.tree.set_reduce_motion(true);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            catalog.scroll_to(catalog.section_index("Date picker").unwrap());
+            settle(&mut catalog, &mut text, viewport);
+            let view = rect(&catalog, catalog.scroll);
+            let section = section_of(&catalog, "Date picker");
+            let pickers: Vec<_> = (below(&catalog.tree, section).into_iter())
+                .filter(|&id| catalog.tree.get::<DatePicker>(id).is_some())
+                .collect();
+            for name in ["Appointment", "Date"] {
+                let picker = (pickers.iter().copied())
+                    .find(|&id| catalog.tree.accessible_label(id) == Some(name))
+                    .expect(name);
+                let whole = rect(&catalog, picker);
+                assert!(whole.height > 200.0, "{name} is no graphical picker");
+                let mut seen = whole.intersect(&view).expect(name);
+                for around in catalog.tree.ancestors(picker) {
+                    if catalog.tree.get::<ScrollView>(around).is_some() {
+                        seen = seen.intersect(&rect(&catalog, around)).expect(name);
+                    }
+                }
+                let share = seen.width * seen.height / (whole.width * whole.height);
+                assert!(
+                    share >= 0.75,
+                    "{name} at {viewport:?}: {share} of {whole:?} in sight"
+                );
+                let card = (catalog.tree.ancestors(picker))
+                    .find(|id| catalog.cards.iter().any(|(card, _)| card == id))
+                    .unwrap();
+                let first = &lines_of_cards(&catalog, "Date picker")[0];
+                assert!(first.contains(&rect(&catalog, card)), "{name}: {first:?}");
+            }
+        }
+    }
+
     #[test]
     fn cards_of_a_line_end_together() {
         for width in [720.0, 1280.0, 1920.0] {
