@@ -197,14 +197,17 @@ fn row(kit: &mut Kit, parent: WidgetId) -> WidgetId {
 
 fn numbers(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`NumberInput::new(0, 100, 42)`");
+    let card = kit.card("`NumberInput::new(0.0, 100.0, 42.0)`");
     let input = kit
         .tree
         .insert(Some(card), NumberInput::new(0.0, 100.0, 42.0));
     kit.tree.set_accessible_label(input, "Quantity");
     echo.watch(kit, card, input);
 
-    let card = kit.card("`.step(0.5).decimals(1).unit(\"px\")`");
+    let card = kit.card(
+        "`NumberInput::new(0.0, 64.0, 12.0)\n\
+         .step(0.5).decimals(1).unit(\"px\")`",
+    );
     let input = kit.tree.insert(
         Some(card),
         NumberInput::new(0.0, 64.0, 12.0)
@@ -216,7 +219,7 @@ fn numbers(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(input, "Font size");
     echo.watch(kit, card, input);
 
-    let card = kit.card("Scrubbing: drag left or right");
+    let card = kit.card("Scrubbing: drag left or right. This field has no stepper.");
     let line = row(kit, card);
     kit.tree
         .insert(Some(line), Label::new("Opacity").color(Role::Muted));
@@ -234,7 +237,7 @@ fn numbers(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn shortcuts(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`ShortcutRecorder::new(Some(⇧⌘K))`");
+    let card = kit.card("`ShortcutRecorder::new(Some(\nShortcut::command('k').with_shift()))`");
     let recorder = kit.tree.insert(
         Some(card),
         ShortcutRecorder::new(Some(Shortcut::command('k').with_shift())),
@@ -324,7 +327,10 @@ impl Demo for FormDemo {
 }
 
 fn forms(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`FormField::new(\"Email\").required(true).help(\"…\")`");
+    let card = kit.card(
+        "`FormField::new(\"Email\").required(true)\n\
+         .help(\"We never share it.\")`",
+    );
     let email_form = kit.tree.insert(
         Some(card),
         FormField::new("Email")
@@ -346,7 +352,10 @@ fn forms(kit: &mut Kit) -> Box<dyn Demo> {
     let submit = kit.tree.insert(Some(card), Button::new("Sign Up"));
     let result = result_label(kit.tree, card, "Result", "—");
 
-    let card = kit.card("`.label_position(LabelPosition::Leading(80))`");
+    let card = kit.card(
+        "`FormField::new(\"Name\").label_position(\n\
+         LabelPosition::Leading(80.0))`",
+    );
     for (label, control) in [("Name", "Ada Lovelace"), ("Company", "")] {
         let form = kit.tree.insert(
             Some(card),
@@ -377,7 +386,8 @@ fn forms(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn inline(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`InlineEditableLabel::new(\"…\")`");
+    let card = kit
+        .card("`InlineEditableLabel::new(\n\"Quarterly Report\")\n.font_size(17.0).weight(600)`");
     let title = kit.tree.insert(
         Some(card),
         InlineEditableLabel::new("Quarterly Report")
@@ -387,7 +397,7 @@ fn inline(kit: &mut Kit) -> Box<dyn Demo> {
     );
     echo.watch(kit, card, title);
 
-    let card = kit.card("`OutlineView::new(…).renamable(true)`");
+    let card = kit.card("`OutlineView::new(items).renamable(true)`");
     let outline = kit.tree.insert(
         Some(card),
         OutlineView::new(vec![
@@ -404,7 +414,7 @@ fn inline(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(outline, "Projects");
     echo.watch(kit, card, outline);
 
-    let card = kit.card("`CollectionView::new(…).renamable(true)`");
+    let card = kit.card("`CollectionView::new(items)\n.renamable(true)`");
     let colors = [0x4f8ef7, 0xf7b84f, 0x5cc98a];
     let items = ["Ocean", "Sunset", "Forest"]
         .into_iter()
@@ -483,8 +493,8 @@ impl Demo for FindDemo {
 
 fn find(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.scrolling_card(
-        "`FindBar::new()` · `TextView` · `drive_find(tree, bar, view, message)` The call \
-         connects the bar to the text.",
+        "`FindBar::new()` · `TextView::new(120.0)` · `drive_find(tree, bar, view, message)` \
+         The call connects the bar to the text.",
         560.0,
     );
     let scope = kit.tree.insert(Some(card), FindScope);
@@ -514,14 +524,17 @@ const TODAY: DateTime = DateTime {
 
 fn ranges(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`Slider::range(0, 100, 20, 70)`");
+    let card = kit.card("`Slider::range(0.0, 100.0, 20.0, 70.0)`");
     let slider = kit.tree.insert(
         Some(card),
         Slider::range(0.0, 100.0, 20.0, 70.0).length(240.0),
     );
     kit.tree.set_accessible_label(slider, "Price range");
     echo.watch(kit, card, slider);
-    let card = kit.card("`Slider::range(…).tick_marks(11).snap_to_ticks(true)`");
+    let card = kit.card(
+        "`Slider::range(0.0, 10.0, 3.0, 6.0)\n\
+         .tick_marks(11).snap_to_ticks(true)`",
+    );
     let slider = kit.tree.insert(
         Some(card),
         Slider::range(0.0, 10.0, 3.0, 6.0)
@@ -532,7 +545,11 @@ fn ranges(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(slider, "Size range");
     echo.watch(kit, card, slider);
 
-    let card = kit.card("`DatePicker::new(…).style(Graphical).range_selection(true)`");
+    let card = kit.card(
+        "`DatePicker::new(date)\n\
+         .style(DatePickerStyle::Graphical)\n\
+         .range_selection(true)`",
+    );
     let picker = kit.tree.insert(
         Some(card),
         DatePicker::new(TODAY)
@@ -546,14 +563,17 @@ fn ranges(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn affixes(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`TextField::new(…).prefix(\"https://\")`");
+    let card = kit.card("`TextField::new(\"example.com\", 240.0)\n.prefix(\"https://\")`");
     let website = kit.tree.insert(
         Some(card),
         TextField::new("example.com", 240.0).prefix("https://"),
     );
     kit.tree.set_accessible_label(website, "Website");
     echo.watch(kit, card, website);
-    let card = kit.card("`.suffix(\"kg\")` · `.prefix(\"$\").suffix(\"USD\")`");
+    let card = kit.card(
+        "`TextField::new(\"0\", 120.0).suffix(\"kg\")` · `TextField::new(\"0.00\", 160.0)\n\
+         .prefix(\"$\").suffix(\"USD\")`",
+    );
     let weight = kit
         .tree
         .insert(Some(card), TextField::new("0", 120.0).suffix("kg"));
@@ -566,7 +586,7 @@ fn affixes(kit: &mut Kit) -> Box<dyn Demo> {
     let units_readout = result_label(kit.tree, card, "Last event", "—");
     echo.items.push((weight, units_readout));
     echo.items.push((price, units_readout));
-    let card = kit.card("`.suffix(\"@example.com\")`");
+    let card = kit.card("`TextField::new(\"username\", 240.0)\n.suffix(\"@example.com\")`");
     let email = kit.tree.insert(
         Some(card),
         TextField::new("username", 240.0).suffix("@example.com"),
@@ -604,7 +624,7 @@ const PEOPLE: [&str; 8] = [
 
 fn completions(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`TokenField::new(…).completions(FRUITS)`");
+    let card = kit.card("`TokenField::new(\"Fruit\", 260.0)\n.completions(FRUITS)`");
     let tokens = kit.tree.insert(
         Some(card),
         TokenField::new("Fruit", 260.0).completions(FRUITS),
@@ -613,7 +633,11 @@ fn completions(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(tokens, "Fruits");
     echo.watch(kit, card, tokens);
 
-    let card = kit.card("`.completion_source(|q| search(q)).multiple_completions(true)`");
+    let card = kit.card(
+        "`TokenField::new(\"To:\", 260.0)\n\
+         .completion_source(|q| search(q))\n\
+         .multiple_completions(true)`",
+    );
     let tokens = kit.tree.insert(
         Some(card),
         TokenField::new("To:", 260.0)
@@ -638,7 +662,10 @@ fn completions(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(tokens, "To");
     echo.watch(kit, card, tokens);
 
-    let card = kit.card("`ComboBox::new(FRUITS, …).completion_list(true).multiple(true)`");
+    let card = kit.card(
+        "`ComboBox::new(FRUITS, 260.0)\n\
+         .completion_list(true).multiple(true)`",
+    );
     let combo = kit.tree.insert(
         Some(card),
         ComboBox::new(FRUITS, 260.0)
@@ -683,7 +710,7 @@ impl Demo for FuriganaDemo {
 }
 
 fn furigana(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`TextField::new(\"…\", 200.0).capture_reading(true)`");
+    let card = kit.card("`TextField::new(placeholder, 200.0)\n.capture_reading(true)`");
     let form = kit.tree.insert(
         Some(card),
         FormField::new("氏名")

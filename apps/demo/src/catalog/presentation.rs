@@ -228,14 +228,25 @@ impl Demo for AlertDemo {
 }
 
 fn alert(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Alert::open` · `AlertResponse` The alert fades in at the center.");
+    let card = kit.card(
+        "`Alert::new(\"Software Update\")\n\
+         .button(\"Install\").button(\"Later\")\n\
+         .open(tree)` · `message.downcast_ref::<AlertResponse>()` The \
+         alert fades in at the center. The other one is Critical and has a suppression box.",
+    );
     let buttons = row(kit, card);
     let informational = kit
         .tree
         .insert(Some(buttons), Button::new("Informational…"));
     let critical = kit.tree.insert(Some(buttons), Button::new("Critical…"));
     let result = note(kit, card, "Answered: —");
-    let card = kit.card("`Alert::open_as_sheet` The alert slides down.");
+    let card = kit.card(
+        "`Alert::new(question)\n\
+         .style(AlertStyle::Warning)\n\
+         .button(\"Save\").button(\"Cancel\")\n\
+         .button(\"Don’t Save\")\n\
+         .open_as_sheet(tree, top)` The alert slides down.",
+    );
     let as_sheet = kit.tree.insert(Some(card), Button::new("Close Document…"));
     let sheet_result = note(kit, card, "Answered: —");
     Box::new(AlertDemo {
@@ -354,7 +365,7 @@ fn open_sheet(cx: &mut DemoCx) -> OpenSheet {
 }
 
 fn sheet(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Sheet::open` · `Sheet::close`");
+    let card = kit.card("`Sheet::new(360.0).open(tree, top)` · `Sheet::close(tree, sheet)`");
     let open_button = kit.tree.insert(Some(card), Button::new("New Document…"));
     let result = result_label(kit.tree, card, "Result", "—");
     Box::new(SheetDemo {
@@ -434,7 +445,10 @@ fn open_drawer(cx: &mut DemoCx, edge: Edge) -> (WidgetId, WidgetId) {
 }
 
 fn drawer(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Sheet::drawer(Edge::Left | Right | Bottom, extent).open(tree, top)`");
+    let card = kit.card(
+        "`Sheet::drawer(Edge::Left, 280.0)\n\
+         .open(tree, top)` Also from the Right, and 180 from the Bottom.",
+    );
     let row = row(kit, card);
     let buttons = [
         ("Left", Edge::Left),
@@ -499,7 +513,11 @@ impl Demo for PopoverDemo {
 }
 
 fn popover(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Popover::open(anchor, edge)` The edge is the preferred side.");
+    let card = kit.card(
+        "`Popover::new()\n\
+         .open(tree, anchor, Edge::Bottom)` The edge is the preferred side: Bottom, Top, \
+         Right or Left.",
+    );
     let buttons = row(kit, card);
     let edges = [
         ("Below", Edge::Bottom),
@@ -552,7 +570,7 @@ impl Demo for TooltipDemo {
 }
 
 fn tooltip(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Button::tooltip`");
+    let card = kit.card("`Button::new(\"Save\")\n.tooltip(\"Save the document (⌘S)\")`");
     let buttons_row = row(kit, card);
     let save = kit.tree.insert(
         Some(buttons_row),
@@ -708,7 +726,10 @@ fn hud(cx: &mut DemoCx, at: Point) -> WidgetId {
 }
 
 fn panel(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Panel::open` · `PanelStyle::Utility` · `PanelStyle::Hud`");
+    let card = kit.card(
+        "`Panel::new(\"Inspector\").open(tree, at)` · `Panel::new(\"Adjust\")\n\
+         .style(PanelStyle::Hud).open(tree, at)` The default PanelStyle is Utility.",
+    );
     let buttons = row(kit, card);
     let inspector_button = kit.tree.insert(Some(buttons), Button::new("Inspector"));
     let hud_button = kit.tree.insert(Some(buttons), Button::new("HUD"));
@@ -876,7 +897,10 @@ fn standard_panels(kit: &mut Kit) -> Box<dyn Demo> {
         kit.tree.set_enabled(save_button, false);
     }
 
-    let card = kit.card("`ColorPanel` · `FontPanel` The framework draws both.");
+    let card = kit.card(
+        "`ColorPanel::open(tree, color, at)` · `FontPanel::open(tree, text, font, at)` The \
+         framework draws both.",
+    );
     let buttons = row(kit, card);
     let colors_button = kit.tree.insert(Some(buttons), Button::new("Colors…"));
     let fonts_button = kit.tree.insert(Some(buttons), Button::new("Fonts…"));
@@ -1104,7 +1128,12 @@ impl Demo for InnerWindowsDemo {
 }
 
 fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("`Desktop` · `InnerWindow` · `WindowManager`", 720.0);
+    let card = kit.wide_card(
+        "`WindowManager::new(tree, parent, style)` · `manager.open(tree, \"Window 1\", \
+         Some(Rect::new(24.0, 20.0, 300.0, 230.0)))` The manager makes the Desktop and, for \
+         each call, an InnerWindow.",
+        720.0,
+    );
     let buttons = row(kit, card);
     let new_button = kit.tree.insert(Some(buttons), Button::new("New Window"));
     let sheet_button = kit

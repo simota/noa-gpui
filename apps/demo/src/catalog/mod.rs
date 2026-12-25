@@ -1529,14 +1529,15 @@ const PLUMBING: &[&str] = &[
     "None",
     "Vec",
     "String",
+    "usize",
 ];
 
 /// What the command palette also finds a section by: its group, other names for what
 /// it shows ([`SYNONYMS`]) and the API it shows, so "table" finds the data grid and
 /// "kbd" the keycaps. The type and event names in its lead and guide (`TableView`,
-/// `ValueChanged`) and the types its cards' captions call (`Slider::new(…)`), without
-/// plain words, which would match almost any query, the keys a guide's action is
-/// pressed with, or [`PLUMBING`].
+/// `ValueChanged`), the types its cards' captions call (`Slider::new(…)`) and the values
+/// they choose (`LevelStyle::ContinuousCapacity`), without plain words, which would match
+/// almost any query, the keys a guide's action is pressed with, or [`PLUMBING`].
 fn section_keywords(group: &str, spec: &SectionSpec, captions: &[String]) -> String {
     let title = spec.title;
     let mut text = spec.lead.to_owned();
@@ -1573,8 +1574,12 @@ fn section_keywords(group: &str, spec: &SectionSpec, captions: &[String]) -> Str
             // "AlertRequest: the OS's own alert" names the type `AlertRequest`.
             let word = word.trim_matches(':');
             // `Sheet::drawer` names the type `Sheet`.
-            if let Some((ty, _)) = word.split_once("::") {
+            if let Some((ty, name)) = word.split_once("::") {
                 add(ty);
+                let a_word_of_its_own = camel(name) && name.contains(char::is_lowercase);
+                if a_word_of_its_own && name.starts_with(char::is_uppercase) {
+                    add(name);
+                }
             } else if camel(word) && word.chars().next().is_some_and(char::is_uppercase) {
                 add(word);
             }
@@ -3604,6 +3609,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_palette_finds_a_section_by_the_values_its_code_chooses() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, section) in [
+            ("TextFieldAndStepper", "Date picker"),
+            ("DateAndTime", "Date picker"),
+            ("ContinuousCapacity", "Level indicator"),
+            ("DiscreteCapacity", "Level indicator"),
+            ("FitDown", "Image view"),
+            ("OutlinedBadge", "Table view"),
+            ("EaseInOut", "Animation"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(section), "{query}");
+        }
+        let menus = palette_finds(&mut catalog, &mut text, "menu");
+        assert!(!menus.iter().any(|t| t == "Overlay"), "{menus:?}");
+    }
+
     fn section_of(catalog: &Catalog, title: &str) -> WidgetId {
         let index = catalog.section_index(title).unwrap();
         let nav = catalog.tree.get::<AnchorNav>(catalog.nav).unwrap();
@@ -4505,7 +4529,11 @@ mod tests {
                     .iter()
                     .map(|&c| rect(c).bottom())
                     .fold(f32::MIN, f32::max);
-                let space = rect(parts[1]).y - example;
+                let divider = (below(&catalog.tree, card).into_iter())
+                    .find(|&id| catalog.tree.get::<Separator>(id).is_some())
+                    .unwrap();
+                assert!(divider == parts[1] || catalog.tree.parent(divider) == Some(parts[1]));
+                let space = rect(divider).y - example;
                 assert!(
                     space <= 20.0,
                     "{title}: {space} pt of empty card between an example and its caption"
@@ -6206,6 +6234,78 @@ mod tests {
         }
     }
 
+    fn lines_of_cards(catalog: &Catalog, title: &str) -> Vec<Vec<noa_gpui_scene::Rect>> {
+        let mut lines: Vec<Vec<noa_gpui_scene::Rect>> = Vec::new();
+        for card in cards_of(catalog, title) {
+            let card = rect(catalog, card);
+            match lines.last_mut() {
+                Some(line) if line[0].y == card.y => line.push(card),
+                _ => lines.push(vec![card]),
+            }
+        }
+        lines
+    }
+
+    #[test]
+    fn only_the_last_line_of_cards_leaves_room() {
+        for width in [900.0, 1100.0, 1280.0, 1920.0] {
+            let (catalog, _, _) = catalog_at(width);
+            let page = rect(&catalog, catalog.overview.page_part);
+            for spec in all_sections() {
+                let lines = lines_of_cards(&catalog, spec.title);
+                for pair in lines.windows(2) {
+                    let blank = page.right() - pair[0].last().unwrap().right();
+                    assert!(
+                        blank < 1.0,
+                        "{} at {width}: {blank} pt are blank before a card of {} pt",
+                        spec.title,
+                        pair[1][0].width
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_date_picker_shows_its_calendars_first() {
+        use noa_gpui_core::widgets::DatePicker;
+        for viewport in [Size::new(1280.0, 800.0), Size::new(1100.0, 760.0)] {
+            let (mut catalog, mut text, _) = catalog_at(viewport.width);
+            catalog.tree.set_reduce_motion(true);
+            Screen::prepare(&mut catalog, viewport, &mut text);
+            catalog.scroll_to(catalog.section_index("Date picker").unwrap());
+            settle(&mut catalog, &mut text, viewport);
+            let view = rect(&catalog, catalog.scroll);
+            let section = section_of(&catalog, "Date picker");
+            let pickers: Vec<_> = (below(&catalog.tree, section).into_iter())
+                .filter(|&id| catalog.tree.get::<DatePicker>(id).is_some())
+                .collect();
+            for name in ["Appointment", "Date"] {
+                let picker = (pickers.iter().copied())
+                    .find(|&id| catalog.tree.accessible_label(id) == Some(name))
+                    .expect(name);
+                let whole = rect(&catalog, picker);
+                assert!(whole.height > 200.0, "{name} is no graphical picker");
+                let mut seen = whole.intersect(&view).expect(name);
+                for around in catalog.tree.ancestors(picker) {
+                    if catalog.tree.get::<ScrollView>(around).is_some() {
+                        seen = seen.intersect(&rect(&catalog, around)).expect(name);
+                    }
+                }
+                let share = seen.width * seen.height / (whole.width * whole.height);
+                assert!(
+                    share >= 0.75,
+                    "{name} at {viewport:?}: {share} of {whole:?} in sight"
+                );
+                let card = (catalog.tree.ancestors(picker))
+                    .find(|id| catalog.cards.iter().any(|(card, _)| card == id))
+                    .unwrap();
+                let first = &lines_of_cards(&catalog, "Date picker")[0];
+                assert!(first.contains(&rect(&catalog, card)), "{name}: {first:?}");
+            }
+        }
+    }
+
     #[test]
     fn cards_of_a_line_end_together() {
         for width in [720.0, 1280.0, 1920.0] {
@@ -6244,6 +6344,147 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn code_of(tree: &UiTree, card: WidgetId) -> String {
+        let shown = below(tree, card).into_iter();
+        shown
+            .filter(|&id| tree.get::<Label>(id).is_some())
+            .find_map(|id| tree.accessible_label(id).map(str::to_owned))
+            .expect("the card shows code")
+    }
+
+    #[test]
+    fn the_code_of_a_level_says_whether_it_can_be_dragged() {
+        use noa_gpui_core::{access_id, accesskit, widgets::LevelIndicator};
+        let (catalog, _, _) = catalog_at(1280.0);
+        let nodes = catalog.tree.accessibility_update(1.0).nodes;
+        let can_be_dragged = |id: WidgetId| {
+            let node = nodes.iter().find(|(n, _)| *n == access_id(id));
+            node.expect("a level has a node").1.role() == accesskit::Role::Slider
+        };
+        let mut seen = Vec::new();
+        for card in cards_of(&catalog, "Level indicator") {
+            let levels: Vec<bool> = (below(&catalog.tree, card).into_iter())
+                .filter(|&id| catalog.tree.get::<LevelIndicator>(id).is_some())
+                .map(can_be_dragged)
+                .collect();
+            let code = code_of(&catalog.tree, card);
+            let said: Vec<bool> = (code.split("LevelIndicator::new(").skip(1))
+                .map(|made| made.contains(".editable(true)"))
+                .collect();
+            assert_eq!(said, levels, "{code}");
+            seen.extend(levels);
+        }
+        assert_eq!(seen, [true, true, true, false]);
+    }
+
+    fn names_made_by<'a>(code: &'a str, constructor: &str) -> Vec<&'a str> {
+        let made = code.split(constructor).skip(1);
+        made.filter_map(|rest| rest.strip_prefix("(\"")?.split('"').next())
+            .collect()
+    }
+
+    #[test]
+    fn the_code_of_a_chart_draws_every_series_its_legend_lists() {
+        use noa_gpui_core::{
+            Widget,
+            widgets::{Chart, ChartSeries},
+        };
+        let legend_of = |chart: &Chart| -> Vec<String> {
+            let entries = chart.accessibility_items();
+            let names = entries.iter().map(|entry| entry.label().unwrap());
+            names.map(str::to_owned).collect()
+        };
+        let (catalog, _, _) = catalog_at(1280.0);
+        let mut seen = Vec::new();
+        for card in cards_of(&catalog, "Charts") {
+            let code = code_of(&catalog.tree, card);
+            let pasted: Vec<Chart> = (code.lines())
+                .filter(|piece| piece.starts_with("Chart::"))
+                .map(|piece| {
+                    let names = names_made_by(piece, "ChartSeries::new").into_iter();
+                    let labels = vec!["Jan".to_owned()];
+                    let chart = if piece.starts_with("Chart::bar(") {
+                        Chart::bar(labels)
+                    } else {
+                        Chart::line(labels)
+                    };
+                    let chart = names.fold(chart, |chart, name| {
+                        chart.series(ChartSeries::new(name, vec![1.0]))
+                    });
+                    let chart = chart.stacked(piece.contains(".stacked(true)"));
+                    if piece.contains(".sparkline()") {
+                        chart.sparkline()
+                    } else {
+                        chart
+                    }
+                })
+                .collect();
+            let shown = below(&catalog.tree, card).into_iter();
+            let shown: Vec<&Chart> = shown.filter_map(|id| catalog.tree.get(id)).collect();
+            assert!(!pasted.is_empty() && pasted.len() <= shown.len(), "{code}");
+            for (pasted, shown) in pasted.iter().zip(shown) {
+                let legend = legend_of(shown);
+                assert_eq!(legend_of(pasted), legend, "{code}");
+                assert_eq!(pasted.kind(), shown.kind(), "{code}");
+                assert_eq!(pasted.is_stacked(), shown.is_stacked(), "{code}");
+                seen.push(legend.len());
+            }
+        }
+        assert_eq!(seen, [2, 2, 3, 2, 0]);
+    }
+
+    #[test]
+    fn the_code_of_a_sidebar_item_puts_it_under_the_heading_its_card_does() {
+        use noa_gpui_core::widgets::OutlineView;
+        let (catalog, _, _) = catalog_at(1280.0);
+        let code = code_of(&catalog.tree, cards_of(&catalog, "Sidebar")[0]);
+        let shown = first_in::<OutlineView>(&catalog, "Sidebar");
+        let sections = catalog.tree.get::<OutlineView>(shown).unwrap().items();
+        let titles = names_made_by(&code, "OutlineItem::new");
+        let [heading, item] = titles[..] else {
+            panic!("a heading and an item: {code}");
+        };
+        let nested = format!("OutlineItem::new(\"{heading}\").child(OutlineItem::new(\"{item}\")");
+        assert!(code.contains(&nested), "{code}");
+        let section = sections.iter().find(|section| section.title() == heading);
+        let items = section.expect("the card has the heading").child_items();
+        assert!(items.iter().any(|shown| shown.title() == item), "{code}");
+    }
+
+    #[test]
+    fn the_code_of_new_folder_puts_it_where_the_button_does_with_nothing_selected() {
+        use noa_gpui_core::widgets::{OutlineItem, OutlineView};
+        let top_level = |tree: &UiTree, view: WidgetId| -> Vec<String> {
+            let view = tree.get::<OutlineView>(view).unwrap();
+            let items = view.items();
+            items.iter().map(|item| item.title().to_owned()).collect()
+        };
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.scroll_to(catalog.section_index("Outline view").unwrap());
+        settle(&mut catalog, &mut text, viewport);
+        let shown = first_in::<OutlineView>(&catalog, "Outline view");
+        let view = catalog.tree.get::<OutlineView>(shown).unwrap();
+        assert!(view.selected_items().is_empty());
+
+        let mut tree = UiTree::new();
+        let pasted = tree.insert(None, OutlineView::new(view.items()));
+        tree.update::<OutlineView, _>(pasted, |v, cx| {
+            let item = OutlineItem::new("untitled folder");
+            v.insert_item(cx, None, usize::MAX, item)
+        });
+        let code = code_of(&catalog.tree, cards_of(&catalog, "Outline view")[0]);
+        let call = "v.insert_item(cx, None, usize::MAX, item)";
+        assert!(code.contains(call), "{code}");
+
+        let new_folder = first_button_in(&catalog, "Outline view");
+        let button = catalog.tree.get::<Button>(new_folder).unwrap();
+        assert_eq!(button.label(), "New Folder");
+        click(&mut catalog, &mut text, new_folder, viewport);
+        let after = top_level(&catalog.tree, shown);
+        assert_eq!(after, ["noa-gpui", "untitled folder"]);
+        assert_eq!(top_level(&tree, pasted), after);
     }
 
     #[test]
