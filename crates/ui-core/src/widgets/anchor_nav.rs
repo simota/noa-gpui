@@ -1,11 +1,12 @@
 use noa_gpui_layout::style::{Dimension, Size as LayoutSize, percent};
-use noa_gpui_layout::{MeasureInput, Style};
+use noa_gpui_layout::{AvailableSpace, MeasureInput, Style};
 use noa_gpui_scene::{Border, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
-use super::label::{CandidateSizes, Truncation, fit_measured_line};
+use super::label::{CandidateSizes, Label, Truncation, fit_measured_line};
 use super::{CachedText, ScrollView, focus_ring};
 use crate::event::{Event, Key, PointerButton};
+use crate::styling::StylePatch;
 use crate::theme::Role;
 use crate::tree::{UiTree, WidgetId};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
@@ -20,6 +21,8 @@ const ROW_PAD_Y: f32 = 6.0;
 const HEADING_TOP: f32 = 16.0;
 const HEADING_BOTTOM: f32 = 6.0;
 const ROW_GAP: f32 = 2.0;
+const TITLE_SIZE: f32 = 14.0;
+const WRAPPED_LINES: u32 = 2;
 
 #[derive(Debug)]
 struct Entry {
@@ -27,11 +30,13 @@ struct Entry {
     /// The section an anchor scrolls to; `None` for a heading.
     target: Option<WidgetId>,
     text: CachedText,
+    bold: CachedText,
     rect: Rect,
-    /// The title cut short with an ellipsis to fit its row, shaped.
+    /// The title cut short with an ellipsis to fit its row, or wrapped, shaped.
     short: CachedText,
-    /// The room and highlight `short` was cut for; `None` while the title fits whole.
+    /// The room and highlight the title was cut for; `None` while it fits whole.
     short_for: Option<(f32, bool)>,
+    short_bold: bool,
 }
 
 /// Links to the sections of a [`ScrollView`] that highlight the section being read (a
@@ -53,10 +58,13 @@ pub struct AnchorNav {
     pressed: Option<usize>,
     cursor: usize,
     width: f32,
+    wrap_titles: bool,
+    idle_above_first: bool,
 }
 
 impl AnchorNav {
-    /// The first anchor added is highlighted until the page scrolls.
+    /// The first anchor added is highlighted until the page scrolls (see
+    /// [`AnchorNav::idle_above_first`]).
     pub fn new(scroll: WidgetId) -> Self {
         Self {
             scroll,
@@ -71,7 +79,20 @@ impl AnchorNav {
             pressed: None,
             cursor: 0,
             width: 0.0,
+            wrap_titles: false,
+            idle_above_first: false,
         }
+    }
+
+    pub fn wrap_titles(mut self, wrap: bool) -> Self {
+        self.wrap_titles = wrap;
+        self
+    }
+
+    pub fn idle_above_first(mut self, idle: bool) -> Self {
+        self.idle_above_first = idle;
+        self.active = (!idle && !self.anchors.is_empty()).then_some(0);
+        self
     }
 
     pub fn heading(mut self, title: impl Into<String>) -> Self {
@@ -81,7 +102,7 @@ impl AnchorNav {
 
     /// `target` is a widget inside the scroll view.
     pub fn anchor(mut self, title: impl Into<String>, target: WidgetId) -> Self {
-        if self.anchors.is_empty() {
+        if self.anchors.is_empty() && !self.idle_above_first {
             self.active = Some(0);
         }
         self.anchors.push(self.entries.len());
@@ -100,9 +121,11 @@ impl AnchorNav {
             title,
             target,
             text: CachedText::default(),
+            bold: CachedText::default(),
             rect: Rect::default(),
             short: CachedText::default(),
             short_for: None,
+            short_bold: false,
         });
     }
 
@@ -143,7 +166,8 @@ impl AnchorNav {
 
     /// Does nothing unless the page scrolled since the last call, so it is cheap to call
     /// on every event. Highlights the last section whose top is above a line a third of
-    /// the way down the viewport. Returns whether the highlight changed.
+    /// the way down the viewport (above the first one, the first, or none with
+    /// [`AnchorNav::idle_above_first`]). Returns whether the highlight changed.
     pub fn sync(tree: &mut UiTree, nav: WidgetId) -> bool {
         let Some(this) = tree.get::<AnchorNav>(nav) else {
             return false;
@@ -167,11 +191,11 @@ impl AnchorNav {
         let active = tops
             .iter()
             .rposition(|top| top.is_some_and(|y| y <= probe))
-            .unwrap_or(0);
+            .or((!this.idle_above_first).then_some(0));
         let before = this.active;
         let after = tree.update::<AnchorNav, _>(nav, |n, cx| {
             n.synced = Some(offset);
-            n.set_active(cx, Some(active));
+            n.set_active(cx, active);
             n.active
         });
         let changed = after.is_some_and(|after| after != before);
@@ -242,7 +266,32 @@ impl AnchorNav {
     }
 
     fn text_style(active: bool) -> TextStyle {
-        TextStyle::new(14.0).weight(if active { 700 } else { 500 })
+        TextStyle::new(TITLE_SIZE).weight(if active { 700 } else { 500 })
+    }
+
+    fn title_height_limit() -> f32 {
+        Self::text_style(false).line_height * WRAPPED_LINES as f32
+    }
+
+    fn cut_wrapped(store: &mut TextStore, title: &str, active: bool, room: f32) -> String {
+        let mut label = Label::new(title)
+            .font_size(TITLE_SIZE)
+            .weight(Self::text_style(active).weight)
+            .max_lines(WRAPPED_LINES);
+        let input = MeasureInput {
+            known: LayoutSize::NONE,
+            available: LayoutSize {
+                width: AvailableSpace::Definite(room),
+                height: AvailableSpace::MaxContent,
+            },
+        };
+        let mut cx = MeasureCx {
+            text: store,
+            style: &StylePatch::EMPTY,
+        };
+        label.measure(&mut cx, input);
+        label.removed(store);
+        label.shown_text().to_owned()
     }
 
     fn heading_style() -> TextStyle {
@@ -255,6 +304,54 @@ impl AnchorNav {
             .position(|&e| y >= self.entries[e].rect.y && y < self.entries[e].rect.bottom())
     }
 
+    fn arrange(&mut self, store: &mut TextStore, width: Option<f32>) -> (Size, Vec<Rect>) {
+        let wraps = self.wrap_titles;
+        let wrap = width.filter(|_| wraps).map(|w| (w - 2.0 * PAD_X).max(0.0));
+        if let Some(e) = self.active.map(|i| self.anchors[i]).filter(|_| !wraps) {
+            let title = &self.entries[e].title;
+            self.active_text
+                .shape(store, title, Self::text_style(true), None);
+        }
+        let mut y = 0.0;
+        let mut width: f32 = 0.0;
+        let mut rows = Vec::with_capacity(self.entries.len());
+        for (i, entry) in self.entries.iter_mut().enumerate() {
+            let heading = entry.target.is_none();
+            let size = if heading {
+                (entry.text).shape(store, &entry.title, Self::heading_style(), None)
+            } else {
+                let regular = Self::text_style(false);
+                let mut size = entry.text.shape(store, &entry.title, regular, wrap);
+                if wraps {
+                    let bold = Self::text_style(true);
+                    let bold = entry.bold.shape(store, &entry.title, bold, wrap);
+                    size = Size::new(size.width.max(bold.width), size.height.max(bold.height));
+                    size.height = size.height.min(Self::title_height_limit());
+                }
+                size
+            };
+            width = width.max(size.width + 2.0 * PAD_X);
+            let (top, bottom) = if heading {
+                (if i == 0 { 4.0 } else { HEADING_TOP }, HEADING_BOTTOM)
+            } else {
+                (ROW_PAD_Y, ROW_PAD_Y)
+            };
+            if i > 0 && !heading {
+                y += ROW_GAP;
+            }
+            let height = top + size.height + bottom;
+            rows.push(Rect::new(0.0, y, 0.0, height));
+            y += height;
+        }
+        (Size::new(width, y), rows)
+    }
+
+    fn place(&mut self, rows: Vec<Rect>) {
+        for (entry, rect) in self.entries.iter_mut().zip(rows) {
+            entry.rect = rect;
+        }
+    }
+
     /// Entry `e`'s title as shaped to draw in `room`: whole if it fits, else cut short
     /// with an ellipsis (shortened again only when the room or the highlight changes).
     fn fitted(
@@ -265,6 +362,9 @@ impl AnchorNav {
         room: f32,
     ) -> Option<(noa_gpui_scene::TextLayoutId, Size)> {
         let heading = self.entries[e].target.is_none();
+        if self.wrap_titles && !heading {
+            return self.wrapped(cx.text_store(), e, active, room);
+        }
         let (style, whole) = match (heading, active) {
             (true, _) => (Self::heading_style(), &self.entries[e].text),
             (false, true) => (Self::text_style(true), &self.active_text),
@@ -298,6 +398,33 @@ impl AnchorNav {
             .map(|layout| (layout, entry.short.size()))
     }
 
+    fn wrapped(
+        &mut self,
+        store: &mut TextStore,
+        e: usize,
+        active: bool,
+        room: f32,
+    ) -> Option<(noa_gpui_scene::TextLayoutId, Size)> {
+        let style = Self::text_style(active);
+        let entry = &mut self.entries[e];
+        if entry.short_bold != active {
+            entry.short.release(store);
+            entry.short_for = None;
+            entry.short_bold = active;
+        }
+        let whole = if active { &entry.bold } else { &entry.text };
+        if whole.size().height <= Self::title_height_limit() + 0.5 {
+            entry.short_for = None;
+            (entry.short).shape(store, &entry.title, style, Some(room));
+        } else if entry.short_for != Some((room, active)) {
+            let shown = Self::cut_wrapped(store, &entry.title, active, room);
+            entry.short.shape(store, &shown, style, Some(room));
+            entry.short_for = Some((room, active));
+        }
+        let size = entry.short.size();
+        entry.short.layout().map(|layout| (layout, size))
+    }
+
     fn follow(&mut self, cx: &mut EventCx, index: usize) {
         self.cursor = index;
         cx.emit(AnchorSelected(index));
@@ -328,40 +455,14 @@ impl Widget for AnchorNav {
         true
     }
 
-    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
-        let active_entry = self.active.map(|i| self.anchors[i]);
-        if let Some(e) = active_entry {
-            self.active_text.shape(
-                cx.text,
-                &self.entries[e].title,
-                Self::text_style(true),
-                None,
-            );
+    fn measure(&mut self, cx: &mut MeasureCx, input: MeasureInput) -> Size {
+        let (size, rows) = self.arrange(cx.text, input.wrap_width());
+        let painted = self.width > 0.0;
+        let rows_depend_on_the_width_tried = self.wrap_titles;
+        if !(painted && rows_depend_on_the_width_tried) {
+            self.place(rows);
         }
-        let mut y = 0.0;
-        let mut width: f32 = 0.0;
-        for (i, entry) in self.entries.iter_mut().enumerate() {
-            let heading = entry.target.is_none();
-            let style = if heading {
-                Self::heading_style()
-            } else {
-                Self::text_style(false)
-            };
-            let size = entry.text.shape(cx.text, &entry.title, style, None);
-            width = width.max(size.width + 2.0 * PAD_X);
-            let (top, bottom) = if heading {
-                (if i == 0 { 4.0 } else { HEADING_TOP }, HEADING_BOTTOM)
-            } else {
-                (ROW_PAD_Y, ROW_PAD_Y)
-            };
-            if i > 0 && !heading {
-                y += ROW_GAP;
-            }
-            let height = top + size.height + bottom;
-            entry.rect = Rect::new(0.0, y, 0.0, height);
-            y += height;
-        }
-        Size::new(width, y)
+        size
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
@@ -371,11 +472,16 @@ impl Widget for AnchorNav {
         let ink = cx.color(Role::Text);
         let muted = cx.color(Role::Muted);
         let hover_fill = cx.color(Role::SurfaceAlt);
-        let active_fill = cx.theme().accent.with_alpha(0.14);
+        let wash = cx.theme().accent_wash(0.14);
+        let active_ink = cx.color(wash.ink);
         let active_entry = self.active.map(|i| self.anchors[i]);
         let cursor_entry = self.anchors.get(self.cursor).copied();
         let hovered = self.hovered.map(|i| self.anchors[i]);
         let room = (width - 2.0 * PAD_X).max(0.0);
+        if self.wrap_titles {
+            let (_, rows) = self.arrange(cx.text_store(), Some(width));
+            self.place(rows);
+        }
         for e in 0..self.entries.len() {
             let entry = &self.entries[e];
             let row = Rect::new(0.0, entry.rect.y, width, entry.rect.height);
@@ -390,7 +496,7 @@ impl Widget for AnchorNav {
             }
             let active = active_entry == Some(e);
             if active {
-                cx.rounded_rect(row, 6.0, active_fill, Border::default());
+                cx.rounded_rect(row, 6.0, wash.fill, Border::default());
                 cx.rounded_rect(
                     Rect::new(0.0, row.y + 6.0, 3.0, row.height - 12.0),
                     1.5,
@@ -403,7 +509,7 @@ impl Widget for AnchorNav {
             if let Some((layout, size)) = self.fitted(cx, e, active, room) {
                 let y = row.y + (row.height - size.height) / 2.0;
                 cx.push_clip(Rect::new(PAD_X, row.y, room, row.height));
-                let color = if active { accent } else { ink };
+                let color = if active { active_ink } else { ink };
                 cx.text(Rect::new(PAD_X, y, size.width, size.height), layout, color);
                 cx.pop_clip();
             }
@@ -453,8 +559,10 @@ impl Widget for AnchorNav {
                     self.follow(cx, pressed);
                 }
             }
-            Event::KeyDown { key, .. } if !self.anchors.is_empty() => match key {
-                Key::ArrowUp | Key::ArrowDown => {
+            Event::KeyDown { key, modifiers } if !self.anchors.is_empty() => match key {
+                Key::ArrowUp | Key::ArrowDown
+                    if !(modifiers.command || modifiers.ctrl || modifiers.alt) =>
+                {
                     let last = self.anchors.len() - 1;
                     let cursor = self.cursor.min(last);
                     self.cursor = if *key == Key::ArrowUp {
@@ -513,8 +621,81 @@ impl Widget for AnchorNav {
     fn removed(&mut self, text: &mut TextStore) {
         for entry in &mut self.entries {
             entry.text.release(text);
+            entry.bold.release(text);
             entry.short.release(text);
         }
         self.active_text.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use noa_gpui_layout::style::{FlexDirection, length};
+    use noa_gpui_scene::DrawCommand;
+    use noa_gpui_text::FontOptions;
+
+    use super::*;
+    use crate::widgets::Container;
+
+    #[test]
+    fn measuring_other_widths_leaves_the_painted_titles_and_rows_alone() {
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let mut tree = UiTree::new();
+        let column = Container::new(Style {
+            flex_direction: FlexDirection::Column,
+            size: LayoutSize {
+                width: length(180.0),
+                height: length(300.0),
+            },
+            ..Default::default()
+        });
+        let root = tree.insert(None, column);
+        let scroll = tree.insert(Some(root), ScrollView::new(Style::default()));
+        let nav = AnchorNav::new(scroll)
+            .wrap_titles(true)
+            .anchor("Table view", scroll)
+            .anchor("Empty state and status bar", scroll);
+        let nav = tree.insert(Some(root), nav);
+        tree.prepare(Size::new(180.0, 300.0), &mut text);
+
+        let lines = |tree: &UiTree, text: &TextStore| -> Vec<usize> {
+            (tree.display_list().commands().iter())
+                .filter_map(|c| match c {
+                    DrawCommand::Text { layout, .. } => {
+                        Some(text.layouts().buffer(*layout).layout_runs().count())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let rows = |tree: &UiTree| {
+            let nav = tree.get::<AnchorNav>(nav).unwrap();
+            nav.entries.iter().map(|e| e.rect).collect::<Vec<Rect>>()
+        };
+        let placed = rows(&tree);
+        assert_eq!(lines(&tree, &text), [1, 2]);
+        for width in [
+            AvailableSpace::MinContent,
+            AvailableSpace::MaxContent,
+            AvailableSpace::Definite(90.0),
+        ] {
+            let input = MeasureInput {
+                known: LayoutSize::NONE,
+                available: LayoutSize {
+                    width,
+                    height: AvailableSpace::MaxContent,
+                },
+            };
+            tree.update::<AnchorNav, _>(nav, |nav, _| {
+                let style = &StylePatch::EMPTY;
+                let text = &mut text;
+                nav.measure(&mut MeasureCx { text, style }, input)
+            });
+            assert_eq!(lines(&tree, &text), [1, 2], "{width:?}");
+            assert_eq!(rows(&tree), placed, "{width:?}");
+        }
     }
 }

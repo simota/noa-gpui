@@ -232,7 +232,8 @@ pub enum TagStyle {
     Pill,
     /// [`CellLook::OutlinedBadge`](super::CellLook) outside a table.
     Outlined,
-    /// Matches [`CellLook::StrongOutlinedBadge`](super::CellLook).
+    /// [`CellLook::StrongOutlinedBadge`](super::CellLook) outside a table, with a color
+    /// the application chose pulled to 4.5:1 as well.
     StrongOutlined,
 }
 
@@ -358,20 +359,17 @@ impl Widget for Tag {
                 cx.pill(bounds.height),
                 self.tone.wash(cx, 0.16),
                 tone.with_alpha(tone.a * 0.35),
-                self.tone.ink(cx),
+                self.tone.ink_on_wash(cx, 0.16),
             ),
             TagStyle::Outlined | TagStyle::StrongOutlined => {
                 let radius = cx.corner(Corner::Inner, 4.0, bounds.height);
                 let fill = self.tone.wash(cx, 0.14);
                 if self.look == TagStyle::StrongOutlined {
-                    (radius, fill, tone, tone)
+                    let ink = self.tone.strong_ink(cx, 0.14);
+                    (radius, fill, ink, ink)
                 } else {
-                    (
-                        radius,
-                        fill,
-                        tone.with_alpha(tone.a * 0.6),
-                        self.tone.ink(cx),
-                    )
+                    let ink = self.tone.ink_on_wash(cx, 0.14);
+                    (radius, fill, tone.with_alpha(tone.a * 0.6), ink)
                 }
             }
         };
@@ -473,5 +471,79 @@ impl Widget for Tag {
 
     fn removed(&mut self, text: &mut TextStore) {
         self.shaped.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use noa_gpui_layout::Style;
+    use noa_gpui_scene::{Color, DrawCommand, Size};
+    use noa_gpui_text::{FontOptions, TextStore};
+
+    use super::{Tag, TagStyle};
+    use crate::UiTree;
+    use crate::theme::{Role, TEXT_CONTRAST, Theme, contrast, over, over_linear};
+    use crate::widgets::{Container, Tone};
+
+    type Blend = fn(Color, Color) -> Color;
+    const BLENDS: [(&str, Blend); 2] = [("linear light", over_linear), ("sRGB", over)];
+
+    struct DrawnTag {
+        fill: Color,
+        frame: Color,
+        ink: Color,
+    }
+
+    fn draw(theme: Theme, tone: Tone, look: TagStyle) -> DrawnTag {
+        let mut tree = UiTree::new();
+        tree.set_theme(theme);
+        let page = Container::new(Style::default()).background(Role::Surface);
+        let root = tree.insert(None, page);
+        tree.insert(Some(root), Tag::new("Paused").tone(tone).style(look));
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        tree.prepare(Size::new(200.0, 100.0), &mut text);
+        let commands = tree.display_list().commands();
+        let (fill, frame) = (commands.iter())
+            .find_map(|c| match c {
+                DrawCommand::Quad { color, border, .. } if border.width == 1.0 => {
+                    Some((*color, border.color))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let ink = (commands.iter())
+            .find_map(|c| match c {
+                DrawCommand::Text { color, .. } => Some(*color),
+                _ => None,
+            })
+            .unwrap();
+        DrawnTag { fill, frame, ink }
+    }
+
+    #[test]
+    fn a_tag_reads_in_any_color_the_application_chose() {
+        let faint = Color::BLACK.with_alpha(0.1);
+        for color in [faint, Color::WHITE, Color::hex(0xffcc00)] {
+            let theme = (Theme::light().with_accent(color)).with_status_colors(color, color, color);
+            for tone in [Tone::Accent, Tone::Success, Tone::Warning, Tone::Critical] {
+                for look in [TagStyle::Pill, TagStyle::Outlined, TagStyle::StrongOutlined] {
+                    let tag = draw(theme.clone(), tone, look);
+                    for (blend, over) in BLENDS {
+                        let ground = over(tag.fill, theme.surface);
+                        let ratio = contrast(over(tag.ink, ground), ground);
+                        assert!(
+                            ratio >= TEXT_CONTRAST,
+                            "{color:?} {tone:?} {look:?} in {blend}: {ratio:.2}"
+                        );
+                    }
+                    if look == TagStyle::StrongOutlined {
+                        assert_eq!(tag.frame, tag.ink, "{color:?} {tone:?}");
+                    }
+                }
+            }
+        }
     }
 }

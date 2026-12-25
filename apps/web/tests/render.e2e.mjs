@@ -149,7 +149,7 @@ const cases = [
     name: "the catalog's visual effect view",
     scene: "catalog",
     // "Visual effect view" in the catalog's section list, at 1280×800.
-    show: page => page.mouse.click(83, 424),
+    show: page => page.mouse.click(83, 472),
   },
 ];
 

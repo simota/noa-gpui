@@ -197,7 +197,11 @@ impl Demo for ButtonDemo {
 fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     let mut log = EventLog::default();
 
-    let styles = kit.card("ButtonStyle: Push, Gradient, Recessed, Inline, RoundedRect, Textured");
+    let styles = kit.card(
+        "`Button::new(\"Push\")\n\
+         .style(ButtonStyle::Push)` Also Recessed, Inline, RoundedRect, Textured and \
+         Gradient.",
+    );
     let r = row(kit, styles);
     let mut style_buttons = Vec::new();
     for (name, style) in [
@@ -227,8 +231,13 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
         log.watch(id, name, styles_readout);
     }
 
-    let details =
-        kit.card(".detail(\"12\") · .detail_font_family(\"monospace\") · .selected(true)");
+    let details = kit.card(
+        "`Button::new(\"Containers\")\n\
+         .style(ButtonStyle::Recessed)\n\
+         .detail(\"12\")\n\
+         .detail_font_family(\"monospace\")\n\
+         .selected(true)`",
+    );
     let r = row(kit, details);
     let mut selectable = Vec::new();
     let mut detail_buttons = Vec::new();
@@ -249,9 +258,33 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
         log.watch(id, name, details_readout);
     }
 
+    let dialog = kit.card(
+        "`Button::new(title).default_button(true)` · `Button::new(title).cancel_button(true)` \
+         · `Button::new(title)\n\
+         .shortcut(Shortcut::command('d'))` Press Return, Escape or Cmd/Ctrl+D.",
+    );
+    let r = row(kit, dialog);
+    let dont_save = kit.tree.insert(
+        Some(r),
+        Button::new("Don't Save").shortcut(Shortcut::command('d')),
+    );
+    let cancel = kit
+        .tree
+        .insert(Some(r), Button::new("Cancel").cancel_button(true));
+    let save = kit
+        .tree
+        .insert(Some(r), Button::new("Save").default_button(true));
+    let disabled = kit.tree.insert(Some(dialog), Button::new("Disabled"));
+    kit.tree.set_enabled(disabled, false);
+    let dialog_readout = EventLog::readout(kit, dialog);
+    log.watch(dont_save, "Don't Save", dialog_readout);
+    log.watch(cancel, "Cancel", dialog_readout);
+    log.watch(save, "Save", dialog_readout);
+
     let pressable = kit.card(
-        "Pressable::new(style) · .label(…) · .tooltip(…) — its children only show; the whole box \
-         is the button",
+        "`Pressable::new(style).label(name)\n\
+         .tooltip(\"Choose the engine\")` Its children only show; the whole box is the \
+         button.",
     );
     let engine = kit.tree.insert(
         Some(pressable),
@@ -288,7 +321,11 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     let pressable_readout = EventLog::readout(kit, pressable);
     log.watch(engine, "engine", pressable_readout);
 
-    let icons = kit.card(".icon(id) · Button::icon_only(id) · Circular · Button::help()");
+    let icons = kit.card(
+        "`Button::new(\"Favorite\").icon(icon)` · `Button::icon_only(icon)` · \
+         `Button::icon_only(icon)\n\
+         .style(ButtonStyle::Circular)` · `Button::help()`",
+    );
     let r = row(kit, icons);
     let favorite = kit
         .tree
@@ -308,27 +345,6 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     log.watch(ring, "icon only", icons_readout);
     log.watch(gradient, "circular", icons_readout);
     log.watch(help, "help", icons_readout);
-
-    let dialog = kit.card(
-        "default_button (Return) · cancel_button (Escape) · shortcut(Cmd/Ctrl+D) — try the keys",
-    );
-    let r = row(kit, dialog);
-    let dont_save = kit.tree.insert(
-        Some(r),
-        Button::new("Don't Save").shortcut(Shortcut::command('d')),
-    );
-    let cancel = kit
-        .tree
-        .insert(Some(r), Button::new("Cancel").cancel_button(true));
-    let save = kit
-        .tree
-        .insert(Some(r), Button::new("Save").default_button(true));
-    let disabled = kit.tree.insert(Some(dialog), Button::new("Disabled"));
-    kit.tree.set_enabled(disabled, false);
-    let dialog_readout = EventLog::readout(kit, dialog);
-    log.watch(dont_save, "Don't Save", dialog_readout);
-    log.watch(cancel, "Cancel", dialog_readout);
-    log.watch(save, "Save", dialog_readout);
     Box::new(ButtonDemo { log, selectable })
 }
 
@@ -372,7 +388,10 @@ impl Demo for CheckboxDemo {
 }
 
 fn checkboxes(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Checkbox::new(label) · .checked(true) · set_state(CheckState::Mixed)");
+    let card = kit.card(
+        "`Checkbox::new(label).checked(true)` · `tree.update::<Checkbox, _>(all, |c, cx| \
+         c.set_state(cx, CheckState::Mixed))`",
+    );
     let list = column(kit, card, 8.0);
     let all = kit.tree.insert(Some(list), Checkbox::new("All formats"));
     kit.tree
@@ -413,7 +432,8 @@ fn checkboxes(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn radios(kit: &mut Kit) -> Box<dyn Demo> {
     let mut log = EventLog::default();
-    let vertical = kit.card("RadioGroup::new([...])");
+    let vertical =
+        kit.card("`RadioGroup::new([\"Small\", \"Medium\", \"Large\"]).selected_index(1)`");
     let size = kit.tree.insert(
         Some(vertical),
         RadioGroup::new(["Small", "Medium", "Large"]).selected_index(1),
@@ -421,7 +441,8 @@ fn radios(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(size, "Size");
     let vertical_readout = EventLog::readout(kit, vertical);
     log.watch(size, "size", vertical_readout);
-    let horizontal = kit.card(".horizontal(true)");
+    let horizontal =
+        kit.card("`RadioGroup::new([\"Left\", \"Center\", \"Right\"]).horizontal(true)`");
     let align = kit.tree.insert(
         Some(horizontal),
         RadioGroup::new(["Left", "Center", "Right"]).horizontal(true),
@@ -455,7 +476,7 @@ fn labeled(
 }
 
 fn switches(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Switch::new(on)");
+    let card = kit.card("`Switch::new(true)` True is on.");
     let list = column(kit, card, 10.0);
     let wifi = labeled(kit, list, "Wi-Fi", Switch::new(true));
     kit.tree.set_accessible_label(wifi, "Wi-Fi");
@@ -510,7 +531,10 @@ impl Demo for DisclosureDemo {
 }
 
 fn disclosures(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Disclosure::triangle(label) · Disclosure::button()");
+    let card = kit.card(
+        "`Disclosure::triangle(\"Advanced options\")\n\
+         .expanded(true)` · `Disclosure::button()`",
+    );
     let triangle = kit.tree.insert(
         Some(card),
         Disclosure::triangle("Advanced options").expanded(true),
@@ -541,7 +565,7 @@ fn disclosures(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn pop_ups(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("PopUpButton::new([...]).selected_index(1)");
+    let card = kit.card("`PopUpButton::new(options)\n.selected_index(1)`");
     let r = row(kit, card);
     kit.tree.insert(Some(r), Label::new("Sort by"));
     let sort = kit.tree.insert(
@@ -565,7 +589,8 @@ fn pull_downs(kit: &mut Kit) -> Box<dyn Demo> {
             MenuItem::new("Unavailable").enabled(false),
         ]
     };
-    let card = kit.card("PullDownButton::new(title, items) · ComboButton::new(title, items)");
+    let card = kit
+        .card("`PullDownButton::new(\"Actions\", items)` · `ComboButton::new(\"Share\", items)`");
     let r = row(kit, card);
     let pull = kit
         .tree
@@ -589,8 +614,12 @@ fn pull_downs(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn segmented(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit
-        .card("SegmentMode::SelectOne · SelectAny · Momentary · .style(SegmentStyle::Underline)");
+    let card = kit.card(
+        "`SegmentedControl::new(\n\
+         labels, SegmentMode::SelectOne)\n\
+         .style(SegmentStyle::Underline)` This is the last. The others are Bezel: \
+         SelectOne, SelectAny and Momentary.",
+    );
     let list = column(kit, card, 10.0);
     let view = kit.tree.insert(
         Some(list),
@@ -626,10 +655,10 @@ fn segmented(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn control_sizes(kit: &mut Kit) -> Box<dyn Demo> {
     for (name, size, size_name) in [
-        ("ControlSize::Mini", ControlSize::Mini, "mini"),
-        ("ControlSize::Small", ControlSize::Small, "small"),
-        ("ControlSize::Regular", ControlSize::Regular, "regular"),
-        ("ControlSize::Large", ControlSize::Large, "large"),
+        ("`ControlSize::Mini`", ControlSize::Mini, "mini"),
+        ("`ControlSize::Small`", ControlSize::Small, "small"),
+        ("`ControlSize::Regular`", ControlSize::Regular, "regular"),
+        ("`ControlSize::Large`", ControlSize::Large, "large"),
     ] {
         let card = kit.card(name);
         let list = column(kit, card, 8.0);

@@ -1,4 +1,4 @@
-use noa_gpui_core::{Appearance, Event, Message, UiTree};
+use noa_gpui_core::{Appearance, Design, Event, Message, Theme, UiTree};
 use noa_gpui_platform::{App, AppOptions, FrameReport, Screen, Setup, Waker};
 use noa_gpui_scene::{Color, DisplayList, Rect, Size};
 use noa_gpui_text::TextStore;
@@ -219,6 +219,96 @@ impl DemoScreen for MiniOs {
 
 impl DemoScreen for Scene {}
 
+#[derive(Debug, Clone, PartialEq)]
+struct Look {
+    theme: Theme,
+    reduce_motion: bool,
+}
+
+impl Look {
+    fn of(tree: &UiTree) -> Self {
+        Self {
+            theme: tree.theme().clone(),
+            reduce_motion: tree.reduces_motion(),
+        }
+    }
+
+    fn show_in(self, demo: &mut dyn DemoScreen) {
+        if demo.tree().theme().appearance != self.theme.appearance {
+            demo.keep_appearance(self.theme.appearance);
+        }
+        let tree = demo.tree_mut();
+        tree.set_theme(self.theme);
+        tree.set_reduce_motion(self.reduce_motion);
+    }
+
+    fn to_text(&self, system: Appearance) -> String {
+        let theme = &self.theme;
+        let mut fields = Vec::new();
+        if theme.design != Design::default() {
+            fields.push(format!("design={}", design_word(theme.design)));
+        }
+        if theme.accent != Theme::new(theme.design, theme.appearance).accent {
+            let [r, g, b, _] = theme.accent.to_rgba8();
+            fields.push(format!("accent={r:02x}{g:02x}{b:02x}"));
+        }
+        if theme.increased_contrast {
+            fields.push("contrast=on".to_owned());
+        }
+        if self.reduce_motion {
+            fields.push("motion=reduced".to_owned());
+        }
+        if theme.appearance != system {
+            let appearance = match theme.appearance {
+                Appearance::Light => "light",
+                Appearance::Dark => "dark",
+            };
+            fields.push(format!("appearance={appearance}"));
+        }
+        fields.join(" ")
+    }
+
+    fn from_text(text: &str, system: Appearance) -> Self {
+        let mut design = Design::default();
+        let mut accent = None;
+        let mut increased_contrast = false;
+        let mut reduce_motion = false;
+        let mut appearance = system;
+        for field in text.split_whitespace() {
+            match field.split_once('=') {
+                Some(("design", word)) => {
+                    let named = Design::ALL.into_iter().find(|d| design_word(*d) == word);
+                    design = named.unwrap_or(design);
+                }
+                Some(("accent", digits)) => accent = six_hex_digits(digits).or(accent),
+                Some(("contrast", "on")) => increased_contrast = true,
+                Some(("motion", "reduced")) => reduce_motion = true,
+                Some(("appearance", "light")) => appearance = Appearance::Light,
+                Some(("appearance", "dark")) => appearance = Appearance::Dark,
+                _ => {}
+            }
+        }
+        let theme = Theme::new(design, appearance);
+        let accent = accent.unwrap_or(theme.accent);
+        Self {
+            theme: theme
+                .with_accent(accent)
+                .with_increased_contrast(increased_contrast),
+            reduce_motion,
+        }
+    }
+}
+
+fn design_word(design: Design) -> String {
+    design.name().replace(' ', "")
+}
+
+fn six_hex_digits(digits: &str) -> Option<Color> {
+    let well_formed = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    let rgb = u32::from_str_radix(digits, 16).ok()?;
+    well_formed.then(|| Color::hex(rgb))
+}
+
 fn demo_screen(config: Config, assets: &Assets, waker: Option<Waker>) -> Box<dyn DemoScreen> {
     let meter = Meter::new(config);
     match config.scene {
@@ -363,6 +453,8 @@ fn find_switcher_widgets(tree: &UiTree) -> Vec<noa_gpui_core::WidgetId> {
     Vec::new()
 }
 
+type LookKeeper = Box<dyn Fn(&str)>;
+
 struct Shell {
     config: Config,
     assets: Assets,
@@ -371,6 +463,10 @@ struct Shell {
     asked_for: Option<DemoScene>,
     open_scene_address: Option<Box<dyn Fn(&'static str)>>,
     system_appearance: Option<Appearance>,
+    look_until_the_system_appearance_is_known: Option<String>,
+    controls_show_the_look: bool,
+    kept_look: String,
+    keep_look: Option<LookKeeper>,
     bench_switch_widgets: Vec<noa_gpui_core::WidgetId>,
     #[cfg(feature = "native")]
     pending_detached: Vec<noa_gpui_platform::Detached>,
@@ -405,6 +501,10 @@ impl Shell {
             asked_for: None,
             open_scene_address: None,
             system_appearance: None,
+            look_until_the_system_appearance_is_known: None,
+            controls_show_the_look: true,
+            kept_look: String::new(),
+            keep_look: None,
             bench_switch_widgets,
             #[cfg(feature = "native")]
             pending_detached: Vec::new(),
@@ -435,12 +535,53 @@ impl Shell {
         self
     }
 
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn with_look(mut self, text: Option<&str>) -> Self {
+        let text = text.unwrap_or_default();
+        self.show_look(Look::from_text(text, Appearance::default()));
+        self.look_until_the_system_appearance_is_known = Some(text.to_owned());
+        self.kept_look = text.to_owned();
+        self
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    fn keeping_looks(mut self, keep_look: impl Fn(&str) + 'static) -> Self {
+        self.keep_look = Some(Box::new(keep_look));
+        self
+    }
+
+    fn show_look(&mut self, look: Look) {
+        look.show_in(self.demo.as_mut());
+        self.controls_show_the_look = false;
+    }
+
+    fn note_choices(&mut self) {
+        self.note_demo_asked_for();
+        if self.keep_look.is_some() && self.look_text() != self.kept_look {
+            self.keep_shown_look();
+        }
+    }
+
+    fn look_text(&self) -> String {
+        Look::of(self.demo.tree()).to_text(self.system_appearance.unwrap_or_default())
+    }
+
+    fn keep_shown_look(&mut self) {
+        self.kept_look = self.look_text();
+        if let Some(keep_look) = &self.keep_look {
+            keep_look(&self.kept_look);
+        }
+    }
+
     fn note_demo_asked_for(&mut self) {
         let Some(demo) = self.demo.take_demo_switch() else {
             return;
         };
         if self.config.bench_frames.is_some() {
             return;
+        }
+        if self.open_scene_address.is_some() {
+            self.keep_shown_look();
         }
         match &self.open_scene_address {
             Some(open_scene_address) => open_scene_address(demo.parameter()),
@@ -461,7 +602,7 @@ impl Shell {
         };
         let mut next = demo_screen(self.config, &self.assets, self.waker.clone());
         let old = self.demo.tree_mut();
-        let appearance = old.theme().appearance;
+        let look = Look::of(old);
         let tree = next.tree_mut();
         tree.set_now(old.now());
         tree.set_clipboard(old.take_clipboard());
@@ -473,9 +614,6 @@ impl Shell {
         }
         if let Some(system) = self.system_appearance {
             next.set_system_appearance(system);
-        }
-        if next.tree().theme().appearance != appearance {
-            next.keep_appearance(appearance);
         }
         #[cfg(feature = "native")]
         if self.config.scene == SceneKind::Catalog {
@@ -495,6 +633,7 @@ impl Shell {
             self.system_menus_changed = true;
         }
         self.demo = next;
+        self.show_look(look);
     }
 
     #[cfg(all(feature = "native", target_os = "macos"))]
@@ -526,15 +665,20 @@ impl Screen for Shell {
     }
 
     fn set_system_appearance(&mut self, appearance: Appearance) {
-        self.system_appearance = Some(appearance);
+        if self.system_appearance.replace(appearance) == Some(appearance) {
+            return;
+        }
         self.demo.set_system_appearance(appearance);
+        if let Some(text) = self.look_until_the_system_appearance_is_known.take() {
+            self.show_look(Look::from_text(&text, appearance));
+        }
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
         self.remove_bench_switcher(text);
         self.show_demo_asked_for(text);
         self.demo.before_frame(text);
-        self.note_demo_asked_for();
+        self.note_choices();
     }
 
     fn frame_presented(&mut self, report: &FrameReport<'_>) {
@@ -661,7 +805,7 @@ impl Screen for Shell {
     fn app_menu_chosen(&mut self, menu: usize, item: usize, text: &mut TextStore) {
         if menu < self.demo.app_menus().len() {
             self.demo.app_menu_chosen(menu, item, text);
-            self.note_demo_asked_for();
+            self.note_choices();
         } else if self.config.bench_frames.is_none()
             && let Some(&demo) = DemoScene::ALL.get(item)
             && DemoScene::of(self.config.scene) != Some(demo)
@@ -703,18 +847,18 @@ impl Screen for Shell {
 
     fn after_input(&mut self) {
         self.demo.after_input();
-        self.note_demo_asked_for();
+        self.note_choices();
     }
 
     fn dispatch(&mut self, event: Event, text: &mut TextStore) {
         self.demo.dispatch(event, text);
-        self.note_demo_asked_for();
+        self.note_choices();
     }
 
     fn animate(&mut self, now: f64, text: &mut TextStore) {
         self.show_demo_asked_for(text);
         self.demo.animate(now, text);
-        self.note_demo_asked_for();
+        self.note_choices();
     }
 
     fn needs_update(&self, viewport: Size) -> bool {
@@ -724,7 +868,12 @@ impl Screen for Shell {
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         self.remove_bench_switcher(text);
         self.show_demo_asked_for(text);
-        self.demo.prepare(viewport, text)
+        let changed = self.demo.prepare(viewport, text);
+        if std::mem::replace(&mut self.controls_show_the_look, true) {
+            return changed;
+        }
+        self.demo.after_input();
+        self.demo.prepare(viewport, text) || changed
     }
 
     fn display_list(&self) -> &DisplayList {
@@ -879,9 +1028,17 @@ pub fn app_with_gpu(
     ctx: noa_gpui_platform::GpuContext,
     canvas: web_sys::HtmlCanvasElement,
     open_scene: impl Fn(&'static str) + 'static,
+    look: Option<&str>,
+    keep_look: impl Fn(&str) + 'static,
 ) -> App {
+    let look = look.map(str::to_owned);
     App::with_gpu(options(), instance, ctx, canvas, move |setup| {
-        Box::new(screen(config, setup).opening_scene_addresses(open_scene))
+        Box::new(
+            screen(config, setup)
+                .opening_scene_addresses(open_scene)
+                .with_look(look.as_deref())
+                .keeping_looks(keep_look),
+        )
     })
 }
 
@@ -1138,6 +1295,218 @@ mod tests {
         assert_eq!(shell.tree().theme().appearance, Appearance::Light);
     }
 
+    fn choose_in_the_palette(shell: &mut Shell, text: &mut TextStore, command: &str) {
+        let modifiers = Modifiers {
+            command: true,
+            meta: true,
+            command_is_meta: true,
+            ..Default::default()
+        };
+        for event in [
+            Event::KeyDown {
+                key: Key::Char('k'),
+                modifiers,
+            },
+            Event::Text(command.into()),
+            Event::KeyDown {
+                key: Key::Enter,
+                modifiers: Modifiers::default(),
+            },
+        ] {
+            shell.dispatch(event, text);
+            shell.prepare(WIDE, text);
+        }
+        noa_gpui_platform::advance(shell, text, WIDE, 1.0);
+    }
+
+    const GREEN: Color = Color::hex(0x2f9e5b);
+
+    fn metro_green_dark_with_more_contrast_and_less_motion() -> Look {
+        Look {
+            theme: Theme::new(Design::Metro, Appearance::Dark)
+                .with_accent(GREEN)
+                .with_increased_contrast(true),
+            reduce_motion: true,
+        }
+    }
+
+    fn choose_metro_green_dark_with_more_contrast_and_less_motion(
+        shell: &mut Shell,
+        text: &mut TextStore,
+    ) {
+        for control in ["Metro", "Green", "Increase contrast", "Reduce motion"] {
+            press_as_assistive_technology(shell, text, WIDE, control);
+        }
+        choose_in_the_palette(shell, text, "Appearance: Dark");
+    }
+
+    #[test]
+    fn a_design_accent_contrast_and_motion_chosen_in_one_demo_hold_in_the_others() {
+        use noa_gpui_core::widgets::Button;
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Appearance::Light);
+        choose_metro_green_dark_with_more_contrast_and_less_motion(&mut shell, &mut text);
+        let chosen = metro_green_dark_with_more_contrast_and_less_motion();
+        assert_eq!(Look::of(shell.tree()), chosen);
+
+        for (steps, demo) in [
+            (&["Mini OS demo"][..], DemoScene::MiniOs),
+            (&["Demos", "Benchmark"], DemoScene::Benchmark),
+            (&["UI Catalog demo"], DemoScene::Catalog),
+        ] {
+            for step in steps {
+                press_as_assistive_technology(&mut shell, &mut text, WIDE, step);
+            }
+            assert_eq!(shows(&shell), Some(demo));
+            assert_eq!(Look::of(shell.tree()), chosen, "{demo:?}");
+        }
+        let is_chosen = |design| {
+            let button = control_named(shell.tree(), design);
+            shell.tree().get::<Button>(button).unwrap().is_selected()
+        };
+        assert!(is_chosen("Metro") && !is_chosen("Big Sur"));
+        shell.set_system_appearance(Appearance::Dark);
+        shell.set_system_appearance(Appearance::Light);
+        assert_eq!(Look::of(shell.tree()), chosen);
+    }
+
+    fn section_highlighted_in_the_catalog(shell: &Shell) -> Option<usize> {
+        use noa_gpui_core::widgets::AnchorNav;
+        let mut stack: Vec<_> = shell.tree().root().into_iter().collect();
+        while let Some(id) = stack.pop() {
+            let nav = shell.tree().get::<AnchorNav>(id);
+            if let Some(nav) = nav.filter(|nav| nav.target(50).is_some()) {
+                return nav.active();
+            }
+            stack.extend(shell.tree().children(id));
+        }
+        None
+    }
+
+    #[test]
+    fn the_catalog_shown_again_in_a_look_highlights_the_section_it_was_left_at() {
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Appearance::Light);
+        choose_in_the_palette(&mut shell, &mut text, "Theme");
+        let left_at = section_highlighted_in_the_catalog(&shell);
+        assert!(left_at.is_some_and(|section| section > 0));
+        for demo in ["Benchmark demo", "UI Catalog demo"] {
+            press_as_assistive_technology(&mut shell, &mut text, WIDE, demo);
+        }
+        assert_eq!(section_highlighted_in_the_catalog(&shell), left_at);
+
+        let config = Config::parse(["scene=catalog"]).unwrap();
+        let mut page =
+            Shell::new(config, shell.assets.clone(), None).with_look(Some("design=Metro"));
+        let left = shell.tree().view_state();
+        page.tree_mut().restore_view_state(left);
+        page.set_system_appearance(Appearance::Dark);
+        page.prepare(WIDE, &mut text);
+        page.dispatch(
+            Event::PointerMove {
+                pos: Point::new(700.0, 5.0),
+            },
+            &mut text,
+        );
+        assert_eq!(section_highlighted_in_the_catalog(&page), left_at);
+    }
+
+    #[test]
+    fn a_look_survives_its_text_form() {
+        let appearances = [Appearance::Light, Appearance::Dark];
+        for design in Design::ALL {
+            for appearance in appearances {
+                let own = Theme::new(design, appearance);
+                for accent in [own.accent, GREEN] {
+                    for (contrast, reduce_motion) in
+                        [(false, false), (false, true), (true, false), (true, true)]
+                    {
+                        let look = Look {
+                            theme: own
+                                .clone()
+                                .with_accent(accent)
+                                .with_increased_contrast(contrast),
+                            reduce_motion,
+                        };
+                        for system in appearances {
+                            let text = look.to_text(system);
+                            assert_eq!(Look::from_text(&text, system), look, "{text:?}");
+                        }
+                    }
+                }
+            }
+        }
+        for system in appearances {
+            let untouched = Look {
+                theme: Theme::for_appearance(system),
+                reduce_motion: false,
+            };
+            assert_eq!(untouched.to_text(system), "");
+        }
+        assert_eq!(
+            metro_green_dark_with_more_contrast_and_less_motion().to_text(Appearance::Light),
+            "design=Metro accent=2f9e5b contrast=on motion=reduced appearance=dark"
+        );
+        let words = Design::ALL.map(design_word).join(" ");
+        assert_eq!(
+            words,
+            "Flat+Vibrancy BigSur LiquidGlass Aero Metro Fluent2 Noa"
+        );
+    }
+
+    #[test]
+    fn a_damaged_look_text_keeps_what_it_can_read() {
+        for (damaged, read) in [
+            ("design=Metr accent=2f9e5b", "accent=2f9e5b"),
+            ("design=Metro accent=2f9e5", "design=Metro"),
+            ("design=Metro accent=+2f9e5", "design=Metro"),
+            ("design=Metro accent=2f9e5b00", "design=Metro"),
+            ("accent=緑緑 contrast=on", "contrast=on"),
+            ("contrast=yes motion=reduced", "motion=reduced"),
+            ("motion appearance=dark", "appearance=dark"),
+            ("appearance=dusk  size=9 =  contrast=on", "contrast=on"),
+            ("design=Aero design=Metr", "design=Aero"),
+            ("\u{0}", ""),
+        ] {
+            let look = Look::from_text(damaged, Appearance::Light);
+            assert_eq!(look.to_text(Appearance::Light), read, "{damaged:?}");
+        }
+    }
+
+    #[test]
+    fn a_page_opens_in_the_look_it_is_given_whatever_the_system_shows() {
+        let chosen = metro_green_dark_with_more_contrast_and_less_motion();
+        let given = chosen.to_text(Appearance::Light);
+        for demo in DemoScene::ALL {
+            let scene = format!("scene={}", demo.parameter());
+            let (shell, _text) = shell_at(&[&scene], WIDE);
+            let mut shell = shell.with_look(Some(&given));
+            assert_eq!(Look::of(shell.tree()), chosen, "{demo:?}");
+            shell.set_system_appearance(Appearance::Light);
+            assert_eq!(Look::of(shell.tree()), chosen, "{demo:?}");
+            shell.set_system_appearance(Appearance::Light);
+            assert_eq!(
+                Look::of(shell.tree()),
+                chosen,
+                "{demo:?} restored by the browser hears of the same system appearance again"
+            );
+
+            let (shell, _text) = shell_at(&[&scene], WIDE);
+            let mut shell = shell.with_look(None);
+            shell.set_system_appearance(Appearance::Dark);
+            assert_eq!(
+                Look::of(shell.tree()),
+                Look::from_text("", Appearance::Dark)
+            );
+            shell.set_system_appearance(Appearance::Light);
+            assert_eq!(
+                Look::of(shell.tree()),
+                Look::from_text("", Appearance::Light),
+                "{demo:?} still follows the system"
+            );
+        }
+    }
+
     #[test]
     fn a_recorded_session_that_changes_the_demo_replays_into_the_same_demo() {
         let (mut shell, mut text) = shell_at(&[], WIDE);
@@ -1169,6 +1538,70 @@ mod tests {
         press_as_assistive_technology(&mut shell, &mut text, WIDE, "UI Catalog");
         assert_eq!(*opened.borrow(), ["catalog"]);
         assert_eq!(shows(&shell), Some(DemoScene::MiniOs));
+    }
+
+    #[test]
+    fn where_the_address_names_the_demo_the_look_is_kept_before_leaving() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        let (kept, opened) = (log.clone(), log.clone());
+        let mut shell = shell
+            .opening_scene_addresses(move |scene| {
+                opened.borrow_mut().push(format!("open {scene}"));
+            })
+            .with_look(Some("accent=2f9e5b"))
+            .keeping_looks(move |look| kept.borrow_mut().push(format!("keep {look}")));
+        shell.set_system_appearance(Appearance::Light);
+        let pos = Point::new(5.0, 5.0);
+        shell.dispatch(Event::PointerMove { pos }, &mut text);
+        assert!(log.borrow().is_empty(), "the look given is not kept again");
+
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Metro");
+        assert_eq!(log.take(), ["keep design=Metro accent=2f9e5b"]);
+
+        shell.tree_mut().set_reduce_motion(true);
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Mini OS demo");
+        assert_eq!(
+            log.take(),
+            [
+                "keep design=Metro accent=2f9e5b motion=reduced",
+                "open minios"
+            ]
+        );
+        assert_eq!(shows(&shell), Some(DemoScene::Catalog));
+    }
+
+    #[test]
+    fn a_look_the_storage_refused_is_offered_again_before_another_address_opens() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let storage_works = Rc::new(Cell::new(false));
+        let (shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        let (offered, opened) = (log.clone(), log.clone());
+        let works = storage_works.clone();
+        let mut shell = shell
+            .opening_scene_addresses(move |scene| {
+                opened.borrow_mut().push(format!("open {scene}"));
+            })
+            .with_look(None)
+            .keeping_looks(move |look| {
+                let outcome = if works.get() { "saved" } else { "refused" };
+                offered.borrow_mut().push(format!("{outcome} {look}"));
+            });
+        shell.set_system_appearance(Appearance::Light);
+
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Metro");
+        storage_works.set(true);
+        let pos = Point::new(5.0, 5.0);
+        shell.dispatch(Event::PointerMove { pos }, &mut text);
+        press_as_assistive_technology(&mut shell, &mut text, WIDE, "Mini OS demo");
+        assert_eq!(
+            log.take(),
+            ["refused design=Metro", "saved design=Metro", "open minios"]
+        );
     }
 
     #[test]

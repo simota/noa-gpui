@@ -171,7 +171,13 @@ fn progress_controls(
 }
 
 fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("ProgressBar::new(240).value(40, 100) · .indeterminate()");
+    let card = kit.card(
+        "`ProgressBar::new(240.0)\n\
+         .value(40.0, 100.0)` · `ProgressBar::new(240.0).indeterminate()` · \
+         `tree.update::<ProgressBar, _>(\n\
+         id, |b, cx| b.start_animation(cx))` The third bar is \
+         of the Small control size.",
+    );
     let determinate = kit
         .tree
         .insert(Some(card), ProgressBar::new(240.0).value(40.0, 100.0));
@@ -195,7 +201,13 @@ fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn spinners(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Spinner::new() · .control_size(Small) · .determinate(40, 100)");
+    let card = kit.card(
+        "`Spinner::new()\n\
+         .control_size(ControlSize::Small)` · `Spinner::new().determinate(40.0, 100.0)` · \
+         `tree.update::<Spinner, _>(\n\
+         id, |s, cx| s.start_animation(cx))` The first one is \
+         Regular.",
+    );
     let row = kit.tree.insert(
         Some(card),
         Container::new(Style {
@@ -242,7 +254,13 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
         let label = result_label(kit.tree, parent, name, &initial);
         demo.items.push((id, label, name));
     };
-    let card = kit.card("ContinuousCapacity · .warning(70).critical(90) — drag it");
+    let card = kit.card(
+        "`LevelIndicator::new(\n\
+             LevelStyle::ContinuousCapacity,\n\
+             0.0, 100.0, 60.0)\n\
+             .warning(70.0).critical(90.0)\n\
+             .editable(true)` Drag it to change the level.",
+    );
     watch(
         kit,
         card,
@@ -253,7 +271,13 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
             .editable(true),
         "Disk",
     );
-    let card = kit.card("DiscreteCapacity · .warning(3).critical(1) (lower is worse)");
+    let card = kit.card(
+        "`LevelIndicator::new(\n\
+         LevelStyle::DiscreteCapacity,\n\
+         0.0, 10.0, 7.0)\n\
+         .warning(3.0).critical(1.0)\n\
+         .editable(true)` Lower is worse.",
+    );
     watch(
         kit,
         card,
@@ -264,7 +288,13 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
             .editable(true),
         "Battery",
     );
-    let card = kit.card("Rating (0–5 stars, editable) · Relevancy");
+    let card = kit.card(
+        "`LevelIndicator::new(\n\
+             LevelStyle::Rating, 0.0, 5.0, 3.0)\n\
+             .editable(true)` · `LevelIndicator::new(\n\
+             LevelStyle::Relevancy, 0.0, 1.0, 0.65)` The rating goes from 0 to 5 stars and \
+             can be edited. The relevancy only shows.",
+    );
     watch(
         kit,
         card,
@@ -280,7 +310,8 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn image(kit: &mut Kit) -> Box<dyn Demo> {
-    let icons = kit.card("Image::new(id, 16 | 24 | 32 | 48)");
+    let icons =
+        kit.card("`Image::new(icon, Size::new(24.0, 24.0))` The sizes are 16, 24, 32 and 48.");
     let row = kit
         .tree
         .insert(Some(icons), Container::new(row_style(12.0)));
@@ -302,8 +333,34 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
         Image::new(kit.assets.banner, Size::new(256.0, 64.0)),
     );
     fluid_width(kit.tree, 256.0, img);
+    let down = kit.card(
+        "`Image::new(icon, Size::new(96.0, 96.0))\n\
+             .natural_size(Size::new(32.0, 32.0))\n\
+             .scaling(ImageScaling::FitDown)\n\
+             .frame(ImageFrame::Bezel)` The first, Fit, enlarges a 32 × 32 icon, the \
+             second does not.",
+    );
+    let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
+    for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
+        let column = kit.tree.insert(Some(row), Container::new(column_style()));
+        kit.tree.insert(
+            Some(column),
+            Image::new(kit.assets.icons[2], Size::new(96.0, 96.0))
+                .natural_size(Size::new(32.0, 32.0))
+                .scaling(scaling)
+                .frame(ImageFrame::Bezel),
+        );
+        kit.tree.insert(
+            Some(column),
+            Label::new(format!("{scaling:?}"))
+                .font_size(12.0)
+                .color(Role::Muted),
+        );
+    }
     let modes = kit.wide_card(
-        "256 × 64 picture in 96 × 72 boxes: .scaling(Stretch | Fit | Fill | None)",
+        "`Image::new(banner, Size::new(96.0, 72.0)).natural_size(Size::new(256.0, 64.0))\n\
+         .scaling(ImageScaling::Fit).frame(ImageFrame::Bezel)` Also Stretch, Fill and None. A \
+         256 × 64 picture stands in 96 × 72 boxes.",
         460.0,
     );
     let row = kit
@@ -330,25 +387,11 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
                 .color(Role::Muted),
         );
     }
-    let down = kit.card("A 32 × 32 icon: Fit enlarges it, FitDown does not");
-    let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
-    for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
-        let column = kit.tree.insert(Some(row), Container::new(column_style()));
-        kit.tree.insert(
-            Some(column),
-            Image::new(kit.assets.icons[2], Size::new(96.0, 96.0))
-                .natural_size(Size::new(32.0, 32.0))
-                .scaling(scaling)
-                .frame(ImageFrame::Bezel),
-        );
-        kit.tree.insert(
-            Some(column),
-            Label::new(format!("{scaling:?}"))
-                .font_size(12.0)
-                .color(Role::Muted),
-        );
-    }
-    let frames = kit.wide_card(".frame(ImageFrame::Photo | Bezel | Groove)", 460.0);
+    let frames = kit.wide_card(
+        "`Image::new(icon, Size::new(96.0, 96.0)).natural_size(Size::new(32.0, 32.0))\n\
+         .scaling(ImageScaling::Fill).frame(ImageFrame::Photo)` Also Bezel and Groove.",
+        460.0,
+    );
     let row = kit
         .tree
         .insert(Some(frames), Container::new(row_style(16.0)));
@@ -419,7 +462,10 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     use noa_gpui_core::widgets::{SvgIcon, Toolbar, ToolbarDisplay, ToolbarItem};
 
     let icons = Icons::load();
-    let card = kit.card("SvgIcon::new(VectorIcon::from_svg(..)?, 24)");
+    let card = kit.card(
+        "`SvgIcon::new(\n\
+         VectorIcon::from_svg(svg)?, 24.0)` The stars are 12, 16, 24, 32 and 48.",
+    );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     for icon in [
         &icons.house,
@@ -445,7 +491,11 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
             .insert(Some(row), SvgIcon::new(icons.star.clone(), size));
     }
 
-    let card = kit.card(".multicolor(true): the SVG's own colors, currentColor in .color(..)");
+    let card = kit.card(
+        "`SvgIcon::new(icon, 24.0)\n\
+         .multicolor(true).color(Role::Muted)` The SVG keeps its own colors. The second call \
+         sets its currentColor. The last one makes neither call.",
+    );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     let emblem = noa_gpui_scene::VectorIcon::from_svg(EMBLEM).expect("the emblem is valid SVG");
     for size in [24.0, 32.0, 48.0] {
@@ -458,7 +508,11 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     }
     kit.tree.insert(Some(row), SvgIcon::new(emblem, 48.0));
 
-    let card = kit.card(".color(Role::Accent) · Button::icon(..) · disabled");
+    let card = kit.card(
+        "`SvgIcon::new(icon, 28.0)\n\
+         .color(Role::Accent)` · `Button::new(\"Favorite\").icon(icon)` That is the \
+         star. The heart is #FF3B30, the bell Muted. The gear is disabled.",
+    );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     kit.tree.insert(
         Some(row),
@@ -486,7 +540,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(search, "Search");
     let buttons_status = result_label(kit.tree, card, "Last event", "—");
 
-    let card = kit.wide_card("ToolbarItem::button(..).image(vector_icon)", 420.0);
+    let card = kit.card("`ToolbarItem::button(\"Home\").image(icon)`");
     let toolbar = kit.tree.insert(
         Some(card),
         Toolbar::new(vec![

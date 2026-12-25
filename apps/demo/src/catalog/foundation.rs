@@ -4,8 +4,8 @@ use noa_gpui_core::style::{
 };
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDialogRequested,
-    FileDropZone, FilesDropped, Label, Pressable, SegmentMode, SegmentedControl, SelectionChanged,
-    TextArea, TextField,
+    FileDropZone, FilesDropped, Label, MenuBar, Pressable, SegmentMode, SegmentedControl,
+    SelectionChanged, TextArea, TextField,
 };
 use noa_gpui_core::{
     Appearance, Cursor, Design, DragData, Event, MeasureCx, MeasureInput, Message,
@@ -135,14 +135,44 @@ struct ThemeDemo {
     contrast: WidgetId,
     motion: WidgetId,
     follow_system: bool,
-    /// The theme and follow-system choice the controls last showed.
-    synced: Option<(Theme, bool)>,
+    shown: Option<ShownLook>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ShownLook {
+    theme: Theme,
+    reduce_motion: bool,
+    follow_system: bool,
+}
+
+fn view_menu_follows_system(tree: &UiTree) -> Option<bool> {
+    let children = tree.children(tree.root()?);
+    let app_menus = children.iter().find_map(|&id| tree.get::<MenuBar>(id))?;
+    let view = app_menus.menus().iter().find(|menu| menu.title == "View")?;
+    let mut items = view.items.iter();
+    let appearance = items.find(|item| item.label() == "Appearance")?;
+    let mut choices = appearance.submenu_items().iter();
+    let system = choices.find(|choice| choice.label() == "System")?;
+    Some(system.is_checked())
 }
 
 impl ThemeDemo {
+    fn look(&self, tree: &UiTree) -> ShownLook {
+        ShownLook {
+            theme: tree.theme().clone(),
+            reduce_motion: tree.reduces_motion(),
+            follow_system: self.follow_system,
+        }
+    }
+
     fn sync(&mut self, tree: &mut UiTree) {
-        let theme = tree.theme().clone();
-        self.synced = Some((theme.clone(), self.follow_system));
+        let look = self.look(tree);
+        self.shown = Some(look.clone());
+        let ShownLook {
+            theme,
+            reduce_motion,
+            ..
+        } = look;
         for (i, &id) in self.designs.iter().enumerate() {
             let selected = Design::ALL[i] == theme.design;
             tree.update::<Button, _>(id, |b, cx| b.set_selected(cx, selected));
@@ -167,16 +197,17 @@ impl ThemeDemo {
             let selected = theme.accent == color;
             tree.update::<Pressable, _>(id, |p, cx| p.set_selected(cx, selected));
         }
-        let wanted_contrast = if theme.increased_contrast {
-            CheckState::On
-        } else {
-            CheckState::Off
-        };
-        let needs_contrast = tree
-            .get::<Checkbox>(self.contrast)
-            .is_some_and(|c| c.state() != wanted_contrast);
-        if needs_contrast {
-            tree.update::<Checkbox, _>(self.contrast, |c, cx| c.set_state(cx, wanted_contrast));
+        for (checkbox, on) in [
+            (self.contrast, theme.increased_contrast),
+            (self.motion, reduce_motion),
+        ] {
+            let wanted = if on { CheckState::On } else { CheckState::Off };
+            let shows_another = tree
+                .get::<Checkbox>(checkbox)
+                .is_some_and(|c| c.state() != wanted);
+            if shows_another {
+                tree.update::<Checkbox, _>(checkbox, |c, cx| c.set_state(cx, wanted));
+            }
         }
     }
 }
@@ -244,9 +275,10 @@ impl Demo for ThemeDemo {
     }
 
     fn after_input(&mut self, tree: &mut UiTree) {
-        let shown = (self.synced.as_ref())
-            .is_some_and(|(theme, follow)| theme == tree.theme() && *follow == self.follow_system);
-        if !shown {
+        if let Some(follows) = view_menu_follows_system(tree) {
+            self.follow_system = follows;
+        }
+        if self.shown != Some(self.look(tree)) {
             self.sync(tree);
         }
     }
@@ -254,7 +286,11 @@ impl Demo for ThemeDemo {
 
 fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     let initial = kit.tree.theme().clone();
-    let design = kit.card("Theme::with_design(Design::…)");
+    let design = kit.card(
+        "`Theme::default()\n\
+         .with_design(Design::Metro)` Also FlatVibrancy, BigSur, LiquidGlass, Aero, Fluent2 \
+         and Noa.",
+    );
     let row = kit
         .tree
         .insert(Some(design), Container::new(row_style(8.0)));
@@ -273,7 +309,11 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(appearance, "Appearance");
 
-    let accent = kit.card("Theme::with_accent(color)");
+    let accent = kit.card(
+        "`Theme::default()\n\
+         .with_accent(Color::hex(0x2f9e5b))` This accent is Green. Purple is #8E5BD8, Pink \
+         #D6455D and Orange #E8812D. Blue is the default.",
+    );
     let row = kit
         .tree
         .insert(Some(accent), Container::new(row_style(8.0)));
@@ -309,7 +349,11 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         })
         .collect();
 
-    let settings = kit.card("Accessibility: with_increased_contrast / set_reduce_motion");
+    let settings = kit.card(
+        "`Theme::default()\n\
+         .with_increased_contrast(true)` · `tree.set_reduce_motion(true)` Both are for \
+         accessibility.",
+    );
     let column = kit.tree.insert(
         Some(settings),
         Container::new(Style {
@@ -326,7 +370,8 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         .tree
         .insert(Some(column), Checkbox::new("Reduce motion"));
 
-    let roles = kit.card("Role → color in the current theme");
+    let roles = kit
+        .card("`tree.theme().color(Role::Accent)` Each role has its color in the current theme.");
     let list = kit.tree.insert(
         Some(roles),
         Container::new(Style {
@@ -364,7 +409,7 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         contrast,
         motion,
         follow_system: true,
-        synced: None,
+        shown: None,
     })
 }
 
@@ -403,7 +448,7 @@ impl Demo for DisabledDemo {
 }
 
 fn disabled(kit: &mut Kit) -> Box<dyn Demo> {
-    let content = kit.card("UiTree::set_enabled(group, false)");
+    let content = kit.card("`tree.set_enabled(group, false)`");
     let toggle = kit
         .tree
         .insert(Some(content), Button::new("Disable the group"));
@@ -551,13 +596,25 @@ impl Demo for OverlayDemo {
 }
 
 fn overlay(kit: &mut Kit) -> Box<dyn Demo> {
-    let menu = kit.card("OverlayOptions::MENU · Placement::Below");
+    let menu = kit.card(
+        "`tree.open_overlay(menu,\n\
+         Placement::Below(anchor),\n\
+         OverlayOptions::MENU)`",
+    );
     let menu_button = kit.tree.insert(Some(menu), Button::new("Edit menu"));
     let choice = result_label(kit.tree, menu, "Last event", "—");
-    let popover = kit.card("OverlayOptions::POPOVER: outside clicks pass through");
+    let popover = kit.card(
+        "`tree.open_overlay(popover,\n\
+         Placement::Below(anchor),\n\
+         OverlayOptions::POPOVER)` Outside clicks pass through.",
+    );
     let popover_button = kit.tree.insert(Some(popover), Button::new("Rename…"));
     let popover_status = result_label(kit.tree, popover, "Last event", "—");
-    let alert = kit.card("OverlayOptions::MODAL · Placement::Center");
+    let alert = kit.card(
+        "`tree.open_overlay(alert,\n\
+         Placement::Center,\n\
+         OverlayOptions::MODAL)`",
+    );
     let alert_button = kit.tree.insert(Some(alert), Button::new("Delete…"));
     let alert_status = result_label(kit.tree, alert, "Last event", "—");
     Box::new(OverlayDemo {
@@ -705,7 +762,8 @@ impl Demo for AnimationDemo {
 
 fn animation(kit: &mut Kit) -> Box<dyn Demo> {
     let content = kit.card(
-        "Transition::animate_to(target, now, 0.6 s, EaseInOut). Frames are drawn only while \
+        "`Transition::new(0.2)` · `value.animate_to(\n\
+         1.0, now, 0.6, Easing::EaseInOut)` It takes 0.6 s. Frames are drawn only while \
          something moves.",
     );
     let meter = kit.tree.insert(Some(content), Meter::new());
@@ -718,7 +776,7 @@ fn animation(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
     let sweep = kit.tree.insert(Some(row), Button::new("Sweep"));
     let status = result_label(kit.tree, content, "Target", "20%");
-    let hover = kit.card("Button hover fades in 120 ms (Event::HoverChanged)");
+    let hover = kit.card("`Event::HoverChanged(true)` Button hover fades in 120 ms.");
     kit.tree.insert(Some(hover), Button::new("Hover over me"));
     Box::new(AnimationDemo {
         meter,
@@ -761,8 +819,8 @@ impl Demo for KeyboardDemo {
 
 fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     let group = kit.card(
-        "Container::focus_group(true): Tab stops once, ← → ↑ ↓ move inside, Tab returns to \
-         the last item",
+        "`Container::new(style).focus_group(true)` Tab stops once, ← → ↑ ↓ move inside, Tab \
+         returns to the last item.",
     );
     let row = kit.tree.insert(
         Some(group),
@@ -782,8 +840,8 @@ fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     let group_status = result_label(kit.tree, group, "Last event", "—");
 
     let shortcut = kit.card(
-        "UiTree::add_shortcut(Shortcut::command('j'), id): Cmd+J on Apple platforms, Ctrl+J \
-         elsewhere",
+        "`tree.add_shortcut(\n\
+         Shortcut::command('j'), id)` Cmd+J on Apple platforms, Ctrl+J elsewhere.",
     );
     let counter = kit.tree.insert(
         Some(shortcut),
@@ -817,7 +875,10 @@ fn text_editing(kit: &mut Kit) -> Box<dyn Demo> {
             "A long line scrolls sideways to keep the caret in view while you type",
         )
     });
-    let area = kit.card("TextArea: Enter for new lines, ↑ ↓ between lines; wraps and grows");
+    let area = kit.card(
+        "`TextArea::new(\"Notes\").min_lines(4)` Enter starts a new line, ↑ ↓ move between \
+         lines. The field wraps and grows.",
+    );
     let notes = kit
         .tree
         .insert(Some(area), TextArea::new("Notes").min_lines(4));
@@ -1100,7 +1161,10 @@ impl Demo for DragDemo {
 }
 
 fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
-    let list = kit.card("Drag a row onto another (DragData::Widget, UiTree::move_child)");
+    let list = kit.card(
+        "`cx.start_drag(DragData::Widget(cx.id()))` · `tree.move_child(dragged, index)` Drag \
+         a row onto another.",
+    );
     let column = kit.tree.insert(
         Some(list),
         Container::new(Style {
@@ -1119,8 +1183,10 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
     let list_status = result_label(kit.tree, list, "Last event", "—");
 
-    let files =
-        kit.card("FileDropZone::new().extensions([\"png\", \"jpg\"]) (dropping: desktop only)");
+    let files = kit.card(
+        "`FileDropZone::new().extensions(\n\
+         [\"png\", \"jpg\", \"jpeg\", \"gif\"])` Dropping works on the desktop only.",
+    );
     let zone = kit.tree.insert(
         Some(files),
         FileDropZone::new()
@@ -1207,13 +1273,21 @@ impl Demo for WindowsDemo {
 
 fn windows(kit: &mut Kit) -> Box<dyn Demo> {
     let content = kit.card(
-        "Each window: its own surface, renderer and UiTree, sharing the GPU device and the \
-         text store (desktop only)",
+        "`WindowRequest { title, screen,\n\
+         size: (420.0, 360.0), min_size: None,\n\
+         floating: false,\n\
+         titlebar: Titlebar::default() }` Each window has its own surface, renderer and \
+         widget tree. All share the GPU device and the text store. Desktop only.",
     );
     let open = kit.tree.insert(Some(content), Button::new("Open a window"));
     #[cfg(feature = "native")]
     {
-        let alert = kit.card("AlertRequest: the OS's own alert (NSAlert on macOS)");
+        let alert = kit.card(
+            "`AlertRequest { title, message,\n\
+             level: AlertLevel::Warning,\n\
+             confirm: \"Delete\".into(),\n\
+             cancel: \"Cancel\".into() }` The OS's own alert, NSAlert on macOS.",
+        );
         let ask = kit.tree.insert(Some(alert), Button::new("Delete note…"));
         let answer = result_label(kit.tree, alert, "Answered", "—");
         Box::new(WindowsDemo {
@@ -1285,7 +1359,13 @@ impl Widget for ShadowSamples {
 }
 
 fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card("BoxShadow { color, offset, blur, spread }", 460.0);
+    let card = kit.scrolling_card(
+        "`BoxShadow { color: Color::rgba(0.0, 0.0, 0.0, 0.25),\n\
+         offset: Point::new(0.0, 4.0), blur: 12.0, spread: 0.0 }` That is the second card. The \
+         first has offset 1 and blur 2, the third 12, 32, spread -4 and alpha 0.3, the last \
+         only spread 3 and alpha 0.2.",
+        460.0,
+    );
     kit.tree.insert(Some(card), ShadowSamples);
     Box::new(())
 }
@@ -1294,7 +1374,7 @@ fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
 mod tests {
     use super::*;
     use crate::assets::Assets;
-    use crate::catalog::Catalog;
+    use crate::catalog::{Catalog, GROUPS};
     use noa_gpui_core::{Key, Modifiers, PointerButton, Theme};
     use noa_gpui_platform::Screen;
     use noa_gpui_scene::ImageId;
@@ -1491,6 +1571,325 @@ mod tests {
         catalog.after_input();
         assert!(catalog.tree.get::<Button>(metro_btn).unwrap().is_selected());
         assert!(!catalog.tree.get::<Button>(noa).unwrap().is_selected());
+    }
+
+    fn prose_holds_code(prose: &str) -> bool {
+        let calls = prose.match_indices('(').any(|(at, _)| {
+            let before = prose[..at].chars().next_back();
+            before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+        });
+        calls || prose.contains("::")
+    }
+
+    #[test]
+    fn every_caption_marks_its_code() {
+        for unmarked in ["Kbd::new", "try sync(tree)", "sort_keys()"] {
+            assert!(prose_holds_code(unmarked), "{unmarked}");
+        }
+        assert!(!prose_holds_code("A panel in its own window (desktop)"));
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        for (_, specs) in GROUPS {
+            for spec in specs {
+                let mut tree = UiTree::new();
+                let grid = tree.insert(None, Container::column());
+                let mut kit = Kit {
+                    tree: &mut tree,
+                    assets: &assets,
+                    grid,
+                    waker: None,
+                    captions: Vec::new(),
+                    cards: Vec::new(),
+                };
+                (spec.build)(&mut kit);
+                assert!(!kit.captions.is_empty(), "{}", spec.title);
+                for caption in &kit.captions {
+                    let pieces: Vec<&str> = caption.split('`').collect();
+                    let shown = format!("{}: {caption:?}", spec.title);
+                    assert!(pieces.len() % 2 == 1, "an open backtick in {shown}");
+                    for (at, piece) in pieces.into_iter().enumerate() {
+                        if at % 2 == 1 {
+                            assert!(!piece.contains(" · "), "two pieces of code in {shown}");
+                            assert!(!piece.trim().is_empty(), "no code in {shown}");
+                        } else {
+                            assert!(!prose_holds_code(piece), "unmarked code in {shown}");
+                            assert!(!piece.contains('—'), "a dash in {shown}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn why_not_paste(piece: &str) -> Option<&'static str> {
+        const FREE_FUNCTIONS: [&str; 1] = ["drive_find("];
+        if piece.contains('…') {
+            return Some("an ellipsis");
+        }
+        if piece.contains(" | ") {
+            return Some("values to choose from");
+        }
+        if piece.contains("::{") {
+            return Some("a list of names");
+        }
+        let is_a_value = |c: char| c.is_alphanumeric() || c == ')';
+        for (at, _) in piece.match_indices("..") {
+            let before = piece[..at].chars().next_back();
+            let after = piece[at + 2..].chars().next();
+            let ends = |c: char| is_a_value(c) || matches!(c, '=' | ']' | '(');
+            if !before.is_some_and(is_a_value) || !after.is_some_and(ends) {
+                return Some("two dots outside a range");
+            }
+        }
+        let mut open = Vec::new();
+        let mut rest = piece.chars();
+        while let Some(c) = rest.next() {
+            match c {
+                '"' => loop {
+                    match rest.next() {
+                        Some('\\') => _ = rest.next(),
+                        Some('"') => break,
+                        Some(_) => {}
+                        None => return Some("an open string"),
+                    }
+                },
+                '\'' => {
+                    let quoted = (rest.next(), rest.next());
+                    if !matches!(quoted, (Some(_), Some('\''))) {
+                        return Some("an open quote");
+                    }
+                }
+                '(' => open.push(')'),
+                '[' => open.push(']'),
+                '{' => open.push('}'),
+                ')' | ']' | '}' if open.pop() != Some(c) => {
+                    return Some("brackets that do not match");
+                }
+                _ => {}
+            }
+        }
+        if !open.is_empty() {
+            return Some("an open bracket");
+        }
+        let name_ends = piece.find(|c: char| !(c.is_alphanumeric() || c == '_'));
+        let (name, then) = piece.split_at(name_ends.unwrap_or(piece.len()));
+        let names_a_type = name.starts_with(char::is_uppercase);
+        let called_on_something =
+            !name.is_empty() && (then.starts_with('.') || then.starts_with("::"));
+        let free_function = FREE_FUNCTIONS.iter().any(|f| piece.starts_with(f));
+        if !(names_a_type || called_on_something || free_function) {
+            return Some("a method without its type");
+        }
+        None
+    }
+
+    #[test]
+    fn every_code_piece_can_be_pasted() {
+        for note in [
+            "Label::new(…)",
+            ".radius(0 | 6 | 16 | 24)",
+            "Container::new(style).radius(0 | 6)",
+            "ButtonStyle::{Push, Gradient}",
+            "TableColumn::new(..)",
+            "SvgIcon::new(VectorIcon::from_svg(..)?, 24.0)",
+            "PathControl::new([home, ..])",
+            "BoxShadow { blur: 4.0, ..shadow }",
+            "go_back",
+            "add_number(tree)",
+            ".wrap(true)",
+            "Label::new(text",
+            "Label::new(text]",
+            "Label::new(\"text)",
+            "Shortcut::command('j)",
+            "",
+        ] {
+            assert!(why_not_paste(note).is_some(), "{note}");
+        }
+        for code in [
+            "ControlSize::Mini",
+            "COMMAND_PALETTE_SHORTCUTS",
+            "drive_find(tree, bar, log, message)",
+            "kana::normalize_width(text)",
+            "tree.update::<Chart, _>(chart, |c, cx| c.push(cx, \"21s\", &values))",
+            "LogView::new().lines((0..2_000).map(line))",
+            "Button::new(\"Don't (yet\").shortcut(Shortcut::command('('))",
+        ] {
+            assert_eq!(why_not_paste(code), None, "{code}");
+        }
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let (mut pieces, mut notes) = (0, Vec::new());
+        for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
+            let mut tree = UiTree::new();
+            let grid = tree.insert(None, Container::column());
+            let mut kit = Kit {
+                tree: &mut tree,
+                assets: &assets,
+                grid,
+                waker: None,
+                captions: Vec::new(),
+                cards: Vec::new(),
+            };
+            (spec.build)(&mut kit);
+            for caption in &kit.captions {
+                for piece in caption.split('`').skip(1).step_by(2) {
+                    pieces += 1;
+                    if let Some(why) = why_not_paste(piece) {
+                        notes.push(format!("{}: {why}: {piece}", spec.title));
+                    }
+                }
+            }
+        }
+        assert!(pieces > 200, "{pieces}");
+        assert!(notes.is_empty(), "{notes:#?}");
+    }
+
+    #[test]
+    fn every_token_of_a_captions_code_fits_a_card_at_320_points() {
+        const MONOSPACE_ADVANCE: f32 = 0.6 * 12.0;
+        let (mut catalog, mut text, _) = make_catalog();
+        Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
+        let (mut checked, mut broken) = (0, Vec::new());
+        for &(card, _) in &catalog.cards {
+            for &id in catalog.tree.children(card) {
+                let Some(code) = catalog.tree.get::<Label>(id) else {
+                    continue;
+                };
+                if catalog.tree.accessible_label(id).is_none() {
+                    continue;
+                }
+                let width = catalog.tree.window_rect(id).unwrap().width;
+                for token in code.text().split([' ', '\n', '\u{200B}']) {
+                    let token = token.replace('\u{2060}', "");
+                    checked += 1;
+                    let needed = token.chars().count() as f32 * MONOSPACE_ADVANCE;
+                    if needed > width {
+                        broken.push(token);
+                    }
+                }
+            }
+        }
+        assert!(checked > 200, "{checked}");
+        assert!(broken.is_empty(), "wider than a card: {broken:#?}");
+    }
+
+    fn appearance_shown(catalog: &Catalog) -> &'static str {
+        let control = (all_ids(&catalog.tree).into_iter())
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Appearance"))
+            .unwrap();
+        let control = catalog.tree.get::<SegmentedControl>(control).unwrap();
+        match control.selected() {
+            [true, false, false] => "Light",
+            [false, true, false] => "Dark",
+            [false, false, true] => "System",
+            other => panic!("one appearance is chosen, not {other:?}"),
+        }
+    }
+
+    fn checkbox_shown(catalog: &mut Catalog, label: &str) -> CheckState {
+        let named = catalog.tree.accessibility_update(1.0).nodes;
+        let named: Vec<_> = (named.into_iter())
+            .filter(|(_, node)| node.label() == Some(label))
+            .map(|(id, _)| id)
+            .collect();
+        (all_ids(&catalog.tree).into_iter())
+            .filter(|&id| named.contains(&noa_gpui_core::access_id(id)))
+            .find_map(|id| catalog.tree.get::<Checkbox>(id))
+            .expect(label)
+            .state()
+    }
+
+    #[test]
+    fn the_theme_section_shows_a_look_set_elsewhere() {
+        let (mut catalog, _, _) = make_catalog();
+        catalog.after_input();
+        assert_eq!(appearance_shown(&catalog), "System");
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::Off
+        );
+
+        let green = Color::hex(0x2f9e5b);
+        let look = Theme::new(Design::Metro, Appearance::Dark)
+            .with_accent(green)
+            .with_increased_contrast(true);
+        catalog.tree.set_theme(look);
+        catalog.tree.set_reduce_motion(true);
+        catalog.after_input();
+
+        let ids = all_ids(&catalog.tree);
+        let chosen_designs: Vec<&str> = (ids.iter())
+            .filter_map(|&id| catalog.tree.get::<Button>(id))
+            .filter(|b| b.is_selected() && Design::ALL.iter().any(|d| d.name() == b.label()))
+            .map(Button::label)
+            .collect();
+        assert_eq!(chosen_designs, ["Metro"]);
+        let chosen_accents: Vec<&str> = (ids.iter())
+            .filter_map(|&id| catalog.tree.get::<Pressable>(id))
+            .filter(|p| p.is_selected() && ACCENTS.iter().any(|(name, _)| *name == p.label_text()))
+            .map(Pressable::label_text)
+            .collect();
+        assert_eq!(chosen_accents, ["Green"]);
+        assert_eq!(appearance_shown(&catalog), "Dark");
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Increase contrast"),
+            CheckState::On
+        );
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::On
+        );
+
+        catalog.tree.set_reduce_motion(false);
+        catalog.after_input();
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::Off
+        );
+    }
+
+    #[test]
+    fn an_appearance_set_on_the_tree_alone_ends_following_the_system() {
+        for (system, set, shown) in [
+            (Appearance::Light, Appearance::Dark, "Dark"),
+            (Appearance::Dark, Appearance::Light, "Light"),
+        ] {
+            let (mut catalog, _, _) = make_catalog();
+            catalog.set_system_appearance(system);
+            catalog.after_input();
+            assert_eq!(appearance_shown(&catalog), "System");
+            let theme = catalog.tree.theme().clone().with_appearance(set);
+            catalog.tree.set_theme(theme);
+            catalog.after_input();
+            assert_eq!(appearance_shown(&catalog), shown);
+            assert!(!catalog.follow_system);
+        }
+    }
+
+    #[test]
+    fn a_dark_system_that_is_followed_still_shows_as_system() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        catalog.set_system_appearance(Appearance::Dark);
+        catalog.after_input();
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(appearance_shown(&catalog), "System");
+
+        catalog.keep_appearance(Appearance::Light);
+        catalog.after_input();
+        assert_eq!(appearance_shown(&catalog), "Light");
+        catalog.perform("View", "System", &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        catalog.after_input();
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(appearance_shown(&catalog), "System");
     }
 
     #[test]

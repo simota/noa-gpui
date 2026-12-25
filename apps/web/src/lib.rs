@@ -65,6 +65,9 @@ mod query {
 
 #[cfg(target_arch = "wasm32")]
 mod web {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use demo::{GpuContext, wgpu};
     use wasm_bindgen::prelude::*;
 
@@ -82,6 +85,48 @@ mod web {
     extern "C" {
         #[wasm_bindgen(js_namespace = ["window", "location"], js_name = assign)]
         fn open_address(url: &str);
+
+        #[wasm_bindgen(js_namespace = ["window", "location"], js_name = reload)]
+        fn reload_page();
+
+        #[wasm_bindgen(catch, js_namespace = ["window", "sessionStorage"], js_name = getItem)]
+        fn session_item(key: &str) -> Result<Option<String>, JsValue>;
+
+        #[wasm_bindgen(catch, js_namespace = ["window", "sessionStorage"], js_name = setItem)]
+        fn set_session_item(key: &str, value: &str) -> Result<(), JsValue>;
+
+        type PageTransition;
+
+        #[wasm_bindgen(method, getter)]
+        fn persisted(this: &PageTransition) -> bool;
+
+        #[wasm_bindgen(js_namespace = window, js_name = addEventListener)]
+        fn listen_for_page_transition(event: &str, listener: &Closure<dyn Fn(PageTransition)>);
+    }
+
+    const LOOK_KEY: &str = "noa-gpui-demo.look";
+
+    fn stored_look() -> Option<String> {
+        session_item(LOOK_KEY)
+            .inspect_err(|e| log::warn!("look not read: {e:?}"))
+            .ok()
+            .map(Option::unwrap_or_default)
+    }
+
+    fn store_look(look: &str) {
+        if let Err(e) = set_session_item(LOOK_KEY, look) {
+            log::warn!("look not saved: {e:?}");
+        }
+    }
+
+    fn reload_when_restored_with_another_look(shown: Rc<RefCell<String>>) {
+        let listener = Closure::new(move |event: PageTransition| {
+            if event.persisted() && stored_look().is_some_and(|stored| stored != *shown.borrow()) {
+                reload_page();
+            }
+        });
+        listen_for_page_transition("pageshow", &listener);
+        listener.forget();
     }
 
     #[wasm_bindgen(getter_with_clone)]
@@ -130,9 +175,23 @@ mod web {
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
         let address = query.clone();
-        let mut app = demo::app_with_gpu(parsed.config, instance, ctx, canvas, move |scene| {
-            open_address(&format!("?{}", demo::query_for_scene(&address, scene)));
-        });
+        let look = stored_look();
+        let shown_look = Rc::new(RefCell::new(look.clone().unwrap_or_default()));
+        reload_when_restored_with_another_look(shown_look.clone());
+        let mut app = demo::app_with_gpu(
+            parsed.config,
+            instance,
+            ctx,
+            canvas,
+            move |scene| {
+                open_address(&format!("?{}", demo::query_for_scene(&address, scene)));
+            },
+            look.as_deref(),
+            move |look| {
+                store_look(look);
+                shown_look.replace(look.to_owned());
+            },
+        );
         if let Some(font) = font {
             app = app.with_font(font);
         }

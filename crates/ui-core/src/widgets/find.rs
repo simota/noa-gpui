@@ -6,6 +6,7 @@ use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::SingleLine;
+use super::tone::{hide_surfaces_behind, without_gloss_on_dark};
 use super::{CachedText, LogView, TableView, TextArea, TextView};
 use crate::event::{Cursor, Event, Key, Message, PointerButton};
 use crate::shortcut::Shortcut;
@@ -520,7 +521,8 @@ impl FindBar {
                 color: cx.color(Role::Outline),
             }
         };
-        cx.bezel(field, radius, fill, border);
+        hide_surfaces_behind(cx, field, radius);
+        without_gloss_on_dark(cx, |cx| cx.bezel(field, radius, fill, border));
     }
 }
 
@@ -592,6 +594,7 @@ impl Widget for FindBar {
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
         let fill = cx.color(Role::SurfaceAlt);
+        hide_surfaces_behind(cx, bounds, 0.0);
         cx.fill_rect(bounds, fill);
         let line = cx.color(Role::Separator);
         cx.fill_rect(Rect::new(0.0, bounds.height - 1.0, bounds.width, 1.0), line);
@@ -687,6 +690,7 @@ impl Widget for FindBar {
         let surface = cx.color(Role::Surface);
         let outline = cx.color(Role::Outline);
         let accent = cx.color(Role::Accent);
+        let wash = cx.theme().accent_wash(0.2);
         for part in [
             Part::Case,
             Part::Word,
@@ -706,7 +710,7 @@ impl Widget for FindBar {
             let radius = cx.corner(Corner::Control, 5.0, rect.height);
             let on = self.toggled(part);
             let fill = if on {
-                accent.with_alpha(0.2)
+                cx.color(wash.fill)
             } else if self.pressed == Some(part) {
                 super::pressed_tint(cx, surface)
             } else {
@@ -716,8 +720,11 @@ impl Widget for FindBar {
                 width: 1.0,
                 color: if on { accent } else { outline },
             };
-            cx.bezel(rect, radius, fill, border);
-            let color = if on { accent } else { ink };
+            if !on {
+                hide_surfaces_behind(cx, rect, radius);
+            }
+            without_gloss_on_dark(cx, |cx| cx.bezel(rect, radius, fill, border));
+            let color = if on { cx.color(wash.ink) } else { ink };
             match part {
                 Part::Previous | Part::Next => {
                     let dir = if part == Part::Next {
@@ -896,7 +903,32 @@ impl Widget for FindBar {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tone::drawn::{CARD, PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
     use super::*;
+
+    #[test]
+    fn labels_and_the_result_count_read_as_they_are_drawn() {
+        let mut failures = Vec::new();
+        for grounds in [PAGE, CARD] {
+            for on in [false, true] {
+                let bar = FindBar::new().options(opts(on, on, on));
+                let mut stage = Stage::on(grounds, bar);
+                (stage.tree).update::<FindBar, _>(stage.widget, |bar, cx| bar.set_query(cx, "q"));
+                for theme in every_theme_in_its_own_and_a_light_accent() {
+                    stage.tree.set_theme(theme);
+                    stage.prepare();
+                    let labels = ["No results", "Aa", "W", ".*", "Done"];
+                    let unreadable = stage.hard_to_read_among(&labels);
+                    failures.extend(
+                        unreadable
+                            .iter()
+                            .map(|t| format!("{grounds:?} on {on} {t}")),
+                    );
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     fn opts(case_sensitive: bool, whole_word: bool, regex: bool) -> FindOptions {
         FindOptions {

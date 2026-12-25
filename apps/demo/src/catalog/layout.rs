@@ -124,7 +124,7 @@ pub const SECTIONS: [SectionSpec; 10] = [
 ];
 
 fn container(kit: &mut Kit) -> Box<dyn Demo> {
-    let radii = kit.card(".radius(0 | 6 | 16 | 24)");
+    let radii = kit.card("`Container::new(style).radius(16.0)` The radii are 0, 6, 16 and 24.");
     let row = kit
         .tree
         .insert(Some(radii), Container::new(row_style(10.0)));
@@ -134,7 +134,10 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
             swatch(48.0, 48.0).background(Role::Accent).radius(radius),
         );
     }
-    let borders = kit.card(".border(width, color)");
+    let borders = kit.card(
+        "`Container::new(style)\n\
+         .border(2.0, Role::Accent)` Also 1 pt Outline and 4 pt FocusRing.",
+    );
     let row = kit
         .tree
         .insert(Some(borders), Container::new(row_style(10.0)));
@@ -151,7 +154,10 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
                 .radius(8.0),
         );
     }
-    let fills = kit.card(".background(color.with_alpha(…))");
+    let fills = kit.card(
+        "`Container::new(style)\n\
+         .background(color.with_alpha(0.6))` The alphas are 1, 0.6, 0.3 and 0.1.",
+    );
     let row = kit
         .tree
         .insert(Some(fills), Container::new(row_style(10.0)));
@@ -188,7 +194,7 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
             .radius(4.0),
         );
     }
-    let wrap = kit.card("Container::wrapping_row(column_gap, row_gap)");
+    let wrap = kit.card("`Container::wrapping_row(6.0, 6.0)` The column gap, then the row gap.");
     let row = kit.tree.insert(
         Some(wrap),
         Container::wrapping_row(6.0, 6.0)
@@ -211,7 +217,10 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
         kit.tree
             .insert(Some(row), Tag::new(word).tone(TONES[i % TONES.len()]));
     }
-    let ratio = kit.card(".aspect_ratio(16 / 9 | 1 | 3 / 4) with only the width set");
+    let ratio = kit.card(
+        "`Container::new(style)\n\
+         .aspect_ratio(16.0 / 9.0)` Also 1 and 3 / 4. Only the width is set.",
+    );
     let row = kit.tree.insert(
         Some(ratio),
         Container::new(Style {
@@ -242,7 +251,7 @@ fn container(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let list = kit.card("ScrollView with 40 rows, 200 px tall");
+    let list = kit.card("`ScrollView::new(style)` It holds 40 rows and is 200 px tall.");
     let inner = kit.tree.insert(
         Some(list),
         ScrollView::new(Style {
@@ -285,7 +294,10 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
         kit.tree
             .insert(Some(row), Label::new(format!("Item {}", i + 1)));
     }
-    let both = kit.card(".horizontal(true) · ScrollerStyle::Legacy — 2D content");
+    let both = kit.card(
+        "`ScrollView::new(style).horizontal(true)\n\
+             .scroller_style(ScrollerStyle::Legacy)` The content scrolls both ways.",
+    );
     let inner = kit.tree.insert(
         Some(both),
         ScrollView::new(Style {
@@ -327,7 +339,7 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
             Label::new(format!("{}", i + 1)).color(Color::hex(0x1e2230)),
         );
     }
-    let stiff = kit.card(".elastic(false).momentum(false)");
+    let stiff = kit.card("`ScrollView::new(style).elastic(false).momentum(false)`");
     let inner = kit.tree.insert(
         Some(stiff),
         ScrollView::new(Style {
@@ -353,7 +365,11 @@ fn scroll_view(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn stacks(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("StackView::horizontal(8) · .alignment(Leading | Center | Trailing)");
+    let card = kit.card(
+        "`StackView::horizontal(8.0)\n\
+         .alignment(StackAlignment::Center)\n\
+         .edge_insets(4.0)` The rows are Leading, Center and Trailing.",
+    );
     for alignment in [
         StackAlignment::Leading,
         StackAlignment::Center,
@@ -372,7 +388,12 @@ fn stacks(kit: &mut Kit) -> Box<dyn Demo> {
             );
         }
     }
-    let card = kit.card(".distribution(FillEqually | EqualSpacing | EqualCentering)");
+    let card = kit.card(
+        "`StackView::horizontal(6.0)\n\
+         .distribution(StackDistribution::FillEqually)\n\
+         .fill_parent(true)` The rows are FillEqually, \
+         EqualSpacing and EqualCentering.",
+    );
     for distribution in [
         StackDistribution::FillEqually,
         StackDistribution::EqualSpacing,
@@ -402,7 +423,7 @@ fn stacks(kit: &mut Kit) -> Box<dyn Demo> {
                 .insert(Some(stack), child.background(Role::Accent).radius(4.0));
         }
     }
-    let card = kit.card("UiTree::set_hidden — the others close the gap");
+    let card = kit.card("`tree.set_hidden(item, true)` The others close the gap.");
     let stack = kit.tree.insert(Some(card), StackView::horizontal(8.0));
     let items: Vec<WidgetId> = ["A", "B", "C", "D"]
         .into_iter()
@@ -458,7 +479,8 @@ impl Demo for HideDemo {
 
 fn grids(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "GridView::new([Auto, Flexible(1)]) — a settings form",
+        "`GridView::new([GridTrack::Auto, GridTrack::Flexible(1.0)]).column_spacing(12.0)\n\
+         .row_spacing(10.0).fill_width(true)` It lays out a settings form.",
         460.0,
     );
     let grid = kit.tree.insert(
@@ -487,7 +509,11 @@ fn grids(kit: &mut Kit) -> Box<dyn Demo> {
         Some(span),
         Checkbox::new("A cell spanning both columns").checked(true),
     );
-    let card = kit.card("Fixed(60) × 3 · x_placement(Center)");
+    let card = kit.card(
+        "`GridView::new(\n\
+         [GridTrack::Fixed(60.0); 3])\n\
+         .x_placement(GridPlacementMode::Center)` The three columns are equally wide.",
+    );
     let grid = kit.tree.insert(
         Some(card),
         GridView::new([
@@ -507,7 +533,7 @@ fn grids(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("GroupBox::new(title) · Separator::horizontal()");
+    let card = kit.card("`GroupBox::new(\"Network\").fill_width()` · `Separator::horizontal()`");
     let group = kit
         .tree
         .insert(Some(card), GroupBox::new("Network").fill_width());
@@ -517,7 +543,7 @@ fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
         Some(group),
         Label::new("Ethernet: Not connected").color(Role::Muted),
     );
-    let card = kit.card("GroupBox::card(title) — GroupBoxStyle::Card");
+    let card = kit.card("`GroupBox::card(\"Storage\").fill_width()` · `GroupBoxStyle::Card`");
     let inner = kit
         .tree
         .insert(Some(card), GroupBox::card("Storage").fill_width());
@@ -527,7 +553,7 @@ fn boxes(kit: &mut Kit) -> Box<dyn Demo> {
         Some(inner),
         Label::new("Last backup: today").color(Role::Muted),
     );
-    let card = kit.card("Separator::vertical() between toolbar items");
+    let card = kit.card("`Separator::vertical()` It stands between toolbar items.");
     let row = kit.tree.insert(
         Some(card),
         Container::new(Style {
@@ -607,8 +633,11 @@ fn framed(kit: &mut Kit, parent: WidgetId, width: Option<f32>, height: f32) -> W
 
 fn splits(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "SplitView::horizontal() — sidebar fixed(120).min(80).collapsible, content flexible, \
-         inspector fixed(110).min(80)",
+        "`SplitView::horizontal()\n\
+         .pane(SplitPane::fixed(120.0).min(80.0).collapsible(true))\n\
+         .pane(SplitPane::flexible().min(120.0))\n\
+         .pane(SplitPane::fixed(110.0).min(80.0))` The panes are a sidebar, the content and \
+         an inspector.",
         560.0,
     );
     let strip = kit.scrolling_box(card);
@@ -625,7 +654,11 @@ fn splits(kit: &mut Kit) -> Box<dyn Demo> {
     pane(kit, split, "Content", Role::Surface);
     pane(kit, split, "Inspector", Role::SurfaceAlt);
     let label = result_label(kit.tree, card, "Last event", "—");
-    let card = kit.card("SplitView::vertical()");
+    let card = kit.card(
+        "`SplitView::vertical()\n\
+         .pane(SplitPane::fixed(70.0).min(40.0))\n\
+         .pane(SplitPane::flexible().min(40.0))`",
+    );
     let frame = framed(kit, card, None, 180.0);
     let vertical = kit.tree.insert(
         Some(frame),
@@ -645,7 +678,7 @@ fn splits(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn tabs(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "TabView::new([\"General\", \"Appearance\", \"About\"])",
+        "`TabView::new([\"General\", \"Appearance\", \"About\"])`",
         460.0,
     );
     let tabs = kit
@@ -683,7 +716,9 @@ fn tabs(kit: &mut Kit) -> Box<dyn Demo> {
     );
 
     let card = kit.wide_card(
-        ".documents() · .new_tab_button(true) · TabView::add_tab / close_tab · set_modified",
+        "`TabView::new(titles).documents().new_tab_button(true)` · `TabView::add_tab(tree, \
+         tabs, \"Untitled 1\", page)` · `TabView::close_tab(tree, text, tabs, 0)` · \
+         `tree.update::<TabView, _>(tabs, |t, cx| t.set_modified(cx, 0, true))`",
         460.0,
     );
     let documents = kit.tree.insert(
@@ -808,7 +843,7 @@ impl Demo for DocumentsDemo {
 }
 
 fn disclosure_groups(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("DisclosureGroup::new(title) · .expanded(true)");
+    let card = kit.card("`DisclosureGroup::new(\"Details\")\n.expanded(true)`");
     let advanced = kit
         .tree
         .insert(Some(card), DisclosureGroup::new("Advanced"));
@@ -834,7 +869,11 @@ fn disclosure_groups(kit: &mut Kit) -> Box<dyn Demo> {
         Label::new("Build 2026-11-12").color(Role::Muted),
     );
 
-    let card = kit.card("Accordion::new(tree, parent, exclusive) · .add(group) · .handle(message)");
+    let card = kit.card(
+        "`Accordion::new(tree, parent, true)` · `accordion.add(tree, group)` · \
+             `accordion.handle(tree, message)` It is exclusive: true keeps one group open at \
+             a time.",
+    );
     let exclusive = kit.tree.insert(
         Some(card),
         Checkbox::new("One open at a time").checked(true),
@@ -885,7 +924,9 @@ impl Demo for AccordionDemo {
 
 fn resizable_boxes(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "ResizableBox::new(size).min_size(…).max_size(…) — drag the right or bottom edge, or the corner",
+        "`ResizableBox::new(Size::new(240.0, 120.0)).min_size(Size::new(140.0, \
+         72.0)).max_size(Size::new(380.0, 260.0))` Drag the right or bottom edge, or the \
+         corner.",
         420.0,
     );
     let resizable = kit.tree.insert(
@@ -940,7 +981,8 @@ impl Demo for ResizableDemo {
 
 fn visual_effects(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.scrolling_card(
-        "VisualEffectView::new(style, Material::Sidebar | Popover | Hud | Titlebar)",
+        "`VisualEffectView::new(style, Material::Sidebar).radius(10.0)` Also Popover, Hud and \
+         Titlebar.",
         560.0,
     );
     // A busy background so the blur shows: the banner with stripes over it. The
@@ -1066,7 +1108,7 @@ mod tests {
             if catalog
                 .tree
                 .get::<Label>(id)
-                .is_some_and(|l| l.text() == "Container::wrapping_row(column_gap, row_gap)")
+                .is_some_and(|l| l.text() == "Container::wrapping_row(6.0, 6.0)")
             {
                 caption_parent = catalog.tree.parent(id);
                 break;

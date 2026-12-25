@@ -6,9 +6,10 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::text_field::paint_field_box;
+use super::tone::{hide_surfaces_behind, opaque_on_dark, without_gloss_on_dark};
 use crate::event::{Event, Key, PointerButton};
 use crate::shortcut::Shortcut;
-use crate::theme::{Corner, Role};
+use crate::theme::{Corner, Paint, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, UpdateCx, Widget};
 
 /// Emitted when the shortcut is recorded or cleared.
@@ -170,20 +171,25 @@ impl Widget for ShortcutRecorder {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
-        paint_field_box(cx, Corner::Control, 6.0);
         let height = cx.size().height;
-        if self.recording {
-            let tint = cx.theme().accent.with_alpha(0.12);
+        if cx.styling().background_color.is_none() {
             let radius = cx.corner(Corner::Control, 6.0, height);
-            cx.rounded_rect(cx.bounds(), radius, tint, Border::default());
+            let radius = cx.styling().border_radius.unwrap_or(radius);
+            hide_surfaces_behind(cx, cx.bounds(), radius);
+        }
+        without_gloss_on_dark(cx, |cx| paint_field_box(cx, Corner::Control, 6.0));
+        let wash = cx.theme().accent_wash(0.12);
+        if self.recording {
+            let radius = cx.corner(Corner::Control, 6.0, height);
+            cx.rounded_rect(cx.bounds(), radius, wash.fill, Border::default());
         }
         if self.recording || self.shortcut.is_none() {
             if let Some(layout) = self.prompt.layout() {
                 let size = self.prompt.size();
                 let ink = cx.color(if self.recording {
-                    Role::Accent
+                    Paint::Fixed(wash.ink)
                 } else {
-                    Role::Muted
+                    Paint::Role(Role::Muted)
                 });
                 let at = Point::new(
                     (self.width - size.width) / 2.0,
@@ -198,13 +204,17 @@ impl Widget for ShortcutRecorder {
                 PAD + ((room - width) / 2.0).max(0.0),
                 (height - KEYCAP_HEIGHT) / 2.0,
             );
-            paint_keycaps(cx, &self.keycaps, origin);
+            opaque_on_dark(cx, |cx| paint_keycaps(cx, &self.keycaps, origin));
         }
         if self.shows_clear() {
             let rect = self.clear_rect(height);
             let muted = cx.color(Role::Muted);
             cx.rounded_rect(rect, CLEAR / 2.0, muted, Border::default());
-            let surface = cx.color(Role::Surface);
+            let surface = cx.color(if cx.theme().surfaces_add_up() {
+                Role::Background
+            } else {
+                Role::Surface
+            });
             let (c, r) = (Point::new(rect.x + CLEAR / 2.0, rect.y + CLEAR / 2.0), 3.0);
             cx.line(
                 Point::new(c.x - r, c.y - r),
@@ -315,5 +325,29 @@ impl Widget for ShortcutRecorder {
             cached.release(text);
         }
         self.prompt.release(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tone::drawn::{CARD, PAGE, Stage, every_theme_in_its_own_and_a_light_accent};
+    use super::*;
+
+    #[test]
+    fn the_prompt_reads_as_it_is_drawn() {
+        let mut failures = Vec::new();
+        for grounds in [PAGE, CARD] {
+            let mut stage = Stage::on(grounds, ShortcutRecorder::new(None));
+            for prompt in [EMPTY, PROMPT] {
+                for theme in every_theme_in_its_own_and_a_light_accent() {
+                    stage.tree.set_theme(theme);
+                    stage.prepare();
+                    let unreadable = stage.hard_to_read_among(&[prompt]);
+                    failures.extend(unreadable.iter().map(|t| format!("{grounds:?} {t}")));
+                }
+                stage.click(prompt);
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
     }
 }
