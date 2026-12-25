@@ -1962,6 +1962,9 @@ impl Screen for Catalog {
     }
 
     fn after_input(&mut self) {
+        if self.tree.theme().appearance != self.system_appearance {
+            self.follow_system = false;
+        }
         // The theme section's buttons change what the View menu checks.
         self.refresh_menus();
         AnchorNav::sync(&mut self.tree, self.nav);

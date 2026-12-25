@@ -1655,7 +1655,6 @@ mod tests {
         let look = Theme::new(Design::Metro, Appearance::Dark)
             .with_accent(green)
             .with_increased_contrast(true);
-        catalog.keep_appearance(Appearance::Dark);
         catalog.tree.set_theme(look);
         catalog.tree.set_reduce_motion(true);
         catalog.after_input();
@@ -1689,6 +1688,24 @@ mod tests {
             checkbox_shown(&mut catalog, "Reduce motion"),
             CheckState::Off
         );
+    }
+
+    #[test]
+    fn an_appearance_set_on_the_tree_alone_ends_following_the_system() {
+        for (system, set, shown) in [
+            (Appearance::Light, Appearance::Dark, "Dark"),
+            (Appearance::Dark, Appearance::Light, "Light"),
+        ] {
+            let (mut catalog, _, _) = make_catalog();
+            catalog.set_system_appearance(system);
+            catalog.after_input();
+            assert_eq!(appearance_shown(&catalog), "System");
+            let theme = catalog.tree.theme().clone().with_appearance(set);
+            catalog.tree.set_theme(theme);
+            catalog.after_input();
+            assert_eq!(appearance_shown(&catalog), shown);
+            assert!(!catalog.follow_system);
+        }
     }
 
     #[test]
