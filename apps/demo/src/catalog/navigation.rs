@@ -129,7 +129,7 @@ impl Demo for PaletteDemo {
 }
 
 fn palettes(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`CommandPalette::new(commands).recent(&recent).open(tree)`");
+    let card = kit.card("`CommandPalette::new(commands)\n.recent(&recent).open(tree)`");
     let open = kit
         .tree
         .insert(Some(card), Button::new("Open editor commands"));
@@ -210,7 +210,8 @@ impl Demo for BreadcrumbDemo {
 fn breadcrumbs(kit: &mut Kit) -> Box<dyn Demo> {
     let icons = Icons::load();
     let card = kit.wide_card(
-        "`PathControl::new([PathItem::new(\"Home\").icon(house), …]).separator(Slash)`",
+        "`PathControl::new([PathItem::new(\"Home\").icon(house)]).separator(PathSeparator::Slash)` \
+         Projects and the rest follow Home as items of the same list.",
         560.0,
     );
     let full = kit.tree.insert(
@@ -219,7 +220,7 @@ fn breadcrumbs(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(full, "Breadcrumbs");
     let full_label = result_label(kit.tree, card, "Last event", "—");
-    let card = kit.card("`.width(280.0)` The middle collapses into “…”.");
+    let card = kit.card("`PathControl::new(items).width(280.0)` The middle collapses into “…”.");
     let narrow = kit.tree.insert(
         Some(card),
         PathControl::new(trail(&icons, TRAIL.len())).width(280.0),
@@ -269,8 +270,8 @@ impl Demo for AnchorDemo {
 
 fn anchors(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`AnchorNav::new(scroll).heading(…).anchor(title, section)` · `AnchorNav::sync` · \
-         `AnchorNav::scroll_to`",
+        "`AnchorNav::new(scroll).heading(\"GUIDE\").anchor(\"Overview\", section)` · \
+         `AnchorNav::sync(tree, nav)` · `AnchorNav::scroll_to(tree, nav, index)`",
         460.0,
     );
     let row = kit.tree.insert(
@@ -395,7 +396,8 @@ impl Demo for RailDemo {
 fn rail(kit: &mut Kit) -> Box<dyn Demo> {
     let icons = Icons::load();
     let card = kit.wide_card(
-        "`SplitPane::fixed(200.0).rail(OUTLINE_RAIL_WIDTH)` · `OutlineView::sidebar()`",
+        "`SplitPane::fixed(200.0).rail(OUTLINE_RAIL_WIDTH)` · \
+         `OutlineView::new(items).sidebar()`",
         560.0,
     );
     let scroll = kit.scrolling_box(card);

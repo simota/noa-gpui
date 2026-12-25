@@ -155,7 +155,7 @@ fn column(kit: &mut Kit, parent: WidgetId) -> WidgetId {
 
 fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
-    let card = kit.card("`Slider::new(0, 100, 40)` · `.length(220)`");
+    let card = kit.card("`Slider::new(0.0, 100.0, 40.0)\n.length(220.0)`");
     let volume = kit
         .tree
         .insert(Some(card), Slider::new(0.0, 100.0, 40.0).length(220.0));
@@ -167,7 +167,7 @@ fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(off, "Opacity");
     kit.tree.set_enabled(off, false);
 
-    let card = kit.card("`.tick_marks(11)` · `.snap_to_ticks(true)`");
+    let card = kit.card("`Slider::new(0.0, 10.0, 3.0)\n.tick_marks(11).snap_to_ticks(true)`");
     let snapped = kit.tree.insert(
         Some(card),
         Slider::new(0.0, 10.0, 3.0)
@@ -184,7 +184,11 @@ fn sliders(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(ticks, "Free");
     readouts.watch(kit, card, ticks, "Free", "0.5");
 
-    let card = kit.card("`.vertical(true)` · `.circular()`");
+    let card = kit.card(
+        "`Slider::new(0.0, 100.0, 60.0)\n\
+         .vertical(true)` · `Slider::new(0.0, 360.0, 90.0)\n\
+         .circular()`",
+    );
     let r = row(kit, card);
     let vertical = kit.tree.insert(
         Some(r),
@@ -248,12 +252,15 @@ impl Demo for NumberField {
 
 fn steppers(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
-    let card = kit.card("`Stepper::new(0, 10, 5)`");
+    let card = kit.card("`Stepper::new(0.0, 10.0, 5.0)`");
     let plain = kit.tree.insert(Some(card), Stepper::new(0.0, 10.0, 5.0));
     kit.tree.set_accessible_label(plain, "Count");
     readouts.watch(kit, card, plain, "Value", "5.0");
 
-    let card = kit.card("`TextField` · `Stepper::new(0, 100, 12).increment(0.5)`");
+    let card = kit.card(
+        "`TextField::new(\"0\", 64.0)` · `Stepper::new(0.0, 100.0, 12.0)\n\
+         .increment(0.5)`",
+    );
     let r = row(kit, card);
     kit.tree.insert(Some(r), Label::new("Quantity"));
     let field = kit.tree.insert(Some(r), TextField::new("0", 64.0));
@@ -266,7 +273,11 @@ fn steppers(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(stepper, "Quantity");
     readouts.watch(kit, card, stepper, "Stepper", "12.0");
 
-    let card = kit.card("`.increment(5).wraps(true)` · `.autorepeat(false)`");
+    let card = kit.card(
+        "`Stepper::new(0.0, 55.0, 30.0)\n\
+         .increment(5.0).wraps(true)` · `Stepper::new(0.0, 3.0, 0.0)\n\
+         .autorepeat(false)`",
+    );
     let r = row(kit, card);
     kit.tree.insert(Some(r), Label::new("Minutes"));
     let minutes = kit.tree.insert(
@@ -290,7 +301,7 @@ fn steppers(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn colors(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
-    let card = kit.card("`ColorWell::new(color)` Click it to open the picker.");
+    let card = kit.card("`ColorWell::new(Color::hex(0x007aff))` Click it to open the picker.");
     let r = row(kit, card);
     let fill = kit
         .tree
@@ -308,7 +319,7 @@ fn colors(kit: &mut Kit) -> Box<dyn Demo> {
     readouts.watch(kit, card, fill, "Fill", "#007AFF");
     readouts.watch(kit, card, stroke, "Stroke", "#FF9500");
 
-    let card = kit.card("`ColorPicker::new(color)` The picker stands on its own.");
+    let card = kit.card("`ColorPicker::new(Color::hex(0xaf52de))` The picker stands on its own.");
     let picker = kit
         .tree
         .insert(Some(card), ColorPicker::new(Color::hex(0xaf52de)));
@@ -323,7 +334,9 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     let mut readouts = Readouts::default();
     let initial = "2026-11-12 14:30";
     let card = kit.wide_card(
-        "`Graphical` · `DateAndTime` Tab moves from the calendar to the clock.",
+        "`DatePicker::new(date)\n\
+         .style(DatePickerStyle::Graphical)\n\
+         .elements(DateElements::DateAndTime)` Tab moves from the calendar to the clock.",
         CALENDAR_AND_CLOCK_CARD,
     );
     let strip = kit.scrolling_box(card);
@@ -337,7 +350,7 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(clock, "Appointment");
     readouts.watch(kit, card, clock, "Value", initial);
 
-    let card = kit.card("`DatePickerStyle::Graphical`");
+    let card = kit.card("`DatePicker::new(date)\n.style(DatePickerStyle::Graphical)`");
     let calendar = kit.tree.insert(
         Some(card),
         DatePicker::new(TODAY).style(DatePickerStyle::Graphical),
@@ -345,7 +358,11 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(calendar, "Date");
     readouts.watch(kit, card, calendar, "Value", initial);
 
-    let card = kit.card("`DatePickerStyle::TextField` · `DateElements::DateAndTime`");
+    let card = kit.card(
+        "`DatePicker::new(date)\n\
+         .elements(DateElements::DateAndTime)` The default DatePickerStyle is TextField. The \
+         second picker takes the Time alone.",
+    );
     let list = column(kit, card);
     let both = kit.tree.insert(
         Some(list),
@@ -360,7 +377,12 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     readouts.watch(kit, card, both, "Date and time", initial);
     readouts.watch(kit, card, time, "Time", initial);
 
-    let card = kit.card("`TextFieldAndStepper` · `.range(2026-01-01, 2026-12-31)`");
+    let card = kit.card(
+        "`DatePicker::new(date).style(\n\
+         DatePickerStyle::TextFieldAndStepper)\n\
+         .range(DateTime::date(2026, 1, 1),\n\
+         DateTime::new(2026, 12, 31, 23, 59))`",
+    );
     let ranged = kit.tree.insert(
         Some(card),
         DatePicker::new(TODAY)
@@ -373,8 +395,10 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(ranged, "Due date");
     readouts.watch(kit, card, ranged, "Value", initial);
 
-    let card =
-        kit.card("`.format(DateFormat::for_locale(…))` Your locale, ja-JP, de-DE and en-US.");
+    let card = kit.card(
+        "`DatePicker::new(date)\n\
+             .format(DateFormat::for_locale(\"ja-JP\"))` Your locale, ja-JP, de-DE and en-US.",
+    );
     let own = noa_gpui_text::FontOptions::default().locale;
     let mut locales: Vec<(String, String)> = vec![(format!("System ({own})"), own.clone())];
     for locale in ["ja-JP", "de-DE", "en-US"] {
@@ -396,7 +420,10 @@ fn dates(kit: &mut Kit) -> Box<dyn Demo> {
             .set_accessible_label(picker, format!("Date and time, {locale}"));
     }
 
-    let card = kit.card("`.calendar_popover(true)` Press the date to open the calendar.");
+    let card = kit.card(
+        "`DatePicker::new(date)\n\
+         .calendar_popover(true)` Press the date to open the calendar.",
+    );
     let popover = kit
         .tree
         .insert(Some(card), DatePicker::new(TODAY).calendar_popover(true));
@@ -443,7 +470,7 @@ fn paths(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(standard, "Path");
     readouts.watch(kit, card, standard, "Last event", "—");
 
-    let card = kit.card("`.style(PathStyle::PopUp)`");
+    let card = kit.card("`PathControl::new(components)\n.style(PathStyle::PopUp)`");
     let pop_up = kit
         .tree
         .insert(Some(card), PathControl::new(PATH).style(PathStyle::PopUp));

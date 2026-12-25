@@ -286,7 +286,11 @@ impl Demo for ThemeDemo {
 
 fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     let initial = kit.tree.theme().clone();
-    let design = kit.card("`Theme::with_design(Design::…)`");
+    let design = kit.card(
+        "`Theme::default()\n\
+         .with_design(Design::Metro)` Also FlatVibrancy, BigSur, LiquidGlass, Aero, Fluent2 \
+         and Noa.",
+    );
     let row = kit
         .tree
         .insert(Some(design), Container::new(row_style(8.0)));
@@ -305,7 +309,8 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
     );
     kit.tree.set_accessible_label(appearance, "Appearance");
 
-    let accent = kit.card("`Theme::with_accent(color)`");
+    let accent =
+        kit.card("`Theme::default()\n.with_accent(Color::hex(0x2f9e5b))` This accent is Green.");
     let row = kit
         .tree
         .insert(Some(accent), Container::new(row_style(8.0)));
@@ -342,8 +347,9 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
 
     let settings = kit.card(
-        "`Theme::with_increased_contrast(on)` · `UiTree::set_reduce_motion(on)` Both are \
-         for accessibility.",
+        "`Theme::default()\n\
+         .with_increased_contrast(true)` · `tree.set_reduce_motion(true)` Both are for \
+         accessibility.",
     );
     let column = kit.tree.insert(
         Some(settings),
@@ -361,7 +367,8 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         .tree
         .insert(Some(column), Checkbox::new("Reduce motion"));
 
-    let roles = kit.card("`Theme::color(Role::…)` Each role has its color in the current theme.");
+    let roles = kit
+        .card("`tree.theme().color(Role::Accent)` Each role has its color in the current theme.");
     let list = kit.tree.insert(
         Some(roles),
         Container::new(Style {
@@ -438,7 +445,7 @@ impl Demo for DisabledDemo {
 }
 
 fn disabled(kit: &mut Kit) -> Box<dyn Demo> {
-    let content = kit.card("`UiTree::set_enabled(group, false)`");
+    let content = kit.card("`tree.set_enabled(group, false)`");
     let toggle = kit
         .tree
         .insert(Some(content), Button::new("Disable the group"));
@@ -586,13 +593,25 @@ impl Demo for OverlayDemo {
 }
 
 fn overlay(kit: &mut Kit) -> Box<dyn Demo> {
-    let menu = kit.card("`OverlayOptions::MENU` · `Placement::Below`");
+    let menu = kit.card(
+        "`tree.open_overlay(menu,\n\
+         Placement::Below(anchor),\n\
+         OverlayOptions::MENU)`",
+    );
     let menu_button = kit.tree.insert(Some(menu), Button::new("Edit menu"));
     let choice = result_label(kit.tree, menu, "Last event", "—");
-    let popover = kit.card("`OverlayOptions::POPOVER` Outside clicks pass through.");
+    let popover = kit.card(
+        "`tree.open_overlay(popover,\n\
+         Placement::Below(anchor),\n\
+         OverlayOptions::POPOVER)` Outside clicks pass through.",
+    );
     let popover_button = kit.tree.insert(Some(popover), Button::new("Rename…"));
     let popover_status = result_label(kit.tree, popover, "Last event", "—");
-    let alert = kit.card("`OverlayOptions::MODAL` · `Placement::Center`");
+    let alert = kit.card(
+        "`tree.open_overlay(alert,\n\
+         Placement::Center,\n\
+         OverlayOptions::MODAL)`",
+    );
     let alert_button = kit.tree.insert(Some(alert), Button::new("Delete…"));
     let alert_status = result_label(kit.tree, alert, "Last event", "—");
     Box::new(OverlayDemo {
@@ -740,8 +759,9 @@ impl Demo for AnimationDemo {
 
 fn animation(kit: &mut Kit) -> Box<dyn Demo> {
     let content = kit.card(
-        "`Transition::animate_to(target, now, 0.6, EaseInOut)` It takes 0.6 s. Frames are \
-         drawn only while something moves.",
+        "`Transition::new(0.2)` · `value.animate_to(\n\
+         1.0, now, 0.6, Easing::EaseInOut)` It takes 0.6 s. Frames are drawn only while \
+         something moves.",
     );
     let meter = kit.tree.insert(Some(content), Meter::new());
     let row = kit
@@ -753,7 +773,7 @@ fn animation(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
     let sweep = kit.tree.insert(Some(row), Button::new("Sweep"));
     let status = result_label(kit.tree, content, "Target", "20%");
-    let hover = kit.card("`Event::HoverChanged` Button hover fades in 120 ms.");
+    let hover = kit.card("`Event::HoverChanged(true)` Button hover fades in 120 ms.");
     kit.tree.insert(Some(hover), Button::new("Hover over me"));
     Box::new(AnimationDemo {
         meter,
@@ -796,8 +816,8 @@ impl Demo for KeyboardDemo {
 
 fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     let group = kit.card(
-        "`Container::focus_group(true)` Tab stops once, ← → ↑ ↓ move inside, Tab returns to \
-         the last item.",
+        "`Container::new(style).focus_group(true)` Tab stops once, ← → ↑ ↓ move inside, Tab \
+         returns to the last item.",
     );
     let row = kit.tree.insert(
         Some(group),
@@ -817,8 +837,8 @@ fn keyboard(kit: &mut Kit) -> Box<dyn Demo> {
     let group_status = result_label(kit.tree, group, "Last event", "—");
 
     let shortcut = kit.card(
-        "`UiTree::add_shortcut(Shortcut::command('j'), id)` Cmd+J on Apple platforms, Ctrl+J \
-         elsewhere.",
+        "`tree.add_shortcut(\n\
+         Shortcut::command('j'), id)` Cmd+J on Apple platforms, Ctrl+J elsewhere.",
     );
     let counter = kit.tree.insert(
         Some(shortcut),
@@ -853,8 +873,8 @@ fn text_editing(kit: &mut Kit) -> Box<dyn Demo> {
         )
     });
     let area = kit.card(
-        "`TextArea` Enter starts a new line, ↑ ↓ move between lines. The field wraps and \
-         grows.",
+        "`TextArea::new(\"Notes\").min_lines(4)` Enter starts a new line, ↑ ↓ move between \
+         lines. The field wraps and grows.",
     );
     let notes = kit
         .tree
@@ -1138,7 +1158,10 @@ impl Demo for DragDemo {
 }
 
 fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
-    let list = kit.card("`DragData::Widget` · `UiTree::move_child` Drag a row onto another.");
+    let list = kit.card(
+        "`cx.start_drag(DragData::Widget(cx.id()))` · `tree.move_child(dragged, index)` Drag \
+         a row onto another.",
+    );
     let column = kit.tree.insert(
         Some(list),
         Container::new(Style {
@@ -1158,8 +1181,8 @@ fn drag_and_drop(kit: &mut Kit) -> Box<dyn Demo> {
     let list_status = result_label(kit.tree, list, "Last event", "—");
 
     let files = kit.card(
-        "`FileDropZone::new().extensions([\"png\", \"jpg\"])` Dropping works on the desktop \
-         only.",
+        "`FileDropZone::new().extensions(\n\
+         [\"png\", \"jpg\", \"jpeg\", \"gif\"])` Dropping works on the desktop only.",
     );
     let zone = kit.tree.insert(
         Some(files),
@@ -1247,13 +1270,21 @@ impl Demo for WindowsDemo {
 
 fn windows(kit: &mut Kit) -> Box<dyn Demo> {
     let content = kit.card(
-        "`WindowRequest` Each window has its own surface, renderer and widget tree. All \
-         share the GPU device and the text store. Desktop only.",
+        "`WindowRequest { title, screen,\n\
+         size: (420.0, 360.0), min_size: None,\n\
+         floating: false,\n\
+         titlebar: Titlebar::default() }` Each window has its own surface, renderer and \
+         widget tree. All share the GPU device and the text store. Desktop only.",
     );
     let open = kit.tree.insert(Some(content), Button::new("Open a window"));
     #[cfg(feature = "native")]
     {
-        let alert = kit.card("`AlertRequest` The OS's own alert, NSAlert on macOS.");
+        let alert = kit.card(
+            "`AlertRequest { title, message,\n\
+             level: AlertLevel::Warning,\n\
+             confirm: \"Delete\".into(),\n\
+             cancel: \"Cancel\".into() }` The OS's own alert, NSAlert on macOS.",
+        );
         let ask = kit.tree.insert(Some(alert), Button::new("Delete note…"));
         let answer = result_label(kit.tree, alert, "Answered", "—");
         Box::new(WindowsDemo {
@@ -1325,7 +1356,12 @@ impl Widget for ShadowSamples {
 }
 
 fn shadows(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.scrolling_card("`BoxShadow { color, offset, blur, spread }`", 460.0);
+    let card = kit.scrolling_card(
+        "`BoxShadow { color, offset: Point::new(0.0, 4.0), blur: 12.0, spread: 0.0 }` That is \
+         the second card. The first has offset 1 and blur 2, the third 12, 32 and spread -4, \
+         the last only spread 3.",
+        460.0,
+    );
     kit.tree.insert(Some(card), ShadowSamples);
     Box::new(())
 }
@@ -1585,10 +1621,136 @@ mod tests {
         }
     }
 
+    fn why_not_paste(piece: &str) -> Option<&'static str> {
+        const FREE_FUNCTIONS: [&str; 1] = ["drive_find("];
+        if piece.contains('…') {
+            return Some("an ellipsis");
+        }
+        if piece.contains(" | ") {
+            return Some("values to choose from");
+        }
+        if piece.contains("::{") {
+            return Some("a list of names");
+        }
+        let is_a_value = |c: char| c.is_alphanumeric() || c == ')';
+        for (at, _) in piece.match_indices("..") {
+            let before = piece[..at].chars().next_back();
+            let after = piece[at + 2..].chars().next();
+            let ends = |c: char| is_a_value(c) || matches!(c, '=' | ']' | '(');
+            if !before.is_some_and(is_a_value) || !after.is_some_and(ends) {
+                return Some("two dots outside a range");
+            }
+        }
+        let mut open = Vec::new();
+        let mut rest = piece.chars();
+        while let Some(c) = rest.next() {
+            match c {
+                '"' => loop {
+                    match rest.next() {
+                        Some('\\') => _ = rest.next(),
+                        Some('"') => break,
+                        Some(_) => {}
+                        None => return Some("an open string"),
+                    }
+                },
+                '\'' => {
+                    let quoted = (rest.next(), rest.next());
+                    if !matches!(quoted, (Some(_), Some('\''))) {
+                        return Some("an open quote");
+                    }
+                }
+                '(' => open.push(')'),
+                '[' => open.push(']'),
+                '{' => open.push('}'),
+                ')' | ']' | '}' if open.pop() != Some(c) => {
+                    return Some("brackets that do not match");
+                }
+                _ => {}
+            }
+        }
+        if !open.is_empty() {
+            return Some("an open bracket");
+        }
+        let name_ends = piece.find(|c: char| !(c.is_alphanumeric() || c == '_'));
+        let (name, then) = piece.split_at(name_ends.unwrap_or(piece.len()));
+        let names_a_type = name.starts_with(char::is_uppercase);
+        let called_on_something =
+            !name.is_empty() && (then.starts_with('.') || then.starts_with("::"));
+        let free_function = FREE_FUNCTIONS.iter().any(|f| piece.starts_with(f));
+        if !(names_a_type || called_on_something || free_function) {
+            return Some("a method without its type");
+        }
+        None
+    }
+
+    #[test]
+    fn every_code_piece_can_be_pasted() {
+        for note in [
+            "Label::new(…)",
+            ".radius(0 | 6 | 16 | 24)",
+            "Container::new(style).radius(0 | 6)",
+            "ButtonStyle::{Push, Gradient}",
+            "TableColumn::new(..)",
+            "SvgIcon::new(VectorIcon::from_svg(..)?, 24.0)",
+            "PathControl::new([home, ..])",
+            "BoxShadow { blur: 4.0, ..shadow }",
+            "go_back",
+            "add_number(tree)",
+            ".wrap(true)",
+            "Label::new(text",
+            "Label::new(text]",
+            "Label::new(\"text)",
+            "Shortcut::command('j)",
+            "",
+        ] {
+            assert!(why_not_paste(note).is_some(), "{note}");
+        }
+        for code in [
+            "ControlSize::Mini",
+            "COMMAND_PALETTE_SHORTCUTS",
+            "drive_find(tree, bar, log, message)",
+            "kana::normalize_width(text)",
+            "tree.update::<Chart, _>(chart, |c, cx| c.push(cx, \"21s\", &values))",
+            "LogView::new().lines((0..2_000).map(line))",
+            "Button::new(\"Don't (yet\").shortcut(Shortcut::command('('))",
+        ] {
+            assert_eq!(why_not_paste(code), None, "{code}");
+        }
+
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let (mut pieces, mut notes) = (0, Vec::new());
+        for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
+            let mut tree = UiTree::new();
+            let grid = tree.insert(None, Container::column());
+            let mut kit = Kit {
+                tree: &mut tree,
+                assets: &assets,
+                grid,
+                waker: None,
+                captions: Vec::new(),
+                cards: Vec::new(),
+            };
+            (spec.build)(&mut kit);
+            for caption in &kit.captions {
+                for piece in caption.split('`').skip(1).step_by(2) {
+                    pieces += 1;
+                    if let Some(why) = why_not_paste(piece) {
+                        notes.push(format!("{}: {why}: {piece}", spec.title));
+                    }
+                }
+            }
+        }
+        assert!(pieces > 200, "{pieces}");
+        assert!(notes.is_empty(), "{notes:#?}");
+    }
+
     #[test]
     fn every_token_of_a_captions_code_fits_a_card_at_320_points() {
         const MONOSPACE_ADVANCE: f32 = 0.6 * 12.0;
-        const LOSES_ONLY_ITS_COMMA: &str = "Container::wrapping_row(column_gap,";
         let (mut catalog, mut text, _) = make_catalog();
         Screen::prepare(&mut catalog, Size::new(320.0, 640.0), &mut text);
         let (mut checked, mut broken) = (0, Vec::new());
@@ -1605,7 +1767,7 @@ mod tests {
                     let token = token.replace('\u{2060}', "");
                     checked += 1;
                     let needed = token.chars().count() as f32 * MONOSPACE_ADVANCE;
-                    if needed > width && token != LOSES_ONLY_ITS_COMMA {
+                    if needed > width {
                         broken.push(token);
                     }
                 }

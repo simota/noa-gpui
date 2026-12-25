@@ -571,8 +571,11 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
     if code.is_empty() {
         tree.insert(Some(card), Separator::horizontal());
     } else {
-        divider_with_copy(tree, card, code.join("\n"));
-        let shown: Vec<String> = code.iter().map(|c| with_tokens_kept_whole(c)).collect();
+        let plain: Vec<String> = code.iter().map(|c| on_one_line(c)).collect();
+        let plain = plain.join("\n");
+        divider_with_copy(tree, card, plain.clone());
+        let lines = code.iter().flat_map(|c| c.split('\n'));
+        let shown: Vec<String> = lines.map(with_tokens_kept_whole).collect();
         let label = tree.insert(
             Some(card),
             Label::new(shown.join("\n"))
@@ -581,7 +584,7 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
                 .color(Role::Text)
                 .wrap(true),
         );
-        tree.set_accessible_label(label, code.join("\n"));
+        tree.set_accessible_label(label, plain);
     }
     if !prose.is_empty() {
         tree.insert(
@@ -658,9 +661,13 @@ impl Caption {
     }
 }
 
+fn on_one_line(code: &str) -> String {
+    code.replace(",\n", ", ").replace('\n', "")
+}
+
 const WORD_JOINER: char = '\u{2060}';
 const ZERO_WIDTH_SPACE: char = '\u{200B}';
-const LONGEST_RUN_THAT_FITS_A_CARD: usize = 36;
+const LONGEST_RUN_THAT_FITS_A_CARD: usize = 35;
 
 fn with_tokens_kept_whole(code: &str) -> String {
     let breaks_a_token = |c: char| matches!(c, '…' | '-' | '–' | '/' | '"');
@@ -682,9 +689,24 @@ fn with_tokens_kept_whole(code: &str) -> String {
                 whole.push(WORD_JOINER);
             }
         }
-        whole
+        let tokens = whole
+            .split(ZERO_WIDTH_SPACE)
+            .map(with_a_break_in_a_long_path);
+        tokens
+            .collect::<Vec<_>>()
+            .join(&ZERO_WIDTH_SPACE.to_string())
     });
     runs.collect::<Vec<_>>().join(" ")
+}
+
+fn with_a_break_in_a_long_path(token: &str) -> String {
+    let shown = token.chars().filter(|&c| c != WORD_JOINER).count();
+    match token.rsplit_once("::") {
+        Some((path, name)) if shown > LONGEST_RUN_THAT_FITS_A_CARD => {
+            format!("{path}::{ZERO_WIDTH_SPACE}{name}")
+        }
+        _ => token.to_owned(),
+    }
 }
 
 const TWO_SHEETS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>"#;
@@ -1502,6 +1524,11 @@ mod tests {
         assert_eq!(shown("16 / 9"), "16 / 9");
         assert_eq!(shown("a/b"), "a\u{2060}/\u{2060}b");
         assert_eq!(shown("a().b()"), "a()\u{200B}.b()");
+        assert_eq!(
+            shown("message.downcast_ref::<AlertResponse>()"),
+            "message.downcast_ref::\u{200B}<AlertResponse>()"
+        );
+        assert_eq!(shown("ControlSize::Regular"), "ControlSize::Regular");
 
         let code = "Button::new(\"12-pack\").detail(\"a/b\").detail_font_family(\"monospace\") \
                     KeyValue::new(first–last, …).selected(true)";
@@ -1571,6 +1598,24 @@ mod tests {
                 "{caption:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_line_chosen_for_the_card_is_no_line_of_what_is_copied() {
+        let mut tree = UiTree::new();
+        let grid = tree.insert(None, Container::column());
+        let caption = "`GridView::new(items,\nstyle)\n.fill_width(true)` · `Kbd::new(keys)`";
+        let content = card_sized(&mut tree, grid, caption, CARD_WIDTH);
+        let card = tree.parent(content).unwrap();
+        let [_, line, code] = *tree.children(card) else {
+            panic!("an example, a line that divides and code");
+        };
+        let plain = "GridView::new(items, style).fill_width(true)\nKbd::new(keys)";
+        let copy = tree.children(line)[1];
+        assert_eq!(tree.get::<CopyButton>(copy).unwrap().code, plain);
+        assert_eq!(tree.accessible_label(code), Some(plain));
+        let shown = tree.get::<Label>(code).unwrap().text().lines().count();
+        assert_eq!(shown, 4);
     }
 
     #[test]

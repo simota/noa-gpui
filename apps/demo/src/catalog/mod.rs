@@ -1534,9 +1534,9 @@ const PLUMBING: &[&str] = &[
 /// What the command palette also finds a section by: its group, other names for what
 /// it shows ([`SYNONYMS`]) and the API it shows, so "table" finds the data grid and
 /// "kbd" the keycaps. The type and event names in its lead and guide (`TableView`,
-/// `ValueChanged`) and the types its cards' captions call (`Slider::new(…)`), without
-/// plain words, which would match almost any query, the keys a guide's action is
-/// pressed with, or [`PLUMBING`].
+/// `ValueChanged`), the types its cards' captions call (`Slider::new(…)`) and the values
+/// they choose (`LevelStyle::ContinuousCapacity`), without plain words, which would match
+/// almost any query, the keys a guide's action is pressed with, or [`PLUMBING`].
 fn section_keywords(group: &str, spec: &SectionSpec, captions: &[String]) -> String {
     let title = spec.title;
     let mut text = spec.lead.to_owned();
@@ -1573,8 +1573,12 @@ fn section_keywords(group: &str, spec: &SectionSpec, captions: &[String]) -> Str
             // "AlertRequest: the OS's own alert" names the type `AlertRequest`.
             let word = word.trim_matches(':');
             // `Sheet::drawer` names the type `Sheet`.
-            if let Some((ty, _)) = word.split_once("::") {
+            if let Some((ty, name)) = word.split_once("::") {
                 add(ty);
+                let a_word_of_its_own = camel(name) && name.contains(char::is_lowercase);
+                if a_word_of_its_own && name.starts_with(char::is_uppercase) {
+                    add(name);
+                }
             } else if camel(word) && word.chars().next().is_some_and(char::is_uppercase) {
                 add(word);
             }
@@ -3602,6 +3606,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_palette_finds_a_section_by_the_values_its_code_chooses() {
+        let (mut catalog, mut text, _) = catalog_at(1280.0);
+        for (query, section) in [
+            ("TextFieldAndStepper", "Date picker"),
+            ("DateAndTime", "Date picker"),
+            ("ContinuousCapacity", "Level indicator"),
+            ("DiscreteCapacity", "Level indicator"),
+            ("FitDown", "Image view"),
+            ("OutlinedBadge", "Table view"),
+            ("EaseInOut", "Animation"),
+        ] {
+            let titles = palette_finds(&mut catalog, &mut text, query);
+            assert_eq!(titles.first().map(String::as_str), Some(section), "{query}");
+        }
+        let menus = palette_finds(&mut catalog, &mut text, "menu");
+        assert!(!menus.iter().any(|t| t == "Overlay"), "{menus:?}");
     }
 
     fn section_of(catalog: &Catalog, title: &str) -> WidgetId {

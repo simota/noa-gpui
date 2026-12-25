@@ -141,7 +141,7 @@ impl Demo for ToastDemo {
 }
 
 fn toasts(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Toast::new(…).action(\"Undo\").show(tree)`");
+    let card = kit.card("`Toast::new(message).action(\"Undo\")\n.show(tree)`");
     let row = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let plain = kit.tree.insert(Some(row), Button::new("Show"));
     let undo = kit.tree.insert(Some(row), Button::new("With Undo"));
@@ -220,7 +220,8 @@ impl Demo for BannerDemo {
 
 fn banners(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`NotificationBanner::new(…).title(…).tone(Tone::Warning).action(…)`",
+        "`NotificationBanner::new(message).title(\"Trial ending\")\n\
+         .tone(Tone::Warning).action(\"Upgrade\")`",
         560.0,
     );
     let column = kit.tree.insert(
@@ -354,8 +355,11 @@ fn badges(kit: &mut Kit) -> Box<dyn Demo> {
     let clear = kit.tree.insert(Some(row), Button::new("Clear"));
     let badge_status = result_label(kit.tree, card, "Count", "3");
 
-    let card =
-        kit.card("`Tag::new(…).tone(…)` · `.removable(true)` · `.style(TagStyle::Outlined)`");
+    let card = kit.card(
+        "`Tag::new(\"rust\").tone(Tone::Accent)\n\
+         .removable(true)` · `Tag::new(\"running\")\n\
+         .style(TagStyle::Outlined)` Also Neutral, Success, Warning and Critical.",
+    );
     let tones = kit.tree.insert(Some(card), Container::new(row_style(6.0)));
     for (text, tone) in [
         ("Draft", Tone::Neutral),
@@ -407,7 +411,7 @@ fn badges(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn keycaps(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Kbd::shortcut(Shortcut::command('p').with_shift())`");
+    let card = kit.card("`Kbd::shortcut(\nShortcut::command('p').with_shift())`");
     for (label, shortcut) in [
         ("Command palette", Shortcut::command('p').with_shift()),
         ("Save", Shortcut::command('s')),
@@ -420,7 +424,7 @@ fn keycaps(kit: &mut Kit) -> Box<dyn Demo> {
         );
         kit.tree.insert(Some(row), Kbd::shortcut(shortcut));
     }
-    let card = kit.card("`Kbd::shortcut_with(…, false)` · `Kbd::new([…])`");
+    let card = kit.card("`Kbd::shortcut_with(shortcut, false)` · `Kbd::new([\"Fn\", \"F12\"])`");
     let row = kit.tree.insert(Some(card), Container::new(row_style(10.0)));
     kit.tree.insert(
         Some(row),
@@ -457,7 +461,8 @@ impl Demo for SkeletonDemo {
 }
 
 fn skeletons(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Skeleton::circle(40)` · `Skeleton::line(180)` · `Skeleton::new(w, h)`");
+    let card = kit
+        .card("`Skeleton::circle(40.0)` · `Skeleton::line(180.0)` · `Skeleton::new(244.0, 72.0)`");
     let mut skeletons = Vec::new();
     let row = kit.tree.insert(
         Some(card),
@@ -606,7 +611,8 @@ fn frame(kit: &mut Kit, parent: WidgetId, height: f32) -> WidgetId {
 
 fn empty_and_status(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`EmptyState::new(…).message(…).action(…).insert(tree, view)`",
+        "`EmptyState::new(\"No documents\").message(message)\n\
+         .action(\"New Document\").insert(tree, view)`",
         420.0,
     );
     let view = frame(kit, card, 200.0);

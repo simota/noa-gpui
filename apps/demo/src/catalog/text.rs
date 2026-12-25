@@ -188,17 +188,19 @@ impl Demo for Echo {
 }
 
 fn label(kit: &mut Kit) -> Box<dyn Demo> {
-    let body = kit.card("`Label::new(\"…\")`");
+    let body = kit.card("`Label::new(\"The quick brown fox jumps\")`");
     kit.tree
         .insert(Some(body), Label::new("The quick brown fox jumps"));
-    let sizes = kit.card("`.font_size(12 | 14 | 17 | 24)`");
+    let sizes =
+        kit.card("`Label::new(\"17 px text\").font_size(17.0)` The sizes are 12, 14, 17 and 24.");
     for px in [12.0, 14.0, 17.0, 24.0] {
         kit.tree.insert(
             Some(sizes),
             Label::new(format!("{px} px text")).font_size(px),
         );
     }
-    let weights = kit.card("`.weight(400 | 600 | 700)`");
+    let weights =
+        kit.card("`Label::new(\"Semibold 600\").weight(600)` The weights are 400, 600 and 700.");
     for (weight, name) in [
         (400, "Regular 400"),
         (600, "Semibold 600"),
@@ -207,7 +209,10 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
         kit.tree
             .insert(Some(weights), Label::new(name).weight(weight));
     }
-    let colors = kit.card("`.color(Role::… | Color)`");
+    let colors = kit.card(
+        "`Label::new(text).color(Role::Accent)` · `Label::new(text)\n\
+         .color(Color::hex(0xd6455d))` The roles are Text, Muted and Accent.",
+    );
     for (color, name) in [
         (Paint::from(Role::Text), "Role::Text"),
         (Role::Muted.into(), "Role::Muted"),
@@ -216,7 +221,7 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
     ] {
         kit.tree.insert(Some(colors), Label::new(name).color(color));
     }
-    let wrapped = kit.card("`.wrap(true)`");
+    let wrapped = kit.card("`Label::new(text).wrap(true)`");
     kit.tree.insert(
         Some(wrapped),
         Label::new(
@@ -233,7 +238,10 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
         .insert(Some(unicode), Label::new("日本語のテキスト"));
     kit.tree
         .insert(Some(unicode), Label::new("Ünïcödé · Ελληνικά · Кириллица"));
-    let truncated = kit.card("`.truncation(Truncation::Tail | Middle | Head)`");
+    let truncated = kit.card(
+        "`Label::new(path)\n\
+         .truncation(Truncation::Middle)` The lines are Tail, Middle and Head.",
+    );
     for mode in [Truncation::Tail, Truncation::Middle, Truncation::Head] {
         kit.tree.insert(
             Some(truncated),
@@ -243,7 +251,10 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
             .truncation(mode),
         );
     }
-    let aligned = kit.card("`.align(TextAlign::Center | End)`");
+    let aligned = kit.card(
+        "`Label::new(text)\n\
+         .align(TextAlign::Center)` The second label is End.",
+    );
     for align in [TextAlign::Center, TextAlign::End] {
         kit.tree.insert(
             Some(aligned),
@@ -253,7 +264,7 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
             .align(align),
         );
     }
-    let lines = kit.card("`.max_lines(2)`");
+    let lines = kit.card("`Label::new(text).max_lines(2)`");
     kit.tree.insert(
         Some(lines),
         Label::new(
@@ -262,7 +273,8 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
         )
         .max_lines(2),
     );
-    let selectable = kit.card("`.selectable(true)` Drag or double-click, then press Cmd/Ctrl+C.");
+    let selectable = kit
+        .card("`Label::new(text).selectable(true)` Drag or double-click, then press Cmd/Ctrl+C.");
     kit.tree.insert(
         Some(selectable),
         Label::new("Order #2026-1112-0042 · Tracking 1Z999AA10123456784")
@@ -274,14 +286,19 @@ fn label(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn text_field(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let empty =
-        kit.card("`TextField::new(placeholder, 240)` · `TextSubmitted` Return sends the message.");
+    let empty = kit.card(
+        "`TextField::new(placeholder, 240.0)` · `message.downcast_ref::<TextSubmitted>()` \
+             Return sends the message.",
+    );
     let field = kit
         .tree
         .insert(Some(empty), TextField::new("Type here (IME works)", 240.0));
     kit.tree.set_accessible_label(field, "Sample text");
     echo.watch(kit, empty, field);
-    let filled = kit.card("`.set_text(\"…\")` A narrow field, 120 px wide, scrolls sideways.");
+    let filled = kit.card(
+        "`tree.update::<TextField, _>(field, |f, cx| f.set_text(cx, \"Ada Lovelace\"))` A \
+         narrow field, 120 px wide, scrolls sideways.",
+    );
     let prefilled = kit.tree.insert(Some(filled), TextField::new("Name", 240.0));
     kit.tree.set_accessible_label(prefilled, "Name");
     kit.tree
@@ -291,7 +308,8 @@ fn text_field(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.update::<TextField, _>(narrow, |f, cx| {
         f.set_text(cx, "A value much longer than the field")
     });
-    let states = kit.card("`.read_only(true)` · `set_enabled(false)`");
+    let states = kit
+        .card("`TextField::new(\"\", 240.0).read_only(true)` · `tree.set_enabled(field, false)`");
     let read_only = kit
         .tree
         .insert(Some(states), TextField::new("", 240.0).read_only(true));
@@ -309,7 +327,7 @@ fn text_field(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn secure(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`SecureTextField::new(placeholder, 240)`");
+    let card = kit.card("`SecureTextField::new(\"Password\", 240.0)`");
     let field = kit
         .tree
         .insert(Some(card), SecureTextField::new("Password", 240.0));
@@ -321,13 +339,16 @@ fn secure(kit: &mut Kit) -> Box<dyn Demo> {
 fn search(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
     let card =
-        kit.card("`SearchField::new(placeholder, 240)` Press the magnifier for recent searches.");
+        kit.card("`SearchField::new(\"Search\", 240.0)` Press the magnifier for recent searches.");
     let field = kit
         .tree
         .insert(Some(card), SearchField::new("Search", 240.0));
     kit.tree.set_accessible_label(field, "Search");
     echo.watch(kit, card, field);
-    let square = kit.card("`.capsule(false)` It has the corners of a text field.");
+    let square = kit.card(
+        "`SearchField::new(\"Search\", 240.0)\n\
+         .capsule(false)` It has the corners of a text field.",
+    );
     let field = kit.tree.insert(
         Some(square),
         SearchField::new("Search", 240.0).capsule(false),
@@ -340,7 +361,10 @@ fn search(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn tokens(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`TokenField::new(placeholder, 264).with_tokens([...])`");
+    let card = kit.card(
+        "`TokenField::new(\"Add tags\", 264.0)\n\
+         .with_tokens([\"rust\", \"gpu\", \"ui\"])`",
+    );
     let field = kit.tree.insert(
         Some(card),
         TokenField::new("Add tags", 264.0).with_tokens(["rust", "gpu", "ui"]),
@@ -360,7 +384,7 @@ fn tokens(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn combo(kit: &mut Kit) -> Box<dyn Demo> {
     let mut echo = Echo::default();
-    let card = kit.card("`ComboBox::new(items, 240)` Try typing “ap”.");
+    let card = kit.card("`ComboBox::new(items, 240.0)` Try typing “ap”.");
     let field = kit.tree.insert(
         Some(card),
         ComboBox::new(
@@ -375,7 +399,7 @@ fn combo(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("`TextView::new(160).width(380)`", 420.0);
+    let card = kit.wide_card("`TextView::new(160.0).width(380.0)`", 420.0);
     let view = kit
         .tree
         .insert(Some(card), TextView::new(160.0).width(380.0));
@@ -390,7 +414,7 @@ fn text_view(kit: &mut Kit) -> Box<dyn Demo> {
              work as in the text field.\n\nLine 8\nLine 9\nLine 10\nLine 11\nLine 12",
         )
     });
-    let read_only = kit.card("`.read_only(true)`");
+    let read_only = kit.card("`TextView::new(80.0).read_only(true)`");
     let view = kit.tree.insert(
         Some(read_only),
         TextView::new(80.0).width(240.0).read_only(true),
@@ -489,7 +513,7 @@ impl Demo for LogDemo {
 
 fn log_view(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`LogView::new().max_lines(10_000)` · `FindBar` · `drive_find(tree, bar, log, \
+        "`LogView::new().max_lines(10_000)` · `FindBar::new()` · `drive_find(tree, bar, log, \
          message)` The call connects the bar to the log.",
         560.0,
     );
@@ -581,7 +605,8 @@ impl Demo for TerminalDemo {
 
 fn terminal(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`Terminal::new().rows(12)` · `feed(bytes)` · `TerminalInput`",
+        "`Terminal::new().rows(12)` · `tree.update::<Terminal, _>(terminal, |t, cx| \
+         t.feed(cx, bytes))` · `message.downcast_ref::<TerminalInput>()`",
         640.0,
     );
     let term = kit.tree.insert(Some(card), Terminal::new().rows(12));
@@ -679,7 +704,9 @@ impl Widget for CodeLine {
 }
 
 fn rich_text(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`TextStore::create_rich(text, spans, style, None)`");
+    let card = kit.card(
+        "`store.create_rich(text, &spans, style, None)` The store is the window's TextStore.",
+    );
     kit.tree.insert(Some(card), CodeLine { shaped: None });
     Box::new(())
 }
@@ -735,8 +762,10 @@ impl Demo for WebViewDemo {
 
 fn web_view(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "`WebView::new(url).height(320.0)` · `go_back` · `go_forward` · `reload` · \
-         `load_url` · `WebViewEvent`",
+        "`WebView::new(\"https://example.com\").height(320.0)` · `tree.update::<WebView, \
+         _>(web, |w, cx| w.go_back(cx))` · `tree.update::<WebView, _>(web, |w, cx| \
+         w.load_url(cx, url))` · `message.downcast_ref::<WebViewEvent>()` Call go_forward and \
+         reload as go_back.",
         640.0,
     );
     let row = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
