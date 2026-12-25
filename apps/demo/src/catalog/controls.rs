@@ -289,7 +289,8 @@ fn buttons(kit: &mut Kit) -> Box<dyn Demo> {
     let pressable_readout = EventLog::readout(kit, pressable);
     log.watch(engine, "engine", pressable_readout);
 
-    let icons = kit.card("`.icon(id)` · `Button::icon_only(id)` · `Circular` · `Button::help()`");
+    let icons = kit
+        .card("`.icon(id)` · `Button::icon_only(id)` · `ButtonStyle::Circular` · `Button::help()`");
     let r = row(kit, icons);
     let favorite = kit
         .tree
