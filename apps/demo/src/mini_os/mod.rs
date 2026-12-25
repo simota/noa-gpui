@@ -8,9 +8,9 @@ use noa_gpui_core::widgets::{
     ControlSize, DESKTOP_DOCK, Desktop, InnerWindow, Label, Menu, MenuBar, MenuBarChosen,
     MenuBarMenu, MenuItem, OUTLINE_RAIL_WIDTH, OutlineItem, OutlineView, Pressable, RadioGroup,
     RowActivated, RowSelectionChanged, ScrollView, SearchField, SegmentMode, SegmentedControl,
-    SelectionChanged, SelectionMode, Separator, SvgIcon, TableColumn, TableView, TextArea,
-    TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR, WindowEvent,
-    WindowManager, WindowPlacement, menu_item,
+    SelectionChanged, SelectionMode, Separator, SvgIcon, TABLE_ROW, TableColumn, TableView,
+    TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR,
+    WindowEvent, WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
@@ -145,14 +145,23 @@ const TOO_LARGE: &str = "Result too large";
 
 /// Below this width the dock splits into a launcher row and a status + notifications row.
 const NARROW: f32 = 640.0;
-const COMPACT_HEADER_BELOW: f32 = 600.0;
+const COMPACT_BELOW: f32 = 600.0;
 const FIRST_WINDOWS_SIDE_BY_SIDE_FROM: f32 = 1040.0;
 const FIRST_WINDOWS_GAP: f32 = 12.0;
+const STACKED_WINDOW_MAX_HEIGHT: f32 = 300.0;
+const FINDER_HEIGHT_WITHOUT_ROWS: f32 = 108.0;
+const FINDER_HINT_HEIGHT: f32 = 22.0;
+const NOTES_HEIGHT_FOR_THE_BEGINNING_OF_A_NOTE: f32 = 197.0;
+const NOTES_HEIGHT_FOR_ONE_LINE: f32 = 110.0;
 const DATE_COLUMN: usize = 3;
 const FINDER_WIDTH_FOR_EVERY_COLUMN: f32 = 624.0;
 const FINDER_WIDTH_FOR_THE_HINT: f32 = 400.0;
 const FINDER_WIDTH_FOR_FOLDER_NAMES: f32 = 300.0;
+const FINDER_WIDTH_FOR_FOLDER_NAMES_ON_A_COMPACT_SCREEN: f32 = 464.0;
 const FINDER_SIDEBAR_WIDTH: f32 = 150.0;
+const FINDER_SEARCH_WIDTH: f32 = 180.0;
+const FINDER_SEARCH_MIN_WIDTH: f32 = 100.0;
+const FINDER_SEARCH_FONT_BESIDE_ICONS: f32 = 12.0;
 /// Space kept between a window fitted to the desktop and the desktop's edges.
 const FIT_MARGIN: f32 = 8.0;
 const FOCUS_MENU_BAR: Shortcut = Shortcut {
@@ -795,6 +804,37 @@ struct FirstWindows {
 }
 
 impl FirstWindows {
+    fn in_area(area: Size) -> Option<Self> {
+        if area.width < COMPACT_BELOW {
+            Self::stacked(area)
+        } else {
+            Self::side_by_side(area)
+        }
+    }
+
+    fn stacked(area: Size) -> Option<Self> {
+        let gap = FIT_MARGIN;
+        let width = area.width - 2.0 * gap;
+        let room = area.height - 3.0 * gap;
+        let hint = if width < FINDER_WIDTH_FOR_THE_HINT {
+            0.0
+        } else {
+            FINDER_HINT_HEIGHT
+        };
+        let finder_showing = |rows: f32| FINDER_HEIGHT_WITHOUT_ROWS + hint + rows * TABLE_ROW;
+        let finder = (room / 2.0)
+            .floor()
+            .min(STACKED_WINDOW_MAX_HEIGHT)
+            .max(finder_showing(5.0))
+            .min(room - NOTES_HEIGHT_FOR_THE_BEGINNING_OF_A_NOTE)
+            .max(finder_showing(3.0));
+        let notes = (room - finder).min(STACKED_WINDOW_MAX_HEIGHT);
+        (notes >= NOTES_HEIGHT_FOR_ONE_LINE).then(|| Self {
+            finder: Rect::new(gap, gap, width, finder),
+            notes: Rect::new(gap, gap + finder + gap, width, notes),
+        })
+    }
+
     fn side_by_side(area: Size) -> Option<Self> {
         if area.width < FIRST_WINDOWS_SIDE_BY_SIDE_FROM {
             return None;
@@ -852,6 +892,17 @@ fn folder_glyph(folder: &str) -> &'static str {
         "Downloads" => DOWNLOADS_GLYPH,
         _ => APPLICATIONS_GLYPH,
     }
+}
+
+fn finder_search_style(beside_icons: bool) -> StylePatch {
+    let mut style = StylePatch::EMPTY;
+    style.flex_basis = Some(Length::Px(FINDER_SEARCH_MIN_WIDTH));
+    style.flex_grow = Some(1.0);
+    style.flex_shrink = Some(1.0);
+    style.min_width = Some(Length::Px(0.0));
+    style.max_width = Some(Length::Px(FINDER_SEARCH_WIDTH));
+    style.font_size = beside_icons.then_some(FINDER_SEARCH_FONT_BESIDE_ICONS);
+    style
 }
 
 fn sidebar_items(as_icons: bool) -> Vec<OutlineItem> {
@@ -1231,13 +1282,12 @@ impl MiniOs {
                     }),
                 );
                 let open = tree.insert(Some(toolbar), Button::new("Open"));
-                let search =
-                    tree.insert(Some(toolbar), SearchField::new("Search this folder", 180.0));
+                let search = tree.insert(
+                    Some(toolbar),
+                    SearchField::new("Search this folder", FINDER_SEARCH_WIDTH),
+                );
                 tree.set_accessible_label(search, "Search files");
-                let mut shrinks_with_its_window = StylePatch::EMPTY;
-                shrinks_with_its_window.flex_shrink = Some(1.0);
-                shrinks_with_its_window.min_width = Some(Length::Px(0.0));
-                tree.set_inline_style(search, shrinks_with_its_window);
+                tree.set_inline_style(search, finder_search_style(false));
                 let frame = tree.insert(
                     Some(content),
                     Container::new(Style {
@@ -2406,10 +2456,17 @@ impl MiniOs {
     }
 
     fn fit_finders(&mut self) -> bool {
+        let compact = self.fitted.is_some_and(|v| v.width < COMPACT_BELOW);
+        let width_for_folder_names = if compact {
+            FINDER_WIDTH_FOR_FOLDER_NAMES_ON_A_COMPACT_SCREEN
+        } else {
+            FINDER_WIDTH_FOR_FOLDER_NAMES
+        };
         let mut changed = false;
         for (window, app) in &mut self.apps {
             let App::Finder {
                 sidebar,
+                search,
                 how_to_open,
                 folders_as_icons,
                 ..
@@ -2427,7 +2484,7 @@ impl MiniOs {
             let too_narrow = frame.width < FINDER_WIDTH_FOR_THE_HINT;
             changed |= self.tree.is_hidden(how_to_open) != too_narrow;
             self.tree.set_hidden(how_to_open, too_narrow);
-            let as_icons = frame.width < FINDER_WIDTH_FOR_FOLDER_NAMES;
+            let as_icons = frame.width < width_for_folder_names;
             if as_icons != *folders_as_icons {
                 *folders_as_icons = as_icons;
                 changed = true;
@@ -2437,6 +2494,8 @@ impl MiniOs {
                 let mut width = StylePatch::EMPTY;
                 width.width = as_icons.then_some(Length::Px(OUTLINE_RAIL_WIDTH));
                 self.tree.set_inline_style(*sidebar, width);
+                self.tree
+                    .set_inline_style(*search, finder_search_style(as_icons));
             }
         }
         changed
@@ -2471,7 +2530,7 @@ impl MiniOs {
                 _ => self.tree.layout(w).map(|l| l.rect),
             })
             .collect();
-        let first = FirstWindows::side_by_side(area);
+        let first = FirstWindows::in_area(area);
         let both_are_free = placed.is_empty() && avoid.is_empty();
         let mut moved = false;
         for (step, (window, initial)) in pending.into_iter().enumerate() {
@@ -2487,15 +2546,15 @@ impl MiniOs {
                 continue;
             }
             let app = self.apps.iter().find(|(w, _)| *w == window).map(|(_, a)| a);
-            let beside_the_other = first.as_ref().and_then(|first| match app {
+            let own_place = first.as_ref().and_then(|first| match app {
                 Some(App::Finder { .. }) => Some(first.finder),
                 Some(App::Notes(_)) => Some(first.notes),
                 _ => None,
             });
-            let frame = beside_the_other
-                .filter(|side| both_are_free && !placed.contains(side))
+            let frame = own_place
+                .filter(|place| both_are_free && !placed.contains(place))
                 .unwrap_or_else(|| {
-                    let Rect { width, height, .. } = beside_the_other.unwrap_or(initial);
+                    let Rect { width, height, .. } = own_place.unwrap_or(initial);
                     let size = Size::new(width, height);
                     WindowManager::place_window(size, area, &placed, &avoid, step)
                 });
@@ -2518,7 +2577,7 @@ impl MiniOs {
     }
 
     fn fit_header(&mut self, viewport: Size) {
-        let compact = viewport.width < COMPACT_HEADER_BELOW;
+        let compact = viewport.width < COMPACT_BELOW;
         self.header.set_compact(&mut self.tree, compact);
         self.tree.set_hidden(self.header.status, compact);
     }
@@ -5063,6 +5122,81 @@ mod tests {
         }
         assert_the_finder_shows_every_column(&os);
         assert_the_first_note_shows_whole(&os);
+    }
+
+    const PHONES: [(Size, usize); 3] = [
+        (Size::new(320.0, 640.0), 3),
+        (Size::new(375.0, 700.0), 5),
+        (Size::new(390.0, 844.0), 5),
+    ];
+
+    fn file_rows_in_sight(os: &MiniOs) -> usize {
+        let (_, _, _, table) = finder(os);
+        let table_rect = os.tree.window_rect(table).unwrap();
+        let (_, notes) = first_two(os);
+        let rows = os.tree.get::<TableView>(table).unwrap().displayed_rows();
+        (0..rows.len())
+            .filter(|&row| {
+                let top = table_rect.y + TABLE_HEADER + row as f32 * TABLE_ROW;
+                top + TABLE_ROW <= (table_rect.bottom() - 1.0).min(notes.y)
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_narrow_desktop_opens_with_files_in_sight() {
+        for (viewport, rows) in PHONES.into_iter().chain([
+            (Size::new(375.0, 553.0), 3),
+            (Size::new(430.0, 740.0), 5),
+            (Size::new(599.0, 800.0), 5),
+        ]) {
+            let (os, _text) = setup_at(viewport);
+            let in_sight = file_rows_in_sight(&os);
+            assert!(in_sight >= rows, "{in_sight} rows at {viewport:?}");
+
+            let desktop = os.desktop_rect();
+            let (finder, notes) = first_two(&os);
+            assert_eq!(overlap_area(finder, notes), 0.0, "{finder:?} {notes:?}");
+            for window in [finder, notes] {
+                assert!(window.x >= desktop.x && window.right() <= desktop.right());
+                assert!(window.y >= desktop.y);
+                assert!(window.bottom() <= desktop.bottom() - DESKTOP_DOCK);
+            }
+            let NotesWindow {
+                new, delete, area, ..
+            } = notes_window(&os, 0);
+            for button in [new, delete] {
+                let button = os.tree.window_rect(button).unwrap();
+                assert!(button.width >= 24.0 && button.height >= 24.0, "{button:?}");
+                assert_eq!(overlap_area(button, notes), button.width * button.height);
+            }
+            let first_line = os.tree.window_rect(area).unwrap().y + 24.0;
+            assert!(first_line <= notes.bottom(), "{first_line} in {notes:?}");
+        }
+    }
+
+    #[test]
+    fn open_and_search_share_a_line_in_a_narrow_finder() {
+        for (viewport, _) in PHONES {
+            let (os, _text) = setup_at(viewport);
+            let (_, sidebar, search, table) = finder(&os);
+            let [sidebar, open, search, table] = [sidebar, open_button(&os), search, table]
+                .map(|id| os.tree.window_rect(id).unwrap());
+            let middle = |r: Rect| r.y + r.height / 2.0;
+            assert!((middle(open) - middle(search)).abs() <= 0.5, "{viewport:?}");
+            assert!(open.x >= sidebar.right() && open.right() < search.x);
+            assert!(search.right() <= table.right(), "{search:?} {table:?}");
+            let (wide, _text) = setup();
+            let whole_button = wide.tree.window_rect(open_button(&wide)).unwrap();
+            assert_eq!(
+                (open.width, open.height),
+                (whole_button.width, whole_button.height)
+            );
+            for control in [open, search] {
+                assert!(control.width >= 24.0 && control.height >= 24.0);
+            }
+            assert!(search.width >= FINDER_SEARCH_MIN_WIDTH, "{search:?}");
+        }
     }
 
     #[test]
