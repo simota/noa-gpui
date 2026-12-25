@@ -833,9 +833,10 @@ impl Demo for TableDemo {
 
 fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "TableView::new(columns, data) · TableColumn::new(..).sort(ColumnSort::Number) · \
-         Shift+click a header to sort by it too (.sort_keys()) · .set_filter_text(query) · \
-         .column_chooser(true): right-click the header · .value_filters(true): its funnel",
+        "`TableView::new(columns, data)` · `TableColumn::new(..).sort(ColumnSort::Number)` · \
+         `.sort_keys()` · `.set_filter_text(query)` · `.column_chooser(true)` · \
+         `.value_filters(true)` Shift+click a header to sort by it too. Right-click it to \
+         choose columns. Its funnel filters by value.",
         720.0,
     );
     let search = kit.tree.insert(
@@ -869,7 +870,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_autosave_name(table, "catalog.files");
     let status = status_label(kit, card, "100000 rows · 0 selected");
 
-    let small = kit.card(".reorderable(true) · .alternating(false)");
+    let small = kit.card("`.reorderable(true)` · `.alternating(false)`");
     let tasks = vec![
         "Plan", "Design", "Build", "Test", "Review", "Ship", "Measure",
     ];
@@ -895,7 +896,8 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let list_status = status_label(kit, small, "drag rows to reorder");
 
     let grouped = kit.wide_card(
-        "TableData::is_group_row(row) · .floats_group_rows(true) · .selection_checkboxes(true)",
+        "`TableData::is_group_row(row)` · `.floats_group_rows(true)` · \
+         `.selection_checkboxes(true)`",
         340.0,
     );
     let pantry_search = kit
@@ -923,7 +925,8 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(pantry, "Pantry");
     let pantry_status = status_label(kit, grouped, "0 selected");
     let looks = kit.wide_card(
-        "TableData::cell_look → CellLook::{Colored, Badge, Button}",
+        "`TableData::cell_look` · `CellLook::{Colored, Badge, Button}` The data chooses the \
+         look of each cell.",
         360.0,
     );
     let services = kit.tree.insert(
@@ -942,8 +945,9 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let services_status = status_label(kit, looks, "click a Restart button");
 
     let stacks = kit.wide_card(
-        "CellLook::{Buttons, OutlinedBadge} · TableColumn::flex / font_family · \
-         .group_row_cells(true) · .group_member_indent(14) · .highlights_hovered_row(true)",
+        "`CellLook::{Buttons, OutlinedBadge}` · `TableColumn::flex` · \
+         `TableColumn::font_family` · `.group_row_cells(true)` · `.group_member_indent(14)` \
+         · `.highlights_hovered_row(true)`",
         720.0,
     );
     let containers = kit.tree.insert(
@@ -974,10 +978,11 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
     let containers_status = status_label(kit, stacks, "click a button in a row");
 
     let list_card = kit.wide_card(
-        ".bordered(false) · .background(..) · .row_separators(true) · .content_inset(16) · \
-         .group_member_indent_column(1) · TableData::{cell_detail, cell_note, cell_dot, \
-         group_row_buttons, row_separator} · CellButton::height · \
-         CellLook::StrongOutlinedBadge · TableColumn::detail_font_family · GroupRowClicked",
+        "`.bordered(false)` · `.background(..)` · `.row_separators(true)` · \
+         `.content_inset(16)` · `.group_member_indent_column(1)` · `TableData::{cell_detail, \
+         cell_note, cell_dot, group_row_buttons, row_separator}` · `CellButton::height` · \
+         `CellLook::StrongOutlinedBadge` · `TableColumn::detail_font_family` · \
+         `GroupRowClicked`",
         720.0,
     );
     let collapsed = vec![false; CONTAINERS.len()];
@@ -1225,8 +1230,9 @@ fn project_tree() -> Vec<OutlineItem> {
 
 fn outline(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "OutlineView::new(items) · OutlineItem::new(..).child(..) · .set_filter_text(query) · \
-         .reorderable(true) · .insert_item / .remove_items · ItemsMoved",
+        "`OutlineView::new(items)` · `OutlineItem::new(..).child(..)` · \
+         `.set_filter_text(query)` · `.reorderable(true)` · `.insert_item` · `.remove_items` \
+         · `ItemsMoved`",
         420.0,
     );
     let tools = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
@@ -1261,8 +1267,8 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
 
 fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "OutlineView::new(items).sidebar() · OutlineItem::new(..).icon(..).badge(..) · \
-         .reorderable(true)",
+        "`OutlineView::new(items).sidebar()` · `OutlineItem::new(..).icon(..).badge(..)` · \
+         `.reorderable(true)`",
         300.0,
     );
     let icons: [ImageId; 4] = kit.assets.icons;
@@ -1342,8 +1348,8 @@ impl Demo for CollectionDemo {
 
 fn collection(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "CollectionView::new(items).item_size(72, 72) · CollectionItem::new(..).color(..) · \
-         .reorderable(true)",
+        "`CollectionView::new(items).item_size(72, 72)` · \
+         `CollectionItem::new(..).color(..)` · `.reorderable(true)`",
         720.0,
     );
     let items = (0..5_000)
@@ -1390,7 +1396,7 @@ impl Demo for BrowserDemo {
 }
 
 fn browser(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("BrowserView::new(items).column_width(180)", 760.0);
+    let card = kit.wide_card("`BrowserView::new(items).column_width(180)`", 760.0);
     let folder = |name: &str, children: Vec<OutlineItem>| {
         OutlineItem::new(name)
             .icon(kit.assets.icons[3])
@@ -1493,7 +1499,7 @@ impl Demo for RuleDemo {
 
 fn rules(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "RuleEditor::new(fields, width) · RuleField::text(..) / ::number(..)",
+        "`RuleEditor::new(fields, width)` · `RuleField::text(..)` · `RuleField::number(..)`",
         720.0,
     );
     let scroll = kit.scrolling_box(card);
@@ -1817,8 +1823,8 @@ impl Demo for GridDemo {
 
 fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        ".cell_selection(true) · .frozen_columns(1) · .reorderable_columns(true) · \
-         TableColumn::editable(true) · Chart · .export_text(TableText::Csv)",
+        "`.cell_selection(true)` · `.frozen_columns(1)` · `.reorderable_columns(true)` · \
+         `TableColumn::editable(true)` · `Chart` · `.export_text(TableText::Csv)`",
         640.0,
     );
     let mut columns = vec![TableColumn::new("Region", 104.0)];
@@ -1952,7 +1958,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
             .collect()
     };
 
-    let card = kit.wide_card("Chart::line(labels).series(…) · ChartSeries", 520.0);
+    let card = kit.wide_card("`Chart::line(labels).series(…)` · `ChartSeries`", 520.0);
     let trend = kit.tree.insert(
         Some(card),
         Chart::line(labels.clone())
@@ -1963,7 +1969,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(trend, "Visits and sign-ups");
     let trend_status = status_label(kit, card, "Click a point on this chart");
 
-    let card = kit.wide_card("Chart::bar(labels) · .format(…)", 520.0);
+    let card = kit.wide_card("`Chart::bar(labels)` · `.format(…)`", 520.0);
     let mut revenue = curve(12.0, 9.0, 2.0);
     revenue[4] = -3.5;
     let money = kit.tree.insert(
@@ -1981,7 +1987,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let money_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        ".stacked(true): parts of a whole · click the legend to leave one out",
+        "`.stacked(true)` It shows parts of a whole. Click the legend to leave one out.",
         520.0,
     );
     let storage = kit.tree.insert(
@@ -2007,7 +2013,7 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
         .set_accessible_label(storage, "Storage used by kind");
     let storage_status = status_label(kit, card, "Click a point on this chart");
 
-    let card = kit.wide_card(".range(0.0, 100.0) · .capacity(30) · push(…)", 520.0);
+    let card = kit.wide_card("`.range(0.0, 100.0)` · `.capacity(30)` · `push(…)`", 520.0);
     let samples = 20;
     let readings: Vec<[f64; 2]> = (1..=samples).map(ChartsDemo::reading).collect();
     let live = kit.tree.insert(
@@ -2096,7 +2102,11 @@ impl Demo for InspectorDemo {
 }
 
 fn inspector(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("PropertyGrid::new(tree, parent, Some(90.0)) · add_number / add_color / add_bool / add_choice", 300.0);
+    let card = kit.wide_card(
+        "`PropertyGrid::new(tree, parent, Some(90.0))` · `add_number` · `add_color` · \
+         `add_bool` · `add_choice`",
+        300.0,
+    );
     let mut properties = PropertyGrid::new(kit.tree, card, Some(90.0));
     properties.add_section(kit.tree, "GEOMETRY");
     properties.add_number_with(
@@ -2120,7 +2130,7 @@ fn inspector(kit: &mut Kit) -> Box<dyn Demo> {
     }
 
     let card = kit.wide_card(
-        "DescriptionList::new().item(label, value).insert(tree, parent)",
+        "`DescriptionList::new().item(label, value).insert(tree, parent)`",
         260.0,
     );
     let items: Vec<(String, String)> = (0..properties.len())
@@ -2135,7 +2145,7 @@ fn inspector(kit: &mut Kit) -> Box<dyn Demo> {
         .collect();
     let summary = DescriptionList::new().items(items).insert(kit.tree, card);
     let card = kit.wide_card(
-        "DescriptionList::new().separators(true).value_font_family(\"monospace\")",
+        "`DescriptionList::new().separators(true).value_font_family(\"monospace\")`",
         260.0,
     );
     DescriptionList::new()
@@ -2228,7 +2238,7 @@ impl Demo for FollowDemo {
 }
 
 fn follow_end(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.wide_card("ScrollView::new(style).follows_end(true)", 360.0);
+    let card = kit.wide_card("`ScrollView::new(style).follows_end(true)`", 360.0);
     let view = kit.tree.insert(
         Some(card),
         ScrollView::new(Style {
@@ -2345,8 +2355,8 @@ impl Demo for GroupingDemo {
 
 fn grouping(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "Grouping::by(0).aggregate(2, Aggregate::Sum).aggregate(3, Aggregate::Sum) \
-         · TableView::group_row_cells(true)",
+        "`Grouping::by(0).aggregate(2, Aggregate::Sum).aggregate(3, Aggregate::Sum)` · \
+         `TableView::group_row_cells(true)`",
         560.0,
     );
     let grouping = Grouping::by(0)
@@ -2499,7 +2509,8 @@ impl Demo for RemoteDemo {
 
 fn remote(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "RemoteRows::new(1_000_000, 50) · TableView::new(columns, rows.data()).sorts_rows(false)",
+        "`RemoteRows::new(1_000_000, 50)` · `TableView::new(columns, \
+         rows.data()).sorts_rows(false)`",
         560.0,
     );
     let rows = RemoteRows::new(REMOTE_ROWS, REMOTE_PAGE);

@@ -129,7 +129,7 @@ impl Demo for ContextDemo {
 
 fn context_menu(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "ContextMenuArea::new(style, items) · MenuItem::new(..).key(..).submenu(..)",
+        "`ContextMenuArea::new(style, items)` · `MenuItem::new(..).key(..).submenu(..)`",
         420.0,
     );
     let area = kit.tree.insert(
@@ -263,7 +263,7 @@ impl Demo for MenuBarDemo {
 
 fn menu_bar(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "MenuBar::new(menus) · MenuBarMenu::new(title, items)",
+        "`MenuBar::new(menus)` · `MenuBarMenu::new(title, items)`",
         560.0,
     );
     let frame = kit.tree.insert(
@@ -358,7 +358,8 @@ impl Demo for ToolbarDemo {
 
 fn toolbar(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
-        "Toolbar::new(items) · ToolbarItem::button(..).symbol(..) / ::search(..)",
+        "`Toolbar::new(items)` · `ToolbarItem::button(..).symbol(..)` · \
+         `ToolbarItem::search(..)`",
         720.0,
     );
     let scroll = kit.scrolling_box(card);
@@ -451,7 +452,8 @@ impl Demo for ExtraDemo {
 }
 
 fn menu_bar_extra(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Screen::status_menu() → menu bar extra / tray icon (desktop)");
+    let card = kit
+        .card("`Screen::status_menu()` It fills a menu bar extra or a tray icon, on the desktop.");
     let available = cfg!(all(
         feature = "native",
         any(

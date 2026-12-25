@@ -171,7 +171,7 @@ fn progress_controls(
 }
 
 fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("ProgressBar::new(240).value(40, 100) · .indeterminate()");
+    let card = kit.card("`ProgressBar::new(240).value(40, 100)` · `.indeterminate()`");
     let determinate = kit
         .tree
         .insert(Some(card), ProgressBar::new(240.0).value(40.0, 100.0));
@@ -195,7 +195,7 @@ fn progress_bars(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn spinners(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("Spinner::new() · .control_size(Small) · .determinate(40, 100)");
+    let card = kit.card("`Spinner::new()` · `.control_size(Small)` · `.determinate(40, 100)`");
     let row = kit.tree.insert(
         Some(card),
         Container::new(Style {
@@ -242,7 +242,8 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
         let label = result_label(kit.tree, parent, name, &initial);
         demo.items.push((id, label, name));
     };
-    let card = kit.card("ContinuousCapacity · .warning(70).critical(90) — drag it");
+    let card =
+        kit.card("`ContinuousCapacity` · `.warning(70).critical(90)` Drag it to change the level.");
     watch(
         kit,
         card,
@@ -253,7 +254,7 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
             .editable(true),
         "Disk",
     );
-    let card = kit.card("DiscreteCapacity · .warning(3).critical(1) (lower is worse)");
+    let card = kit.card("`DiscreteCapacity` · `.warning(3).critical(1)` Lower is worse.");
     watch(
         kit,
         card,
@@ -264,7 +265,8 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
             .editable(true),
         "Battery",
     );
-    let card = kit.card("Rating (0–5 stars, editable) · Relevancy");
+    let card =
+        kit.card("`Rating` · `Relevancy` The rating goes from 0 to 5 stars and can be edited.");
     watch(
         kit,
         card,
@@ -280,7 +282,7 @@ fn levels(kit: &mut Kit) -> Box<dyn Demo> {
 }
 
 fn image(kit: &mut Kit) -> Box<dyn Demo> {
-    let icons = kit.card("Image::new(id, 16 | 24 | 32 | 48)");
+    let icons = kit.card("`Image::new(id, 16 | 24 | 32 | 48)`");
     let row = kit
         .tree
         .insert(Some(icons), Container::new(row_style(12.0)));
@@ -303,7 +305,7 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
     );
     fluid_width(kit.tree, 256.0, img);
     let modes = kit.wide_card(
-        "256 × 64 picture in 96 × 72 boxes: .scaling(Stretch | Fit | Fill | None)",
+        "`.scaling(Stretch | Fit | Fill | None)` A 256 × 64 picture stands in 96 × 72 boxes.",
         460.0,
     );
     let row = kit
@@ -330,7 +332,8 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
                 .color(Role::Muted),
         );
     }
-    let down = kit.card("A 32 × 32 icon: Fit enlarges it, FitDown does not");
+    let down = kit
+        .card("`.scaling(Fit | FitDown)` The first enlarges a 32 × 32 icon, the second does not.");
     let row = kit.tree.insert(Some(down), Container::new(row_style(12.0)));
     for scaling in [ImageScaling::Fit, ImageScaling::FitDown] {
         let column = kit.tree.insert(Some(row), Container::new(column_style()));
@@ -348,7 +351,7 @@ fn image(kit: &mut Kit) -> Box<dyn Demo> {
                 .color(Role::Muted),
         );
     }
-    let frames = kit.wide_card(".frame(ImageFrame::Photo | Bezel | Groove)", 460.0);
+    let frames = kit.wide_card("`.frame(ImageFrame::Photo | Bezel | Groove)`", 460.0);
     let row = kit
         .tree
         .insert(Some(frames), Container::new(row_style(16.0)));
@@ -419,7 +422,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     use noa_gpui_core::widgets::{SvgIcon, Toolbar, ToolbarDisplay, ToolbarItem};
 
     let icons = Icons::load();
-    let card = kit.card("SvgIcon::new(VectorIcon::from_svg(..)?, 24)");
+    let card = kit.card("`SvgIcon::new(VectorIcon::from_svg(..)?, 24)`");
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     for icon in [
         &icons.house,
@@ -445,7 +448,10 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
             .insert(Some(row), SvgIcon::new(icons.star.clone(), size));
     }
 
-    let card = kit.card(".multicolor(true): the SVG's own colors, currentColor in .color(..)");
+    let card = kit.card(
+        "`.multicolor(true)` · `.color(..)` The SVG keeps its own colors. The second call \
+         sets its currentColor.",
+    );
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     let emblem = noa_gpui_scene::VectorIcon::from_svg(EMBLEM).expect("the emblem is valid SVG");
     for size in [24.0, 32.0, 48.0] {
@@ -458,7 +464,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     }
     kit.tree.insert(Some(row), SvgIcon::new(emblem, 48.0));
 
-    let card = kit.card(".color(Role::Accent) · Button::icon(..) · disabled");
+    let card = kit.card("`.color(Role::Accent)` · `Button::icon(..)` The gear is disabled.");
     let row = kit.tree.insert(Some(card), Container::new(row_style(14.0)));
     kit.tree.insert(
         Some(row),
@@ -486,7 +492,7 @@ fn vector_icons(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(search, "Search");
     let buttons_status = result_label(kit.tree, card, "Last event", "—");
 
-    let card = kit.wide_card("ToolbarItem::button(..).image(vector_icon)", 420.0);
+    let card = kit.wide_card("`ToolbarItem::button(..).image(vector_icon)`", 420.0);
     let toolbar = kit.tree.insert(
         Some(card),
         Toolbar::new(vec![
