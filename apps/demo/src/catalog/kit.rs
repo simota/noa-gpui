@@ -552,9 +552,11 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
             ..Default::default()
         }),
     );
-    tree.insert(Some(card), Separator::horizontal());
     let Caption { code, prose } = Caption::read(caption);
-    if !code.is_empty() {
+    if code.is_empty() {
+        tree.insert(Some(card), Separator::horizontal());
+    } else {
+        divider_with_copy(tree, card, code.join("\n"));
         let shown: Vec<String> = code.iter().map(|c| with_tokens_kept_whole(c)).collect();
         let label = tree.insert(
             Some(card),
@@ -575,10 +577,37 @@ fn card_sized(tree: &mut UiTree, grid: WidgetId, caption: &str, width: f32) -> W
                 .wrap(true),
         );
     }
-    if !code.is_empty() {
-        tree.insert(Some(card), CopyButton::new(code.join("\n")));
-    }
     content
+}
+
+const DIVIDER_THICKNESS: f32 = 1.0;
+const COPY_ABOVE_THE_DIVIDER: f32 = 12.0;
+const COPY_BELOW_THE_DIVIDER: f32 = COPY_HEIGHT - COPY_ABOVE_THE_DIVIDER - DIVIDER_THICKNESS;
+const DIVIDER_ENDS_BEFORE_COPY: f32 = 8.0;
+
+fn divider_with_copy(tree: &mut UiTree, card: WidgetId, code: String) {
+    let line = tree.insert(
+        Some(card),
+        Container::new(Style {
+            align_items: AlignItems::START,
+            gap: gap(DIVIDER_ENDS_BEFORE_COPY, 0.0),
+            margin: LayoutRect {
+                left: length(0.0),
+                right: length(0.0),
+                top: length(-COPY_ABOVE_THE_DIVIDER),
+                bottom: length(-COPY_BELOW_THE_DIVIDER),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        }),
+    );
+    let divider = tree.insert(Some(line), Separator::horizontal());
+    let mut up_to_copy = StylePatch::EMPTY;
+    up_to_copy.width = Some(Length::Auto);
+    up_to_copy.flex_grow = Some(1.0);
+    up_to_copy.margin[0] = Some(Length::Px(COPY_ABOVE_THE_DIVIDER));
+    tree.set_inline_style(divider, up_to_copy);
+    tree.insert(Some(line), CopyButton::new(code));
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -693,13 +722,6 @@ impl Widget for CopyButton {
                 width: auto(),
                 height: length(COPY_HEIGHT),
             },
-            margin: LayoutRect {
-                left: length(-COPY_PAD),
-                right: length(0.0),
-                top: length(0.0),
-                bottom: length(0.0),
-            },
-            align_self: Some(AlignItems::START),
             flex_shrink: 0.0,
             ..Default::default()
         }
@@ -1508,8 +1530,11 @@ mod tests {
         let caption = "`Kbd::new(…)` · `Kbd::shortcut(key)` Keys as keycaps.";
         let content = card_sized(&mut tree, grid, caption, CARD_WIDTH);
         let card = tree.parent(content).unwrap();
-        let [_, divider, code, prose, copy] = *tree.children(card) else {
-            panic!("an example, a divider, code, prose and Copy");
+        let [_, line, code, prose] = *tree.children(card) else {
+            panic!("an example, a line that divides, code and prose");
+        };
+        let [divider, copy] = *tree.children(line) else {
+            panic!("a divider and Copy");
         };
         assert!(tree.get::<Separator>(divider).is_some());
         let plain = "Kbd::new(…)\nKbd::shortcut(key)";
@@ -1518,10 +1543,101 @@ mod tests {
         assert_eq!(prose.text(), "Keys as keycaps.");
         assert_eq!(tree.get::<CopyButton>(copy).unwrap().code, plain);
 
-        for (caption, parts) in [("Unicode", 3), ("`Kbd::new(…)`", 4), ("", 2)] {
+        for (caption, parts) in [("Unicode", 3), ("`Kbd::new(…)`", 3), ("", 2)] {
             let content = card_sized(&mut tree, grid, caption, CARD_WIDTH);
             let card = tree.parent(content).unwrap();
             assert_eq!(tree.children(card).len(), parts, "{caption:?}");
+            let line = tree.children(card)[1];
+            let copies = (tree.children(line).iter())
+                .filter(|&&part| tree.get::<CopyButton>(part).is_some());
+            assert_eq!(
+                copies.count(),
+                usize::from(caption.contains('`')),
+                "{caption:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn copy_shares_the_line_of_the_divider() {
+        use noa_gpui_core::widgets::{Button, TextField};
+        const ABOVE_AND_BELOW_A_DIVIDER: f32 = 14.0;
+        const INSIDE_A_CARD: f32 = 18.0;
+        for width in [288.0, CARD_WIDTH, 410.0, 672.0] {
+            for caption in [
+                "`Kbd::new(keys)`",
+                "`Kbd::new(keys)` · `Kbd::shortcut(key)` Keys as keycaps.",
+            ] {
+                let mut text = text_store();
+                let mut tree = UiTree::new();
+                let grid = tree.insert(None, Container::column().width(width));
+                let content = card_sized(&mut tree, grid, caption, width);
+                let field = tree.insert(Some(content), TextField::new("Name", 120.0));
+                let button = tree.insert(Some(content), Button::new("Save"));
+                let card = tree.parent(content).unwrap();
+                let viewport = Size::new(900.0, 700.0);
+                tree.prepare(viewport, &mut text);
+
+                let parts = tree.children(card).to_vec();
+                let [divider, copy] = *tree.children(parts[1]) else {
+                    panic!("a divider and Copy");
+                };
+                let at = |tree: &UiTree, id| tree.window_rect(id).unwrap();
+                let heights: f32 = [&[content, divider][..], &parts[2..]]
+                    .concat()
+                    .iter()
+                    .map(|&part| at(&tree, part).height)
+                    .sum();
+                let gaps = parts.len() as f32 - 1.0;
+                let needed = 2.0 * INSIDE_A_CARD + heights + gaps * ABOVE_AND_BELOW_A_DIVIDER;
+                let as_it_is = at(&tree, card);
+                assert!(
+                    (as_it_is.height - needed).abs() < 0.1,
+                    "{as_it_is:?}: {needed}"
+                );
+
+                for state in ["Copy", "Copied"] {
+                    let (copy_at, divider_at) = (at(&tree, copy), at(&tree, divider));
+                    assert!(
+                        copy_at.width >= 24.0 && copy_at.height >= 24.0,
+                        "{copy_at:?}"
+                    );
+                    assert!(copy_at.y >= at(&tree, content).bottom(), "{state}");
+                    assert!(copy_at.bottom() <= at(&tree, parts[2]).y, "{state}");
+                    assert_eq!(copy_at.right(), as_it_is.right() - INSIDE_A_CARD);
+                    assert!(divider_at.right() < copy_at.x, "{state}");
+                    assert!(divider_at.y > copy_at.y && divider_at.bottom() < copy_at.bottom());
+                    assert_eq!(divider_at.x, as_it_is.x + INSIDE_A_CARD);
+                    assert_eq!(
+                        divider_at.y,
+                        at(&tree, content).bottom() + ABOVE_AND_BELOW_A_DIVIDER
+                    );
+                    assert_eq!(at(&tree, card).height, as_it_is.height, "{state}");
+                    for corner in [
+                        noa_gpui_scene::Point::new(copy_at.x + 0.5, copy_at.y + 0.5),
+                        noa_gpui_scene::Point::new(copy_at.right() - 0.5, copy_at.bottom() - 0.5),
+                    ] {
+                        assert_eq!(tree.hit_test(corner), Some(copy), "{state}");
+                    }
+                    tree.set_focus(Some(copy));
+                    let key = Key::Space;
+                    let modifiers = Default::default();
+                    tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                    tree.prepare(viewport, &mut text);
+                    assert_eq!(name_of(&tree, copy), "Copied");
+                }
+
+                tree.set_focus(None);
+                let reached: Vec<WidgetId> = (0..3)
+                    .map(|_| {
+                        let key = Key::Tab;
+                        let modifiers = Default::default();
+                        tree.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+                        tree.focused().unwrap()
+                    })
+                    .collect();
+                assert_eq!(reached, [field, button, copy]);
+            }
         }
     }
 

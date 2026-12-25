@@ -4505,7 +4505,11 @@ mod tests {
                     .iter()
                     .map(|&c| rect(c).bottom())
                     .fold(f32::MIN, f32::max);
-                let space = rect(parts[1]).y - example;
+                let divider = (below(&catalog.tree, card).into_iter())
+                    .find(|&id| catalog.tree.get::<Separator>(id).is_some())
+                    .unwrap();
+                assert!(divider == parts[1] || catalog.tree.parent(divider) == Some(parts[1]));
+                let space = rect(divider).y - example;
                 assert!(
                     space <= 20.0,
                     "{title}: {space} pt of empty card between an example and its caption"
