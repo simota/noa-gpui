@@ -1449,6 +1449,55 @@ fn choosing_an_anchor_scrolls_its_section_to_the_top() {
 }
 
 #[test]
+fn an_arrow_with_command_control_or_alt_held_passes_the_nav_by() {
+    let mut h = Harness::new();
+    let (scroll, nav, _) = page(&mut h);
+    AnchorNav::scroll_to(&mut h.tree, nav, 2);
+    h.prepare();
+    h.tree.set_focus(Some(nav));
+    let command = Modifiers {
+        command: true,
+        ..Modifiers::default()
+    };
+    let control = Modifiers {
+        ctrl: true,
+        ..Modifiers::on_apple()
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    for key in [Key::ArrowUp, Key::ArrowDown] {
+        let plain = Shortcut::key(key);
+        let with_command = Shortcut {
+            command: true,
+            ..plain
+        };
+        for (shortcut, modifiers) in [
+            (with_command, command),
+            (plain.with_ctrl(), control),
+            (plain.with_alt(), alt),
+        ] {
+            h.tree.add_shortcut(shortcut, scroll);
+            h.key_with(key, modifiers);
+            assert_eq!(
+                values::<ShortcutPressed>(&h.messages()),
+                [ShortcutPressed(shortcut)]
+            );
+            h.key(Key::Enter);
+            assert_eq!(
+                values::<AnchorSelected>(&h.messages()),
+                [AnchorSelected(2)],
+                "{shortcut:?} moved the cursor"
+            );
+        }
+    }
+    h.key(Key::ArrowUp);
+    h.key(Key::Enter);
+    assert_eq!(values::<AnchorSelected>(&h.messages()), [AnchorSelected(1)]);
+}
+
+#[test]
 fn going_to_an_anchor_leaves_a_control_of_the_page_and_tab_goes_on_from_the_section() {
     use noa_gpui_core::widgets::Button;
     let mut h = Harness::new();
