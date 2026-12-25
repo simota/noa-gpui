@@ -506,6 +506,7 @@ pub struct MiniOs {
     /// Shared by every Notes window.
     notes: Vec<String>,
     notes_opened: usize,
+    pictures_opened: Vec<Picture>,
     deleted: Option<Deleted>,
     about: Option<WidgetId>,
     notifications: NotificationCenter,
@@ -1274,6 +1275,7 @@ impl MiniOs {
                 .map(|(title, body)| format!("{title}\n{body}"))
                 .collect(),
             notes_opened: 0,
+            pictures_opened: Vec::new(),
             deleted: None,
             about: None,
             notifications: NotificationCenter::default(),
@@ -1862,8 +1864,12 @@ impl MiniOs {
             return;
         }
         let avoid = self.kept_clear_of_windows();
-        let frame =
-            place_beside_file_names(&self.tree, &self.manager, &self.apps, VIEWER_SIZE, &avoid);
+        let frame = if self.pictures_opened.contains(&picture) {
+            self.manager.place_frame(&self.tree, VIEWER_SIZE, &avoid)
+        } else {
+            self.pictures_opened.push(picture);
+            place_beside_file_names(&self.tree, &self.manager, &self.apps, VIEWER_SIZE, &avoid)
+        };
         let window = self.manager.open(&mut self.tree, file_name, Some(frame));
         insert_viewer(&mut self.tree, window, picture, file_name, kind_and_size);
         self.apps.push((window, App::Viewer { picture }));
@@ -4480,6 +4486,28 @@ mod tests {
                         "{case}: {frame:?} is hidden in {frames:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn windows_opened_again_at_1280x720_open_where_they_did() {
+        let viewport = Size::new(1280.0, 720.0);
+        let viewer_at_its_default_place = Rect::new(12.0, 193.0, 420.0, 340.0);
+        for app in OPENED_BY_A_VISITOR {
+            let (mut os, mut text) = setup_at(viewport);
+            let first = open_at(&mut os, &mut text, viewport, app);
+            for _ in 0..2 {
+                let window = os.apps.last().unwrap().0;
+                os.manager.close(&mut os.tree, &mut text, window);
+                os.closed(window);
+                let again = open_at(&mut os, &mut text, viewport, app);
+                let expected = if app == "Viewer" {
+                    viewer_at_its_default_place
+                } else {
+                    first
+                };
+                assert_eq!(again, expected, "{app}");
             }
         }
     }
