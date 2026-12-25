@@ -1291,8 +1291,9 @@ fn outline(kit: &mut Kit) -> Box<dyn Demo> {
 fn sidebar(kit: &mut Kit) -> Box<dyn Demo> {
     let card = kit.wide_card(
         "`OutlineView::new(items).sidebar()\n\
-         .reorderable(true)` · `OutlineItem::new(\"Inbox\")\n\
-         .icon(icon).badge(\"12\")`",
+         .reorderable(true)` · `OutlineItem::new(\"FAVORITES\")\n\
+         .child(OutlineItem::new(\"Inbox\")\n\
+         .icon(icon).badge(\"12\"))`",
         300.0,
     );
     let icons: [ImageId; 4] = kit.assets.icons;
@@ -1988,7 +1989,8 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     };
 
     let card = kit.wide_card(
-        "`Chart::line(labels).series(ChartSeries::new(\"Visits\", values))`",
+        "`Chart::line(labels).series(ChartSeries::new(\"Visits\", visits))\n\
+         .series(ChartSeries::new(\"Sign-ups\", sign_ups))`",
         520.0,
     );
     let trend = kit.tree.insert(
@@ -2002,7 +2004,8 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let trend_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::bar(labels).series(ChartSeries::new(\"Revenue\", values))\n\
+        "`Chart::bar(labels).series(ChartSeries::new(\"Revenue\", revenue))\n\
+         .series(ChartSeries::new(\"Costs\", costs))\n\
          .format(|v| format!(\"${v:.1}M\"))`",
         520.0,
     );
@@ -2023,8 +2026,10 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let money_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::bar(labels).series(ChartSeries::new(\"Photos\", values))\n\
-         .stacked(true).format(|v| format!(\"{v:.0} GB\"))` It shows parts of a whole. Click the legend to \
+        "`Chart::bar(labels).series(ChartSeries::new(\"Photos\", photos))\n\
+         .series(ChartSeries::new(\"Documents\", documents))\n\
+         .stacked(true).series(ChartSeries::new(\"Backups\", backups))\n\
+         .format(|v| format!(\"{v:.0} GB\"))` It shows parts of a whole. Click the legend to \
          leave one out.",
         520.0,
     );
@@ -2052,7 +2057,8 @@ fn charts(kit: &mut Kit) -> Box<dyn Demo> {
     let storage_status = status_label(kit, card, "Click a point on this chart");
 
     let card = kit.wide_card(
-        "`Chart::line(labels).series(ChartSeries::new(\"CPU\", values))\n\
+        "`Chart::line(labels).series(ChartSeries::new(\"CPU\", cpu))\n\
+         .series(ChartSeries::new(\"Memory\", memory))\n\
          .range(0.0, 100.0).capacity(30).format(|v| format!(\"{v:.0}%\"))` · \
          `tree.update::<Chart, _>(chart, |c, cx| c.push(cx, \"21s\", &values))` · \
          `Chart::line(labels).series(ChartSeries::new(\"Latency\", values))\n\

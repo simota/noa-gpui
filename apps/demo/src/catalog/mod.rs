@@ -6379,6 +6379,80 @@ mod tests {
         assert_eq!(seen, [true, true, true, false]);
     }
 
+    fn names_made_by<'a>(code: &'a str, constructor: &str) -> Vec<&'a str> {
+        let made = code.split(constructor).skip(1);
+        made.filter_map(|rest| rest.strip_prefix("(\"")?.split('"').next())
+            .collect()
+    }
+
+    #[test]
+    fn the_code_of_a_chart_draws_every_series_its_legend_lists() {
+        use noa_gpui_core::{
+            Widget,
+            widgets::{Chart, ChartSeries},
+        };
+        let legend_of = |chart: &Chart| -> Vec<String> {
+            let entries = chart.accessibility_items();
+            let names = entries.iter().map(|entry| entry.label().unwrap());
+            names.map(str::to_owned).collect()
+        };
+        let (catalog, _, _) = catalog_at(1280.0);
+        let mut seen = Vec::new();
+        for card in cards_of(&catalog, "Charts") {
+            let code = code_of(&catalog.tree, card);
+            let pasted: Vec<Chart> = (code.lines())
+                .filter(|piece| piece.starts_with("Chart::"))
+                .map(|piece| {
+                    let names = names_made_by(piece, "ChartSeries::new").into_iter();
+                    let labels = vec!["Jan".to_owned()];
+                    let chart = if piece.starts_with("Chart::bar(") {
+                        Chart::bar(labels)
+                    } else {
+                        Chart::line(labels)
+                    };
+                    let chart = names.fold(chart, |chart, name| {
+                        chart.series(ChartSeries::new(name, vec![1.0]))
+                    });
+                    let chart = chart.stacked(piece.contains(".stacked(true)"));
+                    if piece.contains(".sparkline()") {
+                        chart.sparkline()
+                    } else {
+                        chart
+                    }
+                })
+                .collect();
+            let shown = below(&catalog.tree, card).into_iter();
+            let shown: Vec<&Chart> = shown.filter_map(|id| catalog.tree.get(id)).collect();
+            assert!(!pasted.is_empty() && pasted.len() <= shown.len(), "{code}");
+            for (pasted, shown) in pasted.iter().zip(shown) {
+                let legend = legend_of(shown);
+                assert_eq!(legend_of(pasted), legend, "{code}");
+                assert_eq!(pasted.kind(), shown.kind(), "{code}");
+                assert_eq!(pasted.is_stacked(), shown.is_stacked(), "{code}");
+                seen.push(legend.len());
+            }
+        }
+        assert_eq!(seen, [2, 2, 3, 2, 0]);
+    }
+
+    #[test]
+    fn the_code_of_a_sidebar_item_puts_it_under_the_heading_its_card_does() {
+        use noa_gpui_core::widgets::OutlineView;
+        let (catalog, _, _) = catalog_at(1280.0);
+        let code = code_of(&catalog.tree, cards_of(&catalog, "Sidebar")[0]);
+        let shown = first_in::<OutlineView>(&catalog, "Sidebar");
+        let sections = catalog.tree.get::<OutlineView>(shown).unwrap().items();
+        let titles = names_made_by(&code, "OutlineItem::new");
+        let [heading, item] = titles[..] else {
+            panic!("a heading and an item: {code}");
+        };
+        let nested = format!("OutlineItem::new(\"{heading}\").child(OutlineItem::new(\"{item}\")");
+        assert!(code.contains(&nested), "{code}");
+        let section = sections.iter().find(|section| section.title() == heading);
+        let items = section.expect("the card has the heading").child_items();
+        assert!(items.iter().any(|shown| shown.title() == item), "{code}");
+    }
+
     #[test]
     fn the_code_of_new_folder_puts_it_where_the_button_does_with_nothing_selected() {
         use noa_gpui_core::widgets::{OutlineItem, OutlineView};
