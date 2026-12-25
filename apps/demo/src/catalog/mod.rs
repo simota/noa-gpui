@@ -187,6 +187,11 @@ struct PageColumn {
     right_pad: f32,
 }
 
+#[derive(Debug, Default)]
+struct LeftForOverview {
+    focus_moved_to: Option<WidgetId>,
+}
+
 pub struct Catalog {
     tree: UiTree,
     /// The app menus drawn in the window (hidden when the system menu bar shows them).
@@ -211,7 +216,7 @@ pub struct Catalog {
     nav_drawer: Option<(WidgetId, WidgetId, WidgetId)>,
     drawer_overview_link: Option<WidgetId>,
     drawer_left_for_overview: bool,
-    palette_left_for_overview: bool,
+    palette_left_for_overview: Option<LeftForOverview>,
     palette_answered: Option<WidgetId>,
     /// Help › Keyboard Shortcuts, while it is open: the sheet, its button to the
     /// Keyboard section and its Done button.
@@ -477,7 +482,7 @@ impl Catalog {
             nav_drawer: None,
             drawer_overview_link: None,
             drawer_left_for_overview: false,
-            palette_left_for_overview: false,
+            palette_left_for_overview: None,
             palette_answered: None,
             shortcuts_sheet: None,
             cards,
@@ -682,8 +687,12 @@ impl Catalog {
     }
 
     fn perform(&mut self, title: &str, label: &str, text: &mut TextStore) {
+        self.try_perform(title, label, text);
+    }
+
+    fn try_perform(&mut self, title: &str, label: &str, text: &mut TextStore) -> bool {
         if !self.may_perform(title, label) {
-            return;
+            return false;
         }
         match (title, label) {
             #[cfg(feature = "native")]
@@ -720,6 +729,7 @@ impl Catalog {
         let path = format!("{title} › {label}");
         self.with_demos(text, |demo, cx| demo.app_menu_chosen(cx, &path));
         self.refresh_menus();
+        true
     }
 
     fn palette_is_open(&self) -> bool {
@@ -994,6 +1004,7 @@ impl Catalog {
         }
         let top = self.content_top();
         let tree = &mut self.tree;
+        tree.set_focus(None);
         let sheet = Sheet::drawer(Edge::Left, 264.0).open(tree, top);
         tree.set_accessible_label(sheet, "Sections");
         let bar = tree.insert(
@@ -1215,7 +1226,7 @@ impl Catalog {
 
     fn scroll_to(&mut self, index: usize) {
         self.drawer_left_for_overview = false;
-        self.palette_left_for_overview = false;
+        self.palette_left_for_overview = None;
         AnchorNav::scroll_to(&mut self.tree, self.nav, index);
         self.mark_what_is_read();
     }
@@ -1248,7 +1259,7 @@ impl Catalog {
             .update::<AnchorNav, _>(self.nav, |n, cx| n.set_active(cx, None));
         self.mark_what_is_read();
         self.tab_goes_on_from_the_overview();
-        self.palette_left_for_overview = self.palette_is_open();
+        self.palette_left_for_overview = self.palette_is_open().then(LeftForOverview::default);
         if let Some((sheet, _, _)) = self.nav_drawer {
             self.drawer_left_for_overview = true;
             Sheet::close(&mut self.tree, sheet);
@@ -1258,6 +1269,18 @@ impl Catalog {
     fn tab_goes_on_from_the_overview(&mut self) {
         self.tree.set_focus(None);
         self.tree.continue_tab_from(self.overview.page_part);
+    }
+
+    fn follow_the_focus_until_the_palette_has_closed(&mut self) {
+        let Some(left) = self.palette_left_for_overview.take() else {
+            return;
+        };
+        if self.palette_is_open() {
+            let focus_moved_to = self.tree.focused();
+            self.palette_left_for_overview = Some(LeftForOverview { focus_moved_to });
+        } else if !(left.focus_moved_to).is_some_and(|taken_by| self.tree.contains(taken_by)) {
+            self.tab_goes_on_from_the_overview();
+        }
     }
 
     fn follow_moved_sections(&mut self) -> bool {
@@ -1617,14 +1640,20 @@ impl Screen for Catalog {
         &mut self.tree
     }
 
+    fn animate(&mut self, now: f64, text: &mut TextStore) {
+        self.follow_the_focus_until_the_palette_has_closed();
+        self.tree.animate(now, text);
+        self.follow_the_focus_until_the_palette_has_closed();
+        for message in self.tree.take_messages() {
+            self.handle(message, text);
+        }
+    }
+
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
         self.fit_to(viewport.width);
         self.fit_page(viewport.width);
         self.fold_guides(viewport.width);
-        if self.palette_left_for_overview && !self.palette_is_open() {
-            self.palette_left_for_overview = false;
-            self.tab_goes_on_from_the_overview();
-        }
+        self.follow_the_focus_until_the_palette_has_closed();
         let mut changed = self.tree.prepare(viewport, text).is_some();
         // Momentum and scroll animations move the page between inputs: the sidebar
         // follows them too, in the same frame.
@@ -1745,11 +1774,14 @@ impl Screen for Catalog {
             if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
                 self.nav_drawer = None;
                 self.drawer_overview_link = None;
-                if std::mem::take(&mut self.drawer_left_for_overview) {
-                    self.tab_goes_on_from_the_overview();
-                } else {
-                    // Back where the drawer was opened from.
-                    self.tree.set_focus(Some(self.sidebar_button));
+                let left_for_overview = std::mem::take(&mut self.drawer_left_for_overview);
+                if self.tree.focused().is_none() {
+                    if left_for_overview {
+                        self.tab_goes_on_from_the_overview();
+                    } else {
+                        // Back where the drawer was opened from.
+                        self.tree.set_focus(Some(self.sidebar_button));
+                    }
                 }
                 self.sync_sidebar_button();
                 self.refresh_menus();
@@ -1782,18 +1814,15 @@ impl Screen for Catalog {
             && let Some(&CommandChosen(i)) = message.downcast_ref()
         {
             self.palette_answered = Some(*id);
-            let action = actions[i].clone();
-            if let PaletteAction::Menu(title, label) = &action
-                && !self.may_perform(title, label)
-            {
-                return;
-            }
-            if let Some(command) = self.palette_commands.get(i) {
+            let performed = match actions[i].clone() {
+                PaletteAction::Menu(title, label) => self.try_perform(&title, &label, text),
+                PaletteAction::Section(index) => {
+                    self.scroll_to(index);
+                    true
+                }
+            };
+            if performed && let Some(command) = self.palette_commands.get(i) {
                 self.recent.note_command(command);
-            }
-            match action {
-                PaletteAction::Menu(title, label) => self.perform(&title, &label, text),
-                PaletteAction::Section(index) => self.scroll_to(index),
             }
             return;
         }
@@ -1937,6 +1966,7 @@ impl Screen for Catalog {
         self.refresh_menus();
         AnchorNav::sync(&mut self.tree, self.nav);
         self.mark_what_is_read();
+        self.follow_the_focus_until_the_palette_has_closed();
         for demo in &mut self.demos {
             demo.after_input(&mut self.tree);
         }
@@ -5610,6 +5640,198 @@ mod tests {
         let focused = catalog.tree.focused().unwrap();
         let section = section_of(&catalog, "Slider");
         assert!(catalog.tree.ancestors(focused).any(|a| a == section));
+    }
+
+    fn show_frames(
+        catalog: &mut Catalog,
+        text: &mut TextStore,
+        viewport: Size,
+        frames: std::ops::Range<usize>,
+        seconds_each: f64,
+    ) {
+        for _ in frames {
+            let now = catalog.tree.now() + seconds_each;
+            Screen::animate(catalog, now, text);
+            Screen::prepare(catalog, viewport, text);
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum GoesToTopIn {
+        Palette,
+        Drawer,
+    }
+
+    impl GoesToTopIn {
+        fn choose(self, catalog: &mut Catalog, text: &mut TextStore, viewport: Size) -> WidgetId {
+            catalog.tree.set_hidden(catalog.menu_bar, true);
+            catalog.scroll_to(section_titled("Slider").unwrap());
+            Screen::prepare(catalog, viewport, text);
+            let closing = match self {
+                Self::Palette => {
+                    let search = catalog.search_button;
+                    click(catalog, text, search, viewport);
+                    catalog.dispatch(Event::Text("Go to Top".into()), text);
+                    press(catalog, text, Key::Enter, viewport);
+                    catalog.palette.clone().unwrap().0
+                }
+                Self::Drawer => {
+                    let sections = catalog.sidebar_button;
+                    click(catalog, text, sections, viewport);
+                    catalog.perform("Go", "Go to Top", text);
+                    catalog.nav_drawer.unwrap().0
+                }
+            };
+            assert_eq!(place(catalog), TOP);
+            assert!(catalog.tree.contains(closing), "still closing");
+            closing
+        }
+    }
+
+    fn press_tab(catalog: &mut Catalog, text: &mut TextStore, shift: bool) {
+        let modifiers = noa_gpui_core::Modifiers {
+            shift,
+            ..Default::default()
+        };
+        let key = Key::Tab;
+        catalog.dispatch(Event::KeyDown { key, modifiers }, text);
+    }
+
+    #[test]
+    fn what_takes_the_focus_while_go_to_top_closes_the_palette_or_the_drawer_keeps_it() {
+        use GoesToTopIn::{Drawer, Palette};
+        type Act = (&'static str, fn(&mut Catalog, &mut TextStore));
+        let tab: Act = ("Tab", |c, text| press_tab(c, text, false));
+        let back: Act = ("Shift+Tab", |c, text| press_tab(c, text, true));
+        let sheet: Act = ("the sheet", |c, text| {
+            c.perform("Help", "Keyboard Shortcuts", text);
+        });
+        let alert: Act = ("the alert", |c, text| {
+            c.perform("Help", "About This Catalog", text);
+        });
+        let sections: Act = ("the drawer", |c, text| {
+            c.perform("View", "Show Sections", text);
+        });
+        let palette: Act = ("the palette", |c, text| {
+            c.perform("View", "Command Palette…", text);
+        });
+        let (wide, small) = (Size::new(1280.0, 800.0), Size::new(320.0, 640.0));
+        let cases: [(GoesToTopIn, Size, &[Act]); 3] = [
+            (Palette, wide, &[tab, back, sheet, alert]),
+            (Palette, small, &[tab, back, sheet, alert, sections]),
+            (Drawer, small, &[sheet, alert, palette]),
+        ];
+        let at_60_hertz = (3, 30, 1.0 / 60.0);
+        let in_one_late_frame = (0, 1, 1.0);
+        let mut lost = Vec::new();
+        for (from, viewport, acts) in cases {
+            for &(name, act) in acts {
+                for (before, after, seconds_each) in [at_60_hertz, in_one_late_frame] {
+                    let (mut catalog, mut text, _) = catalog_at(viewport.width);
+                    let closing = from.choose(&mut catalog, &mut text, viewport);
+                    show_frames(&mut catalog, &mut text, viewport, 0..before, seconds_each);
+                    act(&mut catalog, &mut text);
+                    let taken = catalog.tree.focused();
+                    assert!(taken.is_some() && catalog.tree.contains(closing), "{name}");
+                    show_frames(&mut catalog, &mut text, viewport, 0..after, seconds_each);
+                    assert!(!catalog.tree.contains(closing), "{name}");
+                    assert_eq!(page_offset(&catalog), 0.0, "{name}");
+                    if catalog.tree.focused() != taken {
+                        lost.push((from, viewport.width, name, before));
+                    }
+                }
+            }
+        }
+        assert!(lost.is_empty(), "the focus was lost: {lost:#?}");
+    }
+
+    #[test]
+    fn tab_and_space_right_after_go_to_top_open_the_search() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let closing = GoesToTopIn::Palette.choose(&mut catalog, &mut text, viewport);
+        press(&mut catalog, &mut text, Key::Tab, viewport);
+        show_frames(&mut catalog, &mut text, viewport, 0..30, 1.0 / 60.0);
+        assert!(!catalog.tree.contains(closing));
+        assert_eq!(catalog.tree.focused(), Some(catalog.overview.search));
+        press(&mut catalog, &mut text, Key::Space, viewport);
+        assert!(catalog.palette_is_open());
+    }
+
+    #[test]
+    fn go_to_top_leaves_no_focus_behind_when_its_palette_or_drawer_has_closed() {
+        type Press = fn(&Catalog, WidgetId, Size) -> Option<Point>;
+        let presses: [Press; 3] = [
+            |_, _, _| None,
+            |_, _, window| Some(Point::new(window.width - 2.0, window.height - 2.0)),
+            |catalog, closing, _| {
+                let at = rect(catalog, closing);
+                Some(Point::new(at.x + 4.0, at.y + 4.0))
+            },
+        ];
+        for (from, width) in [
+            (GoesToTopIn::Palette, 1280.0),
+            (GoesToTopIn::Palette, 320.0),
+            (GoesToTopIn::Drawer, 320.0),
+        ] {
+            for press in presses {
+                let (mut catalog, mut text, viewport) = catalog_at(width);
+                let closing = from.choose(&mut catalog, &mut text, viewport);
+                if let Some(pos) = press(&catalog, closing, viewport) {
+                    let button = noa_gpui_core::PointerButton::Primary;
+                    catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+                    catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+                }
+                show_frames(&mut catalog, &mut text, viewport, 0..30, 1.0 / 60.0);
+                assert!(!catalog.tree.contains(closing));
+                assert_at_the_overview(&mut catalog, &mut text, viewport);
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_input_before_a_late_frame_decides_the_focus_after_go_to_top() {
+        let small = Size::new(320.0, 640.0);
+        let (mut catalog, mut text, _) = catalog_at(small.width);
+        let closing = GoesToTopIn::Palette.choose(&mut catalog, &mut text, small);
+        press_tab(&mut catalog, &mut text, false);
+        let taken = catalog.tree.focused();
+        assert!(taken.is_some());
+        let pos = Point::new(small.width - 2.0, small.height - 2.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+        assert!(!catalog.tree.contains(closing));
+        show_frames(&mut catalog, &mut text, small, 0..1, 1.0);
+        assert_eq!(catalog.tree.focused(), taken);
+
+        let (mut catalog, mut text, _) = catalog_at(small.width);
+        let closing = GoesToTopIn::Palette.choose(&mut catalog, &mut text, small);
+        for seconds_until_the_frame in [1.0 / 60.0, 1.0] {
+            catalog.perform("View", "Show Sections", &mut text);
+            show_frames(
+                &mut catalog,
+                &mut text,
+                small,
+                0..1,
+                seconds_until_the_frame,
+            );
+        }
+        assert!(!catalog.tree.contains(closing) && catalog.nav_drawer.is_none());
+        assert_eq!(catalog.tree.focused(), Some(catalog.sidebar_button));
+    }
+
+    #[test]
+    fn a_sheet_opened_while_the_drawer_closes_after_a_section_was_chosen_keeps_the_focus() {
+        let (mut catalog, mut text, viewport) = catalog_at(320.0);
+        let sections = catalog.sidebar_button;
+        click(&mut catalog, &mut text, sections, viewport);
+        settle(&mut catalog, &mut text, viewport);
+        press(&mut catalog, &mut text, Key::Enter, viewport);
+        let (drawer, _, _) = catalog.nav_drawer.unwrap();
+        catalog.perform("Help", "Keyboard Shortcuts", &mut text);
+        show_frames(&mut catalog, &mut text, viewport, 0..30, 1.0 / 60.0);
+        assert!(!catalog.tree.contains(drawer));
+        let (_, _, done) = catalog.shortcuts_sheet.unwrap();
+        assert_eq!(catalog.tree.focused(), Some(done));
     }
 
     fn assert_the_open_drawer_marks(catalog: &Catalog, section: Option<usize>) {
