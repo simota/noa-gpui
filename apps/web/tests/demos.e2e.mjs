@@ -25,7 +25,7 @@ assert.ok(existsSync(join(dist, `${backend}.js`)), `no ${backend} build in ${dis
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".otf": "font/otf" };
 const viewport = { width: 1280, height: 800 };
-const headerButtonIn1280PointWindow = { catalogFromBenchmark: [248, 22], miniOsFromCatalog: [366, 50] };
+const headerButtonIn1280PointWindow = { catalogFromBenchmark: [248, 22], miniOsFromCatalog: [330, 22] };
 let server, browser, origin;
 const errors = [];
 
@@ -105,6 +105,29 @@ async function focusThroughMirrorAndPress(page, role, name, key) {
   );
   await page.keyboard.press(key);
 }
+
+async function choose(page, { role, name, state }) {
+  await clickAsAssistiveTechnology(page, role, name);
+  await eventually(() => attribute(page, role, name, state), "true", `${name} is chosen`);
+}
+
+async function showsAsChosen(page, controls, when) {
+  for (const { role, name, state } of controls) {
+    await eventually(() => attribute(page, role, name, state), "true", `${name} ${when}`);
+  }
+}
+
+async function valueOfResultRow(page, name) {
+  const value = await page.waitForFunction(
+    name => [...document.querySelectorAll('[id^="noa-a11y-"]')].find(e => e.textContent === name)?.nextElementSibling?.textContent,
+    name,
+    { timeout: 300_000 },
+  );
+  return value.jsonValue();
+}
+
+const showsText = (page, text) =>
+  page.evaluate(text => [...document.querySelectorAll('[id^="noa-a11y-"]')].some(e => e.textContent === text), text);
 
 async function eventually(read, expected, message) {
   let value;
@@ -192,6 +215,59 @@ test("each demo's view state is kept under its own key across a switch and comes
   assert.match(miniOs, /^minios\./m, "the mini OS's windows are under its key");
   assert.doesNotMatch(miniOs, /^catalog\./m, "and nothing of the catalog's");
   assert.doesNotMatch(catalog, /^minios\./m, "nor the mini OS's under the catalog's");
+  await page.context().close();
+});
+
+test("a look chosen in one demo holds in the others, after Back and after a reload", async () => {
+  const inCatalog = {
+    metro: { role: "button", name: "Metro", state: "aria-selected" },
+    green: { role: "button", name: "Green", state: "aria-selected" },
+    lessMotion: { role: "checkbox", name: "Reduce motion", state: "aria-checked" },
+    moreContrast: { role: "checkbox", name: "Increase contrast", state: "aria-checked" },
+  };
+  const inSettings = {
+    metro: { role: "radio", name: "Metro", state: "aria-checked" },
+    green: { role: "button", name: "Accent color: Green", state: "aria-selected" },
+    lessMotion: { role: "checkbox", name: "Reduce motion", state: "aria-checked" },
+    moreContrast: { role: "checkbox", name: "Increase contrast", state: "aria-checked" },
+  };
+  const page = await pageInNewProfile();
+  await open(page, `?scene=catalog&backend=${backend}`);
+  await choose(page, inCatalog.metro);
+  await choose(page, inCatalog.green);
+  await choose(page, inCatalog.lessMotion);
+
+  await clickAsAssistiveTechnology(page, "button", "Mini OS demo");
+  await arrivesAt(page, `?scene=minios&backend=${backend}`);
+  await clickAsAssistiveTechnology(page, "button", "Settings");
+  await showsAsChosen(page, [inSettings.metro, inSettings.green, inSettings.lessMotion], "in the mini OS's Settings");
+  assert.equal(await attribute(page, "checkbox", "Increase contrast", "aria-checked"), "false", "contrast was not chosen");
+  await choose(page, inSettings.moreContrast);
+
+  await page.goBack();
+  await arrivesAt(page, `?scene=catalog&backend=${backend}`);
+  await showsAsChosen(page, Object.values(inCatalog), "in the catalog after Back");
+
+  await page.reload();
+  await arrivesAt(page, `?scene=catalog&backend=${backend}`);
+  await showsAsChosen(page, Object.values(inCatalog), "in the catalog after a reload");
+  await page.context().close();
+});
+
+test("a benchmark run from its button shows its result and the page goes on", async () => {
+  const page = await pageInNewProfile();
+  await open(page, `?backend=${backend}&count=500`);
+  await mirroredElement(page, "button", "Run benchmark");
+  assert.equal(await showsText(page, "Frames per second"), false, "no result before a run");
+
+  await clickAsAssistiveTechnology(page, "button", "Run benchmark");
+  await mirroredElement(page, "button", "Stop");
+  assert.ok(Number(await valueOfResultRow(page, "Frames per second")) > 0, "frames per second were measured");
+  assert.equal(await valueOfResultRow(page, "Frames"), "300", "the run went to its end");
+  await mirroredElement(page, "button", "Run benchmark");
+
+  await clickAsAssistiveTechnology(page, "button", "Increment");
+  await eventually(() => showsText(page, "Clicked 1 time"), true, "the page answers after the run");
   await page.context().close();
 });
 
