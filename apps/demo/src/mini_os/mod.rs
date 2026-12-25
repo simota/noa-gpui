@@ -2635,6 +2635,33 @@ impl MiniOs {
         self.tree.set_hidden(dock.right_sep, narrow);
     }
 
+    fn top_of_active_window(&self, height: f32) -> Option<Rect> {
+        let r = self.tree.window_rect(self.manager.active()?)?;
+        Some(Rect::new(r.x, r.y, r.width, height.min(r.height)))
+    }
+
+    fn leave_first_toasts_without_a_clear_place_to_the_panel(
+        &mut self,
+        text: &mut TextStore,
+    ) -> bool {
+        let active = self.manager.active();
+        let kept_clear: Vec<Rect> = (self.manager.windows().into_iter())
+            .filter(|&w| Some(w) != active && !self.manager.is_minimized(w))
+            .filter_map(|w| self.tree.window_rect(w))
+            .chain(self.top_of_active_window(WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE))
+            .collect();
+        let covering: Vec<WidgetId> = (self.notifications.toasts())
+            .filter(|&toast| {
+                let rect = self.tree.window_rect(toast);
+                rect.is_some_and(|rect| kept_clear.iter().any(|kept| rect.intersects(kept)))
+            })
+            .collect();
+        for &toast in &covering {
+            self.tree.remove(toast, text);
+        }
+        !covering.is_empty()
+    }
+
     /// Keeps toast stacks inside the desktop above the minimized shelf and clear of the
     /// active window's title bar, on a compact screen of its controls and first line too.
     /// Returns whether any stack moved.
@@ -2658,13 +2685,10 @@ impl MiniOs {
         if stacks.is_empty() {
             return false;
         }
-        let active = self.manager.active().and_then(|w| self.tree.window_rect(w));
-        let top_of_active =
-            |height: f32| active.map(|r| Rect::new(r.x, r.y, r.width, height.min(r.height)));
-        let title_bar = top_of_active(WINDOW_TITLE_BAR);
+        let title_bar = self.top_of_active_window(WINDOW_TITLE_BAR);
         let controls_and_first_line = self
             .is_compact()
-            .then(|| top_of_active(WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE))
+            .then(|| self.top_of_active_window(WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE))
             .flatten();
         let top_limit = desktop.y + 8.0;
         let bottom_limit = (desktop.bottom() - DESKTOP_DOCK - 12.0).max(top_limit);
@@ -2681,10 +2705,7 @@ impl MiniOs {
             let top_y = (desktop.y + 12.0).min(bottom_y);
             let hits = |kept_clear: Rect, y: f32| {
                 let cand = Rect::new(x, y, rect.width, rect.height);
-                cand.x < kept_clear.right()
-                    && kept_clear.x < cand.right()
-                    && cand.y < kept_clear.bottom()
-                    && kept_clear.y < cand.bottom()
+                cand.intersects(&kept_clear)
             };
             let only_the_top_is_clear = [title_bar, controls_and_first_line]
                 .into_iter()
@@ -2889,6 +2910,7 @@ impl Screen for MiniOs {
     }
 
     fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> bool {
+        let first_layout = self.fitted.is_none();
         let resized = self.fitted != Some(viewport);
         if resized {
             self.fit_header(viewport);
@@ -2915,6 +2937,12 @@ impl Screen for MiniOs {
             self.tree.prepare(viewport, text);
         }
         if self.place_toasts() {
+            self.tree.prepare(viewport, text);
+        }
+        if first_layout
+            && self.is_compact()
+            && self.leave_first_toasts_without_a_clear_place_to_the_panel(text)
+        {
             self.tree.prepare(viewport, text);
         }
         changed
@@ -5216,7 +5244,9 @@ mod tests {
         ]) {
             let (os, _text) = setup_at(viewport);
             let toast = os.notifications.toasts().next().unwrap();
-            let toast = os.tree.window_rect(toast).unwrap();
+            let toast = os.tree.window_rect(toast);
+            assert_eq!(toast.is_some(), viewport.height >= 640.0, "{viewport:?}");
+            let toast = toast.unwrap_or_default();
             let (_, _, _, table) = finder(&os);
             let table = os.tree.window_rect(table).unwrap();
             let rows = Rect::new(
@@ -5240,6 +5270,38 @@ mod tests {
                 assert_eq!(hit, Some(button), "at {viewport:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_first_toast_never_takes_a_click_meant_for_a_compact_windows_controls() {
+        let (_, mut text) = setup();
+        let mut shown_or_not = [false; 2];
+        for (width, height) in [320, 375, 430, 480, 500, 599]
+            .into_iter()
+            .flat_map(|width| (576..=860).step_by(16).map(move |height| (width, height)))
+            .chain([(480, 632), (480, 635), (500, 634), (375, 553)])
+        {
+            let viewport = Size::new(width as f32, height as f32);
+            let mut os = MiniOs::new();
+            os.prepare(viewport, &mut text);
+            let (_, _, search, _) = finder(&os);
+            let NotesWindow { new, delete, .. } = notes_window(&os, 0);
+            for control in [search, new, delete] {
+                let hit = os.tree.hit_test(center_of(&os.tree, control));
+                assert_eq!(hit, Some(control), "at {viewport:?}");
+            }
+            let toast = (os.notifications.toasts()).find_map(|t| os.tree.window_rect(t));
+            shown_or_not[usize::from(toast.is_some())] = true;
+            if let Some(toast) = toast {
+                let (finder, notes) = first_two(&os);
+                assert_eq!(overlap_area(toast, finder), 0.0, "at {viewport:?}");
+                let first_line = os.tree.window_rect(notes_window(&os, 0).area).unwrap().y + 24.0;
+                assert!(toast.y >= first_line.max(notes.y), "at {viewport:?}");
+            }
+            assert_eq!(os.notifications.items()[0].title, "Welcome");
+            assert_eq!(os.notifications.unread(), 1);
+        }
+        assert_eq!(shown_or_not, [true, true]);
     }
 
     #[test]
