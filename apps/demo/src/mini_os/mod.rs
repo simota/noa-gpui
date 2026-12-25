@@ -152,7 +152,7 @@ const STACKED_WINDOW_MAX_HEIGHT: f32 = 300.0;
 const FINDER_HEIGHT_WITHOUT_ROWS: f32 = 108.0;
 const FINDER_HINT_HEIGHT: f32 = 22.0;
 const NOTES_HEIGHT_FOR_THE_BEGINNING_OF_A_NOTE: f32 = 197.0;
-const NOTES_HEIGHT_FOR_ONE_LINE: f32 = 110.0;
+const WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE: f32 = 110.0;
 const DATE_COLUMN: usize = 3;
 const FINDER_WIDTH_FOR_EVERY_COLUMN: f32 = 624.0;
 const FINDER_WIDTH_FOR_THE_HINT: f32 = 400.0;
@@ -405,7 +405,7 @@ enum App {
         how_to_open: WidgetId,
         /// The folder the table lists, as in [`FOLDERS`].
         folder: usize,
-        folders_as_icons: bool,
+        fit: FinderFit,
     },
     Notes(NotesWindow),
     Calculator {
@@ -829,7 +829,7 @@ impl FirstWindows {
             .min(room - NOTES_HEIGHT_FOR_THE_BEGINNING_OF_A_NOTE)
             .max(finder_showing(3.0));
         let notes = (room - finder).min(STACKED_WINDOW_MAX_HEIGHT);
-        (notes >= NOTES_HEIGHT_FOR_ONE_LINE).then(|| Self {
+        (notes >= WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE).then(|| Self {
             finder: Rect::new(gap, gap, width, finder),
             notes: Rect::new(gap, gap + finder + gap, width, notes),
         })
@@ -894,15 +894,39 @@ fn folder_glyph(folder: &str) -> &'static str {
     }
 }
 
-fn finder_search_style(beside_icons: bool) -> StylePatch {
-    let mut style = StylePatch::EMPTY;
-    style.flex_basis = Some(Length::Px(FINDER_SEARCH_MIN_WIDTH));
-    style.flex_grow = Some(1.0);
-    style.flex_shrink = Some(1.0);
-    style.min_width = Some(Length::Px(0.0));
-    style.max_width = Some(Length::Px(FINDER_SEARCH_WIDTH));
-    style.font_size = beside_icons.then_some(FINDER_SEARCH_FONT_BESIDE_ICONS);
-    style
+#[derive(Clone, Copy, Default, PartialEq)]
+struct FinderFit {
+    compact_screen: bool,
+    folders_as_icons: bool,
+}
+
+impl FinderFit {
+    fn new(compact_screen: bool, finder_width: f32) -> Self {
+        let width_for_folder_names = if compact_screen {
+            FINDER_WIDTH_FOR_FOLDER_NAMES_ON_A_COMPACT_SCREEN
+        } else {
+            FINDER_WIDTH_FOR_FOLDER_NAMES
+        };
+        Self {
+            compact_screen,
+            folders_as_icons: finder_width < width_for_folder_names,
+        }
+    }
+
+    fn search_style(self) -> StylePatch {
+        let mut style = StylePatch::EMPTY;
+        style.flex_shrink = Some(1.0);
+        style.min_width = Some(Length::Px(0.0));
+        if self.compact_screen {
+            style.flex_basis = Some(Length::Px(FINDER_SEARCH_MIN_WIDTH));
+            style.flex_grow = Some(1.0);
+            style.max_width = Some(Length::Px(FINDER_SEARCH_WIDTH));
+            style.font_size = self
+                .folders_as_icons
+                .then_some(FINDER_SEARCH_FONT_BESIDE_ICONS);
+        }
+        style
+    }
 }
 
 fn sidebar_items(as_icons: bool) -> Vec<OutlineItem> {
@@ -1287,7 +1311,7 @@ impl MiniOs {
                     SearchField::new("Search this folder", FINDER_SEARCH_WIDTH),
                 );
                 tree.set_accessible_label(search, "Search files");
-                tree.set_inline_style(search, finder_search_style(false));
+                tree.set_inline_style(search, FinderFit::default().search_style());
                 let frame = tree.insert(
                     Some(content),
                     Container::new(Style {
@@ -1343,7 +1367,7 @@ impl MiniOs {
                         empty,
                         how_to_open,
                         folder: START_FOLDER,
-                        folders_as_icons: false,
+                        fit: FinderFit::default(),
                     },
                 )
             }
@@ -2455,20 +2479,19 @@ impl MiniOs {
         }
     }
 
+    fn is_compact(&self) -> bool {
+        self.fitted.is_some_and(|v| v.width < COMPACT_BELOW)
+    }
+
     fn fit_finders(&mut self) -> bool {
-        let compact = self.fitted.is_some_and(|v| v.width < COMPACT_BELOW);
-        let width_for_folder_names = if compact {
-            FINDER_WIDTH_FOR_FOLDER_NAMES_ON_A_COMPACT_SCREEN
-        } else {
-            FINDER_WIDTH_FOR_FOLDER_NAMES
-        };
+        let compact_screen = self.is_compact();
         let mut changed = false;
         for (window, app) in &mut self.apps {
             let App::Finder {
                 sidebar,
                 search,
                 how_to_open,
-                folders_as_icons,
+                fit,
                 ..
             } = app
             else {
@@ -2484,18 +2507,20 @@ impl MiniOs {
             let too_narrow = frame.width < FINDER_WIDTH_FOR_THE_HINT;
             changed |= self.tree.is_hidden(how_to_open) != too_narrow;
             self.tree.set_hidden(how_to_open, too_narrow);
-            let as_icons = frame.width < width_for_folder_names;
-            if as_icons != *folders_as_icons {
-                *folders_as_icons = as_icons;
+            let new_fit = FinderFit::new(compact_screen, frame.width);
+            let old_fit = std::mem::replace(fit, new_fit);
+            if new_fit != old_fit {
                 changed = true;
+                self.tree.set_inline_style(*search, new_fit.search_style());
+            }
+            let as_icons = new_fit.folders_as_icons;
+            if as_icons != old_fit.folders_as_icons {
                 self.tree.update::<OutlineView, _>(*sidebar, |o, cx| {
                     o.set_items(cx, sidebar_items(as_icons));
                 });
                 let mut width = StylePatch::EMPTY;
                 width.width = as_icons.then_some(Length::Px(OUTLINE_RAIL_WIDTH));
                 self.tree.set_inline_style(*sidebar, width);
-                self.tree
-                    .set_inline_style(*search, finder_search_style(as_icons));
             }
         }
         changed
@@ -2611,7 +2636,8 @@ impl MiniOs {
     }
 
     /// Keeps toast stacks inside the desktop above the minimized shelf and clear of the
-    /// active window's title bar. Returns whether any stack moved.
+    /// active window's title bar, on a compact screen of its controls and first line too.
+    /// Returns whether any stack moved.
     fn place_toasts(&mut self) -> bool {
         let desktop = self.desktop_rect();
         if desktop.width <= 0.0 || desktop.height <= 0.0 {
@@ -2632,11 +2658,14 @@ impl MiniOs {
         if stacks.is_empty() {
             return false;
         }
-        let active_bar = self
-            .manager
-            .active()
-            .and_then(|w| self.tree.window_rect(w))
-            .map(|r| Rect::new(r.x, r.y, r.width, WINDOW_TITLE_BAR));
+        let active = self.manager.active().and_then(|w| self.tree.window_rect(w));
+        let top_of_active =
+            |height: f32| active.map(|r| Rect::new(r.x, r.y, r.width, height.min(r.height)));
+        let title_bar = top_of_active(WINDOW_TITLE_BAR);
+        let controls_and_first_line = self
+            .is_compact()
+            .then(|| top_of_active(WINDOW_HEIGHT_FOR_ITS_CONTROLS_AND_ONE_LINE))
+            .flatten();
         let top_limit = desktop.y + 8.0;
         let bottom_limit = (desktop.bottom() - DESKTOP_DOCK - 12.0).max(top_limit);
         let mut moved = false;
@@ -2650,16 +2679,18 @@ impl MiniOs {
             let x = (desktop.right() - 16.0 - rect.width).max(desktop.x);
             let bottom_y = (bottom_limit - rect.height).max(top_limit);
             let top_y = (desktop.y + 12.0).min(bottom_y);
-            let hits_bar = |y: f32| {
-                active_bar.is_some_and(|bar| {
-                    let cand = Rect::new(x, y, rect.width, rect.height);
-                    cand.x < bar.right()
-                        && bar.x < cand.right()
-                        && cand.y < bar.bottom()
-                        && bar.y < cand.bottom()
-                })
+            let hits = |kept_clear: Rect, y: f32| {
+                let cand = Rect::new(x, y, rect.width, rect.height);
+                cand.x < kept_clear.right()
+                    && kept_clear.x < cand.right()
+                    && cand.y < kept_clear.bottom()
+                    && kept_clear.y < cand.bottom()
             };
-            let y = if hits_bar(bottom_y) && !hits_bar(top_y) {
+            let only_the_top_is_clear = [title_bar, controls_and_first_line]
+                .into_iter()
+                .flatten()
+                .any(|kept_clear| hits(kept_clear, bottom_y) && !hits(kept_clear, top_y));
+            let y = if only_the_top_is_clear {
                 top_y
             } else {
                 bottom_y
@@ -5172,6 +5203,80 @@ mod tests {
             }
             let first_line = os.tree.window_rect(area).unwrap().y + 24.0;
             assert!(first_line <= notes.bottom(), "{first_line} in {notes:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_toast_leaves_the_files_and_the_beginning_of_the_note_free_on_phones() {
+        for viewport in PHONES.map(|(viewport, _)| viewport).into_iter().chain([
+            Size::new(320.0, 568.0),
+            Size::new(375.0, 553.0),
+            Size::new(430.0, 600.0),
+            Size::new(599.0, 800.0),
+        ]) {
+            let (os, _text) = setup_at(viewport);
+            let toast = os.notifications.toasts().next().unwrap();
+            let toast = os.tree.window_rect(toast).unwrap();
+            let (_, _, _, table) = finder(&os);
+            let table = os.tree.window_rect(table).unwrap();
+            let rows = Rect::new(
+                table.x,
+                table.y + TABLE_HEADER,
+                table.width,
+                table.height - TABLE_HEADER,
+            );
+            let NotesWindow {
+                new, delete, area, ..
+            } = notes_window(&os, 0);
+            let area = os.tree.window_rect(area).unwrap();
+            let first_line = Rect::new(area.x, area.y, area.width, 24.0);
+            for free in [rows, first_line] {
+                assert_eq!(overlap_area(toast, free), 0.0, "{toast:?} at {viewport:?}");
+            }
+            for button in [new, delete] {
+                let rect = os.tree.window_rect(button).unwrap();
+                assert_eq!(overlap_area(toast, rect), 0.0, "{toast:?} at {viewport:?}");
+                let hit = os.tree.hit_test(center_of(&os.tree, button));
+                assert_eq!(hit, Some(button), "at {viewport:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn from_600_a_narrowed_finder_keeps_its_search_field_whole_below_open() {
+        let narrow = |os: &mut MiniOs, text: &mut TextStore, viewport: Size, width: f32| {
+            let (window, ..) = finder(os);
+            os.prepare(viewport, text);
+            os.tree.update::<InnerWindow, _>(window, |w, cx| {
+                let frame = Rect::new(20.0, 20.0, width, 300.0);
+                w.set_placement(cx, WindowPlacement::Frame(frame));
+            });
+            os.prepare(viewport, text);
+        };
+        let toolbar = |os: &MiniOs| {
+            let (_, _, search, table) = finder(os);
+            let [open, search, table] =
+                [open_button(os), search, table].map(|id| os.tree.window_rect(id).unwrap());
+            (open, search, table.y)
+        };
+        let (compact, tablet) = (Size::new(599.0, 800.0), Size::new(600.0, 800.0));
+        for viewport in [tablet, LAPTOP] {
+            let (mut os, mut text) = setup_at(viewport);
+            narrow(&mut os, &mut text, viewport, 375.0);
+            let (open, search, table) = toolbar(&os);
+            assert_eq!(search.width, FINDER_SEARCH_WIDTH, "at {viewport:?}");
+            assert!(search.y >= open.bottom() && table >= search.bottom());
+        }
+        for width in [290.0, 375.0, 480.0] {
+            let (mut os, mut text) = setup_at(tablet);
+            narrow(&mut os, &mut text, tablet, width);
+            let from_600 = toolbar(&os);
+            narrow(&mut os, &mut text, compact, width);
+            let below_600 = toolbar(&os);
+            os.prepare(tablet, &mut text);
+            assert_eq!(toolbar(&os), from_600, "{width} after 599 pt");
+            os.prepare(compact, &mut text);
+            assert_eq!(toolbar(&os), below_600, "{width} after 600 pt");
         }
     }
 
