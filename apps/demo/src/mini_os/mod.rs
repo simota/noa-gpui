@@ -8,9 +8,9 @@ use noa_gpui_core::widgets::{
     ControlSize, DESKTOP_DOCK, Desktop, InnerWindow, Label, Menu, MenuBar, MenuBarChosen,
     MenuBarMenu, MenuItem, OUTLINE_RAIL_WIDTH, OutlineItem, OutlineView, Pressable, RadioGroup,
     RowActivated, RowSelectionChanged, ScrollView, SearchField, SegmentMode, SegmentedControl,
-    SelectionChanged, SelectionMode, Separator, SvgIcon, TABLE_ROW, TableColumn, TableView,
-    TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR,
-    WindowEvent, WindowManager, WindowPlacement, menu_item,
+    SelectionChanged, SelectionMode, Separator, SvgIcon, TABLE_HEADER, TABLE_ROW, TableColumn,
+    TableView, TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE,
+    WINDOW_TITLE_BAR, WindowEvent, WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
@@ -148,6 +148,8 @@ const NARROW: f32 = 640.0;
 const COMPACT_BELOW: f32 = 600.0;
 const FIRST_WINDOWS_SIDE_BY_SIDE_FROM: f32 = 1040.0;
 const FIRST_WINDOWS_GAP: f32 = 12.0;
+const FILE_NAMES_KEPT_IN_SIGHT_FROM: f32 = 1280.0;
+const PLACE_MARGIN: f32 = 12.0;
 const STACKED_WINDOW_MAX_HEIGHT: f32 = 300.0;
 const FINDER_HEIGHT_WITHOUT_ROWS: f32 = 108.0;
 const FINDER_HINT_HEIGHT: f32 = 22.0;
@@ -798,6 +800,96 @@ fn fit(frame: Rect, area: Size) -> Rect {
     Rect::new(x, y, width, height)
 }
 
+fn covered(place: Rect, rects: &[Rect]) -> f32 {
+    rects
+        .iter()
+        .filter_map(|rect| rect.intersect(&place))
+        .map(|shared| shared.width * shared.height)
+        .sum()
+}
+
+fn file_name_rects(tree: &UiTree, table: WidgetId) -> Vec<Rect> {
+    let (Some(files), Some(view)) = (tree.window_rect(table), tree.get::<TableView>(table)) else {
+        return Vec::new();
+    };
+    let names = Rect::new(
+        files.x,
+        files.y + TABLE_HEADER,
+        view.column_width(0).min(files.width),
+        files.height - TABLE_HEADER,
+    );
+    let first = names.y - view.scroll_offset();
+    (0..view.displayed_rows().len())
+        .map(|row| {
+            Rect::new(
+                names.x,
+                first + row as f32 * TABLE_ROW,
+                names.width,
+                TABLE_ROW,
+            )
+        })
+        .filter_map(|name| name.intersect(&names))
+        .collect()
+}
+
+fn place_beside_file_names(
+    tree: &UiTree,
+    manager: &WindowManager,
+    apps: &[(WidgetId, App)],
+    size: Size,
+    avoid: &[Rect],
+) -> Rect {
+    let default = manager.place_frame(tree, size, avoid);
+    let desktop = tree.window_rect(manager.desktop()).unwrap_or_default();
+    if desktop.width < FILE_NAMES_KEPT_IN_SIGHT_FROM {
+        return default;
+    }
+    let on_desktop = |rect: Rect| rect.translate(-desktop.x, -desktop.y);
+    let mut windows = Vec::new();
+    let mut names: Vec<Rect> = Vec::new();
+    for window in manager.windows() {
+        if manager.is_minimized(window) {
+            continue;
+        }
+        let Some(frame) = tree.window_rect(window).map(on_desktop) else {
+            continue;
+        };
+        names.retain(|name| covered(frame, &[*name]) + 1.0 < name.width * name.height);
+        windows.push(frame);
+        if let Some((_, App::Finder { table, .. })) = apps.iter().find(|(w, _)| *w == window) {
+            names.extend(file_name_rects(tree, *table).into_iter().map(on_desktop));
+        }
+    }
+
+    let Rect { width, height, .. } = default;
+    let right = desktop.width - PLACE_MARGIN - width;
+    let bottom = desktop.height - DESKTOP_DOCK - PLACE_MARGIN - height;
+    let (mut xs, mut ys) = (vec![PLACE_MARGIN, right], vec![PLACE_MARGIN, bottom]);
+    for r in windows.iter().chain(avoid) {
+        let (before, after) = (r.x - PLACE_MARGIN - width, r.right() + PLACE_MARGIN);
+        xs.extend([before, r.x, r.right() - width, after]);
+        let (above, below) = (r.y - PLACE_MARGIN - height, r.bottom() + PLACE_MARGIN);
+        ys.extend([above, r.y, r.bottom() - height, below]);
+    }
+    xs.retain(|x| (PLACE_MARGIN..=right).contains(x));
+    ys.retain(|y| (PLACE_MARGIN..=bottom).contains(y));
+    let cost = |place: &Rect| {
+        let away = (place.x - default.x).hypot(place.y - default.y);
+        [
+            covered(*place, avoid),
+            covered(*place, &names),
+            covered(*place, &windows),
+            away,
+        ]
+        .map(|cost| cost.round() as u64)
+    };
+    (xs.iter())
+        .flat_map(|&x| ys.iter().map(move |&y| Rect::new(x, y, width, height)))
+        .chain([default])
+        .min_by_key(cost)
+        .unwrap_or(default)
+}
+
 struct FirstWindows {
     finder: Rect,
     notes: Rect,
@@ -1230,7 +1322,9 @@ impl MiniOs {
         let mut initial_frame = None;
         let mut at = |tree: &UiTree, manager: &WindowManager, w: f32, h: f32| {
             let size = Size::new(w, h);
-            let frame = if desktop.width > 0.0 {
+            let frame = if desktop.width > 0.0 && single {
+                place_beside_file_names(tree, manager, &self.apps, size, &avoid)
+            } else if desktop.width > 0.0 {
                 manager.place_frame(tree, size, &avoid)
             } else {
                 let existing: Vec<Rect> = manager
@@ -1768,7 +1862,8 @@ impl MiniOs {
             return;
         }
         let avoid = self.kept_clear_of_windows();
-        let frame = self.manager.place_frame(&self.tree, VIEWER_SIZE, &avoid);
+        let frame =
+            place_beside_file_names(&self.tree, &self.manager, &self.apps, VIEWER_SIZE, &avoid);
         let window = self.manager.open(&mut self.tree, file_name, Some(frame));
         insert_viewer(&mut self.tree, window, picture, file_name, kind_and_size);
         self.apps.push((window, App::Viewer { picture }));
@@ -2953,7 +3048,7 @@ impl Screen for MiniOs {
 mod tests {
     use super::*;
     use crate::bench::center_of;
-    use noa_gpui_core::widgets::{InnerWindow, TABLE_HEADER, TABLE_ROW};
+    use noa_gpui_core::widgets::InnerWindow;
     use noa_gpui_core::{Key, Modifiers, PointerButton};
     use noa_gpui_scene::Point;
     use noa_gpui_text::FontOptions;
@@ -4295,6 +4390,145 @@ mod tests {
                 && second.bottom() <= desktop.bottom() - DESKTOP_DOCK,
             "cascaded window {second:?} stays inside desktop {desktop:?}"
         );
+    }
+
+    const WIDE_DESKTOPS: [Size; 3] = [LAPTOP, Size::new(1440.0, 900.0), Size::new(1920.0, 1080.0)];
+    const OPENED_BY_A_VISITOR: [&str; 3] = ["Settings", "Calculator", "Viewer"];
+
+    fn open_at(os: &mut MiniOs, text: &mut TextStore, viewport: Size, app: &str) -> Rect {
+        if app == "Viewer" {
+            let picture = Picture::OverlappingWindows;
+            os.open_picture(picture, "Screenshot 1.png", String::new());
+        } else {
+            os.open_app(app);
+        }
+        os.prepare(viewport, text);
+        frame_on_desktop(os, os.apps.last().unwrap().0)
+    }
+
+    fn frame_on_desktop(os: &MiniOs, window: WidgetId) -> Rect {
+        let desktop = os.desktop_rect();
+        let frame = os.tree.window_rect(window).unwrap();
+        frame.translate(-desktop.x, -desktop.y)
+    }
+
+    fn assert_whole_on_the_desktop(os: &MiniOs, frame: Rect, case: &str) {
+        let desktop = os.desktop_rect();
+        assert!(
+            frame.x >= 0.0
+                && frame.y >= 0.0
+                && frame.right() <= desktop.width
+                && frame.bottom() <= desktop.height - DESKTOP_DOCK,
+            "{case}: {frame:?}"
+        );
+    }
+
+    #[test]
+    fn a_window_opened_at_1280x800_leaves_the_file_names_in_sight() {
+        for viewport in WIDE_DESKTOPS {
+            for app in OPENED_BY_A_VISITOR {
+                let (mut os, mut text) = setup_at(viewport);
+                let (_, _, _, table) = finder(&os);
+                let frame = open_at(&mut os, &mut text, viewport, app);
+                let case = format!("{app} at {viewport:?}");
+                assert_whole_on_the_desktop(&os, frame, &case);
+                let desktop = os.desktop_rect();
+                let files = os.tree.window_rect(table).unwrap();
+                let view = os.tree.get::<TableView>(table).unwrap();
+                let names = Rect::new(
+                    files.x - desktop.x,
+                    files.y - desktop.y + TABLE_HEADER,
+                    view.column_width(0),
+                    view.displayed_rows().len() as f32 * TABLE_ROW,
+                );
+                assert_eq!(overlap_area(frame, names), 0.0, "{case}: {frame:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn three_windows_opened_in_any_order_lie_whole_and_hide_none() {
+        const ORDERS: [[usize; 3]; 6] = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for viewport in WIDE_DESKTOPS {
+            for order in ORDERS {
+                let (mut os, mut text) = setup_at(viewport);
+                let case = format!("{order:?} at {viewport:?}");
+                for app in order {
+                    let app = OPENED_BY_A_VISITOR[app];
+                    let frame = open_at(&mut os, &mut text, viewport, app);
+                    assert_whole_on_the_desktop(&os, frame, &case);
+                }
+                let frames: Vec<Rect> = (os.manager.windows().into_iter())
+                    .map(|window| frame_on_desktop(&os, window))
+                    .collect();
+                for (i, frame) in frames.iter().enumerate() {
+                    let in_sight = |x: f32, y: f32| {
+                        let point = Point::new(frame.x + x + 0.5, frame.y + y + 0.5);
+                        !frames[i + 1..].iter().any(|above| above.contains(point))
+                    };
+                    assert!(
+                        (0..frame.height as u32).any(|y| {
+                            (0..frame.width as u32).any(|x| in_sight(x as f32, y as f32))
+                        }),
+                        "{case}: {frame:?} is hidden in {frames:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn below_1280_points_windows_open_where_they_did() {
+        let frame = |(x, y, width, height)| Rect::new(x, y, width, height);
+        for (viewport, alone, in_turn) in [
+            (
+                Size::new(1040.0, 800.0),
+                [
+                    (12.0, 193.0, 360.0, 420.0),
+                    (12.0, 313.0, 230.0, 300.0),
+                    (12.0, 273.0, 420.0, 340.0),
+                ],
+                [
+                    (12.0, 193.0, 360.0, 420.0),
+                    (384.0, 313.0, 230.0, 300.0),
+                    (608.0, 273.0, 420.0, 340.0),
+                ],
+            ),
+            (
+                Size::new(375.0, 700.0),
+                [
+                    (8.0, 29.0, 359.0, 420.0),
+                    (133.0, 12.0, 230.0, 300.0),
+                    (8.0, 109.0, 359.0, 340.0),
+                ],
+                [
+                    (8.0, 29.0, 359.0, 420.0),
+                    (96.0, 96.0, 230.0, 300.0),
+                    (8.0, 54.0, 359.0, 340.0),
+                ],
+            ),
+        ] {
+            let opened_alone = OPENED_BY_A_VISITOR.map(|app| {
+                let (mut os, mut text) = setup_at(viewport);
+                open_at(&mut os, &mut text, viewport, app)
+            });
+            assert_eq!(opened_alone, alone.map(frame), "alone at {viewport:?}");
+            let (mut os, mut text) = setup_at(viewport);
+            let opened_in_turn =
+                OPENED_BY_A_VISITOR.map(|app| open_at(&mut os, &mut text, viewport, app));
+            assert_eq!(
+                opened_in_turn,
+                in_turn.map(frame),
+                "in turn at {viewport:?}"
+            );
+        }
     }
 
     #[test]
