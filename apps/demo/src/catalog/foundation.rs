@@ -4,8 +4,8 @@ use noa_gpui_core::style::{
 };
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, CheckState, Checkbox, CheckboxChanged, Container, FileDialogRequested,
-    FileDropZone, FilesDropped, Label, Pressable, SegmentMode, SegmentedControl, SelectionChanged,
-    TextArea, TextField,
+    FileDropZone, FilesDropped, Label, MenuBar, Pressable, SegmentMode, SegmentedControl,
+    SelectionChanged, TextArea, TextField,
 };
 use noa_gpui_core::{
     Appearance, Cursor, Design, DragData, Event, MeasureCx, MeasureInput, Message,
@@ -135,14 +135,44 @@ struct ThemeDemo {
     contrast: WidgetId,
     motion: WidgetId,
     follow_system: bool,
-    /// The theme and follow-system choice the controls last showed.
-    synced: Option<(Theme, bool)>,
+    shown: Option<ShownLook>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ShownLook {
+    theme: Theme,
+    reduce_motion: bool,
+    follow_system: bool,
+}
+
+fn view_menu_follows_system(tree: &UiTree) -> Option<bool> {
+    let children = tree.children(tree.root()?);
+    let app_menus = children.iter().find_map(|&id| tree.get::<MenuBar>(id))?;
+    let view = app_menus.menus().iter().find(|menu| menu.title == "View")?;
+    let mut items = view.items.iter();
+    let appearance = items.find(|item| item.label() == "Appearance")?;
+    let mut choices = appearance.submenu_items().iter();
+    let system = choices.find(|choice| choice.label() == "System")?;
+    Some(system.is_checked())
 }
 
 impl ThemeDemo {
+    fn look(&self, tree: &UiTree) -> ShownLook {
+        ShownLook {
+            theme: tree.theme().clone(),
+            reduce_motion: tree.reduces_motion(),
+            follow_system: self.follow_system,
+        }
+    }
+
     fn sync(&mut self, tree: &mut UiTree) {
-        let theme = tree.theme().clone();
-        self.synced = Some((theme.clone(), self.follow_system));
+        let look = self.look(tree);
+        self.shown = Some(look.clone());
+        let ShownLook {
+            theme,
+            reduce_motion,
+            ..
+        } = look;
         for (i, &id) in self.designs.iter().enumerate() {
             let selected = Design::ALL[i] == theme.design;
             tree.update::<Button, _>(id, |b, cx| b.set_selected(cx, selected));
@@ -167,16 +197,17 @@ impl ThemeDemo {
             let selected = theme.accent == color;
             tree.update::<Pressable, _>(id, |p, cx| p.set_selected(cx, selected));
         }
-        let wanted_contrast = if theme.increased_contrast {
-            CheckState::On
-        } else {
-            CheckState::Off
-        };
-        let needs_contrast = tree
-            .get::<Checkbox>(self.contrast)
-            .is_some_and(|c| c.state() != wanted_contrast);
-        if needs_contrast {
-            tree.update::<Checkbox, _>(self.contrast, |c, cx| c.set_state(cx, wanted_contrast));
+        for (checkbox, on) in [
+            (self.contrast, theme.increased_contrast),
+            (self.motion, reduce_motion),
+        ] {
+            let wanted = if on { CheckState::On } else { CheckState::Off };
+            let shows_another = tree
+                .get::<Checkbox>(checkbox)
+                .is_some_and(|c| c.state() != wanted);
+            if shows_another {
+                tree.update::<Checkbox, _>(checkbox, |c, cx| c.set_state(cx, wanted));
+            }
         }
     }
 }
@@ -244,9 +275,10 @@ impl Demo for ThemeDemo {
     }
 
     fn after_input(&mut self, tree: &mut UiTree) {
-        let shown = (self.synced.as_ref())
-            .is_some_and(|(theme, follow)| theme == tree.theme() && *follow == self.follow_system);
-        if !shown {
+        if let Some(follows) = view_menu_follows_system(tree) {
+            self.follow_system = follows;
+        }
+        if self.shown != Some(self.look(tree)) {
             self.sync(tree);
         }
     }
@@ -364,7 +396,7 @@ fn theme(kit: &mut Kit) -> Box<dyn Demo> {
         contrast,
         motion,
         follow_system: true,
-        synced: None,
+        shown: None,
     })
 }
 
@@ -1491,6 +1523,100 @@ mod tests {
         catalog.after_input();
         assert!(catalog.tree.get::<Button>(metro_btn).unwrap().is_selected());
         assert!(!catalog.tree.get::<Button>(noa).unwrap().is_selected());
+    }
+
+    fn appearance_shown(catalog: &Catalog) -> &'static str {
+        let control = (all_ids(&catalog.tree).into_iter())
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Appearance"))
+            .unwrap();
+        let control = catalog.tree.get::<SegmentedControl>(control).unwrap();
+        match control.selected() {
+            [true, false, false] => "Light",
+            [false, true, false] => "Dark",
+            [false, false, true] => "System",
+            other => panic!("one appearance is chosen, not {other:?}"),
+        }
+    }
+
+    fn checkbox_shown(catalog: &mut Catalog, label: &str) -> CheckState {
+        let named = catalog.tree.accessibility_update(1.0).nodes;
+        let named: Vec<_> = (named.into_iter())
+            .filter(|(_, node)| node.label() == Some(label))
+            .map(|(id, _)| id)
+            .collect();
+        (all_ids(&catalog.tree).into_iter())
+            .filter(|&id| named.contains(&noa_gpui_core::access_id(id)))
+            .find_map(|id| catalog.tree.get::<Checkbox>(id))
+            .expect(label)
+            .state()
+    }
+
+    #[test]
+    fn the_theme_section_shows_a_look_set_elsewhere() {
+        let (mut catalog, _, _) = make_catalog();
+        catalog.after_input();
+        assert_eq!(appearance_shown(&catalog), "System");
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::Off
+        );
+
+        let green = Color::hex(0x2f9e5b);
+        let look = Theme::new(Design::Metro, Appearance::Dark)
+            .with_accent(green)
+            .with_increased_contrast(true);
+        catalog.keep_appearance(Appearance::Dark);
+        catalog.tree.set_theme(look);
+        catalog.tree.set_reduce_motion(true);
+        catalog.after_input();
+
+        let ids = all_ids(&catalog.tree);
+        let chosen_designs: Vec<&str> = (ids.iter())
+            .filter_map(|&id| catalog.tree.get::<Button>(id))
+            .filter(|b| b.is_selected() && Design::ALL.iter().any(|d| d.name() == b.label()))
+            .map(Button::label)
+            .collect();
+        assert_eq!(chosen_designs, ["Metro"]);
+        let chosen_accents: Vec<&str> = (ids.iter())
+            .filter_map(|&id| catalog.tree.get::<Pressable>(id))
+            .filter(|p| p.is_selected() && ACCENTS.iter().any(|(name, _)| *name == p.label_text()))
+            .map(Pressable::label_text)
+            .collect();
+        assert_eq!(chosen_accents, ["Green"]);
+        assert_eq!(appearance_shown(&catalog), "Dark");
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Increase contrast"),
+            CheckState::On
+        );
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::On
+        );
+
+        catalog.tree.set_reduce_motion(false);
+        catalog.after_input();
+        assert_eq!(
+            checkbox_shown(&mut catalog, "Reduce motion"),
+            CheckState::Off
+        );
+    }
+
+    #[test]
+    fn a_dark_system_that_is_followed_still_shows_as_system() {
+        let (mut catalog, mut text, viewport) = make_catalog();
+        catalog.set_system_appearance(Appearance::Dark);
+        catalog.after_input();
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(appearance_shown(&catalog), "System");
+
+        catalog.keep_appearance(Appearance::Light);
+        catalog.after_input();
+        assert_eq!(appearance_shown(&catalog), "Light");
+        catalog.perform("View", "System", &mut text);
+        catalog.tree.prepare(viewport, &mut text);
+        catalog.after_input();
+        assert_eq!(catalog.tree.theme().appearance, Appearance::Dark);
+        assert_eq!(appearance_shown(&catalog), "System");
     }
 
     #[test]
