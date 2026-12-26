@@ -330,6 +330,19 @@ fn line_text(line: &[TerminalCell]) -> String {
     text.trim_end().to_owned()
 }
 
+/// Where the text from cell `start` stops keeping pace with the cells: a wide character
+/// comes from another font, whose advance is not two cells.
+fn aligned_end(line: &[TerminalCell], start: usize) -> usize {
+    let is_wide = |cell: &TerminalCell| char_width(cell.ch) == 2;
+    if is_wide(&line[start]) {
+        return (start + 2).min(line.len());
+    }
+    line[start..]
+        .iter()
+        .position(is_wide)
+        .map_or(line.len(), |columns| start + columns)
+}
+
 /// The columns of line `row` between `start` and `end`, widened to whole wide characters.
 fn selected_columns(
     line: &[TerminalCell],
@@ -471,27 +484,27 @@ impl Widget for Terminal {
                 if bg != background {
                     cx.fill_rect(Rect::new(x, y, width, cell.height), bg);
                 }
-                text.clear();
-                text.extend(
-                    line[start..end]
-                        .iter()
-                        .filter(|c| c.ch != WIDE_TAIL)
-                        .map(|c| c.ch),
-                );
-                let shown = text.trim_end();
-                if !shown.is_empty() {
-                    let text_style = self.text_style(family, style.bold, style.italic);
-                    let key = (view_row, start, style.bold, style.italic);
-                    let (layout, size) = self.runs.get(cx.text_store(), key, shown, text_style);
-                    if let Some(layout) = layout {
+                let text_style = self.text_style(family, style.bold, style.italic);
+                let mut at = start;
+                while at < end {
+                    let piece = at..aligned_end(&line[..end], at);
+                    text.clear();
+                    text.extend(line[piece.clone()].iter().map(|c| c.ch));
+                    let shown = text.trim_end_matches([' ', WIDE_TAIL]);
+                    let key = (view_row, piece.start, style.bold, style.italic);
+                    if !shown.is_empty()
+                        && let (Some(layout), size) =
+                            self.runs.get(cx.text_store(), key, shown, text_style)
+                    {
                         let rect = Rect::new(
-                            x,
+                            PAD + piece.start as f32 * cell.width,
                             y + (cell.height - size.height) / 2.0,
                             size.width,
                             size.height,
                         );
                         cx.text(rect, layout, fg);
                     }
+                    at = piece.end;
                 }
                 if style.underline {
                     let base = y + cell.height - 1.5;

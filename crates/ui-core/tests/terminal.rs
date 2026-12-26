@@ -1,7 +1,7 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{Button, Container, TermColor, Terminal, TerminalInput};
 use noa_gpui_core::{Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId};
-use noa_gpui_scene::{Point, Size};
+use noa_gpui_scene::{DrawCommand, Point, Size};
 use noa_gpui_text::{FontOptions, TextStore, TextStyle};
 
 struct Harness {
@@ -801,4 +801,27 @@ fn combining_marks_take_no_column() {
         h.feed(format!("\r{text}").as_bytes());
         assert_eq!(h.term().cursor(), (columns, 0), "{}", text.escape_unicode());
     }
+}
+
+#[test]
+fn text_after_wide_characters_is_drawn_in_its_cells() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    h.feed("日本語 \x1b[1m語x".as_bytes());
+    let family = h.text.font_family("monospace");
+    let probe = h
+        .text
+        .create("M", TextStyle::new(13.0).family(family), None);
+    let cell = h.text.caret_x(probe, 1);
+    let origin = h.tree.window_rect(h.term).unwrap().x + 6.0;
+    let columns: Vec<f32> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(((rect.x - origin) / cell).round()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(columns, [0.0, 2.0, 4.0, 7.0, 9.0]);
 }
