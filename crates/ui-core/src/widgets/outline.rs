@@ -975,6 +975,8 @@ impl OutlineView {
         self.selection.remap(self.nodes.len(), &map);
         self.renamer.remap(|id| map.get(id).copied().flatten());
         self.pending_reveal = self.pending_reveal.and_then(|id| map[id]);
+        self.menu_item
+            .set(self.menu_item.get().and_then(|id| map[id]));
         self.drag = None;
         self.autoscroll.stop();
         self.refresh();

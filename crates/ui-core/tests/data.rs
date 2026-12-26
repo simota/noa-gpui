@@ -6739,3 +6739,33 @@ fn a_click_released_a_little_off_a_selected_row_selects_the_row_pressed() {
     press(&mut h, c, 1.0 + 110.0);
     assert_eq!(coll(&h, c).selected_items(), [0]);
 }
+
+#[test]
+fn a_menu_open_for_an_outline_item_stays_that_items_when_items_come_and_go() {
+    let mut h = Harness::new();
+    let o = h.add(
+        OutlineView::new(["a", "b", "c"].map(OutlineItem::new).to_vec())
+            .width(300.0)
+            .item_menu(|_| vec![MenuItem::new("Open"), MenuItem::new("Delete")]),
+    );
+    let at = outline_row(&h, o, 1, 120.0);
+    right_click(&mut h, at);
+    assert_eq!(outline(&h, o).menu_item(), Some(1));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.insert_item(cx, None, 0, OutlineItem::new("new"));
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).menu_item(), Some(2));
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<ItemMenuChosen>(&h.messages()),
+        [ItemMenuChosen { item: 2, index: 1 }]
+    );
+
+    right_click(&mut h, at);
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.remove_items(cx, &[1]));
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(values::<ItemMenuChosen>(&h.messages()), [], "it is gone");
+}
