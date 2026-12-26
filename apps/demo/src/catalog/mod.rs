@@ -5475,6 +5475,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "native", target_os = "macos"))]
     fn read_to_the_end(catalog: &mut Catalog, text: &mut TextStore, viewport: Size) {
         catalog.scroll_to(section_count() - 1);
         settle(catalog, text, viewport);
