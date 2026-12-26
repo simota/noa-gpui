@@ -361,7 +361,8 @@ impl Renderer {
                         let y0 = (rect.y * s).round();
                         let w = (rect.width * s).round().max(1.0);
                         let h = (rect.height * s).round().max(1.0);
-                        let Some(uv) = icons.mask(queue, icon, w as u32, h as u32) else {
+                        let Some(([x0, y0, w, h], uv)) = icons.place(queue, icon, [x0, y0, w, h])
+                        else {
                             icons_fit = false;
                             continue;
                         };

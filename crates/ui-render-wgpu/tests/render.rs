@@ -861,3 +861,20 @@ fn icons_that_do_not_fit_the_atlas_are_left_out_of_the_frame() {
     assert!(renderer.stats().icons < 6, "the atlas is too small for all");
     assert!(close(pixel(&data, 32, 32), [255, 0, 0, 255]));
 }
+
+#[test]
+fn an_icon_wider_than_its_largest_mask_keeps_its_proportions() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let mut text = text_store();
+    let mut list = DisplayList::new();
+    // 32 x 32 in the middle of the rectangle: from x = 16 to 48 of the target.
+    push_square_icon(&mut list, Rect::new(-288.0, 0.0, 640.0, 32.0), Color::BLACK);
+    let data = render(&gpu, &mut renderer, &list, &mut text);
+    assert!(close(pixel(&data, 32, 16), [0, 0, 0, 255]));
+    assert!(close(pixel(&data, 19, 16), [0, 0, 0, 255]));
+    assert!(close(pixel(&data, 16, 16), [0, 0, 0, 255]));
+    for x in [13, 15, 48, 50] {
+        assert!(close(pixel(&data, x, 16), WHITE), "beside it, at {x}");
+    }
+}
