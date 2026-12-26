@@ -6073,6 +6073,28 @@ mod tests {
     }
 
     #[test]
+    fn removing_notifications_from_the_keyboard_goes_on_to_the_next_one() {
+        let (mut os, mut text) = setup();
+        os.notify(&mut text, "Notes", "Saved", "Shopping list");
+        os.notify(&mut text, "Finder", "Copied", "3 files");
+        let desktop = os.desktop_rect();
+        os.notifications.open(&mut os.tree, &mut text, desktop);
+        os.prepare(VIEWPORT, &mut text);
+        let middle = os.notifications.remove_button(1);
+        os.tree.set_focus(middle);
+        for (left, next_below_or_last) in [(["Welcome", "Copied"].as_slice(), 0), (&["Copied"], 0)]
+        {
+            key(&mut os, &mut text, Key::Space, Modifiers::default());
+            let titles: Vec<&str> = (os.notifications.items().iter())
+                .map(|n| n.title.as_str())
+                .collect();
+            assert_eq!(titles, left);
+            let next = os.notifications.remove_button(next_below_or_last);
+            assert_eq!(os.tree.focused(), next, "{left:?}");
+        }
+    }
+
+    #[test]
     fn test_notifications_are_numbered_by_how_many_were_sent() {
         let (mut os, mut text) = setup();
         let send_test = |os: &mut MiniOs, text: &mut TextStore| {

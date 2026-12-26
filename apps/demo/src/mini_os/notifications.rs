@@ -397,7 +397,14 @@ impl NotificationCenter {
             return true;
         }
         if let Some(index) = panel.removes.iter().position(|&b| b == source) {
+            let was_focused = tree.focused() == Some(source);
             self.remove(tree, text, index);
+            let next_below = index.saturating_sub(1);
+            if was_focused
+                && let Some(&next) = self.panel.as_ref().and_then(|p| p.removes.get(next_below))
+            {
+                tree.set_focus(Some(next));
+            }
             return true;
         }
         false
