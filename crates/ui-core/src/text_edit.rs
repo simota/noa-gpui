@@ -409,11 +409,14 @@ impl TextEditor {
 
     /// Start of the paragraph containing `index`.
     pub fn line_start(&self, index: usize) -> usize {
-        self.text[..index].rfind('\n').map_or(0, |i| i + 1)
+        self.text[..self.snap(index)]
+            .rfind('\n')
+            .map_or(0, |i| i + 1)
     }
 
     /// End of the paragraph containing `index` (before its line break).
     pub fn line_end(&self, index: usize) -> usize {
+        let index = self.snap(index);
         self.text[index..]
             .find('\n')
             .map_or(self.text.len(), |i| index + i)
@@ -1187,6 +1190,19 @@ mod tests {
         let mut e = with("👍🏽x");
         e.move_to(3, false);
         assert_eq!(e.caret(), 0, "snapped back to a grapheme boundary");
+    }
+
+    #[test]
+    fn paragraph_ends_are_found_from_any_index() {
+        let mut e = TextEditor::multi_line();
+        e.set_text("one\nあい\nend");
+        let paragraphs = [(0..4, 0..3), (4..11, 4..10), (11..20, 11..14)];
+        for (indices, paragraph) in paragraphs {
+            for index in indices {
+                let found = e.line_start(index)..e.line_end(index);
+                assert_eq!(found, paragraph, "byte {index}");
+            }
+        }
     }
 
     #[test]

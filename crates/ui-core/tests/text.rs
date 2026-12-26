@@ -1882,3 +1882,184 @@ fn a_read_only_text_view_moves_with_ctrl_f_and_ignores_ctrl_k() {
     assert_eq!(h.tree.get::<TextView>(view).unwrap().selection(), 1..1);
     assert!(values::<TextChanged>(&h.messages()).is_empty());
 }
+
+type SetText = fn(&mut UiTree, WidgetId, &str);
+
+fn clickable_fields() -> [(&'static str, Insert, SetText, Selected); 4] {
+    [
+        (
+            "TextField",
+            |tree, root| tree.insert(Some(root), TextField::new("", 400.0)),
+            |tree, id, s| {
+                tree.update::<TextField, _>(id, |f, cx| f.set_text(cx, s));
+            },
+            |h, id| h.tree.get::<TextField>(id).unwrap().selection(),
+        ),
+        (
+            "SearchField",
+            |tree, root| tree.insert(Some(root), SearchField::new("", 400.0)),
+            |tree, id, s| {
+                tree.update::<SearchField, _>(id, |f, cx| f.set_text(cx, s));
+            },
+            |h, _| {
+                let context = h.tree.ime_context(&h.text).unwrap();
+                context.base + context.selection.start..context.base + context.selection.end
+            },
+        ),
+        (
+            "TextArea",
+            |tree, root| tree.insert(Some(root), TextArea::new("").width(400.0)),
+            |tree, id, s| {
+                tree.update::<TextArea, _>(id, |f, cx| f.set_text(cx, s));
+            },
+            |h, id| h.tree.get::<TextArea>(id).unwrap().selection(),
+        ),
+        (
+            "TextView",
+            |tree, root| tree.insert(Some(root), TextView::new(100.0).width(400.0)),
+            |tree, id, s| {
+                tree.update::<TextView, _>(id, |f, cx| f.set_text(cx, s));
+            },
+            |h, id| h.tree.get::<TextView>(id).unwrap().selection(),
+        ),
+    ]
+}
+
+type Selected = fn(&Harness, WidgetId) -> std::ops::Range<usize>;
+
+const ADDRESS: &str = "http://localhost:3000/a/long/address";
+
+fn third_click_after_a_change_before_a_layout(
+    next: &str,
+    first_hit_is_stale: fn(&str, usize) -> bool,
+    expected: impl Fn(&str) -> std::ops::Range<usize>,
+) {
+    let button = PointerButton::Primary;
+    for (name, insert, set, selected) in clickable_fields() {
+        let mut h = Harness::new();
+        let id = insert(&mut h.tree, h.root);
+        set(&mut h.tree, id, ADDRESS);
+        h.prepare();
+        let pos = h.at(id, 230.0, 14.0);
+        for click in 1..=3 {
+            if click == 3 {
+                set(&mut h.tree, id, next);
+            }
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            if click == 1 {
+                let hit = selected(&h, id).start;
+                assert!(
+                    first_hit_is_stale(next, hit),
+                    "{name}: byte {hit} of {next:?}"
+                );
+            }
+            if click < 3 {
+                h.tree
+                    .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+            }
+        }
+        assert_eq!(selected(&h, id), expected(name), "{name}");
+        for x in [390.0, 100.0, 230.0] {
+            let pos = h.at(id, x, 14.0);
+            h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+            let range = selected(&h, id);
+            assert!(next.get(range.clone()).is_some(), "{name}: {range:?}");
+        }
+        h.tree
+            .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+        h.prepare();
+    }
+}
+
+#[test]
+fn a_third_click_selects_a_text_that_became_shorter_before_a_layout() {
+    third_click_after_a_change_before_a_layout("short", |next, hit| hit > next.len(), |_| 0..5);
+}
+
+#[test]
+fn a_third_click_selects_a_text_that_has_a_character_across_the_old_position() {
+    let next = format!("a{}", "あ".repeat(30));
+    third_click_after_a_change_before_a_layout(
+        &next,
+        |next, hit| hit < next.len() && !next.is_char_boundary(hit),
+        |_| 0..next.len(),
+    );
+}
+
+#[test]
+fn a_third_click_after_a_change_selects_one_paragraph_of_several() {
+    third_click_after_a_change_before_a_layout(
+        "one\ntwo",
+        |next, hit| hit > next.len(),
+        |name| match name {
+            "TextArea" | "TextView" => 4..7,
+            _ => 0..7,
+        },
+    );
+}
+
+#[test]
+fn clicks_place_the_caret_then_select_a_word_a_paragraph_and_start_over() {
+    let button = PointerButton::Primary;
+    for (name, insert, set, selected) in clickable_fields() {
+        let mut h = Harness::new();
+        let id = insert(&mut h.tree, h.root);
+        set(&mut h.tree, id, "alpha beta gamma\nsecond");
+        h.prepare();
+        let pos = h.at(id, 70.0, 14.0);
+        let mut selections = Vec::new();
+        for _ in 0..4 {
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            h.tree
+                .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+            selections.push(selected(&h, id));
+            h.prepare();
+        }
+        let caret = selections[0].clone();
+        assert!(
+            caret.is_empty() && (6..=10).contains(&caret.start),
+            "{name}"
+        );
+        let paragraph = match name {
+            "TextArea" | "TextView" => 0..16,
+            _ => 0..23,
+        };
+        assert_eq!(selections[1..], [6..10, paragraph, caret], "{name}");
+    }
+}
+
+#[test]
+fn clicks_and_arrows_after_a_secure_text_or_an_area_changed_stay_in_the_new_text() {
+    let button = PointerButton::Primary;
+    let next = format!("a{}", "あ".repeat(4));
+    let mut h = Harness::new();
+    let secure = h.add(SecureTextField::new("", 400.0));
+    let set = |h: &mut Harness, s: &str| {
+        h.tree
+            .update::<SecureTextField, _>(secure, |f, cx| f.set_text(cx, s));
+    };
+    set(&mut h, ADDRESS);
+    h.prepare();
+    let pos = h.at(secure, 230.0, 14.0);
+    for _ in 1..=4 {
+        set(&mut h, &next);
+        h.tree
+            .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+        h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+        h.tree
+            .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    }
+
+    let area = area_with(&mut h, 120.0, ADDRESS);
+    for key in [Key::ArrowUp, Key::ArrowDown, Key::Home, Key::End] {
+        h.tree
+            .update::<TextArea, _>(area, |a, cx| a.set_text(cx, next.as_str()));
+        let modifiers = Modifiers::default();
+        h.tree
+            .dispatch(Event::KeyDown { key, modifiers }, &mut h.text);
+        let caret = h.tree.get::<TextArea>(area).unwrap().caret();
+        assert!(next.is_char_boundary(caret), "{key:?}: {caret}");
+    }
+}
