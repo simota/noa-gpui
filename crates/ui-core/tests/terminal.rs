@@ -694,3 +694,12 @@ fn ctrl_with_super_elsewhere_interrupts_rather_than_copies() {
     assert_eq!(h.key_with(Key::Char('c'), ctrl_super), [3]);
     assert_eq!(h.tree.clipboard().read_text(), None);
 }
+
+#[test]
+fn an_empty_last_sgr_parameter_resets_the_style() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    h.feed(b"\x1b[31;1mA\x1b[1;mB\x1b[;mC");
+    assert!(h.term().cell(0, 0).style.bold);
+    assert_eq!(h.term().cell(1, 0).style, Default::default());
+    assert_eq!(h.term().cell(2, 0).style, Default::default());
+}

@@ -415,8 +415,9 @@ impl VtScreen {
             b'?' | b'>' | b'=' | b'<' => self.state = State::CsiIgnore,
             0x20..=0x2f => self.intermediate = Some(byte),
             0x40..=0x7e => {
-                if let Some(p) = self.param.take() {
-                    self.params.push(p as u16);
+                let after_semicolon = !self.params.is_empty() && !self.in_sub_param;
+                if self.param.is_some() || after_semicolon {
+                    self.params.push(self.param.take().unwrap_or(0) as u16);
                     self.sub_params.push(self.in_sub_param);
                 }
                 self.state = State::Ground;
