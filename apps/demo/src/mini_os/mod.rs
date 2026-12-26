@@ -208,7 +208,8 @@ impl Calculator {
         if value.is_finite() {
             // Up to 10 significant decimals, without trailing zeros.
             let text = format!("{value:.10}");
-            self.entry = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+            let text = text.trim_end_matches('0').trim_end_matches('.');
+            self.entry = if text == "-0" { "0" } else { text }.to_owned();
         } else {
             self.error = Some(TOO_LARGE);
         }
@@ -252,6 +253,9 @@ impl Calculator {
             }
             "⌫" => {
                 self.entry.pop();
+                if self.entry == "-" {
+                    self.entry.clear();
+                }
             }
             "=" => {
                 self.apply();
@@ -280,6 +284,8 @@ impl Calculator {
                     if self.entry.is_empty() {
                         self.entry.push('0');
                     }
+                } else if self.entry == "0" {
+                    self.entry.clear();
                 }
                 self.entry.push_str(digit);
             }
@@ -3534,6 +3540,17 @@ mod tests {
             "± is an operand"
         );
         assert_eq!(run(&["5", "+", "="]), "10", "= takes the number shown");
+    }
+
+    #[test]
+    fn the_calculator_shows_no_leading_zero_and_no_sign_without_a_number() {
+        assert_eq!(run(&["0", "0", "5"]), "5");
+        assert_eq!(run(&["0", ".", "0", "5"]), "0.05");
+        assert_eq!(run(&["0", "±"]), "0");
+        assert_eq!(run(&["±", "5"]), "5");
+        assert_eq!(run(&["9", "±", "⌫"]), "0");
+        assert_eq!(run(&["9", "±", "⌫", "4"]), "4");
+        assert_eq!(run(&["0", "×", "3", "±", "="]), "0");
     }
 
     /// The window, sidebar, search field and table of the Finder window open at start.
