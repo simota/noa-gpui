@@ -2083,3 +2083,34 @@ fn the_input_method_can_ask_about_a_text_changed_before_a_layout() {
         assert!(context.text.get(bytes.clone()).is_some(), "{bytes:?}");
     }
 }
+
+#[test]
+fn a_click_where_a_removed_token_was_selects_no_token() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 400.0).with_tokens(["alpha", "beta", "gamma"]));
+    let button = PointerButton::Primary;
+    let spots: Vec<Point> = (0..400)
+        .rev()
+        .map(|x| h.at(field, x as f32, 14.0))
+        .collect();
+    let pos = spots
+        .into_iter()
+        .find(|&pos| {
+            h.press(pos);
+            h.tree.get::<TokenField>(field).unwrap().selected() == Some(2)
+        })
+        .expect("the last token can be clicked");
+    h.tree
+        .update::<TokenField, _>(field, |f, cx| f.set_tokens(cx, ["alpha"]));
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    h.tree
+        .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), None);
+    h.key(Key::Backspace);
+    let field = h.tree.get::<TokenField>(field).unwrap();
+    assert_eq!(
+        (field.tokens(), field.selected()),
+        (&["alpha".to_owned()][..], Some(0))
+    );
+}

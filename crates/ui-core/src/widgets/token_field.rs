@@ -183,7 +183,8 @@ impl TokenField {
     }
 
     fn token_at(&self, p: Point) -> Option<usize> {
-        self.rects.iter().position(|r| r.contains(p))
+        let mut rects = self.rects.iter().take(self.tokens.len());
+        rects.position(|r| r.contains(p))
     }
 
     fn input_empty_at_start(&self) -> bool {
