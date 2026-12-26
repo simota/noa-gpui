@@ -123,3 +123,24 @@ fn a_flex_basis_is_raised_by_the_contents_of_an_item_that_does_not_flex() {
     assert_ne!(before, after);
     assert!(!tree.is_boundary(node));
 }
+
+#[test]
+fn a_boundary_sized_by_its_content_box_keeps_its_size_when_laid_out_alone() {
+    let padded = Style {
+        box_sizing: BoxSizing::ContentBox,
+        padding: Rect::length(10.0),
+        flex_shrink: 0.0,
+        size: Size {
+            width: length(50.0),
+            height: length(50.0),
+        },
+        justify_content: JustifyContent::END,
+        ..Default::default()
+    };
+    let leaf = Viewport::new(10.0, 10.0);
+    let (mut tree, node, [_, size]) = grow_leaf(&[window(), padded], leaf, leaf);
+    assert_eq!(size, Viewport::new(70.0, 70.0));
+    assert!(tree.is_boundary(node));
+    tree.compute_subtree(node, size, |_, _| leaf);
+    assert_eq!(tree.layout(node).rect.width, 70.0);
+}

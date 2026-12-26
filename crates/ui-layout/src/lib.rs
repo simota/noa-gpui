@@ -368,6 +368,9 @@ impl<K> LayoutTree<K> {
                 width: taffy::Dimension::length(size.width),
                 height: taffy::Dimension::length(size.height),
             },
+            box_sizing: taffy::BoxSizing::BorderBox,
+            min_size: Style::<String>::DEFAULT.min_size,
+            max_size: Style::<String>::DEFAULT.max_size,
             margin: taffy::Rect::zero(),
             ..style.clone()
         };
