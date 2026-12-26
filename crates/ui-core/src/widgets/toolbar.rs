@@ -171,8 +171,11 @@ pub struct Toolbar {
     overflow: Vec<usize>,
     pressed: Option<usize>,
     hovered: Option<usize>,
-    /// Typing goes to the search field (it was clicked last).
+    /// Typing goes to the search field: it was clicked last, or the keyboard brought
+    /// the focus.
     searching: bool,
+    /// The focus about to come follows a press or a closed menu, not the keyboard.
+    focus_from_pointer: bool,
     width: f32,
 }
 
@@ -200,6 +203,7 @@ impl Toolbar {
             pressed: None,
             hovered: None,
             searching: false,
+            focus_from_pointer: false,
             width: 0.0,
         }
     }
@@ -721,7 +725,17 @@ impl Widget for Toolbar {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        if let Event::PointerDown { .. } | Event::MenuClosed { .. } = event {
+            self.focus_from_pointer = true;
+        }
         match event {
+            Event::FocusChanged(focused) => {
+                let from_pointer = std::mem::take(&mut self.focus_from_pointer);
+                if *focused && !from_pointer {
+                    self.searching = true;
+                    cx.request_paint();
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,

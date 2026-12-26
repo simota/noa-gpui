@@ -898,3 +898,34 @@ fn a_toolbar_item_disabled_before_the_release_or_the_choice_is_not_clicked() {
     h.click(h.row(menu, info));
     assert_eq!(values::<ToolbarItemClicked>(&h.messages()), []);
 }
+
+#[test]
+fn tab_reaches_the_search_field_of_a_toolbar() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
+
+    // The focus coming with a press beside the field does not go to the field.
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.x + 2.0, origin.y + 2.0));
+    h.type_text("x");
+    let info = center(tb(&h, t).item_rect(6).unwrap());
+    h.click(Point::new(origin.x + info.x, origin.y + info.y));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+
+    // Nor does the focus an overflow menu gives back.
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 250.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+    h.key(Key::Escape);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+}
