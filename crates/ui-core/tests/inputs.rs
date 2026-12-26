@@ -1723,3 +1723,21 @@ fn recording_shortcuts_releases_the_keycaps_no_longer_shown() {
         assert_eq!(set(&mut h, None), without);
     }
 }
+
+#[test]
+fn leaving_an_unedited_number_input_keeps_its_value() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    h.focus(Some(id));
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 2.6);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    // Nothing to put back: Escape is left to what is around the field.
+    h.tree.add_shortcut(Shortcut::key(Key::Escape), h.root);
+    h.focus(Some(id));
+    h.key(Key::Escape);
+    assert_eq!(values::<ShortcutPressed>(&h.messages()).len(), 1);
+    h.type_text("4");
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 4.0);
+}

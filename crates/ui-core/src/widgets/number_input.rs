@@ -210,7 +210,16 @@ impl NumberInput {
         cx.request_layout();
     }
 
+    /// Whether the text is another than the one shown for the value.
+    fn is_edited(&self) -> bool {
+        self.text() != format_number(self.value, self.decimals)
+    }
+
     fn commit(&mut self, cx: &mut EventCx) {
+        if !self.is_edited() {
+            cx.request_layout();
+            return;
+        }
         match parse_number(self.text(), &self.unit.text) {
             Some(value) => self.apply(cx, value),
             None => {
@@ -450,7 +459,8 @@ impl Widget for NumberInput {
                         return;
                     }
                     Key::Escape
-                        if parse_number(self.text(), &self.unit.text) != Some(self.value) =>
+                        if self.is_edited()
+                            && parse_number(self.text(), &self.unit.text) != Some(self.value) =>
                     {
                         self.show_value();
                         self.line.edit.editor.select_all();
