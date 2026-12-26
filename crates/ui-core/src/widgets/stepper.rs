@@ -71,10 +71,13 @@ impl Stepper {
         self.value
     }
 
-    /// Set the value (clamped) without emitting.
+    /// Set the value (clamped) without emitting. Not a number is no value: the stepper
+    /// keeps the one it has.
     pub fn set_value(&mut self, cx: &mut UpdateCx, value: f64) {
-        self.value = value.clamp(self.min, self.max);
-        cx.request_paint();
+        if !value.is_nan() {
+            self.value = value.clamp(self.min, self.max);
+            cx.request_paint();
+        }
     }
 
     fn step(&mut self, cx: &mut EventCx, up: bool) {

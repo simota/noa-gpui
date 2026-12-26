@@ -1030,3 +1030,15 @@ fn bounds_given_the_wrong_way_around_or_not_a_number_do_not_panic() {
     assert_eq!(Slider::new(100.0, 0.0, 30.0).value(), 30.0);
     assert_eq!(Stepper::new(100.0, 0.0, 30.0).value(), 30.0);
 }
+
+#[test]
+fn a_stepper_keeps_its_value_when_set_to_one_that_is_not_a_number() {
+    let mut h = Harness::new();
+    let id = h.add(Stepper::new(0.0, 10.0, 3.0));
+    h.tree
+        .update::<Stepper, _>(id, |s, cx| s.set_value(cx, f64::NAN));
+    assert_eq!(h.tree.get::<Stepper>(id).unwrap().value(), 3.0);
+    h.tree.set_focus(Some(id));
+    h.key(Key::ArrowUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(4.0)]);
+}
