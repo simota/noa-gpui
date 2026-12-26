@@ -2114,3 +2114,21 @@ fn a_click_where_a_removed_token_was_selects_no_token() {
         (&["alpha".to_owned()][..], Some(0))
     );
 }
+
+#[test]
+fn a_selectable_label_is_laid_out_again_in_a_new_font() {
+    let mut h = Harness::new();
+    let set = |h: &mut Harness, id, size| {
+        h.tree
+            .update::<Label, _>(id, |l, cx| l.set_font(cx, None, size, 400, false));
+        h.prepare();
+        let r = h.tree.window_rect(id).unwrap();
+        (r.width, r.height)
+    };
+    let plain = h.add(Label::new("Some text"));
+    let selectable = h.add(Label::new("Some text").selectable(true));
+    for size in [14.0, 40.0, 11.0] {
+        let expected = set(&mut h, plain, size);
+        assert_eq!(set(&mut h, selectable, size), expected, "{size}");
+    }
+}
