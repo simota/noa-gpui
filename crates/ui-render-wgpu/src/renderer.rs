@@ -239,6 +239,8 @@ impl Renderer {
         }
         // A failure below leaves partial state; never reuse it.
         self.prepared = None;
+        // Every text batch is prepared again: no glyph of an earlier frame is in use.
+        self.text.atlas.trim();
         if !self.prepare_frame(device, queue, list, text_store, viewport)? {
             // The icon atlas filled up: start it over with this frame's icons only.
             self.icons.clear();

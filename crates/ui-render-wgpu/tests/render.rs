@@ -511,6 +511,13 @@ fn glyph_atlas_growth_is_bounded_by_the_texture_limit() {
         "the frame reports a full atlas instead of exceeding the limit"
     );
 
+    // Its glyphs make room for those of the next frame, though it was never drawn.
+    let large = text.create(&alphabet[..8], TextStyle::new(40.0), None);
+    let mut list = DisplayList::new();
+    list.text(Rect::new(0.0, 0.0, 64.0, 64.0), large, Color::BLACK);
+    let result = renderer.prepare(&gpu.device, &gpu.queue, &list, &mut text, viewport);
+    assert!(result.is_ok(), "{result:?}");
+
     let small = text.create("ok", TextStyle::new(16.0).weight(800), None);
     let mut list = DisplayList::new();
     list.text(Rect::new(4.0, 4.0, 40.0, 24.0), small, Color::BLACK);
