@@ -1741,3 +1741,9 @@ fn leaving_an_unedited_number_input_keeps_its_value() {
     h.focus(None);
     assert_eq!(h.get::<NumberInput>(id).value(), 4.0);
 }
+
+#[test]
+fn a_huge_number_with_decimals_stays_finite() {
+    let input = NumberInput::new(f64::NAN, f64::NAN, 1e307).decimals(2);
+    assert_eq!(input.value(), 1e307);
+}

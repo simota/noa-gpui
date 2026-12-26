@@ -178,6 +178,9 @@ impl NumberInput {
         let value = value.clamp(self.min, self.max);
         let factor = 10f64.powi(self.decimals.min(15) as i32);
         let rounded = (value * factor).round() / factor;
+        if !rounded.is_finite() {
+            return value;
+        }
         let inside = if rounded > self.max {
             (value * factor).floor() / factor
         } else if rounded < self.min {
