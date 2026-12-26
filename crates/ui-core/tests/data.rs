@@ -6769,3 +6769,39 @@ fn a_menu_open_for_an_outline_item_stays_that_items_when_items_come_and_go() {
     choose(&mut h, 1);
     assert_eq!(values::<ItemMenuChosen>(&h.messages()), [], "it is gone");
 }
+
+#[test]
+fn a_browser_shows_the_children_of_another_item_from_the_first() {
+    let mut h = Harness::new();
+    let folder = |name: &str, n: usize| {
+        OutlineItem::new(name).children((0..n).map(|i| OutlineItem::new(format!("{name} {i}"))))
+    };
+    let b = h.add(
+        BrowserView::new(vec![folder("a", 100), folder("b", 50)])
+            .width(400.0)
+            .column_width(150.0),
+    );
+    // Ids: 0 a, 1..=100 its files, 101 b, 102..=151 its files.
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![0, 100]));
+    h.prepare();
+    let (other, first) = (h.at(b, 40.0, 1.0 + 33.0), h.at(b, 200.0, 1.0 + 11.0));
+    h.click(other);
+    assert_eq!(browser(&h, b).path(), [101]);
+    h.click(first);
+    assert_eq!(browser(&h, b).path(), [101, 102]);
+
+    // Back to the folder of the file chosen: its files stay where they are.
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![101, 151]));
+    h.prepare();
+    h.click(other);
+    let last = h.at(b, 200.0, h.rect(b).height - 1.0 - 11.0);
+    h.click(last);
+    assert_eq!(browser(&h, b).path(), [101, 151]);
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![0]));
+    h.prepare();
+    h.click(first);
+    assert_eq!(browser(&h, b).path(), [0, 1]);
+}

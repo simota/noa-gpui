@@ -115,9 +115,17 @@ impl BrowserView {
 
     /// Select the path of items (each a child of the one before).
     pub fn set_path(&mut self, cx: &mut UpdateCx, path: Vec<usize>) {
-        self.path = path;
+        self.change_path(path);
         self.follow();
         cx.request_paint();
+    }
+
+    /// Take `path`; the columns that still show the same items keep their scroll
+    /// positions.
+    fn change_path(&mut self, path: Vec<usize>) {
+        let same = (self.path.iter().zip(&path)).take_while(|(a, b)| a == b);
+        self.columns.truncate(same.count() + 1);
+        self.path = path;
     }
 
     fn sync(&mut self, size: Size) {
@@ -181,9 +189,9 @@ impl BrowserView {
         if self.path.len() == column + 1 && self.path[column] == id {
             return;
         }
-        self.path.truncate(column);
-        self.path.push(id);
-        self.columns.truncate(self.column_count());
+        let mut path = self.path[..column].to_vec();
+        path.push(id);
+        self.change_path(path);
         self.follow();
         cx.emit(BrowserPathChanged(self.path.clone()));
         cx.request_paint();
