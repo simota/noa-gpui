@@ -1747,3 +1747,20 @@ fn a_huge_number_with_decimals_stays_finite() {
     let input = NumberInput::new(f64::NAN, f64::NAN, 1e307).decimals(2);
     assert_eq!(input.value(), 1e307);
 }
+
+#[test]
+fn a_query_set_while_the_bar_is_open_is_searched_when_it_gets_the_focus() {
+    let (mut h, bar, view) = find_setup("cat dog cat");
+    h.type_text("cat");
+    pump(&mut h, bar, view);
+    h.focus(Some(view));
+    h.tree
+        .update::<FindBar, _>(bar, |b, cx| b.set_query(cx, "dog"));
+    h.focus(Some(bar));
+    pump(&mut h, bar, view);
+    assert_eq!(
+        h.get::<TextView>(view).found_ranges().first(),
+        Some(&(4..7))
+    );
+    assert_eq!(h.get::<FindBar>(bar).status().total, 1);
+}

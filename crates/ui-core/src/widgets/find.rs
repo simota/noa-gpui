@@ -798,9 +798,9 @@ impl Widget for FindBar {
                 }
                 cx.request_paint();
             }
-            // Shown again after closing: search the query again.
+            // Shown again after closing, or given another query meanwhile.
             Event::FocusChanged(true) => {
-                if self.searched.is_none() && !self.query().is_empty() {
+                if self.searched.is_some() || !self.query().is_empty() {
                     self.emit_search(cx);
                 }
                 return;
