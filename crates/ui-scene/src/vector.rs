@@ -955,8 +955,7 @@ mod svg {
             if paths.is_empty() {
                 continue;
             }
-            // Lines and polylines have no inside.
-            if style.fill && !matches!(name, "line" | "polyline") {
+            if style.fill && name != "line" {
                 layers.push(Layer {
                     paths: paths.clone(),
                     paint: IconPaint::Fill(style.fill_rule),
@@ -1400,5 +1399,20 @@ mod layer_tests {
         )
         .unwrap();
         assert_eq!(icon.rasterize(2, 2), [255; 4]);
+    }
+
+    fn paints(svg: &str) -> Vec<IconPaint> {
+        let icon = VectorIcon::from_svg(svg).unwrap();
+        icon.layers().iter().map(|l| l.paint).collect()
+    }
+
+    #[test]
+    fn a_filled_polyline_is_filled_as_if_closed() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><polyline points="0 0 4 0 4 4 0 4"/></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
+        assert!(paints(r#"<svg viewBox="0 0 4 4"><line x2="4" y2="4"/></svg>"#).is_empty());
     }
 }
