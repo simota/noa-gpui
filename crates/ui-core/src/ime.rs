@@ -47,8 +47,8 @@ impl ImeContext {
         origin: Point,
     ) -> Self {
         let into_shown = |r: &Range<usize>| {
-            r.start.saturating_sub(shown_base).min(shown.len())
-                ..r.end.saturating_sub(shown_base).min(shown.len())
+            let at = |i: usize| floor_char(shown, i.saturating_sub(shown_base).min(shown.len()));
+            at(r.start)..at(r.end)
         };
         let selection = into_shown(&selection);
         let composition = composition.as_ref().map(into_shown);
@@ -70,14 +70,12 @@ impl ImeContext {
             clusters: text
                 .clusters(layout, shown_base + start..shown_base + end)
                 .into_iter()
-                .map(|c| {
-                    let bytes = c.bytes.start - shown_base..c.bytes.end - shown_base;
-                    Cluster {
-                        bytes: local(&bytes),
-                        rect: to_window(c.rect),
-                        rtl: c.rtl,
-                    }
+                .map(|c| Cluster {
+                    bytes: local(&into_shown(&c.bytes)),
+                    rect: to_window(c.rect),
+                    rtl: c.rtl,
                 })
+                .filter(|c| !c.bytes.is_empty())
                 .collect(),
             caret: to_window(Rect::new(caret.x, caret.top, 1.0, caret.height)),
         }

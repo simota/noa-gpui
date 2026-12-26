@@ -2063,3 +2063,23 @@ fn clicks_and_arrows_after_a_secure_text_or_an_area_changed_stay_in_the_new_text
         assert!(next.is_char_boundary(caret), "{key:?}: {caret}");
     }
 }
+
+#[test]
+fn the_input_method_can_ask_about_a_text_changed_before_a_layout() {
+    let mut h = Harness::new();
+    let area = area_with(&mut h, 400.0, &"あ".repeat(12));
+    let next = "abc\ndefg";
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.set_text(cx, next));
+    let context = h.tree.ime_context(&h.text).unwrap();
+    assert_eq!((context.text.as_str(), context.base), ("defg", 4));
+
+    let area = area_with(&mut h, 400.0, ADDRESS);
+    h.tree
+        .update::<TextArea, _>(area, |a, cx| a.set_text(cx, "ああ"));
+    let context = h.tree.ime_context(&h.text).unwrap();
+    for cluster in &context.clusters {
+        let bytes = cluster.bytes.clone();
+        assert!(context.text.get(bytes.clone()).is_some(), "{bytes:?}");
+    }
+}
