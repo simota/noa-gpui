@@ -4,6 +4,7 @@
 
 pub use cosmic_text;
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -676,6 +677,7 @@ impl TextStore {
 
     /// Lines wrap at `max_width` logical pixels if given.
     pub fn create(&mut self, text: &str, style: TextStyle, max_width: Option<f32>) -> TextLayoutId {
+        let text = &*in_one_bidi_paragraph(text);
         let place = self.recent_place(text, style, max_width);
         let attrs = attrs_of(&self.family_names, style);
         // The same text in the same style and width is laid out the same way: copy a
@@ -725,6 +727,7 @@ impl TextStore {
         style: TextStyle,
         max_width: Option<f32>,
     ) -> TextLayoutId {
+        let text = &*in_one_bidi_paragraph(text);
         let attrs = attrs_of(&self.family_names, style);
         let at_char = |i: usize| {
             let mut i = i.min(text.len());
@@ -874,6 +877,7 @@ impl TextStore {
         style: TextStyle,
         max_width: Option<f32>,
     ) -> bool {
+        let text = &*in_one_bidi_paragraph(text);
         let attrs = attrs_of(&self.family_names, style);
         let layout = self.layouts.slots[id.0 as usize]
             .as_mut()
@@ -1007,6 +1011,23 @@ impl TextStore {
     /// The renderer needs both at once.
     pub fn split_mut(&mut self) -> (&mut FontSystem, &TextLayouts) {
         (&mut self.font_system, &self.layouts)
+    }
+}
+
+/// `text` with characters as long, but that separate no paragraphs, for those that do in
+/// the Unicode bidirectional algorithm and not in cosmic-text: it splits only at `\r`
+/// and `\n`, and panics on a line of paragraphs in both directions.
+fn in_one_bidi_paragraph(text: &str) -> Cow<'_, str> {
+    let alike = |c: char| match c {
+        '\u{1c}'..='\u{1e}' => Some('\u{1f}'),
+        '\u{85}' => Some('\u{a0}'),
+        '\u{2029}' => Some('\u{2028}'),
+        _ => None,
+    };
+    if text.contains(|c| alike(c).is_some()) {
+        Cow::Owned(text.chars().map(|c| alike(c).unwrap_or(c)).collect())
+    } else {
+        Cow::Borrowed(text)
     }
 }
 
@@ -1662,6 +1683,31 @@ mod tests {
                 assert_eq!(sliver.right(), words[0].x, "{shown:?}");
             } else {
                 assert_eq!(sliver.x, words[0].right(), "{shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_separators_between_directions_are_laid_out() {
+        let style = TextStyle::new(14.0);
+        for separator in ['\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2029}'] {
+            for (before, after) in [("abc", "שלום"), ("שלום", "abc")] {
+                let shown = format!("{before}{separator}{after}");
+                let mut text = store();
+                let plain = text.create(&shown, style, None);
+                let spans = [TextSpan::new(0..1).weight(700)];
+                let rich = text.create_rich(&shown, &spans, style, None);
+                let edited = text.create("first\nsecond", style, None);
+                assert!(text.retext(edited, &shown, style, None));
+                for id in [plain, rich, edited] {
+                    let bytes: usize = text
+                        .clusters(id, 0..shown.len())
+                        .iter()
+                        .map(|c| c.bytes.len())
+                        .sum();
+                    assert_eq!(bytes, shown.len(), "{shown:?}");
+                    assert_eq!(text.hit(id, 0.0, 1000.0), shown.len(), "{shown:?}");
+                }
             }
         }
     }
