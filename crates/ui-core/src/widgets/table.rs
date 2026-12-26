@@ -14,7 +14,7 @@ use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, Find
 use super::find::{compile, regex_found, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
-    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, pinned_group,
+    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, lay_out, pinned_group,
     reveal_rect, step,
 };
 use super::scroller::Scroller;
@@ -3145,7 +3145,8 @@ impl TableView {
             self.total_width() + 2.0 * self.content_inset + self.lead_width(),
             self.order.len() as f32 * self.row_height,
         );
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
         if let Some((id, column)) = self.pending_reveal.take()
             && self.shown_at(id).is_some()
         {

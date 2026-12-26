@@ -7,7 +7,8 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::inline_label::{ItemRenamed, RenameStep, Renamer};
 use super::rows::{
-    EdgeScroll, Selection, SelectionMode, TextCache, TextQuery, pinned_group, reveal_rect, step,
+    EdgeScroll, Selection, SelectionMode, TextCache, TextQuery, lay_out, pinned_group, reveal_rect,
+    step,
 };
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill_over, stripe_over, table_surface};
@@ -1148,7 +1149,8 @@ impl OutlineView {
             self.viewport().width,
             self.visible.len() as f32 * self.row_height,
         );
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
     }
 
     fn position_at(&self, p: Point) -> Option<usize> {

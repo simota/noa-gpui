@@ -453,6 +453,22 @@ impl EdgeScroll {
     }
 }
 
+/// Lay `content` out in `viewport`. Where the content got shorter or the viewport larger,
+/// what was past the new end is gone; an overscroll past an end that stays settles there
+/// by itself.
+pub(crate) fn lay_out(scroller: &mut Scroller, viewport: Rect, content: Size) {
+    let before = scroller.max();
+    scroller.set_geometry(viewport, content);
+    let max = scroller.max();
+    let offset = &mut scroller.offset;
+    if max.x < before.x {
+        offset.x = offset.x.min(max.x);
+    }
+    if max.y < before.y {
+        offset.y = offset.y.min(max.y);
+    }
+}
+
 /// The group row pinned to the top of a scrolled list and where it is drawn: the last
 /// of the group rows at displayed positions `groups` (ascending) that has scrolled
 /// above the top, pushed up by the next one as it arrives. Rows are `row_height` tall,

@@ -6509,3 +6509,42 @@ mod value_filters {
         assert_eq!(get(&h, t).hidden_values(0).unwrap().len(), 10);
     }
 }
+
+#[test]
+fn views_do_not_stay_past_the_end_when_their_rows_get_fewer() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 100);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.scroll_to_row(cx, 99));
+    h.prepare();
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, Generated::new(5)));
+    h.prepare();
+    assert_eq!(get(&h, t).visible_rows(), 0..5);
+    assert_eq!(get(&h, t).scroll_offset(), 0.0);
+    h.tree.remove(t, &mut h.text);
+
+    let folder = OutlineItem::new("Folder")
+        .expanded(true)
+        .children((0..100).map(|i| OutlineItem::new(format!("File {i}"))));
+    let o = h.add(OutlineView::new(vec![folder]).width(300.0));
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.select_item(cx, Some(100)));
+    h.prepare();
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.set_expanded(cx, 0, false));
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_rows(), 0..1);
+    assert_eq!(outline(&h, o).scroll_offset(), 0.0);
+    h.tree.remove(o, &mut h.text);
+
+    let c = collection(&mut h, 100);
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [99]));
+    h.prepare();
+    let few = (0..3).map(|i| CollectionItem::new(format!("Item {i}")));
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.set_items(cx, few.collect()));
+    h.prepare();
+    assert_eq!(coll(&h, c).visible_items(), 0..3);
+}

@@ -5,7 +5,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::focus_ring;
 use super::outline::{Node, OutlineItem, flatten};
-use super::rows::TextCache;
+use super::rows::{TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill};
 use crate::event::{Event, Key, PointerButton};
@@ -137,7 +137,8 @@ impl BrowserView {
         for c in 0..self.columns.len() {
             let x = 1.0 + c as f32 * self.column_width - self.sideways.offset.x;
             let rows = self.column_items(c).len() as f32;
-            self.columns[c].set_geometry(
+            lay_out(
+                &mut self.columns[c],
                 Rect::new(x, 1.0, self.column_width, h),
                 Size::new(self.column_width, rows * ROW),
             );

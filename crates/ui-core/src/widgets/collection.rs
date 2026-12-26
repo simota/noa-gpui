@@ -7,7 +7,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::focus_ring;
 use super::inline_label::{ItemRenamed, RenameStep, Renamer};
-use super::rows::{EdgeScroll, Selection, SelectionMode, TextCache};
+use super::rows::{EdgeScroll, Selection, SelectionMode, TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::{RowActivated, RowsMoved, selection_fill};
 use crate::event::{Event, Key, PointerButton};
@@ -435,7 +435,8 @@ impl CollectionView {
         self.size = size;
         let height = self.lines() as f32 * self.line_height() + self.spacing;
         let content = Size::new(self.viewport().width, height);
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
     }
 
     fn reveal(&mut self, i: usize) -> bool {

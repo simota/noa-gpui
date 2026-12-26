@@ -8,7 +8,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use regex::Regex;
 
 use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, FindStatus, compile};
-use super::rows::TextCache;
+use super::rows::{TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::selection_fill;
 use super::{focus_ring, view_height};
@@ -501,7 +501,8 @@ impl LogView {
 
     fn sync(&mut self, size: Size) {
         self.size = size;
-        self.scroller.set_geometry(self.viewport(), self.content());
+        let (viewport, content) = (self.viewport(), self.content());
+        lay_out(&mut self.scroller, viewport, content);
         if std::mem::take(&mut self.to_bottom) {
             let max = self.scroller.max();
             self.scroller.set_offset(Point::new(0.0, max.y));

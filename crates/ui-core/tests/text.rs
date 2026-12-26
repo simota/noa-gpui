@@ -2294,3 +2294,19 @@ fn every_input_that_composes_answers_the_input_method_about_its_text() {
         assert_eq!((context.caret.x, context.caret.y), (area.x, area.y));
     }
 }
+
+#[test]
+fn a_log_that_got_taller_does_not_stay_past_its_end() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().fill_height().lines(log_lines(100)));
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.scroll_to_line(cx, 99));
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    h.tree.prepare(Size::new(400.0, 500.0), &mut h.text);
+    let content = 100.0 * log(&h, id).line_height();
+    assert_eq!(
+        log(&h, id).scroll_y(),
+        content - (h.tree.window_rect(id).unwrap().height - 2.0)
+    );
+}
