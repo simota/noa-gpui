@@ -1042,3 +1042,17 @@ fn a_stepper_keeps_its_value_when_set_to_one_that_is_not_a_number() {
     h.key(Key::ArrowUp);
     assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(4.0)]);
 }
+
+#[test]
+fn stepping_the_year_stops_at_the_years_a_date_holds() {
+    let mut h = Harness::new();
+    for (year, key) in [(i32::MAX, Key::ArrowUp), (i32::MIN, Key::ArrowDown)] {
+        let picker = h.add(DatePicker::new(date(year, 6, 15)).format(DateFormat::ISO));
+        h.tree.set_focus(Some(picker));
+        h.key(key);
+        assert_eq!(
+            h.tree.get::<DatePicker>(picker).unwrap().value(),
+            date(year, 6, 15)
+        );
+    }
+}

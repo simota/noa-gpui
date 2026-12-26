@@ -578,7 +578,7 @@ impl DatePicker {
         match segment {
             Segment::Month => v.month = wrap(v.month, 1, 12),
             Segment::Day => v.day = wrap(v.day, 1, days_in_month(v.year, v.month)),
-            Segment::Year => v.year += delta,
+            Segment::Year => v.year = v.year.saturating_add(delta),
             Segment::Hour => v.hour = wrap(v.hour, 0, 24),
             Segment::Minute => v.minute = wrap(v.minute, 0, 60),
             Segment::Period => v.hour = (v.hour + 12) % 24,
