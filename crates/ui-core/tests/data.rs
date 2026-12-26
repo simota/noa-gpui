@@ -6589,3 +6589,31 @@ fn an_item_selected_before_the_next_layout_is_scrolled_into_view() {
     h.prepare();
     assert_eq!(coll(&h, c).visible_items().end, 200);
 }
+
+fn named(names: &[&str]) -> Vec<Vec<String>> {
+    names.iter().map(|n| vec![(*n).to_owned()]).collect()
+}
+
+fn by_name(data: &dyn TableData, row: usize) -> String {
+    data.cell(row, 0).into_owned()
+}
+
+#[test]
+fn rows_dropped_after_the_table_got_shorter_go_to_its_end() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c", "d", "e", "f"]))
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let (from, to) = (row(&h, t, 0), row(&h, t, 7));
+    h.down(from);
+    h.move_to(to);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["a", "b", "c"]), by_name)
+    });
+    h.prepare();
+    h.up(to);
+    assert_eq!(get(&h, t).displayed_rows(), [1, 2, 0]);
+}

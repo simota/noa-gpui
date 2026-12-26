@@ -6237,13 +6237,12 @@ impl Widget for TableView {
                         });
                     }
                     Press::Row {
-                        click,
-                        dragging,
-                        drop,
-                        ..
+                        click, dragging, ..
                     } => {
                         if dragging {
-                            self.move_selected(cx, drop);
+                            // Where the pointer is now: the rows may have scrolled or
+                            // changed since it last moved.
+                            self.move_selected(cx, self.drop_position(p.y));
                             cx.request_paint();
                         } else if click && let Some(pos) = self.position_at(p) {
                             // A plain click on a selected row selects only it.
