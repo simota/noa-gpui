@@ -896,7 +896,7 @@ impl Selector {
             }
             if let Some(from) = start.take() {
                 let relation = combinator.take().unwrap_or(Combinator::Descendant);
-                compounds.push((relation, Compound::parse(&raw[from..i])?));
+                compounds.push((relation, Compound::parse(&raw[from..i], 0)?));
             }
             let explicit = match c {
                 '>' => Combinator::Child,
@@ -1073,6 +1073,9 @@ impl Nth {
     }
 }
 
+/// How deep `:not()` may nest, so that no selector can exhaust the stack.
+const MAX_NOT_DEPTH: usize = 64;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Compound {
     widget_type: Option<String>,
@@ -1091,7 +1094,13 @@ struct Compound {
 }
 
 impl Compound {
-    fn parse(raw: &str) -> Result<Self, StyleError> {
+    /// `depth` counts the `:not()` this compound is nested in.
+    fn parse(raw: &str, depth: usize) -> Result<Self, StyleError> {
+        if depth > MAX_NOT_DEPTH {
+            return Err(StyleError::new(format!(
+                ":not() may nest at most {MAX_NOT_DEPTH} deep"
+            )));
+        }
         let mut rest = raw.trim();
         if rest.is_empty() {
             return Err(StyleError::new("empty selector"));
@@ -1167,7 +1176,9 @@ impl Compound {
                         ("nth-last-child", Some(argument)) => {
                             selector.nth.push(Nth::parse(argument, true)?);
                         }
-                        ("not", Some(argument)) => selector.not.push(Self::parse(argument)?),
+                        ("not", Some(argument)) => {
+                            selector.not.push(Self::parse(argument, depth + 1)?)
+                        }
                         _ => {
                             return Err(StyleError::new(format!(
                                 "unsupported pseudo-class :{name}"
@@ -2514,5 +2525,18 @@ mod tests {
             let resolved = sheet.resolve("Label", &meta, StyleState::default());
             assert_eq!(resolved.width, width, "{viewport}");
         }
+    }
+
+    #[test]
+    fn deeply_nested_negations_are_an_error_not_a_stack_overflow() {
+        let nested = |levels: usize| {
+            let (open, close) = (":not(".repeat(levels), ")".repeat(levels));
+            StyleSheet::parse(&format!("Label{open}.a{close} {{ width: 1px; }}"))
+        };
+        let error = nested(10_000).unwrap_err();
+        assert!(error.to_string().contains("nest"), "{error}");
+        let sheet = nested(2).unwrap();
+        let resolved = sheet.resolve("Label", &StyleMeta::new().class("a"), StyleState::default());
+        assert_eq!(resolved.width, Some(Length::Px(1.0)));
     }
 }

@@ -61,7 +61,7 @@ tree.set_stylesheet(StyleSheet::parse(css)?);
 - **Combinators:** descendant (whitespace, `.panel Label`), child (`>`), next sibling (`+`), subsequent sibling (`~`)
 - **State:** `:hover`, `:focus`, `:focus-within`, `:focus-visible` (focus moved by something other than a pointer press), `:active` (while the pointer is pressed; the pressed node and its ancestors), `:disabled`, `:root` (a node with no parent)
 - **Position:** `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()` (`odd`, `even`, `3`, `2n+1`; after `n` write nothing or a sign; `2n3` is an error)
-- **Negation:** `:not()` (one compound selector inside; `Label:not(.lead):not(:last-child)`)
+- **Negation:** `:not()` (one compound selector inside, which may hold a `:not()` itself, up to 64 levels; `Label:not(.lead):not(:last-child)`)
 - **`@media`:** `min-width`, `max-width`, `min-height`, `max-height` (px, joined with `and`). Switches with the window size
 - **Size:** `width`, `height`, `min-width`, `min-height`, `max-width`, `max-height` (non-negative px / %; `auto`, and `none` for `max-*`)
 - **Spacing:** `padding` (non-negative px / %), `margin` (px / %, negative values and `auto` allowed), per-side longhands, 1–4 value shorthands
