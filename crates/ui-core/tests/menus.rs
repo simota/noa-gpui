@@ -835,3 +835,38 @@ fn a_menu_bar_given_fewer_menus_takes_keys_and_presses_meant_for_the_old_ones() 
     h.press(gone, PointerButton::Primary);
     assert!(h.menus().is_empty());
 }
+
+#[test]
+fn an_item_chosen_from_a_menu_the_bar_no_longer_has_is_not_another_item() {
+    let menus = |items: &[&str]| {
+        let items = items.iter().map(|&i| MenuItem::new(i)).collect();
+        vec![MenuBarMenu::new("Recent", items)]
+    };
+    let chosen_after = |later: Vec<MenuBarMenu>| {
+        let mut h = Harness::new();
+        let b = h.add(MenuBar::new(menus(&["Notes", "Budget"])));
+        h.click(title(&h, b, 0));
+        h.tree
+            .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, later));
+        h.prepare();
+        let menu = h.menus()[0];
+        h.click(h.row(menu, 1));
+        values::<MenuBarChosen>(&h.messages())
+    };
+    // "Budget" was clicked: the second item is now "Delete All".
+    assert_eq!(chosen_after(menus(&["Notes", "Delete All"])), []);
+    assert_eq!(chosen_after(menus(&["Notes"])), []);
+    let off = MenuBarMenu::new(
+        "Recent",
+        vec![
+            MenuItem::new("Notes"),
+            MenuItem::new("Budget").enabled(false),
+        ],
+    );
+    assert_eq!(chosen_after(vec![off]), []);
+    // The same item in a list given again is still chosen.
+    assert_eq!(
+        chosen_after(menus(&["Notes", "Budget", "Travel"])),
+        [MenuBarChosen { menu: 0, item: 1 }]
+    );
+}
