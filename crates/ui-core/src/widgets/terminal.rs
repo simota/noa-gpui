@@ -115,6 +115,11 @@ impl Terminal {
         if selected.is_some() && self.selected_text() != selected {
             self.selected = None;
         }
+        self.scroll = if self.screen.is_alternate_screen() {
+            0
+        } else {
+            self.scroll.min(self.scrollback_len())
+        };
         cx.request_paint();
         self.screen.take_responses()
     }

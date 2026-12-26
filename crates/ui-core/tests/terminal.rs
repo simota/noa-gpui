@@ -754,3 +754,36 @@ fn a_saved_cursor_stays_on_its_line_when_the_screen_gets_shorter() {
     h.feed(b"\x1b8!");
     assert_eq!(h.line(shorter - 2), "saved!");
 }
+
+fn scrolled_back(h: &mut Harness) {
+    h.feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    let pos = h.cell_center(0, 0);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos,
+            delta: Point::new(0.0, 200.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    assert!(h.term().scroll_offset() > 0);
+}
+
+#[test]
+fn clearing_the_scrollback_shows_the_screen_again() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    scrolled_back(&mut h);
+    h.feed(b"\x1b[3J");
+    assert_eq!(h.term().scroll_offset(), 0);
+    // Lines that scroll off later do not take the view with them.
+    h.feed(b"\r\n7\r\n8");
+    assert_eq!(h.term().scroll_offset(), 0);
+}
+
+#[test]
+fn a_full_screen_program_shows_its_screen_however_far_the_view_was_scrolled_back() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    scrolled_back(&mut h);
+    h.feed(b"\x1b[?1049hediting");
+    assert_eq!(h.term().scroll_offset(), 0);
+}
