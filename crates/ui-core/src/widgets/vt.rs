@@ -268,6 +268,10 @@ impl VtScreen {
             State::String => match byte {
                 0x07 => self.end_string(),
                 0x1b => self.state = State::StringEscape,
+                0x18 | 0x1a => {
+                    self.string.clear();
+                    self.state = State::Ground;
+                }
                 _ if self.string.len() < MAX_STRING => self.string.push(byte),
                 _ => {}
             },

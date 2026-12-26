@@ -710,3 +710,13 @@ fn a_full_reset_keeps_the_replies_the_program_asked_for_before_it() {
     assert_eq!(h.feed(b"ab\x1b[6n\x1bc"), b"\x1b[1;3R");
     assert_eq!(h.line(0), "");
 }
+
+#[test]
+fn a_cancelled_string_does_not_swallow_the_text_after_it() {
+    for cancel in ["\x18", "\x1a"] {
+        let mut h = Harness::new(Terminal::new().rows(2));
+        h.feed(format!("\x1b]2;title{cancel}shown").as_bytes());
+        assert_eq!(h.line(0), "shown", "{cancel:?}");
+        assert_eq!(h.term().title(), "", "{cancel:?}");
+    }
+}
