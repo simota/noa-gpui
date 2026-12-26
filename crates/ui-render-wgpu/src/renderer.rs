@@ -371,7 +371,11 @@ impl Renderer {
                             color: color.to_array(),
                         });
                     }
-                    DrawOp::Icons(start..icon_data.len() as u32)
+                    let end = icon_data.len() as u32;
+                    if start == end {
+                        continue;
+                    }
+                    DrawOp::Icons(start..end)
                 }
                 BatchKind::Text => {
                     let bounds = TextBounds {

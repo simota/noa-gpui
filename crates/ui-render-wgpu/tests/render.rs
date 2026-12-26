@@ -836,3 +836,28 @@ fn offscreen_frames_read_back_at_any_width_and_encode_as_png() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(&png[16..24], &[0, 0, 0, 70, 0, 0, 0, 30], "IHDR size");
 }
+
+/// A square icon filling its view box, over the list drawn so far.
+fn push_square_icon(list: &mut DisplayList, rect: Rect, color: Color) {
+    let icon = noa_gpui_scene::VectorIcon::builder(1.0, 1.0)
+        .fill("M0 0H1V1H0Z")
+        .unwrap()
+        .build();
+    list.push(noa_gpui_scene::DrawCommand::Icon { rect, icon, color });
+}
+
+#[test]
+fn icons_that_do_not_fit_the_atlas_are_left_out_of_the_frame() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let mut text = text_store();
+    let mut list = DisplayList::new();
+    // Each icon is a batch of its own: the quad over it keeps the next from joining it.
+    for _ in 0..6 {
+        push_square_icon(&mut list, Rect::new(0.0, 0.0, 600.0, 600.0), Color::BLACK);
+        list.fill_rect(Rect::new(0.0, 0.0, 64.0, 64.0), Color::hex(0xff0000));
+    }
+    let data = render(&gpu, &mut renderer, &list, &mut text);
+    assert!(renderer.stats().icons < 6, "the atlas is too small for all");
+    assert!(close(pixel(&data, 32, 32), [255, 0, 0, 255]));
+}
