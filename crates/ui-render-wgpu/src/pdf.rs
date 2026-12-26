@@ -119,6 +119,9 @@ impl PdfDocument {
             });
         }
         for command in list.commands() {
+            if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
+                continue;
+            }
             match command {
                 DrawCommand::Quad {
                     rect,
@@ -273,6 +276,9 @@ impl PdfDocument {
         color: Color,
     ) {
         const OCTILES: [f32; 8] = [1.534, 0.887, 0.489, 0.157, -0.157, -0.489, -0.887, -1.534];
+        if rect.is_empty() {
+            return;
+        }
         if blur <= 0.0 {
             self.quad(out, rect, radius, color, Border::default());
             return;
@@ -1206,5 +1212,49 @@ mod tests {
         );
         // The triangle pointing down: its tip at the bottom middle.
         assert!(content.contains("5 10 m\n0 0 l\n10 0 l\nh"), "{content}");
+    }
+
+    /// The content of a page showing `list`.
+    fn content_of(list: &DisplayList, text: &mut TextStore) -> String {
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(list, text, Size::new(100.0, 100.0), None);
+        objects(&pdf.finish())[4].clone()
+    }
+
+    #[test]
+    fn commands_of_no_size_paint_nothing() {
+        let mut text = TextStore::new(FontOptions::default());
+        let layout = text.create("Hello", TextStyle::new(20.0), None);
+        let icon = VectorIcon::builder(1.0, 1.0)
+            .fill("M0 0H1V1H0Z")
+            .unwrap()
+            .build();
+        for rect in [
+            Rect::new(10.0, 10.0, 0.0, 20.0),
+            Rect::new(10.0, 10.0, 20.0, 0.0),
+            Rect::new(10.0, 10.0, -5.0, 20.0),
+        ] {
+            let mut list = DisplayList::new();
+            list.fill_rect(rect, Color::BLACK);
+            list.text(rect, layout, Color::BLACK);
+            list.push(DrawCommand::Icon {
+                rect,
+                icon: icon.clone(),
+                color: Color::BLACK,
+            });
+            list.push(DrawCommand::Shape {
+                shape: Shape::Shadow {
+                    rect,
+                    radius: [0.0; 4],
+                    blur: 8.0,
+                },
+                color: Color::BLACK,
+            });
+            let content = content_of(&list, &mut text);
+            let painted: Vec<&str> = (content.lines())
+                .filter(|op| matches!(*op, "f" | "f*" | "S"))
+                .collect();
+            assert!(painted.is_empty(), "{rect:?}: {content}");
+        }
     }
 }
