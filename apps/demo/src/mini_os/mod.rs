@@ -142,6 +142,10 @@ const KEYS: [&str; 20] = [
 
 const DIVIDE_BY_ZERO: &str = "Cannot divide by zero";
 const TOO_LARGE: &str = "Result too large";
+const DIGITS_AN_F64_KEEPS: usize = 15;
+const FIRST_NUMBER_WITH_MORE_DIGITS: f64 = 1e15;
+const DISPLAY_FONT: f32 = 24.0;
+const CHARACTERS_AT_DISPLAY_FONT: f32 = 13.0;
 
 /// Below this width the dock splits into a launcher row and a status + notifications row.
 const NARROW: f32 = 640.0;
@@ -206,10 +210,7 @@ impl Calculator {
 
     fn set(&mut self, value: f64) {
         if value.is_finite() {
-            // Up to 10 significant decimals, without trailing zeros.
-            let text = format!("{value:.10}");
-            let text = text.trim_end_matches('0').trim_end_matches('.');
-            self.entry = if text == "-0" { "0" } else { text }.to_owned();
+            self.entry = shortest(value);
         } else {
             self.error = Some(TOO_LARGE);
         }
@@ -253,7 +254,7 @@ impl Calculator {
             }
             "⌫" => {
                 self.entry.pop();
-                if self.entry == "-" {
+                if self.entry == "-" || self.entry.contains('e') {
                     self.entry.clear();
                 }
             }
@@ -287,10 +288,32 @@ impl Calculator {
                 } else if self.entry == "0" {
                     self.entry.clear();
                 }
+                let digits = self.entry.chars().filter(char::is_ascii_digit).count();
+                if digit != "." && digits >= DIGITS_AN_F64_KEEPS {
+                    return;
+                }
                 self.entry.push_str(digit);
             }
         }
     }
+}
+
+/// `value` to [`DIGITS_AN_F64_KEEPS`] digits and 10 decimals, without trailing zeros.
+fn shortest(value: f64) -> String {
+    if value.abs() >= FIRST_NUMBER_WITH_MORE_DIGITS {
+        let text = format!("{value:.*e}", DIGITS_AN_F64_KEEPS - 1);
+        let (number, exponent) = text.split_once('e').expect("written with an exponent");
+        let number = number.trim_end_matches('0').trim_end_matches('.');
+        return format!("{number}e{exponent}");
+    }
+    let whole_digits = format!("{:.0}", value.abs().trunc()).len();
+    let decimals = DIGITS_AN_F64_KEEPS.saturating_sub(whole_digits).min(10);
+    let text = format!("{value:.decimals$}");
+    let text = match text.split_once('.') {
+        Some(_) => text.trim_end_matches('0').trim_end_matches('.'),
+        None => &text,
+    };
+    if text == "-0" { "0" } else { text }.to_owned()
 }
 
 /// The calculator key a typed character stands for.
@@ -1600,7 +1623,7 @@ impl MiniOs {
                     .background(Role::SurfaceAlt)
                     .radius(6.0),
                 );
-                let display = tree.insert(Some(screen), Label::new("0").font_size(24.0));
+                let display = tree.insert(Some(screen), Label::new("0").font_size(DISPLAY_FONT));
                 let grid = tree.insert(
                     Some(body),
                     Container::new(Style {
@@ -2867,8 +2890,12 @@ impl MiniOs {
 
 fn show_calculator(tree: &mut UiTree, display: WidgetId, calc: &Calculator) {
     let text = calc.display();
-    // A message is longer than a number, so it is set smaller to fit.
-    let size = if calc.error.is_some() { 15.0 } else { 24.0 };
+    let size = if calc.error.is_some() {
+        15.0
+    } else {
+        let characters = text.chars().count() as f32;
+        DISPLAY_FONT * (CHARACTERS_AT_DISPLAY_FONT / characters).min(1.0)
+    };
     tree.update::<Label, _>(display, |l, cx| {
         l.set_font(cx, None, size, 400, false);
         l.set_text(cx, text);
@@ -4261,6 +4288,43 @@ mod tests {
         os.manager.activate(&mut os.tree, finder);
         send(&mut os, &mut text, Event::Text("7".into()));
         assert_eq!(shown(&os), "0");
+    }
+
+    #[test]
+    fn the_calculators_display_holds_every_number_whole() {
+        let (mut os, mut text) = setup();
+        os.launch("Calculator");
+        os.prepare(VIEWPORT, &mut text);
+        let App::Calculator { display, .. } = os.apps.last().unwrap().1 else {
+            panic!("the Calculator opened last");
+        };
+        let screen = os.tree.parent(display).unwrap();
+        for (typed, shown) in [
+            ("C0.123456789", "0.123456789"),
+            ("C123456789012345678901234567890", "123456789012345"),
+            ("C999999999999999*1000=", "9.99999999999999e17"),
+            ("C1234567890.5/7=", "176366841.5"),
+            ("C1/3=", "0.3333333333"),
+            ("C0-123456789012/7=", "-17636684144.5714"),
+        ] {
+            send(&mut os, &mut text, Event::Text(typed.into()));
+            let label = os.tree.get::<Label>(display).unwrap().text();
+            assert_eq!(label, shown, "{typed}");
+            let number = os.tree.window_rect(display).unwrap();
+            let screen = os.tree.window_rect(screen).unwrap();
+            assert!(
+                number.x >= screen.x && number.right() <= screen.right(),
+                "{shown}: {number:?} in {screen:?}"
+            );
+        }
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        send(
+            &mut os,
+            &mut text,
+            Event::Text("999999999999999*10=".into()),
+        );
+        key(&mut os, &mut text, Key::Backspace, Modifiers::default());
+        assert_eq!(os.tree.get::<Label>(display).unwrap().text(), "0");
     }
 
     #[test]
