@@ -2310,3 +2310,37 @@ fn a_log_that_got_taller_does_not_stay_past_its_end() {
         content - (h.tree.window_rect(id).unwrap().height - 2.0)
     );
 }
+
+#[test]
+fn a_log_scrolls_to_a_line_added_since_its_last_layout() {
+    let mut h = Harness::new();
+    let id = h.tree.insert(
+        Some(h.root),
+        LogView::new()
+            .height(242.0)
+            .follows_tail(false)
+            .lines(log_lines(100)),
+    );
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.scroll_to_line(cx, 60));
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&60));
+    h.tree.update::<LogView, _>(id, |l, cx| {
+        l.extend(cx, log_lines(100));
+        l.select_lines(cx, 180..181);
+    });
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&180));
+}
+
+#[test]
+fn lines_selected_in_a_log_at_its_end_stay_in_view_as_lines_arrive() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().height(242.0).lines(log_lines(100)));
+    h.tree.update::<LogView, _>(id, |l, cx| {
+        l.push(cx, "the newest");
+        l.select_lines(cx, 0..2);
+    });
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&1));
+}

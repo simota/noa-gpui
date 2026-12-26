@@ -340,6 +340,8 @@ pub struct OutlineView {
     item_menu: Option<Box<dyn Fn(usize) -> Vec<MenuItem>>>,
     /// The item whose [`OutlineView::item_menu`] is open (set when it is asked for).
     menu_item: std::cell::Cell<Option<usize>>,
+    /// An item to scroll to once the view has a size.
+    pending_reveal: Option<usize>,
 }
 
 impl std::fmt::Debug for OutlineView {
@@ -382,6 +384,7 @@ impl OutlineView {
             boxed: true,
             item_menu: None,
             menu_item: std::cell::Cell::new(None),
+            pending_reveal: None,
         };
         view.rebuild();
         view
@@ -969,6 +972,7 @@ impl OutlineView {
         self.nodes = nodes;
         self.selection.remap(self.nodes.len(), &map);
         self.renamer.remap(|id| map.get(id).copied().flatten());
+        self.pending_reveal = self.pending_reveal.and_then(|id| map[id]);
         self.drag = None;
         self.autoscroll.stop();
         self.refresh();
@@ -1151,6 +1155,11 @@ impl OutlineView {
         );
         let viewport = self.viewport();
         lay_out(&mut self.scroller, viewport, content);
+        if let Some(item) = self.pending_reveal.take()
+            && let Some(pos) = self.visible.iter().position(|&v| v == item)
+        {
+            self.reveal(pos);
+        }
     }
 
     fn position_at(&self, p: Point) -> Option<usize> {
@@ -1186,7 +1195,14 @@ impl OutlineView {
         self.viewport().x + base + depth as f32 * OUTLINE_INDENT
     }
 
+    /// Scroll the row at `pos` into view, as the rows are now: they may have changed
+    /// since the last paint.
     fn reveal(&mut self, pos: usize) -> bool {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_reveal = self.visible.get(pos).copied();
+            return false;
+        }
+        self.sync(self.size);
         let rect = reveal_rect(
             &self.heading_at,
             self.floats_group_rows,

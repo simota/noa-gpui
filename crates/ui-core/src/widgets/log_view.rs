@@ -110,6 +110,8 @@ pub struct LogView {
     found: Vec<LogMatch>,
     current: Option<usize>,
     reveal: Option<usize>,
+    /// A line to scroll to once the view has a size.
+    pending_line: Option<usize>,
 }
 
 impl std::fmt::Debug for LogView {
@@ -157,6 +159,7 @@ impl LogView {
             found: Vec::new(),
             current: None,
             reveal: None,
+            pending_line: None,
         }
     }
 
@@ -285,6 +288,7 @@ impl LogView {
         } else {
             self.anchor = Some(lines.start);
             self.lead = Some(end - 1);
+            self.to_bottom = false;
             self.reveal_line(end - 1);
         }
         cx.request_paint();
@@ -394,7 +398,15 @@ impl LogView {
         }
     }
 
+    /// Scroll line `index` into view, as the lines are now: some may have arrived since
+    /// the last paint.
     fn reveal_line(&mut self, index: usize) {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_line = Some(index);
+            return;
+        }
+        let (viewport, content) = (self.viewport(), self.content());
+        lay_out(&mut self.scroller, viewport, content);
         let lh = self.line_height();
         let x = self.scroller.offset.x;
         self.scroller
@@ -458,6 +470,7 @@ impl LogView {
         }
         self.current = self.current.and_then(|c| c.checked_sub(gone));
         self.reveal = self.reveal.and_then(|c| c.checked_sub(gone));
+        self.pending_line = self.pending_line.and_then(|l| l.checked_sub(n));
         let shift = |i: Option<usize>| i.map(|i| i.saturating_sub(n));
         if self.lead.is_some_and(|l| l < n) && self.anchor.is_some_and(|a| a < n) {
             self.anchor = None;
@@ -506,6 +519,9 @@ impl LogView {
         if std::mem::take(&mut self.to_bottom) {
             let max = self.scroller.max();
             self.scroller.set_offset(Point::new(0.0, max.y));
+        }
+        if let Some(line) = self.pending_line.take() {
+            self.reveal_line(line);
         }
         if let Some(c) = self.reveal.take()
             && let Some(m) = self.found.get(c)

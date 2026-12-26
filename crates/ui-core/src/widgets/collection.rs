@@ -87,6 +87,8 @@ pub struct CollectionView {
     reorderable: bool,
     drag: Option<ItemDrag>,
     autoscroll: EdgeScroll,
+    /// An item to scroll to once the view has a size.
+    pending_reveal: Option<usize>,
 }
 
 impl std::fmt::Debug for CollectionView {
@@ -118,6 +120,7 @@ impl CollectionView {
             reorderable: false,
             drag: None,
             autoscroll: EdgeScroll::default(),
+            pending_reveal: None,
         }
     }
 
@@ -162,6 +165,7 @@ impl CollectionView {
             .collect();
         self.selection.remap(n, &map);
         self.renamer.remap(|i| map.get(i).copied().flatten());
+        self.pending_reveal = self.pending_reveal.and_then(|i| map[i]);
         true
     }
 
@@ -351,6 +355,7 @@ impl CollectionView {
         self.drag = None;
         self.marquee = None;
         self.last_click = None;
+        self.pending_reveal = None;
         self.autoscroll.stop();
         let n = items.len();
         self.items = items;
@@ -437,9 +442,19 @@ impl CollectionView {
         let content = Size::new(self.viewport().width, height);
         let viewport = self.viewport();
         lay_out(&mut self.scroller, viewport, content);
+        if let Some(i) = self.pending_reveal.take() {
+            self.reveal(i);
+        }
     }
 
+    /// Scroll item `i` into view, as the items are now: they may have changed since the
+    /// last paint.
     fn reveal(&mut self, i: usize) -> bool {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_reveal = Some(i);
+            return false;
+        }
+        self.sync(self.size);
         let r = self.item_rect(i);
         let rect = Rect::new(0.0, r.y - self.spacing, 1.0, r.height + 2.0 * self.spacing);
         self.scroller.reveal(rect)

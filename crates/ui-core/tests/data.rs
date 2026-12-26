@@ -6548,3 +6548,44 @@ fn views_do_not_stay_past_the_end_when_their_rows_get_fewer() {
     h.prepare();
     assert_eq!(coll(&h, c).visible_items(), 0..3);
 }
+
+#[test]
+fn an_item_selected_before_the_next_layout_is_scrolled_into_view() {
+    let items = |n: usize| (0..n).map(|i| OutlineItem::new(format!("Item {i}")));
+    let mut h = Harness::new();
+    let o = h.tree.insert(
+        Some(h.root),
+        OutlineView::new(items(100).collect()).width(300.0),
+    );
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.select_item(cx, Some(90)));
+    h.prepare();
+    assert!(outline(&h, o).visible_rows().contains(&90));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        let folder = OutlineItem::new("Folder").children(items(50));
+        let folder = view.insert_item(cx, None, usize::MAX, folder);
+        view.select_item(cx, Some(folder + 50));
+    });
+    h.prepare();
+    // 151 rows of 22 in a 280 high view with a 1 px frame.
+    assert_eq!(outline(&h, o).scroll_offset(), 151.0 * 22.0 - 278.0);
+    h.tree.remove(o, &mut h.text);
+
+    let items = |n: usize| (0..n).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.tree.insert(
+        Some(h.root),
+        CollectionView::new(items(100).collect())
+            .width(450.0)
+            .height(300.0),
+    );
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [90]));
+    h.prepare();
+    assert!(coll(&h, c).visible_items().contains(&90));
+    h.tree.update::<CollectionView, _>(c, |view, cx| {
+        view.set_items(cx, items(200).collect());
+        view.select_items(cx, [199]);
+    });
+    h.prepare();
+    assert_eq!(coll(&h, c).visible_items().end, 200);
+}
