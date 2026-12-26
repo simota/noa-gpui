@@ -287,7 +287,8 @@ impl<K> LayoutTree<K> {
         }
         let style = self.style(node);
         let parent = self.taffy.parent(node);
-        if let Some(parent) = parent {
+        let in_flow = parent.filter(|_| style.position != taffy::Position::Absolute);
+        if let Some(parent) = in_flow {
             let container = self.style(parent);
             if container.display == taffy::Display::Flex
                 && axis.is_main_of(container)
@@ -299,7 +300,7 @@ impl<K> LayoutTree<K> {
         match axis.of(style.size).expand() {
             D::Length(_) => true,
             D::Percent(_) => parent.is_none_or(|p| self.fixed(p, axis, depth + 1)),
-            D::Auto => parent
+            D::Auto => in_flow
                 .is_some_and(|p| self.stretched(node, p, axis) && self.fixed(p, axis, depth + 1)),
             _ => false,
         }

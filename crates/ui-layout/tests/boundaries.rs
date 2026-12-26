@@ -47,3 +47,63 @@ fn stretched_wrapping_items_depend_on_their_contents() {
         "a content change redistributes space between wrapped lines"
     );
 }
+
+/// A chain of nodes from the root down, ending in a measured leaf, laid out with the leaf
+/// `before` and then `after`; the last node of the chain and its size each time.
+fn grow_leaf(
+    chain: &[Style],
+    before: Viewport,
+    after: Viewport,
+) -> (LayoutTree<u32>, noa_gpui_layout::LayoutId, [Viewport; 2]) {
+    let mut tree: LayoutTree<u32> = LayoutTree::new();
+    let nodes: Vec<_> = chain
+        .iter()
+        .map(|style| tree.add(style.clone(), None))
+        .collect();
+    let leaf = tree.add(Style::default(), Some(0));
+    for pair in nodes.windows(2) {
+        tree.set_children(pair[0], &[pair[1]]);
+    }
+    let last = *nodes.last().unwrap();
+    tree.set_children(last, &[leaf]);
+    let sizes = [before, after].map(|size| {
+        tree.mark_dirty(leaf);
+        tree.compute(nodes[0], Viewport::new(200.0, 200.0), |_, _| size);
+        let rect = tree.layout(last).rect;
+        Viewport::new(rect.width, rect.height)
+    });
+    (tree, last, sizes)
+}
+
+fn window() -> Style {
+    Style {
+        size: Size {
+            width: length(200.0),
+            height: length(200.0),
+        },
+        ..Default::default()
+    }
+}
+
+#[test]
+fn boxes_stretched_in_a_floating_box_depend_on_their_contents() {
+    let floating = Style {
+        position: Position::Absolute,
+        ..Default::default()
+    };
+    let stretched = Style {
+        size: Size {
+            width: length(60.0),
+            height: auto(),
+        },
+        flex_shrink: 0.0,
+        ..Default::default()
+    };
+    let (tree, node, [before, after]) = grow_leaf(
+        &[window(), floating, stretched],
+        Viewport::new(10.0, 10.0),
+        Viewport::new(10.0, 30.0),
+    );
+    assert_ne!(before, after, "the floating box is as tall as its content");
+    assert!(!tree.is_boundary(node));
+}
