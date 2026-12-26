@@ -212,22 +212,31 @@ impl VtScreen {
             return;
         }
         let alternate = self.saved_main.is_some();
-        if self.cursor.row >= rows {
-            let shift = self.cursor.row + 1 - rows;
-            for line in self.lines.drain(..shift) {
-                if !alternate {
-                    push_bounded(
-                        &mut self.scrollback,
-                        &mut self.dropped_lines,
-                        line,
-                        self.max_scrollback,
-                    );
-                }
+        for line in shorten(
+            &mut self.lines,
+            &mut self.cursor,
+            &mut self.saved_cursor,
+            rows,
+        ) {
+            if !alternate {
+                push_bounded(
+                    &mut self.scrollback,
+                    &mut self.dropped_lines,
+                    line,
+                    self.max_scrollback,
+                );
             }
-            self.cursor.row -= shift;
         }
         fit(&mut self.lines, cols, rows);
         if let Some((main, cursor, saved)) = &mut self.saved_main {
+            for line in shorten(main, cursor, saved, rows) {
+                push_bounded(
+                    &mut self.scrollback,
+                    &mut self.dropped_lines,
+                    line,
+                    self.max_scrollback,
+                );
+            }
             fit(main, cols, rows);
             clamp_cursor(cursor, cols, rows);
             clamp_cursor(saved, cols, rows);
@@ -952,6 +961,20 @@ fn push_bounded(scrollback: &mut VecDeque<Line>, dropped: &mut usize, line: Line
         *dropped += 1;
     }
     scrollback.push_back(line);
+}
+
+/// Take the lines off the top of a screen that leave no room for its cursor in `rows`
+/// rows; the cursors stay on their lines.
+fn shorten(
+    lines: &mut Vec<Line>,
+    cursor: &mut Cursor,
+    saved: &mut Cursor,
+    rows: usize,
+) -> Vec<Line> {
+    let shift = (cursor.row + 1).saturating_sub(rows);
+    cursor.row -= shift;
+    saved.row = saved.row.saturating_sub(shift);
+    lines.drain(..shift).collect()
 }
 
 fn fit(lines: &mut Vec<Line>, cols: usize, rows: usize) {

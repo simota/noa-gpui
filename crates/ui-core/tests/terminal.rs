@@ -720,3 +720,37 @@ fn a_cancelled_string_does_not_swallow_the_text_after_it() {
         assert_eq!(h.term().title(), "", "{cancel:?}");
     }
 }
+
+/// A program on the alternate screen (vim) while the window gets shorter: the shell's
+/// last lines, its prompt among them, are there again when it ends.
+#[test]
+fn shrinking_on_the_alternate_screen_keeps_the_main_screens_last_lines() {
+    let mut h = Harness::new(Terminal::new());
+    let rows = h.term().grid_size().1;
+    for i in 1..rows {
+        h.feed(format!("line {i}\r\n").as_bytes());
+    }
+    h.feed(b"$ vim\x1b[?1049h\x1b[2J\x1b[Hediting");
+    h.viewport = Size::new(640.0, 200.0);
+    h.prepare();
+    let shorter = h.term().grid_size().1;
+    assert!(shorter < rows);
+    h.feed(b"\x1b[?1049l");
+    assert_eq!(h.line(shorter - 1), "$ vim");
+    assert_eq!(h.line(shorter - 2), format!("line {}", rows - 1));
+    assert_eq!(h.term().cursor(), (5, shorter - 1));
+    assert_eq!(h.term().scrollback_len(), rows - shorter);
+}
+
+#[test]
+fn a_saved_cursor_stays_on_its_line_when_the_screen_gets_shorter() {
+    let mut h = Harness::new(Terminal::new());
+    let rows = h.term().grid_size().1;
+    h.feed(format!("\x1b[{};1Hsaved\x1b7\x1b[{rows};1Hlast", rows - 1).as_bytes());
+    h.viewport = Size::new(640.0, 200.0);
+    h.prepare();
+    let shorter = h.term().grid_size().1;
+    assert_eq!(h.line(shorter - 2), "saved");
+    h.feed(b"\x1b8!");
+    assert_eq!(h.line(shorter - 2), "saved!");
+}
