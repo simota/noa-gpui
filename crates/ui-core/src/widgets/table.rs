@@ -334,6 +334,14 @@ impl TableData for Vec<Vec<String>> {
     }
 }
 
+/// What the pointer tints: a displayed row, a button (its data row, column and index) and
+/// a header's filter button.
+type HoverTarget = (
+    Option<usize>,
+    Option<(usize, Option<usize>, usize)>,
+    Option<usize>,
+);
+
 type RowCondition = Box<dyn Fn(&dyn TableData, usize) -> bool>;
 
 /// Builds a [`TableView::cell_menu`] for (data row, column).
@@ -3414,12 +3422,12 @@ impl TableView {
         );
     }
 
-    fn hover_target(&self, p: Option<Point>) -> (Option<usize>, Option<usize>, Option<usize>) {
+    fn hover_target(&self, p: Option<Point>) -> HoverTarget {
         let Some(p) = p else {
             return (None, None, None);
         };
         let row = self.position_at(p).filter(|_| self.hover_rows);
-        let button = self.action_at(p).map(|hit| hit.index);
+        let button = (self.action_at(p)).map(|hit| (hit.row, hit.column, hit.index));
         (
             row,
             button,

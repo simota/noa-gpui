@@ -6617,3 +6617,51 @@ fn rows_dropped_after_the_table_got_shorter_go_to_its_end() {
     h.up(to);
     assert_eq!(get(&h, t).displayed_rows(), [1, 2, 0]);
 }
+
+/// Five rows of one button without a picture, so only its tint is drawn.
+struct Bare;
+
+impl TableData for Bare {
+    fn row_count(&self) -> usize {
+        5
+    }
+
+    fn cell(&self, _row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Borrowed("")
+    }
+
+    fn cell_look(&self, _row: usize, _column: usize) -> CellLook {
+        CellLook::Buttons
+    }
+
+    fn cell_buttons(&self, _row: usize, _column: usize) -> Vec<CellButton> {
+        vec![CellButton::new("stop").tooltip("Stop")]
+    }
+}
+
+#[test]
+fn the_tint_of_a_cell_button_follows_the_pointer_to_the_same_button_of_another_row() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(vec![TableColumn::new("Actions", 160.0)], Bare)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let button = |h: &Harness, pos: usize| {
+        h.at(
+            t,
+            1.0 + TABLE_CELL_PADDING + 10.0,
+            TABLE_HEADER + (pos as f32 + 0.5) * TABLE_ROW,
+        )
+    };
+    let tinted = |h: &Harness, p: Point| {
+        quads(h)
+            .iter()
+            .any(|(r, ..)| r.contains(p) && r.width < TABLE_ROW)
+    };
+    let (first, second) = (button(&h, 0), button(&h, 1));
+    h.move_to(first);
+    assert!(tinted(&h, first) && !tinted(&h, second));
+    h.move_to(second);
+    assert!(!tinted(&h, first) && tinted(&h, second));
+}
