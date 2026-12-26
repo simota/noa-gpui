@@ -1056,3 +1056,21 @@ fn stepping_the_year_stops_at_the_years_a_date_holds() {
         );
     }
 }
+
+#[test]
+fn a_digit_typed_after_leaving_a_date_field_starts_a_new_number() {
+    let mut h = Harness::new();
+    let picker = h.add(DatePicker::new(date(2026, 11, 12)));
+    let other = h.add(Stepper::new(0.0, 1.0, 0.0));
+    h.tree.set_focus(Some(picker));
+    h.type_text("1");
+    h.tree.set_focus(Some(other));
+    h.prepare();
+    h.tree.set_focus(Some(picker));
+    h.prepare();
+    h.type_text("2");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2026, 2, 12)
+    );
+}

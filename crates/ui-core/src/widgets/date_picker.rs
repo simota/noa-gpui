@@ -969,6 +969,7 @@ impl DatePicker {
             }
             Event::Increment => self.step_selected(cx, 1),
             Event::Decrement => self.step_selected(cx, -1),
+            Event::FocusChanged(false) => self.typed.clear(),
             Event::FromPopover(message) => {
                 if let Some(&DateChanged(date)) = message.downcast_ref() {
                     // The calendar edits only the date.
