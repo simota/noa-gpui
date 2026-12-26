@@ -777,7 +777,9 @@ impl Widget for Toolbar {
                 if let Some(i) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
-                    if self.rects[i].is_some_and(|r| r.contains(cx.local(*pos))) {
+                    if self.items[i].enabled
+                        && self.rects[i].is_some_and(|r| r.contains(cx.local(*pos)))
+                    {
                         cx.emit(ToolbarItemClicked(i));
                     }
                     cx.set_handled();
@@ -796,7 +798,9 @@ impl Widget for Toolbar {
                 self.forward(cx, event);
             }
             Event::MenuClosed { chosen } => {
-                if let Some(&i) = chosen.and_then(|k| self.overflow.get(k)) {
+                if let Some(&i) = chosen.and_then(|k| self.overflow.get(k))
+                    && self.items[i].enabled
+                {
                     cx.emit(ToolbarItemClicked(i));
                 }
             }

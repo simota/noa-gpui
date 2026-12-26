@@ -870,3 +870,31 @@ fn an_item_chosen_from_a_menu_the_bar_no_longer_has_is_not_another_item() {
         [MenuBarChosen { menu: 0, item: 1 }]
     );
 }
+
+#[test]
+fn a_toolbar_item_disabled_before_the_release_or_the_choice_is_not_clicked() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let back = center(tb(&h, t).item_rect(0).unwrap());
+    let pos = Point::new(origin.x + back.x, origin.y + back.y);
+    h.press(pos, PointerButton::Primary);
+    h.tree
+        .update::<Toolbar, _>(t, |t, cx| t.set_enabled(cx, 0, false));
+    h.prepare();
+    h.release(pos, PointerButton::Primary);
+    assert_eq!(values::<ToolbarItemClicked>(&h.messages()), []);
+
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 250.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+    let menu = h.menus()[0];
+    let items = h.menu(menu).items();
+    let info = items.iter().position(|i| i.label() == "Info").unwrap();
+    h.tree
+        .update::<Toolbar, _>(t, |t, cx| t.set_enabled(cx, 6, false));
+    h.prepare();
+    h.click(h.row(menu, info));
+    assert_eq!(values::<ToolbarItemClicked>(&h.messages()), []);
+}
