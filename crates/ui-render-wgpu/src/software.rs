@@ -91,6 +91,9 @@ impl SoftwareRenderer {
             }],
         };
         for command in list.commands() {
+            if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
+                continue;
+            }
             match command {
                 DrawCommand::Quad {
                     rect,
@@ -1110,5 +1113,37 @@ mod tests {
         assert_eq!(out.pixel(5, 5), [255, 0, 0, 255]);
         assert_eq!(out.pixel(25, 5), [0, 0, 255, 255]);
         assert_eq!(out.pixel(15, 5), [255, 255, 255, 255]);
+    }
+
+    /// Black on white, the whole of `list` drawn at 1x.
+    fn drawn(list: &DisplayList, text: &mut TextStore) -> Vec<[u8; 4]> {
+        let image = SoftwareRenderer::new().render(list, text, viewport(40, 40, 1.0), Color::WHITE);
+        image.pixels.as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn commands_of_no_size_draw_nothing() {
+        let mut text = TextStore::new(FontOptions::default());
+        let layout = text.create("Hello", TextStyle::new(20.0), None);
+        let icon = VectorIcon::builder(1.0, 1.0)
+            .fill("M0 0H1V1H0Z")
+            .unwrap()
+            .build();
+        for rect in [
+            Rect::new(10.5, 4.0, 0.0, 20.0),
+            Rect::new(4.0, 10.5, 20.0, 0.0),
+            Rect::new(10.6, 4.0, -0.2, 20.0),
+        ] {
+            let mut list = DisplayList::new();
+            list.fill_rect(rect, Color::BLACK);
+            list.text(rect, layout, Color::BLACK);
+            list.push(DrawCommand::Icon {
+                rect,
+                icon: icon.clone(),
+                color: Color::BLACK,
+            });
+            let pixels = drawn(&list, &mut text);
+            assert!(pixels.iter().all(|&p| p == [255; 4]), "{rect:?}");
+        }
     }
 }
