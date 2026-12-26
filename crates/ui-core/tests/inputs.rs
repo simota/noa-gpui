@@ -1704,3 +1704,22 @@ fn shift_tab_leaves_a_recording_shortcut_recorder() {
     assert_eq!(h.tree.focused(), Some(before));
     assert_eq!(h.get::<ShortcutRecorder>(id).shortcut(), None);
 }
+
+#[test]
+fn recording_shortcuts_releases_the_keycaps_no_longer_shown() {
+    let mut h = Harness::new();
+    let shortcut = Shortcut::command('s');
+    let id = h.add(ShortcutRecorder::new(None));
+    let set = |h: &mut Harness, shortcut| {
+        h.tree
+            .update::<ShortcutRecorder, _>(id, |r, cx| r.set_shortcut(cx, shortcut));
+        h.prepare();
+        h.text.layouts().len()
+    };
+    set(&mut h, Some(shortcut));
+    let without = set(&mut h, None);
+    for _ in 0..3 {
+        set(&mut h, Some(shortcut));
+        assert_eq!(set(&mut h, None), without);
+    }
+}

@@ -82,10 +82,13 @@ fn keycap_style() -> TextStyle {
     TextStyle::new(12.0).weight(500)
 }
 
-/// Grows `shaped` as needed.
+/// Leaves one text in `shaped` per key.
 pub(crate) fn shape_keycaps(store: &mut TextStore, keys: &[String], shaped: &mut Vec<CachedText>) {
     while shaped.len() < keys.len() {
         shaped.push(CachedText::default());
+    }
+    for mut surplus in shaped.drain(keys.len()..) {
+        surplus.release(store);
     }
     for (key, cached) in keys.iter().zip(shaped.iter_mut()) {
         cached.shape(store, key, keycap_style(), None);
