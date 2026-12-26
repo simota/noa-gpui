@@ -6,6 +6,8 @@
 
 use std::collections::VecDeque;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// A color a program chose for text or a cell's background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TermColor {
@@ -1004,7 +1006,9 @@ pub(crate) fn char_width(c: char) -> usize {
     match u {
         0 => 1,
         0x01..=0x1f | 0x7f..=0x9f => 0,
-        0x0300..=0x036f | 0x200b..=0x200f | 0xfe00..=0xfe0f => 0,
+        0x1160..=0x11ff | 0xd7b0..=0xd7fb => 0,
+        0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff => 0,
+        0x302a..=0x302d | 0x3099..=0x309a => 0,
         0x1100..=0x115f
         | 0x2e80..=0x303e
         | 0x3041..=0x33ff
@@ -1100,8 +1104,27 @@ pub(crate) fn char_width(c: char) -> usize {
         | 0x1face..=0x1fadc
         | 0x1fadf..=0x1fae9
         | 0x1faf0..=0x1faf8 => 2,
+        0x0300.. if is_nonspacing_mark(c) => 0,
         _ => 1,
     }
+}
+
+fn is_nonspacing_mark(c: char) -> bool {
+    let spacing_but_extends_its_cluster = matches!(
+        u32::from(c),
+        0x09be | 0x09d7 | 0x0b3e | 0x0b57 | 0x0bbe | 0x0bd7
+        | 0x0cc0 | 0x0cc2 | 0x0cc7..=0x0ccb | 0x0cd5..=0x0cd6 | 0x0d3e | 0x0d57 | 0x0dcf | 0x0ddf
+        | 0x1b35 | 0x1b3b | 0x1b3d | 0x1b43..=0x1b44 | 0x1baa | 0x1bf2..=0x1bf3 | 0xa953 | 0xa9c0
+        | 0xff9e..=0xff9f
+        | 0x1133e | 0x1134d | 0x11357 | 0x114b0 | 0x114bd | 0x115af | 0x116b6
+        | 0x11930 | 0x1193d | 0x1d165..=0x1d166 | 0x1d16d..=0x1d172
+    );
+    !spacing_but_extends_its_cluster
+        && ["a", c.encode_utf8(&mut [0; 4])]
+            .concat()
+            .graphemes(false)
+            .count()
+            == 1
 }
 
 #[cfg(test)]
@@ -1199,6 +1222,13 @@ mod tests {
         screen.feed("🚀x".as_bytes());
         assert_eq!(screen.line(0)[1].ch, WIDE_TAIL);
         assert_eq!(screen.line(0)[2].ch, 'x');
+    }
+
+    #[test]
+    fn spacing_vowel_signs_and_halfwidth_sound_marks_take_a_column() {
+        for c in ['\u{9be}', '\u{bbe}', 'ﾞ', 'ﾟ'] {
+            assert_eq!(char_width(c), 1, "{}", c.escape_unicode());
+        }
     }
 
     #[test]

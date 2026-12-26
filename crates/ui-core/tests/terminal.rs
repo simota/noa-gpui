@@ -721,8 +721,6 @@ fn a_cancelled_string_does_not_swallow_the_text_after_it() {
     }
 }
 
-/// A program on the alternate screen (vim) while the window gets shorter: the shell's
-/// last lines, its prompt among them, are there again when it ends.
 #[test]
 fn shrinking_on_the_alternate_screen_keeps_the_main_screens_last_lines() {
     let mut h = Harness::new(Terminal::new());
@@ -775,7 +773,6 @@ fn clearing_the_scrollback_shows_the_screen_again() {
     scrolled_back(&mut h);
     h.feed(b"\x1b[3J");
     assert_eq!(h.term().scroll_offset(), 0);
-    // Lines that scroll off later do not take the view with them.
     h.feed(b"\r\n7\r\n8");
     assert_eq!(h.term().scroll_offset(), 0);
 }
@@ -786,4 +783,22 @@ fn a_full_screen_program_shows_its_screen_however_far_the_view_was_scrolled_back
     scrolled_back(&mut h);
     h.feed(b"\x1b[?1049hediting");
     assert_eq!(h.term().scroll_offset(), 0);
+}
+
+#[test]
+fn combining_marks_take_no_column() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    for (text, columns) in [
+        ("\u{304b}\u{3099}", 2),
+        ("\u{306f}\u{309a}", 2),
+        ("\u{1112}\u{1161}\u{11ab}", 2),
+        ("\u{845b}\u{e0100}", 2),
+        ("a\u{20dd}", 1),
+        ("\u{e01}\u{e31}", 1),
+        ("\u{5d0}\u{5b8}", 1),
+        ("\u{feff}a", 1),
+    ] {
+        h.feed(format!("\r{text}").as_bytes());
+        assert_eq!(h.term().cursor(), (columns, 0), "{}", text.escape_unicode());
+    }
 }
