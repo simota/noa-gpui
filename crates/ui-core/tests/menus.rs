@@ -929,3 +929,30 @@ fn tab_reaches_the_search_field_of_a_toolbar() {
     h.type_text("x");
     assert_eq!(tb(&h, t).search_text(), "");
 }
+
+#[test]
+fn text_being_composed_in_a_toolbar_search_goes_with_the_focus() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let other = h.add(Button::new("Elsewhere"));
+    let drawn = |h: &Harness| format!("{:?}", h.tree.display_list().commands());
+    let field = tb(&h, t).item_rect(7).unwrap();
+    let origin = h.rect(t);
+    let pos = Point::new(origin.x + field.x + 60.0, origin.y + field.y + 10.0);
+    h.click(pos);
+    h.click(center(h.rect(other)));
+    let idle = drawn(&h);
+    h.click(pos);
+    let composing = Event::Composition {
+        text: "nihon".into(),
+        cursor: None,
+    };
+    h.tree.dispatch(composing, &mut h.text);
+    h.prepare();
+    h.click(center(h.rect(other)));
+    assert_eq!(tb(&h, t).search_text(), "");
+    assert_eq!(drawn(&h).len(), idle.len(), "the placeholder is back");
+    h.click(pos);
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "x");
+}

@@ -735,6 +735,9 @@ impl Widget for Toolbar {
                     self.searching = true;
                     cx.request_paint();
                 }
+                if !focused {
+                    self.forward(cx, event);
+                }
             }
             Event::PointerDown {
                 pos,
