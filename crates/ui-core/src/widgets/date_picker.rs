@@ -354,8 +354,18 @@ impl DatePicker {
         cx.request_layout();
     }
 
+    /// The day of `day` at the time of `time`, inside the range.
+    fn at_time_of(&self, day: DateTime, time: DateTime) -> DateTime {
+        self.clamp(DateTime {
+            hour: time.hour,
+            minute: time.minute,
+            ..day
+        })
+    }
+
     fn select_days(&mut self, cx: &mut EventCx, to: DateTime) {
         let to = self.clamp(to);
+        self.anchor = self.at_time_of(self.anchor, to);
         let (a, b) = (self.anchor, to);
         let range = if day_key(a) <= day_key(b) {
             (a, b)
@@ -548,6 +558,16 @@ impl DatePicker {
             cx.notify_owner(DateChanged(value));
         } else {
             cx.emit(DateChanged(value));
+        }
+        if let Some((start, end)) = self.days_range {
+            let range = (self.at_time_of(start, value), self.at_time_of(end, value));
+            if range != (start, end) {
+                self.days_range = Some(range);
+                cx.emit(DateRangeChanged {
+                    start: range.0,
+                    end: range.1,
+                });
+            }
         }
         cx.request_layout();
         cx.request_paint();

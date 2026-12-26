@@ -1,11 +1,12 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::text_edit::{TextEditor, TextFinder};
 use noa_gpui_core::widgets::{
-    Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
-    DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
-    ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
-    SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TableColumn, TableView, TextArea,
-    TextChanged, TextField, TextView, TokenField, TokensChanged, ValueChanged, drive_find,
+    Button, CollectionItem, CollectionView, ComboBox, Container, DateElements, DatePicker,
+    DatePickerStyle, DateRangeChanged, FindAction, FindBar, FindOptions, FormField,
+    InlineEditableLabel, ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView,
+    REPEAT_DELAY, RangeChanged, SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider,
+    TableColumn, TableView, TextArea, TextChanged, TextField, TextView, TokenField, TokensChanged,
+    ValueChanged, drive_find,
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style,
@@ -1799,4 +1800,37 @@ fn keys_leave_the_list_closed_after_a_combo_boxs_text_was_set_or_chosen() {
     assert_eq!(h.get::<ComboBox>(combo).text(), "Banana");
     h.key(Key::ArrowLeft);
     assert!(!h.get::<ComboBox>(combo).completions_open());
+}
+
+#[test]
+fn a_range_of_days_takes_the_time_set_on_the_clock() {
+    let mut h = Harness::new();
+    let at = |day, hour| DateTime::new(2026, 11, day, hour, 30).unwrap();
+    let id = h.add(
+        DatePicker::new(at(12, 12))
+            .style(DatePickerStyle::Graphical)
+            .elements(DateElements::DateAndTime)
+            .range_selection(true),
+    );
+    h.focus(Some(id));
+    h.key_with(Key::ArrowRight, shift());
+    h.key(Key::Tab);
+    h.messages();
+    h.key(Key::PageDown);
+    assert_eq!(
+        h.get::<DatePicker>(id).date_range(),
+        Some((at(12, 11), at(13, 11)))
+    );
+    assert_eq!(
+        values::<DateRangeChanged>(&h.messages()),
+        [DateRangeChanged {
+            start: at(12, 11),
+            end: at(13, 11)
+        }]
+    );
+    // Back to one day, with the time set after the range was started.
+    h.key_with(Key::Tab, shift());
+    h.key_with(Key::ArrowLeft, shift());
+    let (start, end) = h.get::<DatePicker>(id).date_range().unwrap();
+    assert!(start <= end, "{start:?} {end:?}");
 }
