@@ -501,6 +501,29 @@ fn skeletons_shimmer_only_while_started() {
     assert!(!h.tree.wants_animation_frame());
 }
 
+#[test]
+fn a_skeleton_s_shimmer_fades_out_without_changing_color() {
+    let mut h = Harness::new();
+    let line = h.add(Skeleton::line(160.0));
+    h.tree
+        .update::<Skeleton, _>(line, |s, cx| s.start_animation(cx));
+    h.frame(SHIMMER_PERIOD / 2.0);
+    let ends: Vec<[noa_gpui_scene::Color; 2]> = (h.tree.display_list().commands().iter())
+        .filter_map(|command| match command {
+            noa_gpui_scene::DrawCommand::Shape {
+                shape: noa_gpui_scene::Shape::Gradient { end, .. },
+                color,
+            } => Some([*color, *end]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 2, "the band's two halves");
+    for [start, end] in ends {
+        assert_ne!(start.a, end.a);
+        assert_eq!(start.with_alpha(1.0), end.with_alpha(1.0));
+    }
+}
+
 fn hover_card(h: &mut Harness) -> (WidgetId, WidgetId, WidgetId) {
     let card = h.add(HoverCard::new());
     let name = h.tree.insert(Some(card), Label::new("@ada"));
