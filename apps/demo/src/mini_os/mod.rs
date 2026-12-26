@@ -2179,6 +2179,11 @@ impl MiniOs {
         }
     }
 
+    fn something_up_front_takes_every_key(&self) -> bool {
+        let menu_open = (self.tree.focused()).is_some_and(|f| self.tree.get::<Menu>(f).is_some());
+        self.about.is_some() || menu_open || self.notifications.is_open()
+    }
+
     /// Keys the screen takes before the tree: moving between the menu bar, the dock and
     /// the front window, and typing into the Calculator. Returns whether `event` was
     /// taken.
@@ -2188,8 +2193,7 @@ impl MiniOs {
         if self.open_the_selected_file_on_return(event) {
             return true;
         }
-        let menu_open = (self.tree.focused()).is_some_and(|f| self.tree.get::<Menu>(f).is_some());
-        if self.about.is_some() || menu_open || self.notifications.is_open() {
+        if self.something_up_front_takes_every_key() {
             return false;
         }
         if let Event::KeyDown { key, modifiers } = event {
@@ -3021,13 +3025,18 @@ impl Screen for MiniOs {
     /// The app switcher sees keys before the tree: Tab would otherwise move the focus.
     fn dispatch(&mut self, event: Event, text: &mut TextStore) {
         let apps = &self.apps;
-        let step = self.switcher.event(
-            &mut self.tree,
-            text,
-            &mut self.manager,
-            |w| Self::app_color(apps, w),
-            &event,
-        );
+        let may_open = !self.something_up_front_takes_every_key();
+        let step = if may_open || self.switcher.view().is_some() {
+            self.switcher.event(
+                &mut self.tree,
+                text,
+                &mut self.manager,
+                |w| Self::app_color(apps, w),
+                &event,
+            )
+        } else {
+            SwitchStep::Pass
+        };
         let released = matches!(event, Event::PointerUp { .. });
         if matches!(event, Event::PointerDown { .. }) {
             self.notifications.pointer(true);
@@ -5916,5 +5925,38 @@ mod tests {
         let scroll = os.tree.children(window)[0];
         let layout = os.tree.layout(scroll).unwrap();
         assert!(layout.content_size.height > layout.rect.height + 100.0);
+    }
+
+    #[test]
+    fn the_switcher_does_not_take_the_focus_from_an_alert_or_a_menu() {
+        let (mut os, mut text) = setup();
+        let notes = os.manager.active();
+        os.about();
+        os.prepare(VIEWPORT, &mut text);
+        let about = os.about.unwrap();
+        hold(&mut os, &mut text, ALT);
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open());
+        hold(&mut os, &mut text, Modifiers::default());
+        assert!(focus_in(&os, about), "the alert keeps the focus");
+        assert_eq!(os.manager.active(), notes);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        os.tree.animate(5.0, &mut text);
+        os.prepare(VIEWPORT, &mut text);
+
+        key(&mut os, &mut text, Key::F2, CTRL);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        let open = |os: &MiniOs| os.tree.get::<MenuBar>(os.menu_bar).unwrap().open_menu();
+        assert_eq!(open(&os), Some(0));
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open(), "over an open menu");
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+
+        let bell = os.bell;
+        click(&mut os, &mut text, bell);
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open(), "over the notification panel");
+        assert!(os.notifications.is_open());
+        assert_eq!(os.manager.active(), notes);
     }
 }
