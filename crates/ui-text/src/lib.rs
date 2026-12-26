@@ -9,8 +9,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cosmic_text::{
-    Align, Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LineEnding, LineIter,
-    Metrics, Shaping, Style, TextDecoration, UnderlineStyle, Weight, fontdb,
+    Align, Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LayoutRun, LineEnding,
+    LineIter, Metrics, Shaping, Style, TextDecoration, UnderlineStyle, Weight, fontdb,
 };
 use noa_gpui_scene::{Color, Rect, Size, TextLayoutId};
 
@@ -319,7 +319,7 @@ impl TextLayouts {
             }
             // A cursor at the end of a wrapped run also matches the next run's start;
             // prefer the later run, except at the very end of the paragraph.
-            let ends_here = run.glyphs.last().is_some_and(|g| g.end == cursor.index);
+            let ends_here = text_end(&run) == Some(cursor.index);
             if let Some(x) = run.cursor_position(&cursor) {
                 found = Some(CaretPosition {
                     x,
@@ -448,9 +448,9 @@ impl TextLayouts {
                 rects.push(Rect::new(x, run.line_top, width, run.line_height));
             }
             // A selected line break shows as a sliver past the end of the line.
-            let ends_paragraph = run.glyphs.last().is_none_or(|g| g.end == run.text.len());
+            let ends_paragraph = text_end(&run).is_none_or(|end| end == run.text.len());
             if ends_paragraph && run.line_i >= from.line && run.line_i < to.line {
-                rects.push(Rect::new(run.line_w, run.line_top, 6.0, run.line_height));
+                rects.push(line_break_rect(&run));
             }
         }
         rects
@@ -1248,6 +1248,26 @@ fn line_align(align: TextAlign) -> Option<Align> {
     }
 }
 
+/// The byte of its paragraph where the text of `run` ends; `None` without glyphs. In
+/// mixed directions the last glyph drawn need not be the last of the text.
+fn text_end(run: &LayoutRun) -> Option<usize> {
+    run.glyphs.iter().map(|g| g.end).max()
+}
+
+/// The sliver a selected line break shows as: after the glyphs, in the direction the
+/// paragraph reads.
+fn line_break_rect(run: &LayoutRun) -> Rect {
+    const WIDTH: f32 = 6.0;
+    let x = if run.glyphs.is_empty() {
+        run.line_w
+    } else if run.rtl {
+        run.glyphs.iter().map(|g| g.x).fold(f32::INFINITY, f32::min) - WIDTH
+    } else {
+        run.glyphs.iter().map(|g| g.x + g.w).fold(0.0, f32::max)
+    };
+    Rect::new(x, run.line_top, WIDTH, run.line_height)
+}
+
 fn lay_out(
     buffer: &mut Buffer,
     font_system: &mut FontSystem,
@@ -1605,6 +1625,45 @@ mod tests {
         let last = store.caret(id, text.len());
         assert!(last.top >= style.line_height, "{last:?}");
         assert!(store.hit(id, 0.0, last.top + 1.0) > 0);
+    }
+
+    #[test]
+    fn soft_wraps_inside_a_right_to_left_word_put_the_caret_on_the_next_line() {
+        let mut text = store();
+        let shown = format!("a{}", "ש".repeat(40));
+        let id = text.create(&shown, TextStyle::new(14.0), Some(100.0));
+        let starts: Vec<(usize, f32)> = text
+            .layouts()
+            .buffer(id)
+            .layout_runs()
+            .map(|run| {
+                let start = run.glyphs.iter().map(|g| g.start).min().unwrap();
+                (start, run.line_top)
+            })
+            .collect();
+        assert!(starts.len() > 2, "{starts:?}");
+        for (start, top) in starts {
+            assert_eq!(text.caret(id, start).top, top, "byte {start}");
+        }
+    }
+
+    #[test]
+    fn a_selected_line_break_shows_where_a_right_to_left_line_ends() {
+        let mut text = store();
+        let style = TextStyle::new(14.0);
+        for (shown, right_to_left) in [("ab שלום\nc", false), ("שלום\nc", true)] {
+            let line = shown.find('\n').unwrap();
+            let id = text.create(shown, style, Some(200.0));
+            let words = text.selection_rects(id, 0, line);
+            let with_break = text.selection_rects(id, 0, line + 1);
+            assert_eq!(with_break.len(), words.len() + 1, "{shown:?}");
+            let sliver = with_break[words.len()];
+            if right_to_left {
+                assert_eq!(sliver.right(), words[0].x, "{shown:?}");
+            } else {
+                assert_eq!(sliver.x, words[0].right(), "{shown:?}");
+            }
+        }
     }
 
     #[test]
