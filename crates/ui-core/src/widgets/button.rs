@@ -53,6 +53,7 @@ pub struct Button {
     hover: Transition,
     hover_amount: f32,
     shaped: CachedText,
+    shaped_style: Option<TextStyle>,
     detail: String,
     detail_family: Option<String>,
     detail_shaped: CachedText,
@@ -74,6 +75,7 @@ impl Button {
             hover_amount: 0.0,
             tooltip: None,
             shaped: CachedText::default(),
+            shaped_style: None,
             detail: String::new(),
             detail_family: None,
             detail_shaped: CachedText::default(),
@@ -325,6 +327,10 @@ impl Widget for Button {
         }
         if let Some(weight) = cx.styling().font_weight {
             text_style = text_style.weight(weight);
+        }
+        if self.shaped_style != Some(text_style) {
+            self.shaped.release(cx.text);
+            self.shaped_style = Some(text_style);
         }
         let text = if self.label.is_empty() {
             self.shaped.release(cx.text);

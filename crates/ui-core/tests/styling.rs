@@ -1268,3 +1268,38 @@ fn cursor_takes_each_pointer_kind_and_rejects_others() {
     );
     assert!(StyleSheet::parse("Button { cursor: zoom-in; }").is_err());
 }
+
+#[test]
+fn a_button_drawn_before_its_font_changed_is_shaped_again() {
+    let width = |tree: &UiTree, id| tree.layout(id).unwrap().rect.width;
+    let sheet = || StyleSheet::parse("Button { font-size: 28px; font-weight: 700; }").unwrap();
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let column = root(&mut tree);
+    let button = tree.insert(Some(column), Button::new("Save").detail("now"));
+    tree.set_inline_style(
+        column,
+        StylePatch::parse("align-items: flex-start;").unwrap(),
+    );
+    tree.prepare(VIEWPORT, &mut text);
+    let plain = width(&tree, button);
+
+    let mut styled = UiTree::new();
+    styled.set_stylesheet(sheet());
+    let column = root(&mut styled);
+    styled.set_inline_style(
+        column,
+        StylePatch::parse("align-items: flex-start;").unwrap(),
+    );
+    let fresh = styled.insert(Some(column), Button::new("Save").detail("now"));
+    styled.prepare(VIEWPORT, &mut text);
+    let large = width(&styled, fresh);
+    assert!(large > plain + 10.0);
+
+    tree.set_stylesheet(sheet());
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(width(&tree, button), large);
+    tree.set_stylesheet(StyleSheet::default());
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(width(&tree, button), plain);
+}
