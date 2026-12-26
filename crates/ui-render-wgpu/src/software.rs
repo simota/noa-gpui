@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use noa_gpui_scene::{
-    Border, Color, CornerRadii, Direction, DisplayList, DrawCommand, ImageId, Point, Rect, Shape,
-    VectorIcon,
+    Border, Clip, ClipStack, Color, CornerRadii, Direction, DisplayList, DrawCommand, ImageId,
+    Point, Rect, Shape, VectorIcon,
 };
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{SwashCache, SwashContent};
@@ -89,6 +89,7 @@ impl SoftwareRenderer {
                 x1: width,
                 y1: height,
             }],
+            logical_clips: ClipStack::default(),
         };
         for command in list.commands() {
             if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
@@ -122,11 +123,7 @@ impl SoftwareRenderer {
                     color,
                 } => self.text(&mut canvas, text, *rect, *layout, *color),
                 DrawCommand::PushClip { rect } => canvas.push_clip(*rect),
-                DrawCommand::PopClip => {
-                    if canvas.clip.len() > 1 {
-                        canvas.clip.pop();
-                    }
-                }
+                DrawCommand::PopClip => canvas.pop_clip(),
             }
         }
         let mut pixels = Vec::with_capacity(canvas.pixels.len() * 4);
@@ -258,6 +255,13 @@ struct PixelRect {
 }
 
 impl PixelRect {
+    const EMPTY: Self = Self {
+        x0: 0,
+        y0: 0,
+        x1: 0,
+        y1: 0,
+    };
+
     fn contains(&self, x: i64, y: i64) -> bool {
         x >= i64::from(self.x0)
             && x < i64::from(self.x1)
@@ -271,7 +275,9 @@ struct Canvas {
     height: u32,
     scale: f32,
     pixels: Vec<Linear>,
+    /// The whole target, then the pixels of each clip in `logical_clips`.
     clip: Vec<PixelRect>,
+    logical_clips: ClipStack,
 }
 
 impl Canvas {
@@ -279,20 +285,32 @@ impl Canvas {
         *self.clip.last().expect("the whole canvas")
     }
 
-    /// Like the GPU's scissor: rounded outward to whole pixels inside the target.
+    /// Like the GPU's scissor: the clips' intersection rounded outward to whole pixels
+    /// inside the target, or nothing where they do not meet.
     fn push_clip(&mut self, rect: Rect) {
+        self.logical_clips.push(rect);
+        let Clip::Rect(rect) = self.logical_clips.current() else {
+            self.clip.push(PixelRect::EMPTY);
+            return;
+        };
         let s = self.scale;
-        let c = self.clip();
-        let x0 = ((rect.x * s).floor().max(0.0) as u32).max(c.x0);
-        let y0 = ((rect.y * s).floor().max(0.0) as u32).max(c.y0);
-        let x1 = ((rect.right() * s).ceil().max(0.0) as u32).min(c.x1);
-        let y1 = ((rect.bottom() * s).ceil().max(0.0) as u32).min(c.y1);
+        let x0 = (rect.x * s).floor().max(0.0) as u32;
+        let y0 = (rect.y * s).floor().max(0.0) as u32;
+        let x1 = ((rect.right() * s).ceil().max(0.0) as u32).min(self.width);
+        let y1 = ((rect.bottom() * s).ceil().max(0.0) as u32).min(self.height);
         self.clip.push(PixelRect {
             x0,
             y0,
             x1: x1.max(x0),
             y1: y1.max(y0),
         });
+    }
+
+    fn pop_clip(&mut self) {
+        if self.clip.len() > 1 {
+            self.clip.pop();
+            self.logical_clips.pop();
+        }
     }
 
     /// The physical pixels a logical rectangle (padded by one pixel for its
@@ -919,6 +937,7 @@ mod tests {
                 x1: width,
                 y1: height,
             }],
+            logical_clips: ClipStack::default(),
         }
     }
 
@@ -1144,6 +1163,36 @@ mod tests {
             });
             let pixels = drawn(&list, &mut text);
             assert!(pixels.iter().all(|&p| p == [255; 4]), "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn a_clip_of_no_size_hides_everything_wherever_it_falls() {
+        let mut text = TextStore::new(FontOptions::default());
+        let everything = Rect::new(0.0, 0.0, 40.0, 40.0);
+        let clips: [&[Rect]; 4] = [
+            &[Rect::new(10.5, 0.0, 0.0, 40.0)],
+            &[Rect::new(0.0, 10.5, 40.0, -0.2)],
+            &[
+                Rect::new(0.0, 0.0, 10.2, 40.0),
+                Rect::new(10.6, 0.0, 20.0, 40.0),
+            ],
+            &[Rect::new(10.5, 0.0, 0.0, 40.0), everything],
+        ];
+        for clips in clips {
+            let mut list = DisplayList::new();
+            for clip in clips {
+                list.push_clip(*clip);
+            }
+            list.fill_rect(everything, Color::BLACK);
+            for _ in clips {
+                list.pop_clip();
+            }
+            let hidden = drawn(&list, &mut text);
+            assert!(hidden.iter().all(|&p| p == [255; 4]), "{clips:?}");
+            list.fill_rect(everything, Color::BLACK);
+            let shown = drawn(&list, &mut text);
+            assert!(shown.iter().all(|&p| p == [0, 0, 0, 255]), "{clips:?}");
         }
     }
 }
