@@ -1025,7 +1025,14 @@ impl Nth {
 
     fn parse(argument: &str, from_end: bool) -> Result<Self, StyleError> {
         let invalid = || StyleError::new(format!("invalid nth-child argument: {argument}"));
-        let compact: String = argument.chars().filter(|c| !c.is_whitespace()).collect();
+        let words: Vec<&str> = argument.split_whitespace().collect();
+        // Space goes around the sign only: `1 2` is not 12.
+        if (words.windows(2))
+            .any(|pair| !pair[0].ends_with(['+', '-']) && !pair[1].starts_with(['+', '-']))
+        {
+            return Err(invalid());
+        }
+        let compact = words.concat();
         let number = |text: &str| text.parse::<i32>().map_err(|_| invalid());
         let (a, b) = match compact.as_str() {
             "odd" => (2, 1),
@@ -2005,6 +2012,9 @@ mod tests {
         for bad in [
             "Button:nth-child(2n3) { color: #fff; }",
             "Button:nth-last-child(n2) { color: #fff; }",
+            "Button:nth-child(1 2) { color: #fff; }",
+            "Button:nth-child(2n + 1 0) { color: #fff; }",
+            "Button:nth-child(o dd) { color: #fff; }",
             ".a { color: rgb(1,,2,3); }",
             ".a { color: rgb(1, 2, 3,); }",
             ".a { color: rgb(1 2, 3); }",
