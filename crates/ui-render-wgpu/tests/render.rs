@@ -899,3 +899,37 @@ fn four_of_the_largest_icons_fit_a_frame() {
     render(&gpu, &mut renderer, &list, &mut text);
     assert_eq!(renderer.stats().icons, 4);
 }
+
+/// A group fades by the alpha of its commands' colors, a span's own color with them.
+#[test]
+fn colored_spans_fade_with_their_text() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let mut text = text_store();
+    let style = TextStyle::new(24.0).weight(900);
+    let spans = [TextSpan::new(0..2).color(Color::hex(0xff0000))];
+    let layout = text.create_rich("HHHH", &spans, style, None);
+    let mut list = DisplayList::new();
+    let rect = Rect::from_origin_size(Point::new(2.0, 2.0), text.size(layout));
+    list.text(rect, layout, Color::BLACK.with_alpha(0.5));
+    let data = render(&gpu, &mut renderer, &list, &mut text);
+    let viewport = Viewport {
+        width: SIZE,
+        height: SIZE,
+        scale_factor: 1.0,
+    };
+    let reference = SoftwareRenderer::new().render(&list, &mut text, viewport, Color::WHITE);
+    let halved = [255, 188, 188, 255];
+    let count = (0..SIZE * SIZE)
+        .map(|i| (i % SIZE, i / SIZE))
+        .inspect(|&(x, y)| {
+            let (gpu, cpu) = (pixel(&data, x, y), reference.pixel(x, y));
+            assert!(
+                gpu.iter().zip(cpu).all(|(a, b)| a.abs_diff(b) <= 3),
+                "({x}, {y}): {gpu:?} vs {cpu:?}"
+            );
+        })
+        .filter(|&(x, y)| close(pixel(&data, x, y), halved))
+        .count();
+    assert!(count > 20, "red at half: {count}");
+}

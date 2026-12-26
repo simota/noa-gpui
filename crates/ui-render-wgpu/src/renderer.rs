@@ -3,7 +3,8 @@ use std::mem::size_of;
 use std::ops::Range;
 
 use glyphon::{
-    Cache, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer,
+    AttrsList, Buffer, BufferLine, Cache, ColorMode, FontSystem, Resolution, SwashCache, TextArea,
+    TextAtlas, TextBounds, TextRenderer,
 };
 use noa_gpui_scene::{
     BatchKind, Batcher, Color, Direction, DisplayList, DrawCommand, ImageId, Rect, Shape, Size,
@@ -388,7 +389,15 @@ impl Renderer {
                         bottom: (scissor.y + scissor.height) as i32,
                     };
                     let scale = viewport.scale_factor;
-                    let areas = items.map(|command| {
+                    let faded: Vec<Option<Buffer>> = (items.clone())
+                        .map(|command| match command {
+                            DrawCommand::Text { layout, color, .. } => {
+                                faded_spans(layouts.buffer(*layout), color.a, font_system)
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let areas = items.zip(&faded).map(|(command, faded)| {
                         let DrawCommand::Text {
                             rect,
                             layout,
@@ -399,7 +408,7 @@ impl Renderer {
                         };
                         stats.texts += 1;
                         TextArea {
-                            buffer: layouts.buffer(*layout),
+                            buffer: faded.as_ref().unwrap_or_else(|| layouts.buffer(*layout)),
                             left: rect.x * scale,
                             top: rect.y * scale,
                             scale,
@@ -650,6 +659,32 @@ fn rect_array(rect: &Rect) -> [f32; 4] {
 fn glyphon_color(color: Color) -> glyphon::Color {
     let [r, g, b, a] = color.to_rgba8();
     glyphon::Color::rgba(r, g, b, a)
+}
+
+/// `buffer` with the opacity of its spans' own colors multiplied by `opacity`, which
+/// glyphon applies only to text without one. `None` when that changes nothing.
+fn faded_spans(buffer: &Buffer, opacity: f32, fonts: &mut FontSystem) -> Option<Buffer> {
+    let colored = |line: &BufferLine| {
+        (line.attrs_list().spans_iter()).any(|(_, attrs)| attrs.color_opt.is_some())
+    };
+    if opacity >= 1.0 || !buffer.lines.iter().any(colored) {
+        return None;
+    }
+    let mut buffer = buffer.clone();
+    for line in &mut buffer.lines {
+        let mut faded = AttrsList::new(&line.attrs_list().defaults());
+        for (range, attrs) in line.attrs_list().spans_iter() {
+            let mut attrs = attrs.as_attrs();
+            attrs.color_opt = attrs.color_opt.map(|color| {
+                let [r, g, b, a] = color.as_rgba();
+                glyphon::Color::rgba(r, g, b, (f32::from(a) * opacity).round() as u8)
+            });
+            faded.add_span(range.clone(), &attrs);
+        }
+        line.set_attrs_list(faded);
+    }
+    buffer.shape_until_scroll(fonts, false);
+    Some(buffer)
 }
 
 /// Convert a logical clip rectangle to whole physical pixels inside the target.
