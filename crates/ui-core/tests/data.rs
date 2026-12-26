@@ -6805,3 +6805,18 @@ fn a_browser_shows_the_children_of_another_item_from_the_first() {
     h.click(first);
     assert_eq!(browser(&h, b).path(), [0, 1]);
 }
+
+#[test]
+fn a_browser_path_set_before_the_first_layout_is_scrolled_into_view() {
+    let mut h = Harness::new();
+    let items = (0..100).map(|i| OutlineItem::new(format!("Item {i}")));
+    let b = h.tree.insert(
+        Some(h.root),
+        BrowserView::new(items.collect()).width(400.0).height(222.0),
+    );
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![99]));
+    h.prepare();
+    h.click(h.at(b, 40.0, 1.0 + 11.0));
+    assert_eq!(browser(&h, b).path(), [90], "ten rows end at the last");
+}

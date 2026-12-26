@@ -36,6 +36,8 @@ pub struct BrowserView {
     titles: TextCache<usize>,
     last_click: Option<(f64, usize)>,
     size: Size,
+    /// Scroll to the path once the view has a size.
+    pending_follow: bool,
 }
 
 impl std::fmt::Debug for BrowserView {
@@ -65,6 +67,7 @@ impl BrowserView {
             titles: TextCache::default(),
             last_click: None,
             size: Size::default(),
+            pending_follow: false,
         }
     }
 
@@ -151,11 +154,15 @@ impl BrowserView {
                 Size::new(self.column_width, rows * ROW),
             );
         }
+        if size.width > 0.0 && size.height > 0.0 && std::mem::take(&mut self.pending_follow) {
+            self.follow();
+        }
     }
 
     fn follow(&mut self) {
         let size = self.size;
         if size.width <= 0.0 || size.height <= 0.0 {
+            self.pending_follow = true;
             return;
         }
         self.sync(size);
