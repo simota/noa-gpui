@@ -36,6 +36,7 @@ pub struct SwitcherItem {
 #[derive(Debug)]
 pub struct SwitcherView {
     items: Vec<SwitcherItem>,
+    columns: usize,
     selected: usize,
     titles: Vec<Option<TextLayoutId>>,
     initials: Vec<Option<TextLayoutId>>,
@@ -44,10 +45,11 @@ pub struct SwitcherView {
 }
 
 impl SwitcherView {
-    fn new(items: Vec<SwitcherItem>, selected: usize) -> Self {
+    fn new(items: Vec<SwitcherItem>, columns: usize, selected: usize) -> Self {
         let n = items.len();
         Self {
             items,
+            columns,
             selected,
             titles: vec![None; n],
             initials: vec![None; n],
@@ -76,12 +78,24 @@ impl SwitcherView {
         changed
     }
 
-    fn size(n: usize) -> noa_gpui_scene::Size {
-        let n = n as f32;
-        noa_gpui_scene::Size::new(
-            2.0 * PAD + n * TILE + (n - 1.0).max(0.0) * GAP,
-            2.0 * PAD + TILE_H,
-        )
+    fn size(n: usize, columns: usize) -> noa_gpui_scene::Size {
+        let across = |tiles: usize, tile: f32| {
+            2.0 * PAD + tiles as f32 * tile + tiles.saturating_sub(1) as f32 * GAP
+        };
+        noa_gpui_scene::Size::new(across(columns, TILE), across(n.div_ceil(columns), TILE_H))
+    }
+
+    fn columns_in(desktop: Rect, n: usize) -> usize {
+        let fitting = (desktop.width - 2.0 * PAD + GAP) / (TILE + GAP);
+        (fitting as usize).clamp(1, n.max(1))
+    }
+
+    fn placement(n: usize, desktop: Rect) -> Placement {
+        let size = Self::size(n, Self::columns_in(desktop, n));
+        Placement::At(Point::new(
+            desktop.x + (desktop.width - size.width) / 2.0,
+            desktop.y + (desktop.height - size.height) / 2.0,
+        ))
     }
 
     /// The layout of the title under tile `i`, once painted.
@@ -91,7 +105,13 @@ impl SwitcherView {
     }
 
     fn tile(&self, i: usize) -> Rect {
-        Rect::new(PAD + i as f32 * (TILE + GAP), PAD, TILE, TILE_H)
+        let (column, row) = (i % self.columns, i / self.columns);
+        Rect::new(
+            PAD + column as f32 * (TILE + GAP),
+            PAD + row as f32 * (TILE_H + GAP),
+            TILE,
+            TILE_H,
+        )
     }
 
     fn tile_at(&self, p: Point) -> Option<usize> {
@@ -111,7 +131,7 @@ fn shaped(
 
 impl Widget for SwitcherView {
     fn style(&self) -> Style {
-        let size = Self::size(self.items.len());
+        let size = Self::size(self.items.len(), self.columns);
         Style {
             size: LayoutSize {
                 width: length(size.width),
@@ -249,6 +269,7 @@ pub enum SwitchStep {
 #[derive(Debug, Default)]
 pub struct Switcher {
     open: Option<(WidgetId, Option<Hold>)>,
+    fitted: Rect,
 }
 
 impl Switcher {
@@ -296,17 +317,31 @@ impl Switcher {
         let n = items.len();
         let selected = if backwards { n - 1 } else { 1.min(n - 1) };
         let desktop = tree.window_rect(manager.desktop()).unwrap_or_default();
-        let size = SwitcherView::size(n);
-        let at = Point::new(
-            desktop.x + (desktop.width - size.width) / 2.0,
-            desktop.y + (desktop.height - size.height) / 2.0,
-        );
         let view = tree.open_overlay(
-            SwitcherView::new(items, selected),
-            Placement::At(at),
+            SwitcherView::new(items, SwitcherView::columns_in(desktop, n), selected),
+            SwitcherView::placement(n, desktop),
             OverlayOptions::POPOVER,
         );
+        self.fitted = desktop;
         self.open = Some((view, Hold::of(modifiers)));
+        true
+    }
+
+    /// Returns whether the switcher moved.
+    pub fn fit(&mut self, tree: &mut UiTree, desktop: Rect) -> bool {
+        let Some((view, _)) = self.open else {
+            return false;
+        };
+        if std::mem::replace(&mut self.fitted, desktop) == desktop {
+            return false;
+        }
+        let n = tree.get::<SwitcherView>(view).map_or(0, |v| v.items.len());
+        tree.update::<SwitcherView, _>(view, |v, cx| {
+            v.columns = SwitcherView::columns_in(desktop, n);
+            cx.request_layout();
+            cx.request_paint();
+        });
+        tree.set_overlay_placement(view, SwitcherView::placement(n, desktop));
         true
     }
 

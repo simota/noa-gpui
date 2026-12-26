@@ -3082,7 +3082,8 @@ impl Screen for MiniOs {
             self.tree.prepare(viewport, text);
         }
         let desktop = self.desktop_rect();
-        if self.notifications.fit(&mut self.tree, desktop) {
+        let panel_moved = self.notifications.fit(&mut self.tree, desktop);
+        if self.switcher.fit(&mut self.tree, desktop) || panel_moved {
             self.tree.prepare(viewport, text);
         }
         if self.place_toasts() {
@@ -5958,5 +5959,50 @@ mod tests {
         assert!(!os.switcher.is_open(), "over the notification panel");
         assert!(os.notifications.is_open());
         assert_eq!(os.manager.active(), notes);
+    }
+
+    #[test]
+    fn the_switcher_shows_every_window_whole_on_a_phone_and_after_a_resize() {
+        let phone = Size::new(320.0, 640.0);
+        let (mut os, mut text) = setup_at(LAPTOP);
+        for app in ["Calculator", "Settings", "Notes"] {
+            os.launch(app);
+        }
+        os.prepare(LAPTOP, &mut text);
+        let tab = Event::KeyDown {
+            key: Key::Tab,
+            modifiers: ALT,
+        };
+        os.dispatch(tab, &mut text);
+        for viewport in [LAPTOP, phone, LAPTOP] {
+            os.prepare(viewport, &mut text);
+            let desktop = os.desktop_rect();
+            let view = os.switcher.view().unwrap();
+            let shown = os.tree.window_rect(view).unwrap();
+            assert!(
+                shown.x >= desktop.x && shown.right() <= desktop.right(),
+                "{shown:?} at {viewport:?}"
+            );
+            assert!(
+                shown.y >= desktop.y && shown.bottom() <= desktop.bottom(),
+                "{shown:?} at {viewport:?}"
+            );
+        }
+        os.prepare(phone, &mut text);
+        let view = os.switcher.view().unwrap();
+        let shown = os.tree.window_rect(view).unwrap();
+        let items = os.tree.get::<SwitcherView>(view).unwrap().items();
+        let (last, last_window) = (items.len() - 1, items.last().unwrap().window);
+        assert_eq!(last, 4);
+        let pos = Point::new(shown.x + 60.0, shown.bottom() - 60.0);
+        let button = PointerButton::Primary;
+        os.dispatch(Event::PointerMove { pos }, &mut text);
+        assert_eq!(
+            os.tree.get::<SwitcherView>(view).unwrap().selected(),
+            last,
+            "the first tile of the third row"
+        );
+        os.dispatch(Event::PointerDown { pos, button }, &mut text);
+        assert_eq!(os.manager.active(), Some(last_window));
     }
 }
