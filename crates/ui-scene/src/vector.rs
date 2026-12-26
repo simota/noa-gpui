@@ -837,9 +837,7 @@ mod svg {
                 rest = after.find("-->").map_or("", |end| &after[end + 3..]);
                 continue;
             }
-            let close = rest
-                .find('>')
-                .ok_or_else(|| IconError("unclosed tag".into()))?;
+            let close = tag_end(rest).ok_or_else(|| IconError("unclosed tag".into()))?;
             let tag = &rest[..close];
             rest = &rest[close + 1..];
             if tag.starts_with('?') || tag.starts_with('!') {
@@ -1048,6 +1046,20 @@ mod svg {
             _ => return None,
         };
         Some(Color::hex(rgb))
+    }
+
+    /// Where the `>` that ends the tag is: one inside a quoted attribute value does not.
+    fn tag_end(tag: &str) -> Option<usize> {
+        let mut quote = None;
+        tag.char_indices().find_map(|(i, c)| {
+            match (quote, c) {
+                (None, '>') => return Some(i),
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), c) if c == open => quote = None,
+                _ => {}
+            }
+            None
+        })
     }
 
     fn split_tag(tag: &str) -> (&str, Vec<(&str, &str)>) {
@@ -1379,5 +1391,14 @@ mod layer_tests {
         let svg =
             r#"<svg viewBox="0 0 4 4"><path fill="none" style="fill:red" d="M0 0h4v4H0z"/></svg>"#;
         assert_eq!(VectorIcon::from_svg(svg).unwrap().layers().len(), 1);
+    }
+
+    #[test]
+    fn a_bracket_inside_an_attribute_does_not_end_the_tag() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4" aria-label="a > b"><g id='x">y'><path id="c>d" d="M0 0h4v4H0z"/></g></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
     }
 }
