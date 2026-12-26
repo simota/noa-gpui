@@ -10,7 +10,7 @@ use noa_gpui_core::widgets::{
     RowActivated, RowSelectionChanged, ScrollView, SearchField, SegmentMode, SegmentedControl,
     SelectionChanged, SelectionMode, Separator, SvgIcon, TABLE_HEADER, TABLE_ROW, TableColumn,
     TableView, TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE,
-    WINDOW_TITLE_BAR, WindowEvent, WindowManager, WindowPlacement, menu_item,
+    WINDOW_TITLE_BAR, WindowEvent, WindowGesture, WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
@@ -552,6 +552,7 @@ pub struct MiniOs {
     chrome: Option<Chrome>,
     /// The viewport the windows were last fitted to.
     fitted: Option<Size>,
+    zoomed_before_the_screen_changed: Vec<WidgetId>,
     /// Windows opened before the first layout, with their initial frames so the first
     /// `prepare` can place them for the real desktop size unless `--view-state` moved them.
     pending_placement: Vec<(WidgetId, Rect)>,
@@ -1320,6 +1321,7 @@ impl MiniOs {
             switcher: Switcher::default(),
             chrome: None,
             fitted: None,
+            zoomed_before_the_screen_changed: Vec::new(),
             pending_placement: Vec::new(),
         };
         os.launch("Finder");
@@ -2112,6 +2114,7 @@ impl MiniOs {
             "Zoom" => {
                 if let Some(window) = active {
                     self.manager.zoom(&mut self.tree, window);
+                    self.fit_a_window_back_from_zoom(window);
                 }
             }
             "Close" => {
@@ -2868,27 +2871,54 @@ impl MiniOs {
     /// Fits the windows inside the desktop after the screen changed size, so none is
     /// out of reach. Returns whether one moved.
     fn fit_windows(&mut self) -> bool {
-        let desktop = self.desktop_rect();
-        if desktop.width <= 0.0 {
+        if self.desktop_rect().width <= 0.0 {
             return false;
         }
-        let area = Size::new(desktop.width, desktop.height - DESKTOP_DOCK);
+        self.zoomed_before_the_screen_changed.clear();
         let mut moved = false;
         for window in self.manager.windows() {
-            let Some(WindowPlacement::Frame(frame)) =
-                self.tree.get::<InnerWindow>(window).map(|w| w.placement())
-            else {
-                continue;
-            };
-            let fitted = fit(frame, area);
-            if fitted != frame {
-                moved = true;
-                self.tree.update::<InnerWindow, _>(window, |w, cx| {
-                    w.set_placement(cx, WindowPlacement::Frame(fitted));
-                });
+            if self.has_a_frame(window) {
+                moved |= self.fit_window(window);
+            } else {
+                self.zoomed_before_the_screen_changed.push(window);
             }
         }
         moved
+    }
+
+    fn has_a_frame(&self, window: WidgetId) -> bool {
+        let window = self.tree.get::<InnerWindow>(window);
+        window.is_some_and(|w| matches!(w.placement(), WindowPlacement::Frame(_)))
+    }
+
+    fn fit_window(&mut self, window: WidgetId) -> bool {
+        let Some(WindowPlacement::Frame(frame)) =
+            self.tree.get::<InnerWindow>(window).map(|w| w.placement())
+        else {
+            return false;
+        };
+        let desktop = self.desktop_rect();
+        let fitted = fit(
+            frame,
+            Size::new(desktop.width, desktop.height - DESKTOP_DOCK),
+        );
+        if fitted == frame {
+            return false;
+        }
+        self.tree.update::<InnerWindow, _>(window, |w, cx| {
+            w.set_placement(cx, WindowPlacement::Frame(fitted));
+        });
+        true
+    }
+
+    fn fit_a_window_back_from_zoom(&mut self, window: WidgetId) {
+        let zoomed = &mut self.zoomed_before_the_screen_changed;
+        if let Some(index) = zoomed.iter().position(|&w| w == window)
+            && self.has_a_frame(window)
+        {
+            self.zoomed_before_the_screen_changed.swap_remove(index);
+            self.fit_window(window);
+        }
     }
 }
 
@@ -2974,6 +3004,10 @@ impl Screen for MiniOs {
             if let WindowEvent::Closed(window) = event {
                 self.closed(window);
             }
+            return;
+        }
+        if message.downcast_ref() == Some(&WindowGesture::Zoom) {
+            self.fit_a_window_back_from_zoom(source);
             return;
         }
         if source == self.menu_bar
@@ -6004,5 +6038,34 @@ mod tests {
         );
         os.dispatch(Event::PointerDown { pos, button }, &mut text);
         assert_eq!(os.manager.active(), Some(last_window));
+    }
+
+    #[test]
+    fn a_window_zoomed_before_the_screen_shrank_comes_back_within_reach() {
+        let phone = Size::new(390.0, 844.0);
+        for from_the_menu in [true, false] {
+            let (mut os, mut text) = setup_at(LAPTOP);
+            let window = os.manager.active().unwrap();
+            os.manager.zoom(&mut os.tree, window);
+            os.prepare(LAPTOP, &mut text);
+            os.prepare(phone, &mut text);
+            if from_the_menu {
+                os.menu_chosen(2, 1, &mut text);
+            } else {
+                let title_bar = os.tree.window_rect(window).unwrap();
+                let pos = Point::new(title_bar.x + 200.0, title_bar.y + 10.0);
+                let button = PointerButton::Primary;
+                for _ in 0..2 {
+                    os.dispatch(Event::PointerDown { pos, button }, &mut text);
+                    os.dispatch(Event::PointerUp { pos, button }, &mut text);
+                }
+            }
+            os.prepare(phone, &mut text);
+            let placement = os.tree.get::<InnerWindow>(window).unwrap().placement();
+            assert!(matches!(placement, WindowPlacement::Frame(_)));
+            let frame = frame_on_desktop(&os, window);
+            let case = format!("from the menu: {from_the_menu}");
+            assert_whole_on_the_desktop(&os, frame, &case);
+        }
     }
 }
