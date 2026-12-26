@@ -1,4 +1,6 @@
-use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
+use noa_gpui_core::style::{
+    FlexDirection, Rect as LayoutRect, Size as LayoutSize, length, percent,
+};
 use noa_gpui_core::widgets::{
     Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, ScrollView, Sheet,
     TextArea, TextChanged, TextField, Toast,
@@ -855,6 +857,31 @@ fn content_growing_out_of_a_fixed_row_makes_the_view_around_it_scroll_further() 
     let grown = all_layouts(&tree);
     assert!(tree.layout(scroll).unwrap().content_size.height > before);
     assert_eq!(grown, full_layout(&mut tree, &mut text));
+}
+
+#[test]
+fn padding_that_is_a_share_of_the_parent_follows_a_parent_resized_in_the_window() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let parent = tree.insert(Some(root), Container::new(fixed(200.0, 100.0)));
+    let padded = tree.insert(
+        Some(parent),
+        Container::new(Style {
+            padding: LayoutRect {
+                left: percent(0.1),
+                ..LayoutRect::zero()
+            },
+            ..fixed(100.0, 50.0)
+        }),
+    );
+    let inside = tree.insert(Some(padded), Container::new(fixed(10.0, 10.0)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    assert_eq!(tree.layout(inside).unwrap().rect.x, 20.0);
+
+    tree.update::<Container, _>(parent, |c, cx| c.set_style(cx, fixed(300.0, 100.0)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    assert_eq!(tree.layout(inside).unwrap().rect.x, 30.0);
 }
 
 #[test]

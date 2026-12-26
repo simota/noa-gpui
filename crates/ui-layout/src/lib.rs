@@ -263,6 +263,12 @@ impl<K> LayoutTree<K> {
             && self.fixed(node, Axis::Y, 0)
     }
 
+    /// Whether `node`'s contents can move while its own size stays the same: its padding,
+    /// border or size limits are a share of its parent's size.
+    pub fn depends_on_parent(&self, node: LayoutId) -> bool {
+        depends_on_parent(self.style(node))
+    }
+
     /// Whether content reaching out of `node` widens its ancestors' content (see
     /// [`NodeLayout::content_size`]): it does unless the node clips or scrolls it.
     pub fn spills_overflow(&self, node: LayoutId) -> bool {

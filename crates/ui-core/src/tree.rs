@@ -3651,8 +3651,10 @@ fn read_back(
     }
     node.layout = new;
     // Taffy only re-lays out a clean subtree when its available space changes, which
-    // shows up as a size change here. Otherwise the subtree's relative layout is intact.
-    let descend = force || node.layout_touched || size_changed;
+    // shows up as a size change here, or when its padding is a share of its parent's
+    // size. Otherwise the subtree's relative layout is intact.
+    let descend =
+        force || node.layout_touched || size_changed || layout.depends_on_parent(node.layout_id);
     node.layout_touched = false;
     if !descend {
         return;
