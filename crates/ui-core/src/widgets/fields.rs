@@ -468,6 +468,13 @@ impl ComboBox {
         self.completer.update(cx, &query, &exclude, anchor);
     }
 
+    /// The list stays closed until the text changes: a key that leaves it as it is
+    /// (Return to submit, an arrow) must not match a text that was not typed.
+    fn settle_completions(&mut self) {
+        let query = self.completion_query();
+        self.completer.settle(&query);
+    }
+
     fn accept(&mut self, cx: &mut EventCx, items: Vec<String>) {
         self.completer.reset(cx);
         let Some(first) = items.first().cloned() else {
@@ -487,10 +494,7 @@ impl ComboBox {
         };
         self.line.edit.editor.select_all();
         self.line.edit.editor.replace_selection(&text);
-        // The list stays closed until the text changes: a key that leaves it as it is
-        // (Return to submit, an arrow) must not match the accepted text again.
-        let query = self.completion_query();
-        self.completer.settle(&query);
+        self.settle_completions();
         cx.emit(TextChanged(text));
         if !self.multiple
             && let Some(index) = self.items.iter().position(|i| *i == first)
@@ -525,6 +529,7 @@ impl ComboBox {
 
     pub fn set_text(&mut self, cx: &mut UpdateCx, text: impl Into<String>) {
         self.line.edit.editor.set_text(&text.into());
+        self.settle_completions();
         cx.request_layout();
     }
 
@@ -680,6 +685,7 @@ impl Widget for ComboBox {
                 if let Some(item) = chosen.and_then(|i| self.items.get(i)) {
                     let item = item.clone();
                     self.line.edit.editor.set_text(&item);
+                    self.settle_completions();
                     cx.emit(TextChanged(item));
                     cx.emit(SelectionChanged(chosen.unwrap_or_default()));
                 }

@@ -1764,3 +1764,39 @@ fn a_query_set_while_the_bar_is_open_is_searched_when_it_gets_the_focus() {
     );
     assert_eq!(h.get::<FindBar>(bar).status().total, 1);
 }
+
+#[test]
+fn completions_open_for_the_text_accepted_before_the_field_was_emptied() {
+    let mut h = Harness::new();
+    let combo = h.add(ComboBox::new(["猫", "犬"], 220.0).completion_list(true));
+    h.focus(Some(combo));
+    for _ in 0..2 {
+        h.type_text("猫");
+        assert!(h.get::<ComboBox>(combo).completions_open());
+        h.key(Key::Enter);
+        assert_eq!(h.get::<ComboBox>(combo).text(), "猫");
+        h.tree
+            .update::<ComboBox, _>(combo, |c, cx| c.set_text(cx, ""));
+        h.prepare();
+    }
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+}
+
+#[test]
+fn keys_leave_the_list_closed_after_a_combo_boxs_text_was_set_or_chosen() {
+    let mut h = Harness::new();
+    let combo = h.add(ComboBox::new(["Apple", "Banana"], 220.0).completion_list(true));
+    h.focus(Some(combo));
+    h.tree
+        .update::<ComboBox, _>(combo, |c, cx| c.set_text(cx, "Apple"));
+    h.prepare();
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+    h.click(h.at(combo, 205.0, 14.0));
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Banana");
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+}
