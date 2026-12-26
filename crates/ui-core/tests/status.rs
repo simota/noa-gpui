@@ -379,6 +379,27 @@ fn images_fit_fill_or_keep_their_size() {
 }
 
 #[test]
+fn a_picture_fills_the_box_a_style_gives_it() {
+    let mut h = Harness::new();
+    let image = h.add(
+        Image::new(ImageId(0), Size::new(100.0, 100.0))
+            .natural_size(Size::new(50.0, 25.0))
+            .scaling(ImageScaling::Fit)
+            .frame(ImageFrame::Bezel),
+    );
+    let style = noa_gpui_core::styling::StylePatch::parse("width: 208px; height: 208px;").unwrap();
+    h.tree.set_inline_style(image, style);
+    h.prepare();
+    let wanted = Rect::new(4.0, 54.0, 200.0, 100.0);
+    assert_eq!(h.tree.get::<Image>(image).unwrap().picture_rect(), wanted);
+    let drawn = (h.tree.display_list().commands().iter()).find_map(|command| match command {
+        noa_gpui_scene::DrawCommand::Image { rect, .. } => Some(*rect),
+        _ => None,
+    });
+    assert_eq!(drawn, Some(wanted));
+}
+
+#[test]
 fn a_rating_disabled_mid_drag_does_not_follow_a_later_hover() {
     let mut h = Harness::new();
     let rating = h.add(LevelIndicator::new(LevelStyle::Rating, 0.0, 5.0, 2.0).editable(true));
