@@ -107,3 +107,19 @@ fn boxes_stretched_in_a_floating_box_depend_on_their_contents() {
     assert_ne!(before, after, "the floating box is as tall as its content");
     assert!(!tree.is_boundary(node));
 }
+
+#[test]
+fn a_flex_basis_is_raised_by_the_contents_of_an_item_that_does_not_flex() {
+    let item = Style {
+        flex_basis: length(20.0),
+        flex_shrink: 0.0,
+        ..window()
+    };
+    let (tree, node, [before, after]) = grow_leaf(
+        &[window(), item],
+        Viewport::new(10.0, 10.0),
+        Viewport::new(50.0, 10.0),
+    );
+    assert_ne!(before, after);
+    assert!(!tree.is_boundary(node));
+}

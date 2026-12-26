@@ -292,7 +292,7 @@ impl<K> LayoutTree<K> {
             let container = self.style(parent);
             if container.display == taffy::Display::Flex
                 && axis.is_main_of(container)
-                && (style.flex_grow != 0.0 || style.flex_shrink != 0.0)
+                && sized_by_flex(style)
             {
                 return self.flex_main_fixed(node, parent, axis, depth);
             }
@@ -340,7 +340,7 @@ impl<K> LayoutTree<K> {
                 let s = self.style(sibling);
                 if s.position == taffy::Position::Absolute || s.display == taffy::Display::None {
                     true
-                } else if s.flex_grow != 0.0 || s.flex_shrink != 0.0 || sibling == node {
+                } else if sized_by_flex(s) || sibling == node {
                     flex_inputs_fixed(sibling)
                 } else {
                     self.fixed(sibling, axis, depth + 1)
@@ -395,6 +395,12 @@ impl<K> LayoutTree<K> {
             ),
         }
     }
+}
+
+/// Whether an item's main size may be other than its `size`: it flexes, or a basis
+/// replaces the size (which its content's minimum then still raises).
+fn sized_by_flex(style: &Style) -> bool {
+    style.flex_grow != 0.0 || style.flex_shrink != 0.0 || !style.flex_basis.is_auto()
 }
 
 /// Whether `style` gives the node's padding, border or size limits as a part of its
