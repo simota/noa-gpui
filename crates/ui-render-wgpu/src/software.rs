@@ -78,11 +78,13 @@ impl SoftwareRenderer {
         background: Color,
     ) -> RgbaImage {
         let (width, height) = (viewport.width.max(1), viewport.height.max(1));
+        let [r, g, b, a] = linear(background);
+        let a = a.clamp(0.0, 1.0);
         let mut canvas = Canvas {
             width,
             height,
             scale: viewport.scale_factor,
-            pixels: vec![linear(background); (width * height) as usize],
+            pixels: vec![[r * a, g * a, b * a, a]; (width * height) as usize],
             clip: vec![PixelRect {
                 x0: 0,
                 y0: 0,
@@ -1194,5 +1196,28 @@ mod tests {
             let shown = drawn(&list, &mut text);
             assert!(shown.iter().all(|&p| p == [0, 0, 0, 255]), "{clips:?}");
         }
+    }
+
+    #[test]
+    fn a_translucent_background_is_premultiplied() {
+        let mut text = TextStore::new(FontOptions::default());
+        let mut render = |list: &DisplayList, background| {
+            let image =
+                SoftwareRenderer::new().render(list, &mut text, viewport(8, 8, 1.0), background);
+            image.pixel(4, 4)
+        };
+        let mut list = DisplayList::new();
+        // Half of white in linear light is 188.
+        assert_eq!(
+            render(&list, Color::WHITE.with_alpha(0.5)),
+            [188, 188, 188, 128]
+        );
+        assert_eq!(render(&list, Color::WHITE.with_alpha(0.0)), [0; 4]);
+        list.fill_rect(Rect::new(0.0, 0.0, 8.0, 8.0), Color::BLACK.with_alpha(0.5));
+        assert_eq!(
+            render(&list, Color::WHITE.with_alpha(0.0)),
+            [0, 0, 0, 128],
+            "nothing of the background's color shows"
+        );
     }
 }
