@@ -550,7 +550,10 @@ impl Widget for AnchorNav {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let Some(pressed) = self.pressed.take() else {
                     return;
                 };

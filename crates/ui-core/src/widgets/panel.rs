@@ -246,7 +246,7 @@ impl Widget for Panel {
                     }
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp { pos, button } => {
                 if self.dragging.take().is_some() {
                     cx.release_pointer();
                     cx.set_handled();
@@ -255,7 +255,9 @@ impl Widget for Panel {
                     cx.release_pointer();
                     cx.set_handled();
                     cx.request_paint();
-                    if Self::close_rect().contains(cx.local(*pos)) {
+                    if *button == PointerButton::Primary
+                        && Self::close_rect().contains(cx.local(*pos))
+                    {
                         self.close(cx);
                     }
                 }

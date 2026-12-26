@@ -330,7 +330,10 @@ impl Widget for Toast {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let Some(part) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();

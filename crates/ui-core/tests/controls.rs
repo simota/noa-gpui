@@ -1,9 +1,10 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
-    Container, Disclosure, Menu, MenuChosen, MenuItem, PopUpButton, PullDownButton, RadioGroup,
-    SegmentClicked, SegmentMode, SegmentedControl, SegmentsChanged, SelectionChanged, Switch,
-    TextField, Toggled,
+    Alert, Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
+    Container, Disclosure, Menu, MenuChosen, MenuItem, NotificationBanner, PathControl,
+    PopUpButton, PullDownButton, RadioGroup, SegmentClicked, SegmentMode, SegmentedControl,
+    SegmentsChanged, SelectionChanged, Switch, Tag, TextField, Toast, Toggled, Toolbar,
+    ToolbarItem,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, OverlayOptions, Placement, PointerButton, Shortcut, Style,
@@ -965,4 +966,50 @@ fn the_release_of_a_press_interrupted_by_disabling_or_hiding_is_no_click() {
             assert_eq!(h.messages().len(), 0, "{name}, hide: {hide}");
         }
     }
+}
+
+#[test]
+fn releasing_another_button_during_a_press_is_no_click() {
+    fn emitted(widget: impl noa_gpui_core::Widget, x: f32) -> usize {
+        emitted_at(widget, x, 0.5)
+    }
+    fn emitted_at(widget: impl noa_gpui_core::Widget, x: f32, down: f32) -> usize {
+        let mut h = Harness::new();
+        let id = h.add(widget);
+        h.prepare();
+        let r = h.tree.window_rect(id).unwrap();
+        let x = if x < 0.0 { r.right() + x } else { r.x + x };
+        let pos = Point::new(x, r.y + r.height * down);
+        let (primary, other) = (PointerButton::Primary, PointerButton::Secondary);
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: primary,
+            },
+            Event::PointerDown { pos, button: other },
+            Event::PointerUp { pos, button: other },
+            Event::PointerUp {
+                pos,
+                button: primary,
+            },
+        ] {
+            h.tree.dispatch(event, &mut h.text);
+            h.prepare();
+        }
+        h.messages().len()
+    }
+    assert_eq!(emitted(Button::new("Save"), 5.0), 0);
+    assert_eq!(emitted(ComboButton::new("Save", Vec::new()), 5.0), 0);
+    assert_eq!(emitted(Checkbox::new("Wrap"), 5.0), 0);
+    assert_eq!(emitted(Switch::new(false), 5.0), 0);
+    assert_eq!(emitted(Disclosure::triangle("More"), 5.0), 0);
+    let segments = SegmentedControl::new(["One", "Two"], SegmentMode::Momentary);
+    assert_eq!(emitted(segments, 5.0), 0);
+    assert_eq!(emitted(PathControl::new(["Home", "Documents"]), 5.0), 0);
+    let toolbar = Toolbar::new(vec![ToolbarItem::button("Add")]);
+    assert_eq!(emitted(toolbar, 15.0), 0);
+    assert_eq!(emitted(Tag::new("draft").removable(true), -8.0), 0);
+    assert_eq!(emitted(NotificationBanner::new("Saved"), -20.0), 0);
+    assert_eq!(emitted(Toast::new("Saved"), -20.0), 0);
+    assert_eq!(emitted_at(Alert::new("Sure?").button("OK"), 130.0, 0.8), 0);
 }

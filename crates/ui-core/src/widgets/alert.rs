@@ -569,7 +569,10 @@ impl Widget for Alert {
                     }
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 cx.set_handled();
                 if let Some(pressed) = self.pressed.take() {
                     cx.release_pointer();

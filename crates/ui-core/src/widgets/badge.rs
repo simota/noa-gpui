@@ -437,7 +437,10 @@ impl Widget for Tag {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressing => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressing => {
                 self.pressing = false;
                 cx.release_pointer();
                 cx.request_paint();

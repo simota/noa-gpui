@@ -632,12 +632,17 @@ impl Widget for InnerWindow {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: released,
+            } => {
                 if let Some(button) = self.pressed_button.take() {
                     cx.release_pointer();
                     cx.request_paint();
                     cx.set_handled();
-                    if self.button_at(cx.local(*pos)) == Some(button) {
+                    if *released == PointerButton::Primary
+                        && self.button_at(cx.local(*pos)) == Some(button)
+                    {
                         self.press_button(cx, button);
                     }
                     return;
@@ -925,7 +930,10 @@ impl Widget for Desktop {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let Some(pressed) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();

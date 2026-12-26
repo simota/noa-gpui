@@ -488,7 +488,10 @@ impl Widget for ComboButton {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } if self.pressed.is_some() => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed.is_some() => {
                 self.pressed = None;
                 cx.release_pointer();
                 cx.request_paint();

@@ -530,7 +530,10 @@ impl Widget for PathControl {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let released = self.part_at(cx.local(*pos).x);
                 let pressed = self.pressed.take();
                 cx.release_pointer();

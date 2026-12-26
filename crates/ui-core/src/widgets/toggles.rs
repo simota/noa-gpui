@@ -201,7 +201,10 @@ impl Widget for Checkbox {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressed => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed => {
                 self.pressed = false;
                 cx.release_pointer();
                 cx.request_paint();
@@ -594,7 +597,10 @@ impl Widget for Switch {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressed => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed => {
                 self.pressed = false;
                 cx.release_pointer();
                 cx.request_paint();
@@ -801,7 +807,10 @@ impl Widget for Disclosure {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressed => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed => {
                 self.pressed = false;
                 cx.release_pointer();
                 cx.request_paint();

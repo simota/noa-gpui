@@ -790,7 +790,10 @@ impl Widget for Toolbar {
                     cx.request_paint();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let Some(i) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
