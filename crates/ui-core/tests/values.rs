@@ -1074,3 +1074,21 @@ fn a_digit_typed_after_leaving_a_date_field_starts_a_new_number() {
         date(2026, 2, 12)
     );
 }
+
+#[test]
+fn a_first_digit_below_the_range_does_not_change_the_other_fields() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(DateTime::new(2026, 3, 15, 14, 45).unwrap())
+            .elements(DateElements::Time)
+            .range(DateTime::new(2026, 3, 15, 9, 30), None),
+    );
+    h.tree.set_focus(Some(picker));
+    // "1" alone would be 01:45, before the range.
+    h.type_text("1");
+    h.type_text("2");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        DateTime::new(2026, 3, 15, 12, 45).unwrap()
+    );
+}

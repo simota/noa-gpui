@@ -232,6 +232,10 @@ pub struct DatePicker {
     /// Index into `pieces` of the selected field.
     selected: usize,
     typed: String,
+    /// The value before the first digit of `typed` and the one after its last. Each
+    /// digit is applied to the former: the range may have moved the latter, for a number
+    /// not typed to its end, in fields nobody typed in.
+    typed_over: Option<(DateTime, DateTime)>,
     /// The day last typed and the value it went into: a day the month did not have
     /// then (February 29 typed before the year 2024) comes back when the month or year
     /// typed next allows it. Ignored once the value changes in another way.
@@ -269,6 +273,7 @@ impl DatePicker {
             edges: Vec::new(),
             selected: 0,
             typed: String::new(),
+            typed_over: None,
             typed_day: None,
             stepper_pressed: None,
             popover_open: false,
@@ -614,6 +619,13 @@ impl DatePicker {
             return;
         };
         let twelve = self.format.twelve_hour;
+        let before = match self.typed_over {
+            Some((before, after)) if !self.typed.is_empty() && after == self.value => before,
+            _ => match self.typed_day {
+                Some((day, after)) if after == self.value => DateTime { day, ..after },
+                _ => self.value,
+            },
+        };
         self.typed.push(digit);
         let max = match segment {
             Segment::Month => 12,
@@ -640,12 +652,7 @@ impl DatePicker {
             Segment::Hour | Segment::Minute | Segment::Period => true,
         };
         if valid {
-            let mut v = self.value;
-            if let Some((day, after)) = self.typed_day
-                && after == self.value
-            {
-                v.day = day;
-            }
+            let mut v = before;
             match segment {
                 Segment::Month => v.month = n,
                 Segment::Day => v.day = n,
@@ -661,6 +668,7 @@ impl DatePicker {
             self.apply(cx, v);
             self.typed_day = (day != self.value.day).then_some((day, self.value));
         }
+        self.typed_over = Some((before, self.value));
         if complete {
             let last = self.selected;
             self.move_selection(true);
