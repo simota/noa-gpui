@@ -554,6 +554,7 @@ struct Media {
 impl Media {
     fn parse(query: &str) -> Result<Self, StyleError> {
         let mut media = Self::default();
+        let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         for part in query.split(" and ") {
             let feature = part
                 .trim()
@@ -561,10 +562,7 @@ impl Media {
                 .and_then(|part| part.strip_suffix(')'))
                 .and_then(|part| part.split_once(':'));
             let Some((name, value)) = feature else {
-                return Err(StyleError::new(format!(
-                    "unsupported media query: {}",
-                    query.trim()
-                )));
+                return Err(StyleError::new(format!("unsupported media query: {query}")));
             };
             let value = parse_pixels(value.trim())?;
             // A bound given twice keeps the stricter value: all of them must hold.
@@ -2494,5 +2492,17 @@ mod tests {
             sheet.parse_inline("padding: var(--gap);").unwrap().padding,
             [Some(Length::Px(4.0)); 4]
         );
+    }
+
+    #[test]
+    fn a_media_query_may_break_its_line_before_and() {
+        let query = "@media (min-width: 400px)\n\tand\n(max-width: 800px) { .a { width: 1px; } }";
+        let mut sheet = StyleSheet::parse(query).unwrap();
+        let meta = StyleMeta::new().class("a");
+        for (viewport, width) in [(600.0, Some(Length::Px(1.0))), (900.0, None)] {
+            sheet.set_viewport(viewport, 600.0);
+            let resolved = sheet.resolve("Label", &meta, StyleState::default());
+            assert_eq!(resolved.width, width, "{viewport}");
+        }
     }
 }
