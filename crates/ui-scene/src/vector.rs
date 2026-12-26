@@ -775,12 +775,12 @@ mod svg {
             for &(name, value) in presentation.into_iter().chain(styles) {
                 match name {
                     "fill" => {
-                        self.fill = value != "none";
                         self.fill_color = color(value);
+                        self.fill = value != "none" && !is_clear(self.fill_color);
                     }
                     "stroke" => {
-                        self.stroke = value != "none";
                         self.stroke_color = color(value);
+                        self.stroke = value != "none" && !is_clear(self.stroke_color);
                     }
                     "stroke-width" => {
                         if let Ok(width) = Lexer::new(value).number() {
@@ -980,6 +980,10 @@ mod svg {
             view_box,
             layers,
         })))
+    }
+
+    fn is_clear(color: Option<Color>) -> bool {
+        color.is_some_and(|c| c.a <= 0.0)
     }
 
     /// An SVG paint's color, or `None` for `currentColor` and what is not read here
@@ -1414,5 +1418,15 @@ mod layer_tests {
         .unwrap();
         assert_eq!(icon.rasterize(2, 2), [255; 4]);
         assert!(paints(r#"<svg viewBox="0 0 4 4"><line x2="4" y2="4"/></svg>"#).is_empty());
+    }
+
+    #[test]
+    fn transparent_paint_draws_nothing() {
+        let svg = r##"<svg viewBox="0 0 4 4">
+            <rect width="4" height="4" fill="transparent"/>
+            <rect width="4" height="4" fill="#fff0" stroke="rgba(0, 0, 0, 0)"/>
+            <path d="M0 0H4" fill="transparent" stroke="black"/>
+        </svg>"##;
+        assert_eq!(paints(svg), [IconPaint::Stroke(1.0)]);
     }
 }
