@@ -92,7 +92,8 @@ impl IconAtlas {
         icon: &VectorIcon,
         [x, y, width, height]: [f32; 4],
     ) -> Option<([f32; 4], Uv)> {
-        let max = (self.size / 2) as f32;
+        // Four of the largest masks fit the atlas.
+        let max = (self.size / 2 - 2 * PADDING) as f32;
         let vb = icon.view_box();
         let scale = (width / vb.width).min(height / vb.height);
         // An icon larger than `max` is drawn from a smaller mask, scaled up.

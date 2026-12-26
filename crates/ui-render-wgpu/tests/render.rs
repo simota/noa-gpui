@@ -878,3 +878,17 @@ fn an_icon_wider_than_its_largest_mask_keeps_its_proportions() {
         assert!(close(pixel(&data, x, 16), WHITE), "beside it, at {x}");
     }
 }
+
+#[test]
+fn four_of_the_largest_icons_fit_a_frame() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let mut text = text_store();
+    let mut list = DisplayList::new();
+    for i in 0..4 {
+        let x = 16.0 * i as f32;
+        push_square_icon(&mut list, Rect::new(x, 0.0, 600.0, 600.0), Color::BLACK);
+    }
+    render(&gpu, &mut renderer, &list, &mut text);
+    assert_eq!(renderer.stats().icons, 4);
+}
