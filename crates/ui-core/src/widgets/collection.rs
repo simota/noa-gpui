@@ -21,6 +21,8 @@ const DRAG_START: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy)]
 struct ItemDrag {
+    /// The item pressed.
+    item: usize,
     /// Widget coordinates.
     at: Point,
     /// The press kept a selection of several items: if it is released without
@@ -166,6 +168,9 @@ impl CollectionView {
         self.selection.remap(n, &map);
         self.renamer.remap(|i| map.get(i).copied().flatten());
         self.pending_reveal = self.pending_reveal.and_then(|i| map[i]);
+        if let Some(drag) = &mut self.drag {
+            drag.item = order.iter().position(|&i| i == drag.item).expect("moved");
+        }
         true
     }
 
@@ -748,6 +753,7 @@ impl Widget for CollectionView {
                         }
                         if self.reorderable && self.selection.is_selected(i) {
                             self.drag = Some(ItemDrag {
+                                item: i,
                                 at: p,
                                 click: keep,
                                 dragging: false,
@@ -813,9 +819,7 @@ impl Widget for CollectionView {
                     let (to, ..) = self.drop_at(p);
                     self.drop_selected(cx, to);
                     cx.request_paint();
-                } else if drag.click
-                    && let Some(i) = self.item_at(p)
-                    && self.selection.click(&self.order, i, cx.modifiers())
+                } else if drag.click && self.selection.click(&self.order, drag.item, cx.modifiers())
                 {
                     self.changed(cx);
                 }

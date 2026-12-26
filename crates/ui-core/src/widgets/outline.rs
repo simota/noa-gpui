@@ -291,6 +291,8 @@ enum DropAt {
 
 #[derive(Debug, Clone, Copy)]
 struct RowDrag {
+    /// The item pressed.
+    item: usize,
     at: Point,
     /// The press kept a selection of several rows: if it is released without
     /// dragging, it selects only the pressed row.
@@ -2041,6 +2043,7 @@ impl Widget for OutlineView {
                 }
                 if self.reorderable && self.selection.is_selected(id) {
                     self.drag = Some(RowDrag {
+                        item: id,
                         at: p,
                         click: keep,
                         dragging: false,
@@ -2087,7 +2090,7 @@ impl Widget for OutlineView {
                     }
                     cx.request_paint();
                 } else if drag.click
-                    && let Some(pos) = self.position_at(p)
+                    && let Some(pos) = self.visible.iter().position(|&v| v == drag.item)
                     && self.selection.click(&self.visible, pos, cx.modifiers())
                 {
                     self.changed(cx);

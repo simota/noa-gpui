@@ -6693,3 +6693,49 @@ fn updated_data_that_shares_its_rows_with_the_old_shows_the_rows_added() {
     h.prepare();
     assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
 }
+
+#[test]
+fn a_click_released_a_little_off_a_selected_row_selects_the_row_pressed() {
+    let mut h = Harness::new();
+    // The lower edge of row 1 of each: pressed 1 px above it, released 1 px below.
+    let press = |h: &mut Harness, id: WidgetId, edge: f32| {
+        let (from, to) = (h.at(id, 60.0, edge - 1.0), h.at(id, 60.0, edge + 1.0));
+        h.down(from);
+        h.up(to);
+    };
+    let t = h.add(
+        TableView::new(file_columns(), listing())
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.select_rows(cx, [2, 3]));
+    h.prepare();
+    // Row 3 is the last of its group: the heading of the next one is below it.
+    press(&mut h, t, TABLE_HEADER + 4.0 * TABLE_ROW);
+    assert_eq!(get(&h, t).selected_rows(), [3]);
+    h.tree.remove(t, &mut h.text);
+
+    let items = ["a", "b", "c"].map(OutlineItem::new).to_vec();
+    let o = h.add(OutlineView::new(items).reorderable(true).width(300.0));
+    h.click(outline_row(&h, o, 0, 120.0));
+    h.click_with(outline_row(&h, o, 1, 120.0), CMD);
+    press(&mut h, o, 1.0 + 2.0 * 22.0);
+    assert_eq!(outline(&h, o).selected_items(), [1]);
+    h.tree.remove(o, &mut h.text);
+
+    let items = (0..12).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.add(
+        CollectionView::new(items.collect())
+            .reorderable(true)
+            .spacing(0.0)
+            .width(4.0 * 88.0 + 2.0)
+            .height(400.0),
+    );
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [0, 1]));
+    h.prepare();
+    press(&mut h, c, 1.0 + 110.0);
+    assert_eq!(coll(&h, c).selected_items(), [0]);
+}

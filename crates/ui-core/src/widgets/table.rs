@@ -874,6 +874,8 @@ enum Press {
         width: f32,
     },
     Row {
+        /// The data row pressed.
+        row: usize,
         at: Point,
         /// The press kept a multiple selection; without a drag the click applies on
         /// release.
@@ -4200,12 +4202,14 @@ impl TableView {
         }
         match self.press {
             Press::Row {
+                row,
                 at,
                 click,
                 dragging,
                 ..
             } => {
                 self.press = Press::Row {
+                    row,
                     at,
                     click,
                     dragging,
@@ -6128,6 +6132,7 @@ impl Widget for TableView {
                 }
                 if self.reorderable && self.selection.is_selected(id) {
                     self.press = Press::Row {
+                        row: id,
                         at: p,
                         click: keep,
                         dragging: false,
@@ -6181,6 +6186,7 @@ impl Widget for TableView {
                         cx.set_handled();
                     }
                     Press::Row {
+                        row,
                         at,
                         click,
                         dragging,
@@ -6190,6 +6196,7 @@ impl Widget for TableView {
                         let next = self.drop_position(p.y);
                         if (moved || dragging) && (!dragging || next != drop) {
                             self.press = Press::Row {
+                                row,
                                 at,
                                 click,
                                 dragging: true,
@@ -6245,14 +6252,17 @@ impl Widget for TableView {
                         });
                     }
                     Press::Row {
-                        click, dragging, ..
+                        row,
+                        click,
+                        dragging,
+                        ..
                     } => {
                         if dragging {
                             // Where the pointer is now: the rows may have scrolled or
                             // changed since it last moved.
                             self.move_selected(cx, self.drop_position(p.y));
                             cx.request_paint();
-                        } else if click && let Some(pos) = self.position_at(p) {
+                        } else if click && let Some(pos) = self.shown_at(row) {
                             // A plain click on a selected row selects only it.
                             if self.selection.click(&self.order, pos, cx.modifiers()) {
                                 self.changed(cx);
