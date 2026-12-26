@@ -813,3 +813,25 @@ fn a_toolbar_button_pressed_before_the_toolbar_was_hidden_is_not_clicked_by_a_la
     h.release(pos, PointerButton::Primary);
     assert!(values::<ToolbarItemClicked>(&h.messages()).is_empty());
 }
+
+#[test]
+fn a_menu_bar_given_fewer_menus_takes_keys_and_presses_meant_for_the_old_ones() {
+    // While the menu at the end is open: Right goes to a menu there is.
+    let mut h = Harness::new();
+    let b = h.add(MenuBar::new(bar_menus()));
+    let last = bar_menus().len() - 1;
+    h.click(title(&h, b, last));
+    h.tree
+        .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, Vec::new()));
+    h.key(Key::ArrowRight);
+    assert_eq!(h.tree.get::<MenuBar>(b).unwrap().open_menu(), None);
+
+    // A press where a title was drawn before the bar is painted again.
+    let mut h = Harness::new();
+    let b = h.add(MenuBar::new(bar_menus()));
+    let gone = title(&h, b, last);
+    h.tree
+        .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, bar_menus()[..1].to_vec()));
+    h.press(gone, PointerButton::Primary);
+    assert!(h.menus().is_empty());
+}

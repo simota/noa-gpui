@@ -165,10 +165,11 @@ impl MenuBar {
     }
 
     fn open(&mut self, cx: &mut EventCx, index: usize, keyboard: bool) {
-        let Some(rect) = self.rects.get(index).copied() else {
+        let (Some(rect), Some(menu)) = (self.rects.get(index).copied(), self.menus.get(index))
+        else {
             return;
         };
-        let items = self.menus[index].items.clone();
+        let items = menu.items.clone();
         let highlight = keyboard
             .then(|| {
                 items
@@ -198,7 +199,7 @@ impl MenuBar {
     }
 
     fn switch_to(&mut self, cx: &mut EventCx, index: usize) {
-        if self.open == Some(index) {
+        if self.open == Some(index) || index >= self.rects.len() {
             return;
         }
         if self.open.is_some() {
@@ -209,7 +210,9 @@ impl MenuBar {
     }
 
     fn title_at(&self, p: Point) -> Option<usize> {
-        self.rects.iter().position(|r| r.contains(p))
+        (self.rects.iter())
+            .take(self.menus.len())
+            .position(|r| r.contains(p))
     }
 }
 
@@ -316,6 +319,7 @@ impl Widget for MenuBar {
                         self.switching = false;
                         self.open = from;
                     }
+                    (Some(PREVIOUS_MENU | NEXT_MENU), _) if n == 0 => {}
                     (Some(PREVIOUS_MENU), Some(i)) => self.open(cx, (i + n - 1) % n, true),
                     (Some(NEXT_MENU), Some(i)) => self.open(cx, (i + 1) % n, true),
                     (Some(item), Some(menu)) => cx.emit(MenuBarChosen { menu, item }),
