@@ -381,9 +381,15 @@ impl VtScreen {
                 let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
                 let scrollback = std::mem::take(&mut self.scrollback);
                 let dropped_lines = self.dropped_lines;
-                *self = Self::new(cols, rows, max);
-                self.scrollback = scrollback;
-                self.dropped_lines = dropped_lines;
+                let inserted_lines = std::mem::take(&mut self.inserted_lines);
+                let responses = std::mem::take(&mut self.responses);
+                *self = Self {
+                    scrollback,
+                    dropped_lines,
+                    inserted_lines,
+                    responses,
+                    ..Self::new(cols, rows, max)
+                };
             }
             _ => {}
         }

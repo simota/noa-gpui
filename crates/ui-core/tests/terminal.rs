@@ -703,3 +703,10 @@ fn an_empty_last_sgr_parameter_resets_the_style() {
     assert_eq!(h.term().cell(1, 0).style, Default::default());
     assert_eq!(h.term().cell(2, 0).style, Default::default());
 }
+
+#[test]
+fn a_full_reset_keeps_the_replies_the_program_asked_for_before_it() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    assert_eq!(h.feed(b"ab\x1b[6n\x1bc"), b"\x1b[1;3R");
+    assert_eq!(h.line(0), "");
+}
