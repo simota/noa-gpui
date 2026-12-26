@@ -545,6 +545,7 @@ pub struct MiniOs {
     deleted: Option<Deleted>,
     about: Option<WidgetId>,
     notifications: NotificationCenter,
+    test_notifications_sent: u32,
     bell: WidgetId,
     badge: WidgetId,
     unread_shown: usize,
@@ -1315,6 +1316,7 @@ impl MiniOs {
             deleted: None,
             about: None,
             notifications: NotificationCenter::default(),
+            test_notifications_sent: 0,
             bell,
             badge,
             unread_shown: 0,
@@ -2092,7 +2094,8 @@ impl MiniOs {
                 self.notifications.toggle(&mut self.tree, text, desktop);
             }
             "Send Test Notification" => {
-                let n = self.notifications.items().len() + 1;
+                self.test_notifications_sent += 1;
+                let n = self.test_notifications_sent;
                 let body = format!("This is test notification number {n}.");
                 self.notify(text, "Mini OS", "Test Notification", &body);
             }
@@ -6067,5 +6070,19 @@ mod tests {
             let case = format!("from the menu: {from_the_menu}");
             assert_whole_on_the_desktop(&os, frame, &case);
         }
+    }
+
+    #[test]
+    fn test_notifications_are_numbered_by_how_many_were_sent() {
+        let (mut os, mut text) = setup();
+        let send_test = |os: &mut MiniOs, text: &mut TextStore| {
+            os.menu_chosen(0, 5, text);
+            os.notifications.items().last().unwrap().body.clone()
+        };
+        let numbered = |n: u32| format!("This is test notification number {n}.");
+        assert_eq!(send_test(&mut os, &mut text), numbered(1));
+        assert_eq!(send_test(&mut os, &mut text), numbered(2));
+        os.notifications.clear(&mut os.tree, &mut text);
+        assert_eq!(send_test(&mut os, &mut text), numbered(3));
     }
 }

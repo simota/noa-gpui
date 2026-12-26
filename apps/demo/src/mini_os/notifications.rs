@@ -50,6 +50,7 @@ pub struct NotificationCenter {
 }
 
 impl NotificationCenter {
+    #[cfg(test)]
     pub fn items(&self) -> &[Notification] {
         &self.items
     }
