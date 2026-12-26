@@ -181,6 +181,8 @@ struct Calculator {
     entry: String,
     left: Option<f64>,
     op: Option<char>,
+    /// An operator was the last key: another one takes its place.
+    awaits_operand: bool,
     /// The next digit starts a new number (after an operator or `=`).
     fresh: bool,
     /// Shown instead of the number until a digit or C starts again.
@@ -237,6 +239,7 @@ impl Calculator {
             }
             *self = Self::default();
         }
+        let replaces_operator = std::mem::take(&mut self.awaits_operand);
         match key {
             "C" => *self = Self::default(),
             "±" => {
@@ -255,10 +258,13 @@ impl Calculator {
                 self.fresh = true;
             }
             "+" | "−" | "×" | "÷" => {
-                self.apply();
+                if !replaces_operator {
+                    self.apply();
+                }
                 if self.error.is_none() {
                     self.left = Some(self.value());
                     self.op = key.chars().next();
+                    self.awaits_operand = true;
                     self.fresh = true;
                 }
             }
@@ -3516,6 +3522,18 @@ mod tests {
         assert_eq!(run(&["8", "+", "1", "=", "C"]), "0");
         assert_eq!(run(&["2", "+", "2", "=", "5"]), "5");
         assert_eq!(run(&["1", ".", ".", "5"]), "1.5");
+    }
+
+    #[test]
+    fn the_calculator_uses_the_last_operator_pressed() {
+        assert_eq!(run(&["1", "+", "−", "2", "="]), "-1");
+        assert_eq!(run(&["2", "+", "3", "×", "−", "1", "="]), "4");
+        assert_eq!(
+            run(&["5", "×", "±", "+", "1", "="]),
+            "-24",
+            "± is an operand"
+        );
+        assert_eq!(run(&["5", "+", "="]), "10", "= takes the number shown");
     }
 
     /// The window, sidebar, search field and table of the Finder window open at start.
