@@ -338,7 +338,11 @@ impl PdfDocument {
                     })
                     .collect();
                 if outline > 0.0 {
-                    self.stroke_with(out, color, outline, |out| out.polygon(&corners));
+                    out.op(format_args!("q"));
+                    out.polygon(&corners);
+                    out.op(format_args!("W n"));
+                    self.stroke_with(out, color, 2.0 * outline, |out| out.polygon(&corners));
+                    out.op(format_args!("Q"));
                 } else {
                     self.fill_with(out, color, |out| out.polygon(&corners));
                 }
@@ -1256,5 +1260,24 @@ mod tests {
                 .collect();
             assert!(painted.is_empty(), "{rect:?}: {content}");
         }
+    }
+
+    #[test]
+    fn a_star_s_outline_stays_inside_its_edge() {
+        let mut list = DisplayList::new();
+        list.push(DrawCommand::Shape {
+            shape: Shape::Star {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                outline: 1.5,
+            },
+            color: Color::BLACK,
+        });
+        let mut text = TextStore::new(FontOptions::default());
+        let content = content_of(&list, &mut text);
+        // Clipped to the star, the inner half of a line twice as wide is left.
+        let clip = content.find("h\nW n\n").expect("a clip");
+        assert!(content[..clip].contains("10 1 m"), "{content}");
+        assert!(content[clip..].contains("0 0 0 RG 3 w"), "{content}");
+        assert!(content[clip..].contains("10 1 m"), "{content}");
     }
 }
