@@ -6665,3 +6665,31 @@ fn the_tint_of_a_cell_button_follows_the_pointer_to_the_same_button_of_another_r
     h.move_to(second);
     assert!(!tinted(&h, first) && tinted(&h, second));
 }
+
+type SharedRows = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// Rows the app keeps and changes itself.
+struct Shared(SharedRows);
+
+impl TableData for Shared {
+    fn row_count(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Owned(self.0.borrow()[row].clone())
+    }
+}
+
+#[test]
+fn updated_data_that_shares_its_rows_with_the_old_shows_the_rows_added() {
+    let mut h = Harness::new();
+    let rows = SharedRows::default();
+    rows.borrow_mut().extend(["a".to_owned(), "b".to_owned()]);
+    let t = h.add(TableView::new(columns(), Shared(rows.clone())).height(TEN_ROWS));
+    rows.borrow_mut().push("c".to_owned());
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.update_data(cx, Shared(rows.clone())));
+    h.prepare();
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+}

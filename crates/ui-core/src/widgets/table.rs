@@ -2424,8 +2424,8 @@ impl TableView {
     pub fn update_data(&mut self, cx: &mut UpdateCx, data: impl TableData + 'static) {
         self.find.stale = true;
         let rows = data.row_count();
-        let same = rows == self.data.row_count()
-            && (0..rows).all(|r| data.is_group_row(r) == self.is_group_row(r));
+        let same =
+            rows == self.groups.len() && (0..rows).all(|r| data.is_group_row(r) == self.groups[r]);
         if !same {
             self.set_data(cx, data);
             return;
