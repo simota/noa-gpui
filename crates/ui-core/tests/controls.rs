@@ -1013,3 +1013,33 @@ fn releasing_another_button_during_a_press_is_no_click() {
     assert_eq!(emitted(Toast::new("Saved"), -20.0), 0);
     assert_eq!(emitted_at(Alert::new("Sure?").button("OK"), 130.0, 0.8), 0);
 }
+
+#[test]
+fn a_button_told_it_is_not_the_default_or_cancel_button_keeps_its_other_key() {
+    let key = |button: Button| noa_gpui_core::Widget::key_equivalent(&button);
+    let button = || Button::new("Save");
+    let enter = Some(Shortcut::key(Key::Enter));
+    let escape = Some(Shortcut::key(Key::Escape));
+    let save = Shortcut::command('s');
+    assert_eq!(
+        key(button().default_button(true).cancel_button(false)),
+        enter
+    );
+    assert_eq!(
+        key(button().cancel_button(true).default_button(false)),
+        escape
+    );
+    assert_eq!(
+        key(button().shortcut(save).default_button(false)),
+        Some(save)
+    );
+    assert_eq!(
+        key(button().shortcut(save).cancel_button(false)),
+        Some(save)
+    );
+    assert_eq!(
+        key(button().default_button(true).default_button(false)),
+        None
+    );
+    assert_eq!(key(button().cancel_button(true).cancel_button(false)), None);
+}
