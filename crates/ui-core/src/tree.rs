@@ -2136,45 +2136,43 @@ impl UiTree {
         self.stats.layout = true;
 
         let mut resized_widgets = Vec::new();
-        match boundaries {
-            Some(boundaries) => {
-                self.stats.partial_layouts = boundaries.len();
-                for boundary in boundaries {
-                    self.layout_boundary(boundary, text, &mut resized_widgets);
-                }
-            }
-            None => {
-                let root_layout = self.node(root).expect("root is alive").layout_id;
-                let Self {
-                    slots,
-                    layout,
-                    stats,
-                    ..
-                } = self;
-                layout.compute(root_layout, viewport, |id, input| {
-                    stats.measured += 1;
-                    let node = slots[id.index as usize]
-                        .node
-                        .as_mut()
-                        .expect("measured widget is alive");
-                    node.widget.measure(
-                        &mut MeasureCx {
-                            text: &mut *text,
-                            style: node.resolved_style.as_deref().unwrap_or(&StylePatch::EMPTY),
-                        },
-                        input,
-                    )
-                });
-                read_back(
-                    &mut self.slots,
-                    &self.layout,
-                    root,
-                    resized,
-                    &mut self.stats,
-                    &mut resized_widgets,
-                );
-                self.layout_overlays(resized, text, &mut resized_widgets);
-            }
+        let contained = boundaries.is_some_and(|boundaries| {
+            self.stats.partial_layouts = boundaries.len();
+            (boundaries.into_iter())
+                .all(|boundary| self.layout_boundary(boundary, text, &mut resized_widgets))
+        });
+        if !contained {
+            self.stats.partial_layouts = 0;
+            let root_layout = self.node(root).expect("root is alive").layout_id;
+            let Self {
+                slots,
+                layout,
+                stats,
+                ..
+            } = self;
+            layout.compute(root_layout, viewport, |id, input| {
+                stats.measured += 1;
+                let node = slots[id.index as usize]
+                    .node
+                    .as_mut()
+                    .expect("measured widget is alive");
+                node.widget.measure(
+                    &mut MeasureCx {
+                        text: &mut *text,
+                        style: node.resolved_style.as_deref().unwrap_or(&StylePatch::EMPTY),
+                    },
+                    input,
+                )
+            });
+            read_back(
+                &mut self.slots,
+                &self.layout,
+                root,
+                resized,
+                &mut self.stats,
+                &mut resized_widgets,
+            );
+            self.layout_overlays(resized, text, &mut resized_widgets);
         }
         for id in resized_widgets {
             self.invalidate(id, Dirty::PAINT);
@@ -2264,12 +2262,15 @@ impl UiTree {
         Some(outer)
     }
 
+    /// Returns whether the change stays inside `boundary`: `false` when the content that
+    /// reaches out of it did not end up as far as before, which its ancestors' content
+    /// sizes follow (the whole tree must then be laid out).
     fn layout_boundary(
         &mut self,
         boundary: WidgetId,
         text: &mut TextStore,
         resized: &mut Vec<WidgetId>,
-    ) {
+    ) -> bool {
         let node = self.node(boundary).expect("alive");
         let (layout_id, rect) = (node.layout_id, node.layout.rect);
         {
@@ -2301,7 +2302,11 @@ impl UiTree {
 
         // The boundary keeps its position; only its content extent can change.
         let content_size = self.layout.layout(layout_id).content_size;
+        let spills = self.layout.spills_overflow(layout_id);
         let node = self.node_mut(boundary).expect("alive");
+        if spills && node.layout.content_size != content_size {
+            return false;
+        }
         node.layout_touched = false;
         if node.layout.content_size != content_size {
             node.layout.content_size = content_size;
@@ -2347,6 +2352,7 @@ impl UiTree {
             parent_node.subtree_bounds = union;
             child = parent;
         }
+        true
     }
 
     fn run_paint(&mut self, text: &mut TextStore) {

@@ -843,6 +843,21 @@ fn scrolled_list_row_update_matches_full_layout() {
 }
 
 #[test]
+fn content_growing_out_of_a_fixed_row_makes_the_view_around_it_scroll_further() {
+    let mut text = text_store();
+    let (mut tree, scroll, items) = scrolling_list(&mut text, 10);
+    let label = tree.insert(Some(items[9]), Label::new("x"));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let before = tree.layout(scroll).unwrap().content_size.height;
+
+    tree.update::<Label, _>(label, |l, cx| l.set_text(cx, "line\n".repeat(20)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let grown = all_layouts(&tree);
+    assert!(tree.layout(scroll).unwrap().content_size.height > before);
+    assert_eq!(grown, full_layout(&mut tree, &mut text));
+}
+
+#[test]
 fn reversed_lists_are_culled_and_hit_tested_correctly() {
     // Column-reverse places later children above earlier ones: not sorted top to bottom,
     // so culling and hit testing must not rely on binary search.

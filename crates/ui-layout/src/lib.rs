@@ -263,6 +263,13 @@ impl<K> LayoutTree<K> {
             && self.fixed(node, Axis::Y, 0)
     }
 
+    /// Whether content reaching out of `node` widens its ancestors' content (see
+    /// [`NodeLayout::content_size`]): it does unless the node clips or scrolls it.
+    pub fn spills_overflow(&self, node: LayoutId) -> bool {
+        let overflow = self.style(node).overflow;
+        [overflow.x, overflow.y].contains(&taffy::Overflow::Visible)
+    }
+
     fn style(&self, node: LayoutId) -> &Style {
         self.taffy.style(node).expect("live layout node")
     }
