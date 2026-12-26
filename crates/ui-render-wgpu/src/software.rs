@@ -500,7 +500,7 @@ impl Canvas {
                 self.fill(bounds, None, |p, h| {
                     let alpha = shadow_coverage(p, h, radius, blur, s);
                     // Coverage comes with the color: the distance says "inside".
-                    ([ink[0], ink[1], ink[2], ink[3] * alpha], -1.0)
+                    ([ink[0], ink[1], ink[2], ink[3] * alpha], f32::NEG_INFINITY)
                 });
             }
         }
@@ -1219,5 +1219,16 @@ mod tests {
             [0, 0, 0, 128],
             "nothing of the background's color shows"
         );
+    }
+
+    #[test]
+    fn a_shadow_is_as_dark_at_a_scale_below_a_half() {
+        let shadow = BoxShadow {
+            color: Color::BLACK,
+            blur: 12.0,
+            ..BoxShadow::default()
+        };
+        let row = shadow_row(&shadow, 0.25);
+        assert!(row[10] > 0.95, "inside: {}", row[10]);
     }
 }
