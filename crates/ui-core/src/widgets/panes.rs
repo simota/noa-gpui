@@ -358,13 +358,14 @@ impl Widget for SplitView {
             },
             ..Default::default()
         };
+        let across = vec![GridTemplateComponent::Single(minmax(length(0.0), fr(1.0)))];
         if self.side_by_side {
             style.grid_template_columns = tracks;
-            style.grid_template_rows = vec![GridTemplateComponent::Single(fr(1.0))];
+            style.grid_template_rows = across;
             style.gap.width = length(DIVIDER);
         } else {
             style.grid_template_rows = tracks;
-            style.grid_template_columns = vec![GridTemplateComponent::Single(fr(1.0))];
+            style.grid_template_columns = across;
             style.gap.height = length(DIVIDER);
         }
         style

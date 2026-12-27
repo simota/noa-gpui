@@ -286,6 +286,15 @@ fn split_views_give_the_flexible_pane_what_resizing_the_window_changes() {
 }
 
 #[test]
+fn a_pane_with_more_content_than_fits_keeps_the_split_views_height() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (_, panes) = split(&mut h);
+    h.block(panes[0], 50.0, 900.0);
+    assert_eq!(h.rect(panes[0]).height, 400.0);
+    assert_eq!(h.rect(panes[1]).height, 400.0);
+}
+
+#[test]
 fn dragging_a_divider_resizes_panes_within_their_minimums() {
     let mut h = Harness::new(600.0, 400.0);
     let (split, [left, middle, _]) = split(&mut h);
