@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new commit on a pull request cancels the runs of the ones before it. Each run on main
+# is a group of its own, so none is cancelled or waits for another.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
