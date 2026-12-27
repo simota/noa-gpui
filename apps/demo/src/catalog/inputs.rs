@@ -291,7 +291,7 @@ impl Demo for FormDemo {
         let password = cx
             .tree
             .get::<SecureTextField>(self.password)
-            .map(|f| f.text().len())
+            .map(|f| f.text().chars().count())
             .unwrap_or_default();
         let email_error = if email.is_empty() {
             Some("Enter an email address.".to_owned())

@@ -6591,4 +6591,19 @@ mod tests {
         assert_eq!(copied.lines().count(), 10_000);
         says(&catalog, "Log view", "Status: copied 10000 lines");
     }
+
+    #[test]
+    fn a_password_is_as_long_as_its_characters() {
+        use noa_gpui_core::widgets::{FormField, SecureTextField};
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let password = first_in::<SecureTextField>(&catalog, "Form field");
+        let form = catalog.tree.parent(password).unwrap();
+        for (typed, is_short) in [("ひみつ", true), ("のことば", true), ("です", false)] {
+            catalog.tree.set_focus(Some(password));
+            type_text(&mut catalog, &mut text, typed, viewport);
+            press_control(&mut catalog, &mut text, "Sign Up", viewport);
+            let error = catalog.tree.get::<FormField>(form).unwrap().error();
+            assert_eq!(error.is_some(), is_short, "after {typed}");
+        }
+    }
 }
