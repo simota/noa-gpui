@@ -674,3 +674,22 @@ fn a_hover_card_closes_when_its_widget_is_removed() {
     assert!(h.tree.hover_card_overlay().is_none());
     assert!(!h.tree.contains(panel));
 }
+
+#[test]
+fn a_toast_that_is_leaving_takes_no_second_click() {
+    let mut h = Harness::new();
+    let undo = Toast::new("Message archived")
+        .action("Undo")
+        .show(&mut h.tree);
+    h.prepare();
+    let r = h.tree.window_rect(undo).unwrap();
+    let action = Point::new(r.right() - 14.0 - 20.0 - 6.0 - 15.0, r.y + r.height / 2.0);
+    h.click(action);
+    assert!(h.tree.contains(undo), "it fades out");
+    h.click(action);
+    let messages = h.messages();
+    let actions = messages
+        .iter()
+        .filter(|m| m.downcast_ref::<ToastAction>().is_some());
+    assert_eq!(actions.count(), 1);
+}

@@ -323,7 +323,9 @@ impl Widget for Toast {
                 pos,
                 button: PointerButton::Primary,
             } => {
-                self.pressed = self.part_at(cx.local(*pos), cx.size());
+                if !self.is_closing() {
+                    self.pressed = self.part_at(cx.local(*pos), cx.size());
+                }
                 if self.pressed.is_some() {
                     cx.capture_pointer();
                     cx.request_paint();
@@ -337,7 +339,7 @@ impl Widget for Toast {
                 if let Some(part) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
-                    if self.part_at(cx.local(*pos), cx.size()) == Some(part) {
+                    if !self.is_closing() && self.part_at(cx.local(*pos), cx.size()) == Some(part) {
                         if part == Part::Action {
                             cx.emit(ToastAction);
                         }
