@@ -1,8 +1,8 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
     Alert, Button, Container, ContextMenuArea, Menu, MenuBar, MenuBarChosen, MenuBarMenu,
-    MenuChosen, MenuItem, TextChanged, TextSubmitted, Toolbar, ToolbarItem, ToolbarItemClicked,
-    ToolbarSymbol, menu_index, menu_item,
+    MenuChosen, MenuItem, TextChanged, TextField, TextSubmitted, Toolbar, ToolbarItem,
+    ToolbarItemClicked, ToolbarSymbol, menu_index, menu_item,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Shortcut, Style, UiTree, WidgetId, access_id,
@@ -1079,4 +1079,39 @@ fn a_toolbar_whose_spacing_alone_does_not_fit_has_no_overflow_menu() {
         }
     }
     assert!(opened > 0);
+}
+
+#[test]
+fn a_press_that_leaves_the_focus_alone_does_not_keep_a_later_tab_from_searching() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK"));
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let add = center(tb(&h, t).item_rect(3).unwrap());
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.click(Point::new(origin.x + add.x, origin.y + add.y));
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(ok));
+    h.key(Key::Tab);
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl", "already focused");
+}
+
+#[test]
+fn a_press_on_a_field_inside_a_toolbar_does_not_keep_a_later_tab_from_searching() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK"));
+    let t = toolbar(&mut h, 800.0);
+    let field = h.add_to(t, TextField::new("Name", 100.0));
+    h.press(center(h.rect(field)), PointerButton::Secondary);
+    h.release(center(h.rect(field)), PointerButton::Secondary);
+    assert_eq!(h.tree.focused(), Some(field));
+    h.tree.set_focus(Some(ok));
+    h.prepare();
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
 }
