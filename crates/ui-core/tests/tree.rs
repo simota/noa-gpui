@@ -1400,6 +1400,30 @@ fn the_focus_returns_past_an_overlay_closed_before_the_one_above_it() {
 }
 
 #[test]
+fn a_menu_closes_when_the_window_gets_too_narrow_for_its_widget() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_stylesheet(
+        noa_gpui_core::StyleSheet::parse("@media (max-width: 300px) { Opener { display: none } }")
+            .unwrap(),
+    );
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 1);
+    let narrow = Size::new(280.0, 300.0);
+    while tree.needs_update(narrow) {
+        tree.prepare(narrow, &mut text);
+    }
+    assert!(tree.is_hidden(opener));
+    assert_eq!(tree.overlays().count(), 0);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(
+        tree.focused(),
+        tree.children(tree.root().unwrap()).first().copied()
+    );
+}
+
+#[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);
     assert_eq!(tree.hit_test(center(&tree, anchor)), Some(overlay));

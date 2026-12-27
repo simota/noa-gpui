@@ -1562,12 +1562,10 @@ impl UiTree {
             self.return_focus(previous.filter(|&p| self.contains(p)));
         }
         if let Some(owner) = owner {
-            let takes_focus = self.node(owner).is_some_and(|n| n.widget.focusable());
-            let focus = if takes_focus {
-                Some(owner)
-            } else {
-                previous.filter(|&p| self.contains(p))
-            };
+            let focus = [Some(owner), previous]
+                .into_iter()
+                .flatten()
+                .find(|&id| self.can_focus(id));
             // A popup was opened without the focus: leave it where it is, unless a press
             // moved it into the popup.
             if !keeps_focus || had_focus {
@@ -2137,12 +2135,13 @@ impl UiTree {
 
     pub fn needs_update(&self, viewport: Size) -> bool {
         // Focus can be lost while a frame is put together (a hidden page held it), and a
-        // tooltip left behind; the next `prepare` tells the widgets and closes it.
+        // menu or tooltip left behind; the next `prepare` tells the widgets and closes it.
         !self.pending.is_empty()
             || self.viewport != Some(viewport)
             || !self.focus_events.is_empty()
             || !self.capture_lost.is_empty()
             || !self.hover_lost.is_empty()
+            || self.orphaned_overlay().is_some()
             || self.has_orphaned_tooltip()
             || self.has_orphaned_hover_card()
     }
@@ -2642,9 +2641,7 @@ impl UiTree {
     /// disabled or hidden cannot take focus; the request is then ignored.
     pub fn set_focus(&mut self, id: Option<WidgetId>) {
         if let Some(target) = id
-            && !(self.node(target).is_some_and(|n| n.widget.focusable())
-                && self.is_enabled(target)
-                && !self.is_hidden(target))
+            && !self.can_focus(target)
         {
             return;
         }
@@ -2668,6 +2665,12 @@ impl UiTree {
             self.reveal_focus = id.is_some() && self.focus_visible;
             self.refresh_style_transition(old, id, true);
         }
+    }
+
+    fn can_focus(&self, id: WidgetId) -> bool {
+        self.node(id).is_some_and(|n| n.widget.focusable())
+            && self.is_enabled(id)
+            && !self.is_hidden(id)
     }
 
     pub fn continue_tab_from(&mut self, place: WidgetId) {
@@ -3484,12 +3487,10 @@ impl UiTree {
     }
 
     /// Close the tooltip and hover card of a widget removed or hidden since they opened
-    /// (nothing else closes them until the pointer moves), and the menus and popovers of
-    /// a widget removed.
+    /// (nothing else closes them until the pointer moves), and the menus and popovers it
+    /// opened.
     fn close_orphaned_popups(&mut self, text: &mut TextStore) {
-        while let Some(root) =
-            self.topmost_overlay(|tree, o| o.owner.is_some_and(|owner| !tree.contains(owner)))
-        {
+        while let Some(root) = self.orphaned_overlay() {
             self.close_owned_overlay(root, None, text);
         }
         if self.has_orphaned_tooltip() {
@@ -3500,15 +3501,21 @@ impl UiTree {
         }
     }
 
+    fn is_gone(&self, id: WidgetId) -> bool {
+        !self.contains(id) || self.is_hidden(id)
+    }
+
+    fn orphaned_overlay(&self) -> Option<WidgetId> {
+        self.topmost_overlay(|tree, o| o.owner.is_some_and(|owner| tree.is_gone(owner)))
+    }
+
     fn has_orphaned_tooltip(&self) -> bool {
-        (self.tooltip.source.as_ref())
-            .is_some_and(|&(source, _)| !self.contains(source) || self.is_hidden(source))
+        (self.tooltip.source.as_ref()).is_some_and(|&(source, _)| self.is_gone(source))
     }
 
     fn has_orphaned_hover_card(&self) -> bool {
         self.hover_card.panel.is_some()
-            && (self.hover_card.source)
-                .is_none_or(|source| !self.contains(source) || self.is_hidden(source))
+            && (self.hover_card.source).is_none_or(|source| self.is_gone(source))
     }
 
     fn show_hover_card(&mut self) {
