@@ -767,3 +767,25 @@ fn an_outline_item_named_like_an_earlier_sibling_does_not_restore_its_state_ther
     next.prepare();
     assert!(next.tree.get::<OutlineView>(o).unwrap().is_expanded(0));
 }
+
+#[test]
+fn a_folder_named_like_a_file_before_it_restores_its_own_state() {
+    let items = || {
+        vec![
+            OutlineItem::new("Notes"),
+            OutlineItem::new("Notes").child(OutlineItem::new("File")),
+        ]
+    };
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(items()));
+    h.tree.set_autosave_name(o, "tree");
+    h.tree
+        .update::<OutlineView, _>(o, |v, cx| v.set_expanded(cx, 1, true));
+    let saved = h.saved();
+    let mut next = Harness::new();
+    let o = next.add(OutlineView::new(items()));
+    next.tree.restore_view_state(saved);
+    next.tree.set_autosave_name(o, "tree");
+    next.prepare();
+    assert!(next.tree.get::<OutlineView>(o).unwrap().is_expanded(1));
+}

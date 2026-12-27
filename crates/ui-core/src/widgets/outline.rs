@@ -1857,6 +1857,7 @@ impl Widget for OutlineView {
     fn restore_state(&mut self, cx: &mut UpdateCx, state: &str) {
         let mut paths: std::collections::HashMap<String, usize> = (0..self.nodes.len())
             .rev()
+            .filter(|&id| !self.nodes[id].children.is_empty())
             .map(|id| (self.path(id), id))
             .collect();
         let mut collapsed = Vec::new();
@@ -1870,7 +1871,7 @@ impl Widget for OutlineView {
             let Some(id) = paths.remove(path) else {
                 continue;
             };
-            if self.nodes[id].children.is_empty() || self.nodes[id].expanded == expanded {
+            if self.nodes[id].expanded == expanded {
                 continue;
             }
             self.nodes[id].expanded = expanded;
