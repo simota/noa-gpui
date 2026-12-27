@@ -1395,6 +1395,7 @@ impl UiTree {
             .iter()
             .skip(bottom)
             .rev()
+            .filter(|o| self.is_shown(o))
             .find(|o| o.options.light_dismiss || o.options.modal)
             .filter(|o| o.options.light_dismiss)
     }
@@ -1654,7 +1655,13 @@ impl UiTree {
     }
 
     fn modal_index(&self) -> Option<usize> {
-        self.overlays.iter().rposition(|o| o.options.modal)
+        self.overlays
+            .iter()
+            .rposition(|o| o.options.modal && self.is_shown(o))
+    }
+
+    fn is_shown(&self, overlay: &Overlay) -> bool {
+        !self.is_hidden(overlay.root)
     }
 
     /// Whether `id` is neither in the topmost modal overlay nor in one above it.
@@ -2577,7 +2584,7 @@ impl UiTree {
         let viewport = self.viewport?;
         let window = Rect::new(0.0, 0.0, viewport.width, viewport.height);
         for overlay in self.overlays.iter().rev() {
-            if overlay.options.pass_through {
+            if overlay.options.pass_through || !self.is_shown(overlay) {
                 continue;
             }
             if let Some(found) = hit(

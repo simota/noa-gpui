@@ -3398,3 +3398,44 @@ fn a_tree_hands_its_clipboard_to_the_tree_that_replaces_it() {
     );
     assert_eq!(first.clipboard().read_text(), None);
 }
+
+#[test]
+fn a_hidden_overlay_is_not_there_for_input() {
+    for options in [OverlayOptions::MODAL, OverlayOptions::MENU] {
+        let mut text = text_store();
+        let mut tree = UiTree::new();
+        let root = tree.insert(None, Container::new(column()));
+        let button = tree.insert(Some(root), Button::new("Save"));
+        let overlay = tree.open_overlay(
+            Container::new(fixed(80.0, 40.0)),
+            Placement::Center,
+            options,
+        );
+        tree.prepare(VIEWPORT, &mut text);
+        tree.set_hidden(overlay, true);
+        tree.prepare(VIEWPORT, &mut text);
+
+        let at = center(&tree, button);
+        assert_eq!(tree.hit_test(at), Some(button), "{options:?}");
+        click(&mut tree, &mut text, at);
+        let clicked = |tree: &mut UiTree| {
+            (tree.take_messages().iter()).any(|m| m.source == button && m.downcast_ref::<ButtonClicked>().is_some())
+        };
+        assert!(clicked(&mut tree), "{options:?}: the pointer");
+        tree.set_focus(None);
+        key(&mut tree, &mut text, Key::Tab, false);
+        assert_eq!(tree.focused(), Some(button), "{options:?}: Tab");
+        key(&mut tree, &mut text, Key::Space, false);
+        assert!(clicked(&mut tree), "{options:?}: a key");
+        key(&mut tree, &mut text, Key::Escape, false);
+
+        tree.set_hidden(overlay, false);
+        tree.prepare(VIEWPORT, &mut text);
+        assert!(tree.contains(overlay), "{options:?}: it can come back");
+        assert_eq!(
+            tree.hit_test(at),
+            Some(if options.modal { overlay } else { button }),
+            "{options:?}"
+        );
+    }
+}
