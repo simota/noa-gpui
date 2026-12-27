@@ -2071,12 +2071,14 @@ impl UiTree {
     }
 
     pub fn needs_update(&self, viewport: Size) -> bool {
-        // Focus can be lost while a frame is put together (a hidden page held it); the
-        // next `prepare` tells the widgets.
+        // Focus can be lost while a frame is put together (a hidden page held it), and a
+        // tooltip left behind; the next `prepare` tells the widgets and closes it.
         !self.pending.is_empty()
             || self.viewport != Some(viewport)
             || !self.focus_events.is_empty()
             || !self.capture_lost.is_empty()
+            || self.has_orphaned_tooltip()
+            || self.has_orphaned_hover_card()
     }
 
     /// `viewport` is in logical pixels. Returns `None` when nothing changed since the last
@@ -3420,25 +3422,23 @@ impl UiTree {
         {
             self.close_owned_overlay(root, None, text);
         }
-        let gone = |tree: &Self, id: WidgetId| !tree.contains(id) || tree.is_hidden_in_path(id);
-        if let Some((source, _)) = &self.tooltip.source
-            && gone(self, *source)
-        {
+        if self.has_orphaned_tooltip() {
             self.hide_tooltip(false, text);
         }
-        if self.hover_card.panel.is_some()
-            && self
-                .hover_card
-                .source
-                .is_none_or(|source| gone(self, source))
-        {
+        if self.has_orphaned_hover_card() {
             self.hide_hover_card(text);
         }
     }
 
-    fn is_hidden_in_path(&self, id: WidgetId) -> bool {
-        self.ancestors(id)
-            .any(|a| self.node(a).is_some_and(|n| n.hidden))
+    fn has_orphaned_tooltip(&self) -> bool {
+        (self.tooltip.source.as_ref())
+            .is_some_and(|&(source, _)| !self.contains(source) || self.is_hidden(source))
+    }
+
+    fn has_orphaned_hover_card(&self) -> bool {
+        self.hover_card.panel.is_some()
+            && (self.hover_card.source)
+                .is_none_or(|source| !self.contains(source) || self.is_hidden(source))
     }
 
     fn show_hover_card(&mut self) {

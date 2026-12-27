@@ -2,8 +2,8 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Alert, AlertResponse, AlertStyle, Button, ButtonClicked, ColorPanel, Container,
     ContextMenuArea, FontChoice, FontPanel, Label, MenuItem, PANEL_TITLE_BAR, POPOVER_ARROW, Panel,
-    PanelClosed, PanelStyle, PopUpButton, Popover, Pressable, Sheet, SheetClosed, TableView,
-    TextField, Tooltip,
+    PanelClosed, PanelStyle, PopUpButton, Popover, Pressable, Sheet, SheetClosed, TabView,
+    TableView, TextField, Tooltip,
 };
 use noa_gpui_core::{
     Edge, Event, Key, Message, Modifiers, OverlayDismissed, PointerButton, Shortcut,
@@ -1004,6 +1004,24 @@ fn a_tooltip_closes_when_its_widget_is_removed_or_hidden() {
         assert!(h.tree.tooltip_overlay().is_none(), "hide: {hide}");
         assert!(!h.tree.contains(tip), "hide: {hide}");
     }
+}
+
+#[test]
+fn a_tooltip_closes_with_the_page_its_widget_is_on() {
+    let mut h = Harness::new();
+    let tabs = h.add(TabView::new(["One", "Two"]).width(300.0));
+    let button = h.tree.insert(Some(tabs), Button::new("A").tooltip("First"));
+    h.tree.insert(Some(tabs), Label::new("Second page"));
+    h.prepare();
+    h.hover(h.center(button));
+    h.run(1.0);
+    assert!(h.tree.tooltip_overlay().is_some());
+    h.tree
+        .update::<TabView, _>(tabs, |t, cx| t.set_selected(cx, 1));
+    while h.tree.needs_update(VIEWPORT) {
+        h.prepare();
+    }
+    assert!(h.tree.tooltip_overlay().is_none());
 }
 
 #[test]
