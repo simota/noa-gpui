@@ -672,6 +672,7 @@ impl Screen for Shell {
             return;
         }
         self.demo.set_system_appearance(appearance);
+        self.controls_show_the_look = false;
         if let Some(text) = self.look_until_the_system_appearance_is_known.take() {
             self.show_look(Look::from_text(&text, appearance));
         }
@@ -2052,5 +2053,28 @@ mod tests {
             let after = if follows { Light } else { Dark };
             assert_eq!(note.screen.tree().theme().appearance, after, "{chosen}");
         }
+    }
+
+    #[test]
+    fn what_a_demo_colors_itself_follows_the_system_appearance_in_the_next_frame() {
+        use noa_gpui_core::widgets::LogView;
+        fn log(tree: &UiTree) -> &LogView {
+            let mut stack: Vec<_> = tree.root().into_iter().collect();
+            while let Some(id) = stack.pop() {
+                if let Some(log) = tree.get::<LogView>(id) {
+                    return log;
+                }
+                stack.extend(tree.children(id));
+            }
+            panic!("the catalog shows a log");
+        }
+        let warning = |shell: &Shell| format!("{:?}", log(shell.tree()).line(3).unwrap());
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Appearance::Light);
+        shell.prepare(WIDE, &mut text);
+        let light = warning(&shell);
+        shell.set_system_appearance(Appearance::Dark);
+        shell.prepare(WIDE, &mut text);
+        assert_ne!(warning(&shell), light);
     }
 }
