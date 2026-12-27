@@ -608,6 +608,8 @@ impl Shell {
         let look = Look::of(old);
         let tree = next.tree_mut();
         tree.set_now(old.now());
+        let (interval, distance) = old.multi_click();
+        tree.set_multi_click(interval, distance);
         tree.set_clipboard(old.take_clipboard());
         tree.set_stylesheet(old.stylesheet().clone());
         tree.restore_view_state(old.view_state());
@@ -2076,5 +2078,15 @@ mod tests {
         shell.set_system_appearance(Appearance::Dark);
         shell.prepare(WIDE, &mut text);
         assert_ne!(warning(&shell), light);
+    }
+
+    #[test]
+    fn the_next_demo_counts_clicks_as_the_one_it_replaces() {
+        let (mut shell, mut text) = shell_at(&[], WIDE);
+        shell.tree_mut().set_multi_click(1.25, 9.0);
+        click_without_the_next_frame(&mut shell, &mut text, "Mini OS demo");
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::MiniOs));
+        assert_eq!(shell.tree().multi_click(), (1.25, 9.0));
     }
 }
