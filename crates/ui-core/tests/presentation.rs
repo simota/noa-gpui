@@ -1362,3 +1362,54 @@ fn a_panel_title_longer_than_the_panel_is_cut_at_its_edge() {
     assert_eq!(seen.len(), 1);
     assert!(seen[0] <= edge, "{seen:?} past {edge}");
 }
+
+#[test]
+fn a_font_panel_keeps_the_size_it_was_given_until_another_is_chosen() {
+    for size in [15.5, 100.0, 8.0] {
+        let mut h = Harness::new();
+        let choice = FontChoice {
+            family: "Inter".into(),
+            size,
+            bold: false,
+            italic: false,
+        };
+        let mut panel = FontPanel::open(
+            &mut h.tree,
+            &h.text,
+            choice.clone(),
+            Point::new(100.0, 60.0),
+        );
+        h.prepare();
+        assert_eq!(*panel.choice(), choice);
+        let controls = h.tree.children(panel.panel())[1];
+        let [typeface, sizes] = *h.tree.children(controls) else {
+            panic!("two pop-up buttons");
+        };
+        h.tree.set_focus(Some(typeface));
+        h.key(Key::ArrowDown);
+        let changed: Vec<FontChoice> = (h.messages().iter())
+            .filter_map(|m| panel.handle(&mut h.tree, m))
+            .collect();
+        let italic = FontChoice {
+            italic: true,
+            ..choice
+        };
+        assert_eq!(changed, [italic]);
+        // Its neighbor in the list is a listed size.
+        h.tree.set_focus(Some(sizes));
+        h.key(if size > 72.0 {
+            Key::ArrowUp
+        } else {
+            Key::ArrowDown
+        });
+        for m in h.messages() {
+            panel.handle(&mut h.tree, &m);
+        }
+        let next = match size {
+            15.5 => 18.0,
+            100.0 => 72.0,
+            _ => 9.0,
+        };
+        assert_eq!(panel.choice().size, next);
+    }
+}

@@ -77,12 +77,14 @@ pub struct FontPanel {
     size: WidgetId,
     preview: WidgetId,
     families: Vec<String>,
+    sizes: Vec<f32>,
     choice: FontChoice,
 }
 
 impl FontPanel {
     /// Open with its top-left corner at `at`, showing `choice`. The list holds the
-    /// families loaded in `text` (and `choice`'s family if it is not loaded).
+    /// families loaded in `text` (and `choice`'s family if it is not loaded), and the
+    /// sizes the common ones and `choice`'s.
     pub fn open(tree: &mut UiTree, text: &TextStore, choice: FontChoice, at: Point) -> Self {
         let mut families = text.families();
         if !families.contains(&choice.family) {
@@ -119,29 +121,30 @@ impl FontPanel {
             Some(controls),
             PopUpButton::new(TYPEFACES).selected_index(face),
         );
-        let size_index = SIZES
-            .iter()
-            .position(|&s| s >= choice.size)
-            .unwrap_or(SIZES.len() - 1);
+        let mut sizes = SIZES.to_vec();
+        let size_index = sizes.partition_point(|&s| s < choice.size);
+        if sizes.get(size_index) != Some(&choice.size) {
+            sizes.insert(size_index, choice.size);
+        }
         let size = tree.insert(
             Some(controls),
-            PopUpButton::new(SIZES.iter().map(|s| format!("{s} pt"))).selected_index(size_index),
+            PopUpButton::new(sizes.iter().map(|s| format!("{s} pt"))).selected_index(size_index),
         );
         tree.insert(
             Some(panel),
             Label::new("Preview").font_size(11.0).color(Role::Muted),
         );
         let preview = tree.insert(Some(panel), Label::new("The quick brown fox 0123"));
-        let mut this = Self {
+        let this = Self {
             panel,
             list,
             typeface,
             size,
             preview,
             families,
+            sizes,
             choice,
         };
-        this.choice.size = SIZES[size_index];
         this.update_preview(tree);
         this
     }
@@ -171,7 +174,7 @@ impl FontPanel {
             self.choice.bold = face >= 2;
         } else if message.source == self.size {
             let SelectionChanged(index) = *message.downcast_ref::<SelectionChanged>()?;
-            self.choice.size = *SIZES.get(index)?;
+            self.choice.size = *self.sizes.get(index)?;
         } else {
             return None;
         }
