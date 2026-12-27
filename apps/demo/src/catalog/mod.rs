@@ -6650,4 +6650,23 @@ mod tests {
             says(&catalog, "Shortcut recorder", &line);
         }
     }
+
+    #[test]
+    fn a_quantity_typed_moves_the_stepper_its_line_reports() {
+        use noa_gpui_core::widgets::TextField;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let field = first_in::<TextField>(&catalog, "Stepper");
+        let all = noa_gpui_core::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        for (typed, stands_at) in [("50", "50.0"), ("1000", "100.0"), ("nan", "100.0")] {
+            catalog.tree.set_focus(Some(field));
+            let key = Key::Char('a');
+            let modifiers = all;
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            type_text(&mut catalog, &mut text, typed, viewport);
+            says(&catalog, "Stepper", &format!("Stepper: {stands_at}"));
+        }
+    }
 }

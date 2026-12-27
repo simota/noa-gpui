@@ -249,9 +249,17 @@ impl Demo for NumberField {
         if message.source == self.field
             && let Some(TextChanged(text)) = message.downcast_ref()
             && let Ok(v) = text.trim().parse::<f64>()
+            && v.is_finite()
         {
             cx.tree
                 .update::<Stepper, _>(self.stepper, |s, cx| s.set_value(cx, v));
+            let stands_at = cx.tree.get::<Stepper>(self.stepper).map(Stepper::value);
+            let mut lines = self.readouts.items.iter();
+            if let Some(value) = stands_at
+                && let Some(&(_, line, name)) = lines.find(|(s, ..)| *s == self.stepper)
+            {
+                set_result(cx.tree, line, name, format!("{value:.1}"));
+            }
         }
         self.readouts.handle(cx, message)
     }
