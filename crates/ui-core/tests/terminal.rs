@@ -825,3 +825,33 @@ fn text_after_wide_characters_is_drawn_in_its_cells() {
         .collect();
     assert_eq!(columns, [0.0, 2.0, 4.0, 7.0, 9.0]);
 }
+
+#[test]
+fn new_output_leaves_the_lines_scrolled_back_to_in_place() {
+    let mut h = Harness::new(Terminal::new().rows(4).scrollback(20));
+    for line in 0..12 {
+        h.feed(format!("line {line}\r\n").as_bytes());
+    }
+    scrolled_back(&mut h);
+    let shown = |h: &mut Harness| {
+        h.drag((0, 0), (30, 0));
+        h.term().selected_text().unwrap()
+    };
+    let first = shown(&mut h);
+    for line in 12..15 {
+        h.feed(format!("line {line}\r\n").as_bytes());
+        assert_eq!(shown(&mut h), first);
+    }
+    // Also while the full scrollback drops lines from its other end.
+    h.feed(&b"\r\n".repeat(5));
+    assert_eq!(h.term().scrollback_len(), 20);
+    assert_eq!(shown(&mut h), first);
+
+    // Once the line itself is dropped, the oldest one kept is shown.
+    h.feed(&b"\r\n".repeat(20));
+    assert_eq!(h.term().scroll_offset(), 20);
+    // At the end the view goes with the output.
+    h.tree.dispatch(Event::Text("x".into()), &mut h.text);
+    h.feed(b"\r\nlast");
+    assert_eq!(h.term().scroll_offset(), 0);
+}

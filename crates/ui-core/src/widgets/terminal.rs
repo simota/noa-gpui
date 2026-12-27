@@ -102,6 +102,7 @@ impl Terminal {
     /// position report), to write back to it.
     pub fn feed(&mut self, cx: &mut UpdateCx, bytes: &[u8]) -> Vec<u8> {
         let selected = self.selected_text();
+        let top = self.top_line();
         self.screen.feed(bytes);
         for inserted in self.screen.take_inserted_lines() {
             let ends = self.selected.iter_mut().flat_map(|(a, b)| [a, b]);
@@ -118,10 +119,23 @@ impl Terminal {
         self.scroll = if self.screen.is_alternate_screen() {
             0
         } else {
-            self.scroll.min(self.scrollback_len())
+            self.scroll_back_to(top)
         };
         cx.request_paint();
         self.screen.take_responses()
+    }
+
+    /// The line at the top of the view while it is scrolled back, counted as in a
+    /// [`CellPos`].
+    fn top_line(&self) -> Option<usize> {
+        let end = self.screen.dropped_lines() + self.scrollback_len();
+        (self.scroll > 0).then(|| end - self.scroll.min(self.scrollback_len()))
+    }
+
+    /// The scroll offset with line `top` at the top of the view, or the oldest line kept.
+    fn scroll_back_to(&self, top: Option<usize>) -> usize {
+        let end = self.screen.dropped_lines() + self.scrollback_len();
+        top.map_or(0, |top| end - top.clamp(self.screen.dropped_lines(), end))
     }
 
     pub fn grid_size(&self) -> (usize, usize) {
@@ -261,10 +275,11 @@ impl Terminal {
             .floor()
             .max(1.0) as usize;
         if (cols, rows) != self.screen.size() {
+            let top = self.top_line();
             self.screen.resize(cols, rows);
             self.resized = Some((cols, rows));
             self.selected = None;
-            self.scroll = self.scroll.min(self.screen.scrollback().len());
+            self.scroll = self.scroll_back_to(top);
         }
     }
 
