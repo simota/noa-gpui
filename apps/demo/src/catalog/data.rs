@@ -630,6 +630,13 @@ fn stack_counts(stack: usize) -> (usize, usize) {
     })
 }
 
+#[derive(PartialEq)]
+struct FilesCounted {
+    shown: usize,
+    filtered_columns: Vec<usize>,
+    sort_keys: Vec<(usize, bool)>,
+}
+
 struct TableDemo {
     table: WidgetId,
     search: WidgetId,
@@ -647,9 +654,9 @@ struct TableDemo {
     stack_list: WidgetId,
     stack_list_status: WidgetId,
     collapsed: Vec<bool>,
-    /// The files shown and the columns filtered by value when the status was last
-    /// written: filters restored from a saved view state change them with no message.
-    counted: (usize, Vec<usize>),
+    /// What the status last said of the files: a sort and filters restored from a saved
+    /// view state change it with no message.
+    counted: FilesCounted,
 }
 
 impl TableDemo {
@@ -657,9 +664,13 @@ impl TableDemo {
         Self::describe_files(cx.tree, self.table)
     }
 
-    fn files_counted(tree: &UiTree, table: WidgetId) -> (usize, Vec<usize>) {
+    fn files_counted(tree: &UiTree, table: WidgetId) -> FilesCounted {
         let table = tree.get::<TableView>(table).unwrap();
-        (table.matching_row_count(), table.value_filtered_columns())
+        FilesCounted {
+            shown: table.matching_row_count(),
+            filtered_columns: table.value_filtered_columns(),
+            sort_keys: table.sort_keys().to_vec(),
+        }
     }
 
     fn describe_files(tree: &UiTree, table: WidgetId) -> String {
@@ -1047,7 +1058,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         stack_list,
         stack_list_status,
         collapsed,
-        counted: (100_000, Vec::new()),
+        counted: TableDemo::files_counted(kit.tree, table),
     })
 }
 

@@ -6738,4 +6738,37 @@ mod tests {
         says(&catalog, "Overlay", "Last event: Select All");
         assert!(!catalog.tree.contains(menu));
     }
+
+    #[test]
+    fn the_files_status_names_a_sort_restored_from_saved_view_state() {
+        use noa_gpui_core::ViewState;
+        use noa_gpui_core::widgets::TableView;
+        let (mut left, mut text, viewport) = catalog_at(1280.0);
+        let table = first_in::<TableView>(&left, "Table view");
+        assert_eq!(left.tree.accessible_label(table), Some("Files"));
+        left.scroll_to(section_titled("Table view").unwrap());
+        Screen::prepare(&mut left, viewport, &mut text);
+        let r = rect(&left, table);
+        let pos = Point::new(r.x + 40.0, r.y + 10.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        left.dispatch(Event::PointerDown { pos, button }, &mut text);
+        left.dispatch(Event::PointerUp { pos, button }, &mut text);
+        says(
+            &left,
+            "Table view",
+            "100000 rows · 0 selected · sorted by Name ↑",
+        );
+
+        let (mut next, mut text, viewport) = catalog_at(1280.0);
+        let saved = ViewState::parse(&left.tree.view_state().to_text());
+        next.tree.restore_view_state(saved);
+        Screen::prepare(&mut next, viewport, &mut text);
+        let pos = Point::new(5.0, 5.0);
+        next.dispatch(Event::PointerMove { pos }, &mut text);
+        says(
+            &next,
+            "Table view",
+            "100000 rows · 0 selected · sorted by Name ↑",
+        );
+    }
 }
