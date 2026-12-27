@@ -1,7 +1,7 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Alert, Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
-    Container, Disclosure, Menu, MenuChosen, MenuItem, NotificationBanner, PathControl,
+    Container, Disclosure, FindBar, Menu, MenuChosen, MenuItem, NotificationBanner, PathControl,
     PopUpButton, PullDownButton, RadioGroup, SegmentClicked, SegmentMode, SegmentedControl,
     SegmentsChanged, SelectionChanged, Switch, Tag, TextField, Toast, Toggled, Toolbar,
     ToolbarItem,
@@ -1009,6 +1009,7 @@ fn releasing_another_button_during_a_press_is_no_click() {
     let toolbar = Toolbar::new(vec![ToolbarItem::button("Add")]);
     assert_eq!(emitted(toolbar, 15.0), 0);
     assert_eq!(emitted(Tag::new("draft").removable(true), -8.0), 0);
+    assert_eq!(emitted(FindBar::new(), -20.0), 0);
     assert_eq!(emitted(NotificationBanner::new("Saved"), -20.0), 0);
     assert_eq!(emitted(Toast::new("Saved"), -20.0), 0);
     assert_eq!(emitted_at(Alert::new("Sure?").button("OK"), 130.0, 0.8), 0);

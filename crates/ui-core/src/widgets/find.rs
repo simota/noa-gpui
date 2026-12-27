@@ -815,7 +815,10 @@ impl Widget for FindBar {
                 }
                 return;
             }
-            Event::PointerUp { pos, .. } if self.pressed.is_some() => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed.is_some() => {
                 let part = self.pressed.take().expect("checked");
                 cx.release_pointer();
                 if self.rect(part).contains(cx.local(*pos)) {
