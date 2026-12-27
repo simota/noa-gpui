@@ -73,6 +73,8 @@ pub(crate) struct Editable {
     pub secure: bool,
     preedit: String,
     preedit_cursor: Option<(usize, usize)>,
+    /// The wrap width of the last [`Editable::shape`].
+    wrap: Option<f32>,
     /// Geometry of the last [`Editable::shape`], in text layout coordinates.
     caret: CaretPosition,
     selection: Vec<Rect>,
@@ -102,6 +104,7 @@ impl Editable {
             secure: false,
             preedit: String::new(),
             preedit_cursor: None,
+            wrap: None,
             caret: CaretPosition {
                 x: 0.0,
                 top: 0.0,
@@ -213,6 +216,7 @@ impl Editable {
 
     /// Returns the text size.
     pub fn shape(&mut self, store: &mut TextStore, wrap: Option<f32>) -> Size {
+        self.wrap = wrap;
         let shown = self.display();
         let size = self.shaped.shape(store, &shown, self.style, wrap);
         let layout = self.shaped.layout().expect("shaped above");
@@ -483,8 +487,13 @@ impl Editable {
         !(navigation || command('a') || command('c'))
     }
 
-    /// Moves through visual lines. Needs the shaped layout.
+    /// Moves through the visual lines of the text as it is now, which may have changed
+    /// since the last layout.
     fn move_vertically(&mut self, cx: &mut EventCx, key: Key, extend: bool) {
+        if self.shaped.layout().is_none() {
+            return;
+        }
+        self.shape(cx.text_store(), self.wrap);
         let Some(layout) = self.shaped.layout() else {
             return;
         };

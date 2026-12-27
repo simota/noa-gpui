@@ -2200,3 +2200,25 @@ fn a_recent_search_chosen_is_the_one_its_menu_showed() {
         [SearchSubmitted("one".into())]
     );
 }
+
+#[test]
+fn an_arrow_key_after_typing_before_a_layout_moves_from_the_new_line() {
+    let mut h = Harness::new();
+    let area = area_with(&mut h, 300.0, "hello");
+    let modifiers = Modifiers::default();
+    for event in [
+        Event::KeyDown {
+            key: Key::Enter,
+            modifiers,
+        },
+        Event::Text("wor".into()),
+        Event::KeyDown {
+            key: Key::ArrowUp,
+            modifiers,
+        },
+    ] {
+        h.tree.dispatch(event, &mut h.text);
+    }
+    let caret = h.tree.get::<TextArea>(area).unwrap().caret();
+    assert!((2..=4).contains(&caret), "{caret}");
+}
