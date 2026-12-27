@@ -1353,7 +1353,10 @@ impl TabView {
                     cx.request_paint();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let press = std::mem::replace(&mut self.press, TabPress::None);
                 if press == TabPress::None {
                     return;
@@ -1575,7 +1578,10 @@ impl Widget for TabView {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let TabPress::Segment(i) = std::mem::replace(&mut self.press, TabPress::None) {
                     cx.release_pointer();
                     cx.request_paint();

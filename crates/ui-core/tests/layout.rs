@@ -832,6 +832,33 @@ fn a_tab_drag_cut_short_still_says_where_the_tab_went() {
 }
 
 #[test]
+fn releasing_another_button_does_not_finish_a_click_on_a_tab() {
+    let mut h = Harness::new(700.0, 400.0);
+    let (tabs, _) = document_tabs(&mut h);
+    let segments = h.add(TabView::new(["One", "Two"]).width(400.0));
+    h.add_to(segments, Label::new("First"));
+    h.add_to(segments, Label::new("Second"));
+    let second = {
+        let (r, tab) = (
+            h.rect(segments),
+            tab_view(&h, segments).tab_rect(1).unwrap(),
+        );
+        Point::new(r.x + tab.x + tab.width / 2.0, r.y + 13.0)
+    };
+    for pos in [doc_close(&h, tabs, 0), second] {
+        messages(&mut h);
+        h.down(pos);
+        let button = PointerButton::Middle;
+        h.tree
+            .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+        h.up(pos);
+        let got = messages(&mut h);
+        assert!(values::<TabCloseRequested>(&got).is_empty());
+        assert!(values::<SelectionChanged>(&got).is_empty());
+    }
+}
+
+#[test]
 fn document_tabs_describe_unsaved_changes_and_clear_the_description_after_saving() {
     let mut h = Harness::new(700.0, 400.0);
     let (tabs, _) = document_tabs(&mut h);
