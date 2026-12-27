@@ -212,6 +212,7 @@ impl Menu {
         let hints = items.iter().map(|i| i.hint(false)).collect();
         let mut scroller = Scroller::new();
         scroller.elastic = false;
+        scroller.lasting = true;
         Self {
             items,
             labels: (0..n).map(|_| CachedText::default()).collect(),

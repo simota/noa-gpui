@@ -1518,3 +1518,81 @@ fn a_popover_closes_with_the_widget_it_was_opened_from() {
         assert!(!h.tree.needs_update(VIEWPORT), "remove: {remove}");
     }
 }
+
+fn wheel(h: &mut Harness, pos: Point, dy: f32) {
+    h.dispatch(Event::Wheel {
+        pos,
+        delta: Point::new(0.0, dy),
+        glide: false,
+    });
+}
+
+/// The bounds of `alert`'s control `i`, in window coordinates.
+fn control(h: &Harness, alert: WidgetId, i: usize) -> Rect {
+    let update = h.tree.accessibility_update(1.0);
+    let id = noa_gpui_core::access_item_id(alert, i);
+    let node = update.nodes.iter().find(|(node, _)| *node == id);
+    let b = node.and_then(|(_, n)| n.bounds()).unwrap();
+    Rect::new(
+        b.x0 as f32,
+        b.y0 as f32,
+        (b.x1 - b.x0) as f32,
+        (b.y1 - b.y0) as f32,
+    )
+}
+
+#[test]
+fn an_alert_taller_than_the_window_scrolls_to_its_buttons() {
+    let long = "The changes made since the last backup are not on the disk. ".repeat(12);
+    for as_sheet in [false, true] {
+        let mut h = Harness::new();
+        h.viewport = Size::new(500.0, 220.0);
+        let open = |h: &mut Harness| {
+            let alert = Alert::new("Delete the disk?")
+                .informative_text(long.clone())
+                .button("Delete")
+                .button("Cancel");
+            let alert = if as_sheet {
+                alert.open_as_sheet(&mut h.tree, 30.0)
+            } else {
+                alert.open(&mut h.tree)
+            };
+            h.prepare();
+            h.run(0.5);
+            alert
+        };
+        let inside = |h: &Harness, alert, i| {
+            let (panel, button) = (h.rect(alert), control(h, alert, i));
+            button.y >= panel.y && button.bottom() <= panel.bottom()
+        };
+
+        let alert = open(&mut h);
+        let panel = h.rect(alert);
+        assert!(panel.y >= 0.0 && panel.bottom() <= 220.0, "{panel:?}");
+        assert!(!inside(&h, alert, 0));
+        // Where the button is, under the bottom edge, is outside the alert.
+        h.click(center(control(&h, alert, 0)));
+        assert!(find::<AlertResponse>(&h.messages()).is_none());
+
+        wheel(&mut h, center(panel), -5000.0);
+        assert!(inside(&h, alert, 0) && inside(&h, alert, 1));
+        h.click(center(control(&h, alert, 1)));
+        assert_eq!(find::<AlertResponse>(&h.messages()).unwrap().1.button, 1);
+        h.run(1.0);
+
+        let alert = open(&mut h);
+        h.key(Key::Tab);
+        assert_eq!(h.tree.get::<Alert>(alert).unwrap().focused_control(), 1);
+        assert!(inside(&h, alert, 1), "Tab brings the button into view");
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        assert!(!inside(&h, alert, 1), "the text can be read again");
+    }
+}
+
+fn center(r: Rect) -> Point {
+    Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0)
+}

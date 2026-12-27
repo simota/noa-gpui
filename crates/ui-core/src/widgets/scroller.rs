@@ -35,6 +35,8 @@ pub(crate) struct Scroller {
     pub style: ScrollerStyle,
     pub elastic: bool,
     pub momentum: bool,
+    /// Overlay bars do not fade away.
+    pub lasting: bool,
     /// Also request a composite when the offset changes (for views whose children move).
     pub composite: bool,
     velocity: Point,
@@ -59,6 +61,7 @@ impl Scroller {
             style: ScrollerStyle::Overlay,
             elastic: true,
             momentum: true,
+            lasting: false,
             composite: false,
             velocity: Point::default(),
             glide: false,
@@ -271,7 +274,7 @@ impl Scroller {
     fn bar_alpha(&self) -> f32 {
         match self.style {
             ScrollerStyle::Legacy => 1.0,
-            _ if self.dragging.is_some() => 1.0,
+            _ if self.lasting || self.dragging.is_some() => 1.0,
             ScrollerStyle::Overlay => {
                 let since = self.now - self.show_until;
                 if since <= 0.0 {

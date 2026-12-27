@@ -1261,3 +1261,34 @@ fn a_window_stays_reachable_when_the_desktop_shrinks_and_goes_back_when_it_grows
         Some(Point::new(shown.x - 80.0, shown.y - 60.0))
     );
 }
+
+#[test]
+fn an_alert_taller_than_its_window_scrolls_to_its_buttons() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(100.0, 100.0, 400.0, 240.0));
+    let alert = Alert::new("Delete?")
+        .informative_text("The changes are not on the disk. ".repeat(20))
+        .button("Delete")
+        .button("Cancel");
+    let alert = h.manager.present_alert(&mut h.tree, a, alert);
+    h.prepare();
+    h.run(1.0);
+    let (window, panel) = (h.rect(a), h.rect(alert));
+    assert!(panel.bottom() <= window.bottom(), "{panel:?} in {window:?}");
+    let pos = Point::new(panel.x + 60.0, panel.bottom() - 30.0);
+    h.dispatch(Event::Wheel {
+        pos,
+        delta: Point::new(0.0, -5000.0),
+        glide: false,
+    });
+    h.messages.clear();
+    h.click(pos);
+    let answered = h.messages.iter().find_map(|m| m.downcast_ref());
+    assert_eq!(
+        answered,
+        Some(&AlertResponse {
+            button: 1,
+            suppressed: false
+        })
+    );
+}
