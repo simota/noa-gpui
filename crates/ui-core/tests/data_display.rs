@@ -2806,3 +2806,29 @@ fn a_fixed_range_must_be_finite_and_lines_to_values_far_outside_it_leave_its_edg
     assert!(everything_drawn_is_finite(&h));
     assert_eq!(lines_drawn(&h), 1, "up from the middle to the top edge");
 }
+
+#[test]
+fn an_axis_of_very_small_steps_tells_its_lines_apart() {
+    for top in [1e-6, 8e-7, 4e-9, 1e-12] {
+        let mut h = Harness::new();
+        h.add(
+            Chart::line(Vec::new())
+                .series(ChartSeries::new("Seconds", Vec::new()))
+                .range(0.0, top)
+                .width(300.0)
+                .height(160.0),
+        );
+        let labels: Vec<String> = (h.tree.display_list().commands().iter())
+            .filter_map(|c| match c {
+                DrawCommand::Text { layout, .. } => {
+                    let line = &h.text.layouts().buffer(*layout).lines[0];
+                    Some(line.text().to_owned())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(labels.len() >= 3, "{labels:?}");
+        let read: Vec<f64> = labels.iter().map(|l| l.parse().unwrap()).collect();
+        assert!(read.windows(2).all(|w| w[0] < w[1]), "{top}: {labels:?}");
+    }
+}

@@ -32,6 +32,7 @@ const LABEL_ROW: f32 = 18.0;
 const LEGEND_SWATCH: f32 = 8.0;
 const LEGEND_GAP: f32 = 14.0;
 const LINE_WIDTH: f32 = 2.0;
+const MOST_DECIMALS: usize = 15;
 /// As a share of a category's width.
 const BAR_GAP: f32 = 0.25;
 const READOUT_PAD: f32 = 6.0;
@@ -118,12 +119,12 @@ fn format_value(value: f64, step: f64) -> String {
         (value, step, "", 0)
     };
     let decimals = if step > 0.0 && step.is_finite() {
-        (0..=6usize)
+        (0..MOST_DECIMALS)
             .find(|&d| {
                 let scaled = step * 10f64.powi(d as i32);
-                (scaled - scaled.round()).abs() < 1e-6 * scaled.max(1.0)
+                scaled.round() >= 1.0 && (scaled - scaled.round()).abs() < 1e-6 * scaled
             })
-            .unwrap_or(6)
+            .unwrap_or(MOST_DECIMALS)
     } else {
         0
     }
