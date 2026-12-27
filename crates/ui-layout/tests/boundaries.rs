@@ -176,3 +176,52 @@ fn a_share_of_a_grid_track_as_large_as_its_content_depends_on_the_content() {
         assert_eq!(tree.is_boundary(node), before == after);
     }
 }
+
+#[test]
+fn an_absolute_box_limited_to_a_share_of_its_parents_height_follows_it() {
+    let share = |min: bool| {
+        let mut style = Style {
+            position: Position::Absolute,
+            // Just below the parent, where the room for it is the same at any height.
+            inset: Rect {
+                top: percent(1.0),
+                ..Rect::auto()
+            },
+            ..Default::default()
+        };
+        let limit = if min {
+            &mut style.min_size
+        } else {
+            &mut style.max_size
+        };
+        limit.height = percent(0.1);
+        style
+    };
+    for (min, content) in [(false, 50.0), (true, 5.0)] {
+        let mut tree: LayoutTree<u32> = LayoutTree::new();
+        let root = tree.add(
+            Style {
+                size: Size {
+                    width: auto(),
+                    height: percent(1.0),
+                },
+                ..Default::default()
+            },
+            None,
+        );
+        let limited = tree.add(share(min), None);
+        let leaf = tree.add(Style::default(), Some(0));
+        tree.set_children(limited, &[leaf]);
+        tree.set_children(root, &[limited]);
+        for height in [200.0, 300.0, 120.0] {
+            tree.compute(root, Viewport::new(200.0, height), |_, _| {
+                Viewport::new(40.0, content)
+            });
+            assert_eq!(
+                tree.layout(limited).rect.height,
+                height * 0.1,
+                "min: {min}, in {height}"
+            );
+        }
+    }
+}

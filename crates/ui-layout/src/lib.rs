@@ -125,6 +125,10 @@ pub struct LayoutTree<K> {
     /// Roots last laid out at their content size: there is nothing their own
     /// percentages could be of.
     fitted: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
+    /// Absolutely positioned nodes with a share of their parent's height as a limit.
+    /// Taffy 0.15.1 takes a size it cached for one whatever height the parent had then
+    /// (`CacheKey::x_axis_parent_size` in its `tree/cache.rs`).
+    height_limited: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
 }
 
 impl<K> Default for LayoutTree<K> {
@@ -138,6 +142,7 @@ impl<K> Default for LayoutTree<K> {
             taffy,
             keys: HashMap::default(),
             fitted: HashSet::default(),
+            height_limited: HashSet::default(),
         }
     }
 }
@@ -150,8 +155,12 @@ impl<K> LayoutTree<K> {
     /// Add a node. Nodes with a `measure_key` are leaves whose size comes from the
     /// measure function passed to [`LayoutTree::compute`].
     pub fn add(&mut self, style: Style, measure_key: Option<K>) -> LayoutId {
-        let node = (self.taffy.new_leaf(contain_absolute(style)))
-            .expect("taffy node allocation cannot fail");
+        let style = contain_absolute(style);
+        let limited = height_limited_by_parent(&style);
+        let node = (self.taffy.new_leaf(style)).expect("taffy node allocation cannot fail");
+        if limited {
+            self.height_limited.insert(node);
+        }
         if let Some(key) = measure_key {
             self.keys.insert(node, key);
         }
@@ -159,9 +168,13 @@ impl<K> LayoutTree<K> {
     }
 
     pub fn set_style(&mut self, node: LayoutId, style: Style) {
-        self.taffy
-            .set_style(node, contain_absolute(style))
-            .expect("live layout node");
+        let style = contain_absolute(style);
+        if height_limited_by_parent(&style) {
+            self.height_limited.insert(node);
+        } else {
+            self.height_limited.remove(&node);
+        }
+        self.taffy.set_style(node, style).expect("live layout node");
     }
 
     pub fn set_children(&mut self, node: LayoutId, children: &[LayoutId]) {
@@ -180,6 +193,7 @@ impl<K> LayoutTree<K> {
         self.taffy.remove(node).expect("live layout node");
         self.keys.remove(&node);
         self.fitted.remove(&node);
+        self.height_limited.remove(&node);
     }
 
     /// Invalidate `node`'s cached layout and that of its ancestors.
@@ -249,7 +263,18 @@ impl<K> LayoutTree<K> {
         space: taffy::Size<AvailableSpace>,
         mut measure: impl FnMut(&mut K, MeasureInput) -> Size,
     ) {
-        let Self { taffy, keys, .. } = self;
+        let Self {
+            taffy,
+            keys,
+            height_limited,
+            ..
+        } = self;
+        for &node in &*height_limited {
+            let mut ancestors = std::iter::successors(Some(node), |&at| taffy.parent(at));
+            if ancestors.any(|at| at == root) {
+                taffy.mark_dirty(node).expect("live layout node");
+            }
+        }
         taffy
             .compute_layout_with_measure(root, space, |inputs, node, _, style| {
                 let key = keys.get_mut(&node);
@@ -464,6 +489,14 @@ impl<K> LayoutTree<K> {
             ),
         }
     }
+}
+
+fn height_limited_by_parent(style: &Style) -> bool {
+    use taffy::style::ExpandedLengthPercentageAuto as A;
+    style.position == taffy::Position::Absolute
+        && [style.min_size, style.max_size]
+            .iter()
+            .any(|limit| !matches!(limit.height.expand(), A::Length(_) | A::Auto))
 }
 
 fn track_fixed(track: &taffy::GridTemplateComponent<String>) -> bool {
