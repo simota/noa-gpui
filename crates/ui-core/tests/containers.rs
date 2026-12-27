@@ -459,6 +459,24 @@ fn a_resizable_box_grows_from_its_corner_within_its_limits() {
 }
 
 #[test]
+fn a_resize_cut_short_reports_the_size_it_left() {
+    let mut h = Harness::new();
+    let b = h.add(ResizableBox::new(Size::new(200.0, 120.0)));
+    let button = PointerButton::Primary;
+    let pos = h.at(b, 196.0, 116.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    let pos = Point::new(pos.x + 40.0, pos.y + 20.0);
+    h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+    h.tree.set_enabled(b, false);
+    h.prepare();
+    assert_eq!(
+        values::<BoxResized>(&h.messages()),
+        [BoxResized(Size::new(240.0, 140.0))]
+    );
+}
+
+#[test]
 fn a_resizable_box_takes_only_the_edges_it_is_given() {
     let mut h = Harness::new();
     let b = h.add(

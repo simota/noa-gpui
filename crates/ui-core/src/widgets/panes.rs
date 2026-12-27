@@ -467,6 +467,7 @@ impl Widget for SplitView {
             }
             Event::CaptureLost => {
                 if self.dragging.take().is_some() {
+                    self.report(cx, total);
                     cx.request_paint();
                 }
             }

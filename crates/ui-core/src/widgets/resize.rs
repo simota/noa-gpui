@@ -270,6 +270,7 @@ impl Widget for ResizableBox {
             }
             Event::CaptureLost => {
                 if self.drag.take().is_some() {
+                    cx.emit(BoxResized(self.size));
                     cx.request_paint();
                 }
             }

@@ -314,6 +314,21 @@ fn dragging_a_divider_resizes_panes_within_their_minimums() {
 }
 
 #[test]
+fn a_divider_drag_cut_short_reports_the_panes_as_it_left_them() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (split, [left, ..]) = split(&mut h);
+    let divider = Point::new(150.0 + DIVIDER / 2.0, 200.0);
+    h.down(divider);
+    h.move_to(Point::new(200.0 + DIVIDER / 2.0, 200.0));
+    h.tree.set_enabled(split, false);
+    h.prepare();
+    assert_eq!(h.rect(left).width, 200.0);
+    let changes = values::<PanesChanged>(&h.messages());
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0[0], 200.0);
+}
+
+#[test]
 fn a_divider_disabled_or_hidden_mid_drag_does_not_follow_a_later_hover() {
     for hide in [false, true] {
         let mut h = Harness::new(600.0, 400.0);
