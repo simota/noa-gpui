@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use noa_gpui_scene::{
-    Border, Color, CornerRadii, Direction, DisplayList, DrawCommand, IconPaint, ImageId,
-    PathCommand, Point, Rect, Shape, Size, VectorIcon,
+    Border, Clip, ClipStack, Color, CornerRadii, Direction, DisplayList, DrawCommand, IconPaint,
+    ImageId, PathCommand, Point, Rect, Shape, Size, VectorIcon,
 };
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{Command, SwashCache};
@@ -118,7 +118,12 @@ impl PdfDocument {
                 out.rect(Rect::new(0.0, 0.0, size.width, size.height));
             });
         }
+        let mut clips = ClipStack::default();
         for command in list.commands() {
+            let hidden = clips.current() == Clip::Empty;
+            if hidden && !matches!(command, DrawCommand::PushClip { .. } | DrawCommand::PopClip) {
+                continue;
+            }
             if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
                 continue;
             }
@@ -141,11 +146,15 @@ impl PdfDocument {
                     color,
                 } => self.text(&mut out, text, *rect, *layout, *color),
                 DrawCommand::PushClip { rect } => {
+                    clips.push(*rect);
                     out.op(format_args!("q"));
                     out.rect(*rect);
                     out.op(format_args!("W n"));
                 }
-                DrawCommand::PopClip => out.op(format_args!("Q")),
+                DrawCommand::PopClip => {
+                    clips.pop();
+                    out.op(format_args!("Q"));
+                }
             }
         }
         self.pages.push(Page {
@@ -1039,6 +1048,39 @@ mod tests {
             let numbers: Vec<f32> = op.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
             assert!(numbers[2] >= 0.0 && numbers[3] >= 0.0, "{op}");
         }
+    }
+
+    #[test]
+    fn nothing_is_painted_in_a_clip_of_no_size() {
+        let mut list = DisplayList::new();
+        let all = Rect::new(0.0, 0.0, 100.0, 100.0);
+        for clip in [
+            Rect::new(50.0, 0.0, 0.0, 100.0),
+            Rect::new(0.0, 50.0, 100.0, 0.0),
+        ] {
+            list.push_clip(clip);
+            list.push_clip(all);
+            list.fill_rect(all, Color::BLACK);
+            list.pop_clip();
+            list.fill_rect(all, Color::BLACK);
+            list.pop_clip();
+        }
+        list.push_clip(Rect::new(0.0, 0.0, 50.0, 100.0));
+        list.push_clip(Rect::new(50.0, 0.0, 50.0, 100.0));
+        list.fill_rect(all, Color::BLACK);
+        list.pop_clip();
+        list.pop_clip();
+        list.fill_rect(Rect::new(1.0, 2.0, 3.0, 4.0), Color::BLACK);
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let content = &pdf.pages[0].content;
+        assert_eq!(content.matches("\nf\n").count(), 1, "{content}");
+        assert!(content.contains("1 2 3 4 re\nf"), "{content}");
+        assert_eq!(
+            content.lines().filter(|l| l.starts_with('q')).count(),
+            content.lines().filter(|l| l.ends_with('Q')).count()
+        );
     }
 
     #[test]
