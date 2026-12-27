@@ -254,7 +254,7 @@ impl Calculator {
             }
             "⌫" => {
                 self.entry.pop();
-                if self.entry == "-" || self.entry.contains('e') {
+                if matches!(self.entry.as_str(), "-" | "-0") || self.entry.contains('e') {
                     self.entry.clear();
                 }
             }
@@ -3625,6 +3625,8 @@ mod tests {
         assert_eq!(run(&["±", "5"]), "5");
         assert_eq!(run(&["9", "±", "⌫"]), "0");
         assert_eq!(run(&["9", "±", "⌫", "4"]), "4");
+        assert_eq!(run(&["0", ".", "5", "±", "⌫", "⌫"]), "0");
+        assert_eq!(run(&["0", ".", "5", "±", "⌫", "⌫", "5"]), "5");
         assert_eq!(run(&["0", "×", "3", "±", "="]), "0");
     }
 
