@@ -1708,7 +1708,11 @@ impl TableView {
             }
         }
         if self.filter.is_active() {
+            let shown = std::mem::take(&mut self.order);
             self.refilter();
+            if self.order != shown {
+                self.cells_reordered();
+            }
         }
         self.sync(self.size);
         true

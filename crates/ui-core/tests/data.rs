@@ -7047,3 +7047,35 @@ fn hiding_the_focused_cells_column_reports_the_cell_focused_instead() {
         [(2, 2)]
     );
 }
+
+#[test]
+fn rows_a_shown_column_brings_back_do_not_join_the_selected_cells() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Kind", 120.0).hidden(true),
+            ],
+            vec![
+                vec!["red 1".to_owned(), String::new()],
+                vec!["blue".to_owned(), "red".to_owned()],
+                vec!["red 2".to_owned(), String::new()],
+            ],
+        )
+        .cell_selection(true)
+        .width(400.0)
+        .height(TEN_ROWS),
+    );
+    filter(&mut h, t, "red");
+    assert_eq!(get(&h, t).displayed_rows(), [0, 2]);
+    h.click(row(&h, t, 0));
+    h.click_with(row(&h, t, 1), SHIFT);
+    assert_eq!(get(&h, t).selected_cells().unwrap().len(), 2);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_column_visible(cx, 1, true);
+    });
+    h.prepare();
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+    assert!(!get(&h, t).is_cell_selected(1, 0), "it was not selected");
+}
