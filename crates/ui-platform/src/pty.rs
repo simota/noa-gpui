@@ -456,6 +456,14 @@ mod tests {
         if !std::path::Path::new("/proc/self").exists() {
             return; // Nothing to look the job up in (macOS).
         }
+        // The shell names the job once it has forked it. Until the fork has become
+        // `sleep` it is still a copy of the shell, whose handler takes the hangup, and
+        // the `sleep` it then turns into has missed it.
+        let name = || std::fs::read_to_string(format!("/proc/{job}/comm")).unwrap_or_default();
+        while name().trim() != "sleep" {
+            assert!(Instant::now() < deadline, "the job is still {:?}", name());
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(alive(job));
         drop(pty);
         let deadline = Instant::now() + Duration::from_secs(5);

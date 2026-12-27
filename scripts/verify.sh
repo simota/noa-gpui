@@ -2,8 +2,20 @@
 # One command for a person, an agent and CI (.github/workflows/ci.yml runs `--full`).
 # Exit 0: every check below passed. Exit 1: the last line names those that did not,
 # and each one's full output is in .verify/<name>.log.
+# `--only <check>` runs that check alone and `--except <check>` every other one, so that
+# CI can run the two side by side; neither ends in "verify: ok", which means all of them.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+full= only= except=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --full) full=1 ;;
+    --only) only=${2:?--only needs a check}; shift ;;
+    --except) except=${2:?--except needs a check}; shift ;;
+    *) echo "verify: unknown argument: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
 mkdir -p .verify
 rm -f .verify/*.log
 
@@ -12,9 +24,13 @@ rm -f .verify/*.log
 export RUSTFLAGS
 
 failed=()
+found=
 run() { # run <name> <command> [args...]
   local name=$1
   shift
+  if [ "$name" = "$only$except" ]; then found=1; fi
+  if [ -n "$only" ] && [ "$name" != "$only" ]; then return; fi
+  if [ "$name" = "$except" ]; then return; fi
   local log=".verify/$name.log"
   printf '== %s\n' "$name"
   if "$@" >"$log" 2>&1; then
@@ -43,7 +59,7 @@ if [ "${failed[*]: -1}" = gpu ] && grep -q 'a GPU adapter is required' .verify/g
   fi
 fi
 
-if [ "${1:-}" = "--full" ]; then
+if [ -n "$full" ]; then
   run clippy-webgpu cargo clippy -p web -p demo --target wasm32-unknown-unknown --features web/webgpu
   run clippy-webgl2 cargo clippy -p web -p demo --target wasm32-unknown-unknown --features web/webgl2
   run bench env BENCH_ROWS=2000 cargo bench -p noa-gpui-core --bench ui_tree
@@ -59,5 +75,14 @@ echo "not covered: release builds per OS and the wasm-release builds (CI matrix 
 if [ "${#failed[@]}" -gt 0 ]; then
   printf 'verify: FAILED: %s\n' "${failed[*]}"
   exit 1
+fi
+if [ -n "$only$except" ]; then
+  # A name that matches no check must not pass as if it had run.
+  if [ -z "$found" ]; then
+    echo "verify: FAILED: no check named $only$except"
+    exit 1
+  fi
+  echo "verify: part ok (${only:+only $only}${except:+all except $except})"
+  exit 0
 fi
 echo "verify: ok"
