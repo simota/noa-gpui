@@ -105,8 +105,20 @@ impl ColorPicker {
     }
 
     pub fn set_color(&mut self, cx: &mut UpdateCx, color: Color) {
-        (self.hue, self.saturation, self.value) = to_hsv(color);
+        self.take(color);
         cx.request_layout();
+    }
+
+    /// A gray has no hue of its own, nor black a saturation: those shown stay.
+    fn take(&mut self, color: Color) {
+        let (hue, saturation, value) = to_hsv(color);
+        self.value = value;
+        if value > 0.0 {
+            self.saturation = saturation;
+            if saturation > 0.0 {
+                self.hue = hue;
+            }
+        }
     }
 
     fn field(&self) -> Rect {
@@ -259,7 +271,7 @@ impl Widget for ColorPicker {
                 let p = cx.local(*pos);
                 cx.set_handled();
                 if let Some(i) = (0..SWATCHES.len()).find(|&i| self.swatch(i).contains(p)) {
-                    (self.hue, self.saturation, self.value) = to_hsv(Color::hex(SWATCHES[i]));
+                    self.take(Color::hex(SWATCHES[i]));
                     self.changed(cx);
                     return;
                 }

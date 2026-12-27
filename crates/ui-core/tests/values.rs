@@ -1115,3 +1115,32 @@ fn a_slider_stays_inside_its_bounds_whatever_it_is_set_to() {
     h.key(Key::End);
     assert_eq!(value(&h, ticks), -0.9);
 }
+
+#[test]
+fn a_picker_given_a_gray_keeps_the_hue_it_shows() {
+    let mut h = Harness::new();
+    let picker = h.add(ColorPicker::new(Color::hex(0x0040ff)));
+    // To the left edge (white) and back, the app handing each color back.
+    h.down(h.at(picker, 12.0 + 90.0, 12.0));
+    for x in [0.0, 180.0] {
+        h.drag_to(h.at(picker, 12.0 + x, 12.0));
+        for ColorChanged(color) in values::<ColorChanged>(&h.messages()) {
+            h.tree
+                .update::<ColorPicker, _>(picker, |p, cx| p.set_color(cx, color));
+        }
+    }
+    let shown = h.tree.get::<ColorPicker>(picker).unwrap().color();
+    let (hue, saturation, value) = to_hsv(shown);
+    assert!((hue - 225.0).abs() < 1.0, "{hue}");
+    assert!(saturation > 0.99 && value > 0.99);
+
+    // At black the saturation stays too.
+    h.drag_to(h.at(picker, 12.0 + 180.0, 12.0 + 140.0));
+    for ColorChanged(color) in values::<ColorChanged>(&h.messages()) {
+        h.tree
+            .update::<ColorPicker, _>(picker, |p, cx| p.set_color(cx, color));
+    }
+    h.key(Key::ArrowUp);
+    let (hue, saturation, _) = to_hsv(h.tree.get::<ColorPicker>(picker).unwrap().color());
+    assert!((hue - 225.0).abs() < 1.0 && saturation > 0.99);
+}
