@@ -13,8 +13,26 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  check:
-    name: fmt, clippy, tests
+  # verify.sh in two halves side by side: `test` takes as long as all the other checks
+  # together. `--except` runs whatever `--only` leaves out, so no check falls between.
+  tests:
+    name: tests
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/verify.sh --full --only test
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-output-tests
+          include-hidden-files: true
+          path: .verify/
+
+  checks:
+    name: fmt, clippy, GPU tests, benches
     timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
@@ -31,7 +49,7 @@ jobs:
       - name: Install Mesa Vulkan drivers
         run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       # The checks themselves live in scripts/verify.sh, the same command people and agents run.
-      - run: ./scripts/verify.sh --full
+      - run: ./scripts/verify.sh --full --except test
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
