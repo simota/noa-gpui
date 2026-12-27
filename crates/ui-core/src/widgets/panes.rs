@@ -467,7 +467,10 @@ impl Widget for SplitView {
             }
             Event::CaptureLost => {
                 if self.dragging.take().is_some() {
-                    self.report(cx, total);
+                    // Moved to another tree, it has no size until that is laid out.
+                    if total > 0.0 {
+                        self.report(cx, total);
+                    }
                     cx.request_paint();
                 }
             }

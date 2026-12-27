@@ -329,6 +329,21 @@ fn a_divider_drag_cut_short_reports_the_panes_as_it_left_them() {
 }
 
 #[test]
+fn a_split_view_moved_mid_drag_reports_no_panes_before_it_has_a_size() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (split, _) = split(&mut h);
+    let divider = Point::new(150.0 + DIVIDER / 2.0, 200.0);
+    h.down(divider);
+    h.move_to(Point::new(200.0 + DIVIDER / 2.0, 200.0));
+    let subtree = h.tree.take_subtree(split).unwrap();
+    let mut next = Harness::new(600.0, 400.0);
+    let root = next.tree.root();
+    next.tree.insert_subtree(root, subtree);
+    next.prepare();
+    assert_eq!(values::<PanesChanged>(&next.messages()), []);
+}
+
+#[test]
 fn a_divider_disabled_or_hidden_mid_drag_does_not_follow_a_later_hover() {
     for hide in [false, true] {
         let mut h = Harness::new(600.0, 400.0);
