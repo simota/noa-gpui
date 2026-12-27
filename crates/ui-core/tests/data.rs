@@ -6904,3 +6904,38 @@ fn paging_onto_a_sidebar_heading_at_either_end_stops_at_the_item_next_to_it() {
     h.key(Key::PageDown);
     assert_eq!(outline(&h, s).selected_items(), [4]);
 }
+
+#[test]
+fn ranges_and_select_all_leave_the_headings_of_a_sidebar_out() {
+    let mut h = Harness::new();
+    let items = vec![
+        OutlineItem::new("Files").children(["a", "b"].map(OutlineItem::new)),
+        OutlineItem::new("Tags").child(OutlineItem::new("Red")),
+    ];
+    // Ids: 0 Files, 1 a, 2 b, 3 Tags, 4 Red.
+    let s = h.add(
+        OutlineView::new(items)
+            .sidebar()
+            .selection_mode(SelectionMode::Multiple)
+            .width(220.0),
+    );
+    let at = |h: &Harness, pos: usize| h.at(s, 60.0, (pos as f32 + 0.5) * 28.0);
+    h.click(at(&h, 2));
+    h.messages();
+    h.key_with(Key::ArrowDown, SHIFT);
+    assert_eq!(outline(&h, s).selected_items(), [2, 4]);
+    assert_eq!(
+        values::<RowSelectionChanged>(&h.messages()),
+        [RowSelectionChanged {
+            lead: Some(4),
+            count: 2
+        }]
+    );
+    h.click(at(&h, 1));
+    h.click_with(at(&h, 4), SHIFT);
+    assert_eq!(outline(&h, s).selected_items(), [1, 2, 4]);
+    h.messages();
+    h.click(at(&h, 1));
+    h.key_with(Key::Char('a'), CMD);
+    assert_eq!(outline(&h, s).selected_items(), [1, 2, 4]);
+}

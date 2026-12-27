@@ -1395,12 +1395,20 @@ impl OutlineView {
         }
     }
 
+    /// Headings within a range of rows are not selected with them.
+    fn unselect_headings(&mut self) {
+        for &pos in &self.heading_at {
+            self.selection.unselect(self.visible[pos]);
+        }
+    }
+
     fn move_to(&mut self, cx: &mut EventCx, pos: usize, down: bool, extend: bool) {
         let Some(pos) = (self.skip_headings(pos, down)).or_else(|| self.skip_headings(pos, !down))
         else {
             return;
         };
         if self.selection.step_to(&self.visible, pos, extend) {
+            self.unselect_headings();
             self.changed(cx);
         }
         if self.reveal(pos) {
@@ -1467,7 +1475,10 @@ impl OutlineView {
                 self.key_move(cx, key == Key::ArrowDown);
             }
             Key::Char('a') if modifiers.command => {
-                if self.selection.select_all(&self.visible) {
+                let items: Vec<usize> = (self.visible.iter().copied())
+                    .filter(|&id| !self.is_heading(id))
+                    .collect();
+                if self.selection.select_all(&items) {
                     self.changed(cx);
                 }
             }
@@ -2046,6 +2057,7 @@ impl Widget for OutlineView {
                     && !modifiers.command
                     && !modifiers.shift;
                 if !keep && self.selection.click(&self.visible, pos, modifiers) {
+                    self.unselect_headings();
                     self.changed(cx);
                 }
                 if cx.click_count() == 2 && !modifiers.command && !modifiers.shift {
