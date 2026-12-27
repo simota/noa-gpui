@@ -1384,14 +1384,22 @@ impl OutlineView {
         }
     }
 
-    fn move_to(&mut self, cx: &mut EventCx, mut pos: usize, down: bool, extend: bool) {
-        while self.is_heading(self.visible[pos]) {
-            match (down, pos) {
-                (true, p) if p + 1 < self.visible.len() => pos += 1,
-                (false, p) if p > 0 => pos -= 1,
-                _ => return,
-            }
+    /// The row at `pos`, or the nearest one after it (`down`) or before it that is not a
+    /// heading.
+    fn skip_headings(&self, pos: usize, down: bool) -> Option<usize> {
+        let item = |&p: &usize| !self.is_heading(self.visible[p]);
+        if down {
+            (pos..self.visible.len()).find(item)
+        } else {
+            (0..pos + 1).rev().find(item)
         }
+    }
+
+    fn move_to(&mut self, cx: &mut EventCx, pos: usize, down: bool, extend: bool) {
+        let Some(pos) = (self.skip_headings(pos, down)).or_else(|| self.skip_headings(pos, !down))
+        else {
+            return;
+        };
         if self.selection.step_to(&self.visible, pos, extend) {
             self.changed(cx);
         }

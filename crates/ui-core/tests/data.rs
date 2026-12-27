@@ -6882,3 +6882,25 @@ fn a_sidebar_heading_that_became_a_row_is_drawn_as_one() {
     fresh.add(OutlineView::new(nested()).sidebar().width(220.0));
     assert_eq!(drawn_text_sizes(&h), drawn_text_sizes(&fresh));
 }
+
+#[test]
+fn paging_onto_a_sidebar_heading_at_either_end_stops_at_the_item_next_to_it() {
+    let mut h = Harness::new();
+    let files = ["a", "b", "c", "d"].map(OutlineItem::new);
+    let items = vec![
+        OutlineItem::new("Files").children(files),
+        OutlineItem::new("Tags").child(OutlineItem::new("Red")),
+    ];
+    // Ids: 0 Files, 1..=4 its items, 5 Tags, 6 Red.
+    let s = h.add(OutlineView::new(items).sidebar().width(220.0));
+    h.tree.update::<OutlineView, _>(s, |view, cx| {
+        view.set_expanded(cx, 5, false);
+        view.select_item(cx, Some(3));
+    });
+    h.prepare();
+    h.tree.set_focus(Some(s));
+    h.key(Key::PageUp);
+    assert_eq!(outline(&h, s).selected_items(), [1]);
+    h.key(Key::PageDown);
+    assert_eq!(outline(&h, s).selected_items(), [4]);
+}
