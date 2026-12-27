@@ -33,8 +33,8 @@ const HOVER_RECHECK: f64 = 1.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToastAction;
 
-/// Emitted (with the toast as the source) when a toast starts hiding, for whatever
-/// reason: its time ran out, its × or action was clicked, or the app dismissed it.
+/// Emitted (with the toast as the source) when a toast starts hiding because its time ran
+/// out or its × or action was clicked, not when the app calls [`Toast::dismiss`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToastClosed;
 
