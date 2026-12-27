@@ -185,6 +185,11 @@ trait DemoScreen: Screen {
         None
     }
 
+    #[cfg(feature = "native")]
+    fn follows_system_appearance(&self) -> bool {
+        true
+    }
+
     fn keep_appearance(&mut self, appearance: Appearance) {
         let theme = self.tree().theme().clone().with_appearance(appearance);
         self.tree_mut().set_theme(theme);
@@ -200,6 +205,11 @@ impl DemoScreen for UiDemo {
 impl DemoScreen for Catalog {
     fn take_demo_switch(&mut self) -> Option<DemoScene> {
         Catalog::take_demo_switch(self)
+    }
+
+    #[cfg(feature = "native")]
+    fn follows_system_appearance(&self) -> bool {
+        Catalog::follows_system_appearance(self)
     }
 
     fn keep_appearance(&mut self, appearance: Appearance) {
@@ -701,8 +711,7 @@ impl Screen for Shell {
 
     #[cfg(feature = "native")]
     fn take_window_requests(&mut self) -> Vec<noa_gpui_platform::WindowRequest> {
-        let shown = self.demo.tree().theme().appearance;
-        let appearance_was_chosen = self.system_appearance.is_some_and(|s| s != shown);
+        let appearance_was_chosen = !self.demo.follows_system_appearance();
         self.demo
             .take_window_requests()
             .into_iter()
@@ -2055,6 +2064,22 @@ mod tests {
             let after = if follows { Light } else { Dark };
             assert_eq!(note.screen.tree().theme().appearance, after, "{chosen}");
         }
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_window_keeps_an_appearance_chosen_while_the_system_had_the_same() {
+        use Appearance::{Dark, Light};
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Dark);
+        choose_in_the_palette(&mut shell, &mut text, "Appearance: Light");
+        shell.set_system_appearance(Light);
+        choose_in_the_palette(&mut shell, &mut text, "New Note Window");
+        let mut note = shell.take_window_requests().pop().unwrap();
+        shell.set_system_appearance(Dark);
+        note.screen.set_system_appearance(Dark);
+        assert_eq!(shell.tree().theme().appearance, Light);
+        assert_eq!(note.screen.tree().theme().appearance, Light);
     }
 
     #[test]

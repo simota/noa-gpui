@@ -1605,6 +1605,11 @@ impl Catalog {
         self.demo_switch.take()
     }
 
+    #[cfg(feature = "native")]
+    pub fn follows_system_appearance(&self) -> bool {
+        self.follow_system
+    }
+
     pub fn keep_appearance(&mut self, appearance: Appearance) {
         self.set_appearance(match appearance {
             Appearance::Light => "Light",
