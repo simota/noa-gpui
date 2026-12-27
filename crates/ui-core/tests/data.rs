@@ -7387,3 +7387,24 @@ fn a_final_sigma_is_found_as_any_other_sigma() {
     assert!(rule(RuleOperator::BeginsWith, "οδος").test("Οδοσα"));
     assert!(rule(RuleOperator::Is, "οδοσ").test("ΟΔΟΣ"));
 }
+
+#[test]
+fn values_of_a_number_column_that_say_nan_come_after_the_numbers() {
+    // As "%+d" and "%+f" write them: by text "+nan" is between "+9" and "-1".
+    let texts: Vec<String> = (0..90)
+        .map(|i| match i % 3 {
+            0 => format!("+{i}"),
+            1 => format!("-{i}"),
+            _ => format!("+nan {i}"),
+        })
+        .collect();
+    let rows: Vec<Vec<String>> = texts.into_iter().map(|t| vec![t]).collect();
+    let table = TableView::new(
+        vec![TableColumn::new("Change", 100.0).sort(ColumnSort::Number)],
+        rows,
+    );
+    let values = table.column_values(0);
+    let numbers: Vec<f64> = (values.iter()).map_while(|v| v.text.parse().ok()).collect();
+    assert_eq!(numbers.len(), 60, "the numbers first");
+    assert!(numbers.is_sorted());
+}

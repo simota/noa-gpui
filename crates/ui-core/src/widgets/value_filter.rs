@@ -87,12 +87,13 @@ pub(crate) fn count_values<'a>(
 /// rest in letter order ignoring case.
 pub(crate) fn sort_values(values: &mut [ColumnValue], numeric: bool) {
     let blank = |v: &ColumnValue| v.text.trim().is_empty();
+    let number = |v: &ColumnValue| leading_number(&v.text).filter(|n| !n.is_nan());
     values.sort_by(|a, b| {
         blank(a)
             .cmp(&blank(b))
             .then_with(|| {
                 if numeric {
-                    match (leading_number(&a.text), leading_number(&b.text)) {
+                    match (number(a), number(b)) {
                         (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
                         (Some(_), None) => Ordering::Less,
                         (None, Some(_)) => Ordering::Greater,
@@ -1122,5 +1123,24 @@ mod tests {
         assert_eq!(decode_values("%4"), None);
         assert_eq!(decode_values("%zz"), None);
         assert_eq!(decode_values("%FF"), None, "not UTF-8");
+    }
+
+    #[test]
+    fn values_that_say_nan_among_signed_numbers_have_a_total_order() {
+        let number = |i: usize| i * 37 % 101;
+        let mut values: Vec<ColumnValue> = (0..64)
+            .map(|i| ColumnValue {
+                text: match number(i) % 3 {
+                    0 => format!("+{}", number(i)),
+                    1 => format!("-{}", number(i)),
+                    _ => format!("+nan {i}"),
+                },
+                count: 1,
+            })
+            .collect();
+        sort_values(&mut values, true);
+        let nan = values.partition_point(|v| !v.text.starts_with("+nan"));
+        assert!(values[nan..].iter().all(|v| v.text.starts_with("+nan")));
+        assert!(values[..nan].is_sorted_by_key(|v| leading_number(&v.text)));
     }
 }
