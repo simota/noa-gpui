@@ -994,10 +994,11 @@ fn note_title(text: &str) -> String {
 
 /// Whether `text` holds each word of `query`, in any letter case.
 fn holds_words(text: &str, query: &str) -> bool {
-    let text = text.to_lowercase();
+    let lowercase = |text: &str| text.to_lowercase().replace('ς', "σ");
+    let text = lowercase(text);
     query
         .split_whitespace()
-        .all(|word| text.contains(&word.to_lowercase()))
+        .all(|word| text.contains(&lowercase(word)))
 }
 
 fn files(folder: usize) -> Vec<Vec<String>> {
@@ -3767,6 +3768,14 @@ mod tests {
             cell.contains("Report.pdf,PDF document,2.4 MB,\"Nov 10, 2026\""),
             "{cell}"
         );
+    }
+
+    #[test]
+    fn a_word_is_held_whichever_sigma_it_is_written_with() {
+        for (text, query) in [("ΟΔΟΣΑ", "ΟΔΟΣ"), ("οδος", "ΟΔΟΣ"), ("ΟΔΟΣ", "οδοσ")]
+        {
+            assert!(holds_words(text, query), "{query} in {text}");
+        }
     }
 
     #[test]
