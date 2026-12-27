@@ -1084,10 +1084,11 @@ impl Widget for NavItem {
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
+            } if self.link => {
+                cx.emit(NavSelected);
+                cx.set_handled();
             }
-            | Event::Activate
-                if self.link =>
-            {
+            Event::Activate => {
                 cx.emit(NavSelected);
                 cx.set_handled();
             }

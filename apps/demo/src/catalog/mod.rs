@@ -6728,4 +6728,14 @@ mod tests {
         settle(&mut catalog, &mut text, viewport);
         assert!(sheets(&catalog).is_empty());
     }
+
+    #[test]
+    fn assistive_technology_chooses_an_item_of_the_menu_overlay() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        press_control(&mut catalog, &mut text, "Edit menu", viewport);
+        let menu = catalog.tree.overlays().last().unwrap();
+        press_control(&mut catalog, &mut text, "Select All", viewport);
+        says(&catalog, "Overlay", "Last event: Select All");
+        assert!(!catalog.tree.contains(menu));
+    }
 }
