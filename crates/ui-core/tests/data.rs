@@ -7234,6 +7234,24 @@ fn new_items_under_a_namesake_of_their_old_parent_are_not_the_old_ones() {
 }
 
 #[test]
+fn siblings_of_one_name_each_keep_their_state_when_the_items_are_set_again() {
+    let mut h = Harness::new();
+    let items = || {
+        let folder = |file: &str| OutlineItem::new("Notes").child(OutlineItem::new(file));
+        vec![folder("a"), folder("b")]
+    };
+    let o = h.add(OutlineView::new(items()).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.set_expanded(cx, 2, true);
+        view.select_item(cx, Some(3));
+        view.set_items(cx, items());
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_items(), [0, 2, 3]);
+    assert_eq!(outline(&h, o).selected_items(), [3]);
+}
+
+#[test]
 fn releasing_another_button_during_a_press_on_a_list_is_no_click_or_drop() {
     fn with_another_button(h: &mut Harness, from: Point, to: Point) {
         let button = PointerButton::Secondary;

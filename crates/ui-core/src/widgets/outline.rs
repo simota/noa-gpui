@@ -761,23 +761,25 @@ impl OutlineView {
     /// the same path of titles as before keeps whether it was expanded and selected;
     /// the others are as given (new sidebar sections start open). Nothing is emitted.
     pub fn set_items(&mut self, cx: &mut UpdateCx, items: Vec<OutlineItem>) {
-        let mut before: std::collections::HashMap<String, usize> = (0..self.nodes.len())
-            .rev()
-            .map(|id| (self.path(id), id))
-            .collect();
+        let mut before: std::collections::HashMap<String, Vec<usize>> = Default::default();
+        for id in 0..self.nodes.len() {
+            before.entry(self.path(id)).or_default().push(id);
+        }
         fn walk(
             d: &mut Draft,
             mut titles: Vec<String>,
             view: &OutlineView,
-            before: &mut std::collections::HashMap<String, usize>,
+            before: &mut std::collections::HashMap<String, Vec<usize>>,
             parent: Option<usize>,
         ) {
             titles.push(d.node.title.clone());
             let path = view_state::join_path(titles.iter().map(String::as_str));
-            let old = (before.get(&path).copied())
-                .filter(|&old| titles.len() == 1 || parent == view.nodes[old].parent);
+            // Of siblings with the same title the first is the first one before.
+            let old = before.get_mut(&path).and_then(|olds| {
+                let is_here = |&old: &usize| titles.len() == 1 || parent == view.nodes[old].parent;
+                Some(olds.remove(olds.iter().position(is_here)?))
+            });
             if let Some(old) = old {
-                before.remove(&path);
                 d.old = Some(old);
                 if !view.nodes[old].children.is_empty() {
                     d.node.expanded = view.nodes[old].expanded;
