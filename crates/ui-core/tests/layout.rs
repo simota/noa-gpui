@@ -637,6 +637,44 @@ fn a_tab_menu_opens_for_the_tab_clicked_and_says_which_tab() {
 }
 
 #[test]
+fn an_open_tab_menu_follows_its_tab_when_others_close_or_move() {
+    let mut h = Harness::new(700.0, 400.0);
+    let tabs = h.add(
+        TabView::new(Vec::<String>::new())
+            .documents()
+            .new_tab_button(true)
+            .width(600.0)
+            .tab_menu(|_| vec![MenuItem::new("Close")]),
+    );
+    for t in ["Notes.txt", "Todo.md", "Plan.md"] {
+        TabView::add_tab(&mut h.tree, tabs, t, Label::new(t)).unwrap();
+    }
+    h.prepare();
+    h.tree.set_focus(Some(tabs));
+    h.key(Key::ContextMenu);
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(2));
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(1));
+    h.tree
+        .update::<TabView, _>(tabs, |t, cx| t.move_tab(cx, 0, 1));
+    h.prepare();
+    messages(&mut h);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(
+        values::<TabMenuChosen>(&messages(&mut h)),
+        [TabMenuChosen { tab: 0, index: 0 }]
+    );
+
+    h.key(Key::ContextMenu);
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(0));
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert!(values::<TabMenuChosen>(&messages(&mut h)).is_empty());
+}
+
+#[test]
 fn document_tabs_open_select_and_fill_the_view_with_their_page() {
     let mut h = Harness::new(700.0, 400.0);
     let (tabs, pages) = document_tabs(&mut h);

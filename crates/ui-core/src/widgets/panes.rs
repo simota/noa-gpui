@@ -886,6 +886,11 @@ impl TabView {
             if index < view.selected || view.selected >= view.titles.len() {
                 view.selected = view.selected.saturating_sub(1);
             }
+            view.menu_tab.set(match view.menu_tab.get() {
+                Some(tab) if tab == index => None,
+                Some(tab) if tab > index => Some(tab - 1),
+                tab => tab,
+            });
             // A press on any tab or segment was on the tabs as they were.
             view.press = TabPress::None;
             cx.request_layout();
@@ -910,7 +915,6 @@ impl TabView {
         if from >= n || from == to {
             return false;
         }
-        let selected = self.selected;
         let title = self.titles.remove(from);
         self.titles.insert(to, title);
         let shaped = self.shaped.remove(from);
@@ -921,15 +925,10 @@ impl TabView {
         self.modified.insert(to, modified);
         let icon = self.icons.remove(from);
         self.icons.insert(to, icon);
-        self.selected = if selected == from {
-            to
-        } else if from < selected && to >= selected {
-            selected - 1
-        } else if from > selected && to <= selected {
-            selected + 1
-        } else {
-            selected
-        };
+        self.selected = position_after_move(self.selected, from, to);
+        let menu_tab = self.menu_tab.get();
+        self.menu_tab
+            .set(menu_tab.map(|tab| position_after_move(tab, from, to)));
         true
     }
 
@@ -1658,6 +1657,19 @@ impl Widget for TabView {
         for cached in self.shaped.iter_mut().chain(self.stale.iter_mut()) {
             cached.release(text);
         }
+    }
+}
+
+/// Where tab `tab` is once the tab at `from` was moved to `to`.
+fn position_after_move(tab: usize, from: usize, to: usize) -> usize {
+    if tab == from {
+        to
+    } else if from < tab && to >= tab {
+        tab - 1
+    } else if from > tab && to <= tab {
+        tab + 1
+    } else {
+        tab
     }
 }
 
