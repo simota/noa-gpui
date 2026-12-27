@@ -452,3 +452,16 @@ fn a_level_set_to_no_number_is_at_its_minimum() {
         .update::<LevelIndicator, _>(level, |l, cx| l.set_value(cx, f64::NAN));
     assert_eq!(h.tree.get::<LevelIndicator>(level).unwrap().value(), 10.0);
 }
+
+#[test]
+fn whole_units_are_counted_from_the_minimum() {
+    let mut h = Harness::new();
+    let level = LevelIndicator::new(LevelStyle::DiscreteCapacity, 0.5, 5.5, 0.5).editable(true);
+    let level = h.add(level.width(100.0));
+    // The second of five units.
+    h.click(h.at(level, 30.0, 9.0));
+    assert_eq!(values(&h.messages()), [2.5]);
+    h.key(Key::End);
+    h.key(Key::ArrowRight);
+    assert_eq!(values(&h.messages()), [5.5]);
+}
