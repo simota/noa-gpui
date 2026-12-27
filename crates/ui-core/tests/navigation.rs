@@ -2206,3 +2206,25 @@ fn a_component_replaced_while_pressed_or_listed_in_a_menu_is_not_chosen() {
         );
     }
 }
+
+#[test]
+fn a_title_cut_short_is_as_bold_as_one_first_drawn_with_its_highlight() {
+    let drawn = |width: f32, highlights: &[usize]| {
+        let mut h = Harness::new();
+        let (scroll, _, sections) = page(&mut h);
+        let column = h.add(Harness::sized(width, 200.0));
+        let nav = AnchorNav::new(scroll)
+            .anchor("Windows inside a window", sections[0])
+            .anchor("Empty state and status bar", sections[1]);
+        let nav = h.tree.insert(Some(column), nav);
+        for &i in highlights {
+            highlight(&mut h, nav, Some(i));
+        }
+        texts_in(&h, h.rect(nav))
+    };
+    for width in 60..160 {
+        let width = width as f32;
+        assert_eq!(drawn(width, &[0, 1]), drawn(width, &[1]), "{width}");
+        assert_eq!(drawn(width, &[1, 0]), drawn(width, &[0]), "{width}");
+    }
+}
