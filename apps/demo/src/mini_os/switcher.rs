@@ -36,7 +36,11 @@ pub struct SwitcherItem {
 #[derive(Debug)]
 pub struct SwitcherView {
     items: Vec<SwitcherItem>,
-    columns: usize,
+    grid: Grid,
+    /// The first row shown, where not all of them fit the desktop.
+    first_row: usize,
+    /// How far the wheel has turned towards the next row.
+    wheel: f32,
     selected: usize,
     titles: Vec<Option<TextLayoutId>>,
     initials: Vec<Option<TextLayoutId>>,
@@ -44,17 +48,69 @@ pub struct SwitcherView {
     stale: Vec<Option<TextLayoutId>>,
 }
 
+/// How many tiles are shown side by side and in how many rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Grid {
+    columns: usize,
+    rows: usize,
+}
+
+impl Grid {
+    fn fitting(desktop: Rect, n: usize) -> Self {
+        let fitting =
+            |length: f32, tile: f32| ((length - 2.0 * PAD + GAP) / (tile + GAP)).max(1.0) as usize;
+        let columns = fitting(desktop.width, TILE).min(n.max(1));
+        let rows = fitting(desktop.height, TILE_H).min(n.max(1).div_ceil(columns));
+        Self { columns, rows }
+    }
+
+    fn size(self) -> noa_gpui_scene::Size {
+        let across = |tiles: usize, tile: f32| 2.0 * PAD + tiles as f32 * (tile + GAP) - GAP;
+        noa_gpui_scene::Size::new(across(self.columns, TILE), across(self.rows, TILE_H))
+    }
+
+    fn placement(self, desktop: Rect) -> Placement {
+        let size = self.size();
+        Placement::At(Point::new(
+            desktop.x + (desktop.width - size.width) / 2.0,
+            desktop.y + (desktop.height - size.height) / 2.0,
+        ))
+    }
+}
+
 impl SwitcherView {
-    fn new(items: Vec<SwitcherItem>, columns: usize, selected: usize) -> Self {
+    fn new(items: Vec<SwitcherItem>, grid: Grid, selected: usize) -> Self {
         let n = items.len();
-        Self {
+        let mut view = Self {
             items,
-            columns,
+            grid,
+            first_row: 0,
+            wheel: 0.0,
             selected,
             titles: vec![None; n],
             initials: vec![None; n],
             stale: Vec::new(),
-        }
+        };
+        view.reveal_selected();
+        view
+    }
+
+    fn reveal_selected(&mut self) {
+        let row = self.selected / self.grid.columns;
+        let last_first = self.last_first_row();
+        self.first_row = (self.first_row)
+            .clamp((row + 1).saturating_sub(self.grid.rows), row)
+            .min(last_first);
+    }
+
+    fn last_first_row(&self) -> usize {
+        self.items.len().div_ceil(self.grid.columns) - self.grid.rows
+    }
+
+    /// Tiles in the rows shown.
+    fn shown(&self) -> std::ops::Range<usize> {
+        let first = self.first_row * self.grid.columns;
+        first..(first + self.grid.rows * self.grid.columns).min(self.items.len())
     }
 
     #[cfg(test)]
@@ -78,34 +134,16 @@ impl SwitcherView {
         changed
     }
 
-    fn size(n: usize, columns: usize) -> noa_gpui_scene::Size {
-        let across = |tiles: usize, tile: f32| {
-            2.0 * PAD + tiles as f32 * tile + tiles.saturating_sub(1) as f32 * GAP
-        };
-        noa_gpui_scene::Size::new(across(columns, TILE), across(n.div_ceil(columns), TILE_H))
-    }
-
-    fn columns_in(desktop: Rect, n: usize) -> usize {
-        let fitting = (desktop.width - 2.0 * PAD + GAP) / (TILE + GAP);
-        (fitting as usize).clamp(1, n.max(1))
-    }
-
-    fn placement(n: usize, desktop: Rect) -> Placement {
-        let size = Self::size(n, Self::columns_in(desktop, n));
-        Placement::At(Point::new(
-            desktop.x + (desktop.width - size.width) / 2.0,
-            desktop.y + (desktop.height - size.height) / 2.0,
-        ))
-    }
-
     /// The layout of the title under tile `i`, once painted.
     #[cfg(test)]
     pub fn title_layout(&self, i: usize) -> Option<TextLayoutId> {
         self.titles.get(i).copied().flatten()
     }
 
+    /// `i` is one of [`SwitcherView::shown`].
     fn tile(&self, i: usize) -> Rect {
-        let (column, row) = (i % self.columns, i / self.columns);
+        let columns = self.grid.columns;
+        let (column, row) = (i % columns, i / columns - self.first_row);
         Rect::new(
             PAD + column as f32 * (TILE + GAP),
             PAD + row as f32 * (TILE_H + GAP),
@@ -115,7 +153,7 @@ impl SwitcherView {
     }
 
     fn tile_at(&self, p: Point) -> Option<usize> {
-        (0..self.items.len()).find(|&i| self.tile(i).contains(p))
+        self.shown().find(|&i| self.tile(i).contains(p))
     }
 }
 
@@ -131,7 +169,7 @@ fn shaped(
 
 impl Widget for SwitcherView {
     fn style(&self) -> Style {
-        let size = Self::size(self.items.len(), self.columns);
+        let size = self.grid.size();
         Style {
             size: LayoutSize {
                 width: length(size.width),
@@ -154,7 +192,20 @@ impl Widget for SwitcherView {
         cx.floating_surface(bounds, 18.0, fill, border);
         let ink = cx.color(Role::Text);
         let tint = cx.color(Role::Text).with_alpha(0.12);
-        for i in 0..self.items.len() {
+        let hidden_rows = self.last_first_row();
+        if hidden_rows > 0 {
+            let track = bounds.height - 2.0 * PAD;
+            let row = track / (hidden_rows + self.grid.rows) as f32;
+            let thumb = Rect::new(
+                bounds.width - 8.0,
+                PAD + self.first_row as f32 * row,
+                4.0,
+                self.grid.rows as f32 * row,
+            );
+            let color = ink.with_alpha(0.35);
+            cx.rounded_rect(thumb, 2.0, color, Border::default());
+        }
+        for i in self.shown() {
             let tile = self.tile(i);
             if i == self.selected {
                 cx.rounded_rect(tile, 12.0, tint, Border::default());
@@ -191,6 +242,18 @@ impl Widget for SwitcherView {
                 {
                     cx.request_paint();
                 }
+            }
+            Event::Wheel { delta, .. } => {
+                let row = TILE_H + GAP;
+                self.wheel -= delta.y;
+                let rows = (self.wheel / row).trunc();
+                self.wheel -= rows * row;
+                let first = (self.first_row as f32 + rows).max(0.0) as usize;
+                let first = first.min(self.last_first_row());
+                if std::mem::replace(&mut self.first_row, first) != first {
+                    cx.request_paint();
+                }
+                cx.set_handled();
             }
             Event::PointerDown {
                 pos,
@@ -317,9 +380,10 @@ impl Switcher {
         let n = items.len();
         let selected = if backwards { n - 1 } else { 1.min(n - 1) };
         let desktop = tree.window_rect(manager.desktop()).unwrap_or_default();
+        let grid = Grid::fitting(desktop, n);
         let view = tree.open_overlay(
-            SwitcherView::new(items, SwitcherView::columns_in(desktop, n), selected),
-            SwitcherView::placement(n, desktop),
+            SwitcherView::new(items, grid, selected),
+            grid.placement(desktop),
             OverlayOptions::POPOVER,
         );
         self.fitted = desktop;
@@ -336,12 +400,14 @@ impl Switcher {
             return false;
         }
         let n = tree.get::<SwitcherView>(view).map_or(0, |v| v.items.len());
+        let grid = Grid::fitting(desktop, n);
         tree.update::<SwitcherView, _>(view, |v, cx| {
-            v.columns = SwitcherView::columns_in(desktop, n);
+            v.grid = grid;
+            v.reveal_selected();
             cx.request_layout();
             cx.request_paint();
         });
-        tree.set_overlay_placement(view, SwitcherView::placement(n, desktop));
+        tree.set_overlay_placement(view, grid.placement(desktop));
         true
     }
 
@@ -356,6 +422,24 @@ impl Switcher {
                 (v.selected + n - 1) % n
             };
             if v.select(next) {
+                v.reveal_selected();
+                cx.request_paint();
+            }
+        });
+    }
+
+    /// To the tile above or below, or the last one where the row below ends before it.
+    fn step_row(&mut self, tree: &mut UiTree, down: bool) {
+        let Some((view, _)) = self.open else { return };
+        tree.update::<SwitcherView, _>(view, |v, cx| {
+            let (columns, last) = (v.grid.columns, v.items.len() - 1);
+            let next = match down {
+                true if v.selected / columns < last / columns => (v.selected + columns).min(last),
+                false if v.selected >= columns => v.selected - columns,
+                _ => v.selected,
+            };
+            if v.select(next) {
+                v.reveal_selected();
                 cx.request_paint();
             }
         });
@@ -417,6 +501,8 @@ impl Switcher {
                     Key::Tab => self.step(tree, !modifiers.shift),
                     Key::ArrowRight => self.step(tree, true),
                     Key::ArrowLeft => self.step(tree, false),
+                    Key::ArrowDown => self.step_row(tree, true),
+                    Key::ArrowUp => self.step_row(tree, false),
                     Key::Enter | Key::Space => return self.choose(tree, text, manager),
                     Key::Escape => self.close(tree, text),
                     _ => {}

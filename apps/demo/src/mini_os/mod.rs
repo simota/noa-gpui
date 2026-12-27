@@ -6055,6 +6055,60 @@ mod tests {
     }
 
     #[test]
+    fn the_switcher_reaches_every_window_where_not_all_rows_fit() {
+        let phone = Size::new(320.0, 480.0);
+        let (mut os, mut text) = setup_at(phone);
+        for _ in 0..12 {
+            os.launch("Notes");
+        }
+        os.prepare(phone, &mut text);
+        let press = |os: &mut MiniOs, text: &mut TextStore, key, modifiers| {
+            os.dispatch(Event::KeyDown { key, modifiers }, text);
+            os.prepare(phone, text);
+        };
+        press(&mut os, &mut text, Key::Tab, ALT);
+        let view = os.switcher.view().unwrap();
+        let n = os.tree.get::<SwitcherView>(view).unwrap().items().len();
+        let (desktop, shown) = (os.desktop_rect(), os.tree.window_rect(view).unwrap());
+        assert!(n > 8, "{n}");
+        assert!(
+            shown.y >= desktop.y && shown.bottom() <= desktop.bottom(),
+            "{shown:?} in {desktop:?}"
+        );
+        let selected = |os: &MiniOs| os.tree.get::<SwitcherView>(view).unwrap().selected();
+        assert_eq!(selected(&os), 1);
+        for (arrow, chosen) in [
+            (Key::ArrowUp, 1),
+            (Key::ArrowDown, 3),
+            (Key::ArrowDown, 5),
+            (Key::ArrowUp, 3),
+        ] {
+            press(&mut os, &mut text, arrow, ALT);
+            assert_eq!(selected(&os), chosen, "{arrow:?}");
+        }
+        for _ in 0..n {
+            press(&mut os, &mut text, Key::ArrowDown, ALT);
+        }
+        assert_eq!(selected(&os), n - 1);
+        os.prepare(phone, &mut text);
+        let v = os.tree.get::<SwitcherView>(view).unwrap();
+        assert!(v.title_layout(n - 1).is_some(), "the last window is drawn");
+        let last_window = v.items()[n - 1].window;
+        let pos = Point::new(shown.right() - 60.0, shown.y + 60.0);
+        let delta = Point::new(0.0, 10_000.0);
+        let glide = false;
+        os.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+        os.dispatch(Event::PointerMove { pos }, &mut text);
+        assert_eq!(selected(&os), 1, "the wheel went back to the first row");
+        let backwards = Modifiers { shift: true, ..ALT };
+        press(&mut os, &mut text, Key::Tab, backwards);
+        press(&mut os, &mut text, Key::Tab, backwards);
+        assert_eq!(selected(&os), n - 1);
+        press(&mut os, &mut text, Key::Enter, ALT);
+        assert_eq!(os.manager.active(), Some(last_window));
+    }
+
+    #[test]
     fn a_window_zoomed_before_the_screen_shrank_comes_back_within_reach() {
         let phone = Size::new(390.0, 844.0);
         for from_the_menu in [true, false] {
