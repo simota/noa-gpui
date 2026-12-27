@@ -48,7 +48,8 @@ impl NSRange {
     }
 
     fn range(self) -> Option<Range<usize>> {
-        (self.location != NOT_FOUND).then(|| self.location..self.location + self.length)
+        (self.location != NOT_FOUND)
+            .then(|| self.location..self.location.saturating_add(self.length))
     }
 }
 
@@ -568,5 +569,15 @@ mod tests {
         assert_eq!(s.anchor(), 2);
         assert_eq!(NSRange::of(2..4).range(), Some(2..4));
         assert_eq!(NSRange::NONE.range(), None);
+    }
+
+    #[test]
+    fn a_range_longer_than_any_text_ends_where_the_text_does() {
+        let s = snapshot("aあ𝄞b", 0..0);
+        let to_the_end = NSRange {
+            location: 2,
+            length: usize::MAX,
+        };
+        assert_eq!(s.bytes(to_the_end.range().unwrap()), 4..9);
     }
 }
