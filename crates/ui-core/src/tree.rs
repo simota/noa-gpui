@@ -1337,6 +1337,17 @@ impl UiTree {
         }
     }
 
+    /// The topmost overlay from `bottom` up that a press outside or Escape closes, unless
+    /// a modal one is above it. The passive ones above it (toasts, panels) stay.
+    fn dismissable_overlay(&self, bottom: usize) -> Option<&Overlay> {
+        self.overlays
+            .iter()
+            .skip(bottom)
+            .rev()
+            .find(|o| o.options.light_dismiss || o.options.modal)
+            .filter(|o| o.options.light_dismiss)
+    }
+
     /// All of them if `hit` is not in an overlay. Returns whether the press should go no
     /// further.
     fn dismiss_overlays_outside(&mut self, hit: Option<WidgetId>, text: &mut TextStore) -> bool {
@@ -1346,11 +1357,7 @@ impl UiTree {
         });
         let keep = containing.map_or(0, |i| i + 1);
         let mut consume = false;
-        while self.overlays.len() > keep {
-            let top = self.overlays.last().expect("len > keep");
-            if !top.options.light_dismiss {
-                break;
-            }
+        while let Some(top) = self.dismissable_overlay(keep) {
             consume |= top.options.consume_dismissing_press
                 || top
                     .anchor
@@ -3146,8 +3153,7 @@ impl UiTree {
                     return;
                 }
                 if *key == Key::Escape
-                    && let Some(top) = self.overlays.last()
-                    && top.options.light_dismiss
+                    && let Some(top) = self.dismissable_overlay(0)
                 {
                     let root = top.root;
                     self.dismiss_overlay(root, text);

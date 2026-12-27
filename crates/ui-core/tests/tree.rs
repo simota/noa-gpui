@@ -1250,6 +1250,34 @@ fn escape_closes_the_top_light_dismiss_overlay_only() {
 }
 
 #[test]
+fn a_toast_shown_over_a_popover_does_not_keep_it_open() {
+    for escape in [false, true] {
+        let (mut tree, mut text, _, overlay, _) = tree_with_overlay(OverlayOptions::POPOVER);
+        let toast = Toast::new("Saved").show(&mut tree);
+        tree.prepare(VIEWPORT, &mut text);
+        if escape {
+            key(&mut tree, &mut text, Key::Escape, false);
+        } else {
+            click(&mut tree, &mut text, Point::new(200.0, 10.0));
+        }
+        assert!(!tree.contains(overlay), "escape: {escape}");
+        assert!(tree.contains(toast), "escape: {escape}");
+    }
+
+    let (mut tree, mut text, _, overlay, _) = tree_with_overlay(OverlayOptions::POPOVER);
+    let alert = tree.open_overlay(
+        Container::new(fixed(50.0, 50.0)),
+        Placement::Center,
+        OverlayOptions::MODAL,
+    );
+    tree.prepare(VIEWPORT, &mut text);
+    key(&mut tree, &mut text, Key::Escape, false);
+    click(&mut tree, &mut text, Point::new(200.0, 10.0));
+    assert!(tree.contains(overlay), "the alert takes both");
+    assert!(tree.contains(alert));
+}
+
+#[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);
     assert_eq!(tree.hit_test(center(&tree, anchor)), Some(overlay));
