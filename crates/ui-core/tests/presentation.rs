@@ -1413,3 +1413,26 @@ fn a_font_panel_keeps_the_size_it_was_given_until_another_is_chosen() {
         assert_eq!(panel.choice().size, next);
     }
 }
+
+#[test]
+fn a_long_suppression_label_stays_below_the_text_above_it() {
+    let mut h = Harness::new();
+    Alert::new("Move to Trash?")
+        .informative_text("The file can be put back.")
+        .suppression("Do not ask me again when I move files of this kind to the Trash")
+        .button("OK")
+        .open(&mut h.tree);
+    h.prepare();
+    let mut texts: Vec<Rect> = (h.tree.display_list().commands().iter())
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    texts.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(texts.len(), 4);
+    assert!(texts[2].height > texts[1].height * 1.5, "it wraps");
+    let gaps: Vec<f32> = texts.windows(2).map(|t| t[1].y - t[0].bottom()).collect();
+    assert!((gaps[1] - 14.0).abs() < 1.0, "{gaps:?}");
+    assert!(gaps[2] >= 14.0, "{gaps:?}");
+}

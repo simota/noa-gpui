@@ -389,8 +389,10 @@ impl Widget for Alert {
                 suppression_style(),
                 Some(inner - CHECK - 6.0),
             );
-            layout.checkbox = Rect::new(PAD, y + 1.0, CHECK, CHECK);
-            y += size.height.max(CHECK);
+            // Beside the middle of a label of several lines.
+            let height = size.height.max(CHECK);
+            layout.checkbox = Rect::new(PAD, y + (height - CHECK) / 2.0, CHECK, CHECK);
+            y += height;
         }
         y += 16.0;
         self.button_texts
