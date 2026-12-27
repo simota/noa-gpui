@@ -166,6 +166,31 @@ fn inside_a_modal_only_its_own_default_button_answers_return() {
 }
 
 #[test]
+fn return_in_a_popover_presses_the_popovers_default_button() {
+    let mut h = Harness::new();
+    let behind = h.add(Button::new("Behind").default_button(true));
+    let popover = h.tree.open_overlay(
+        Container::new(Style::default()),
+        Placement::At(Point::new(100.0, 100.0)),
+        OverlayOptions::POPOVER,
+    );
+    let field = h.tree.insert(Some(popover), TextField::new("Name", 100.0));
+    let add = h
+        .tree
+        .insert(Some(popover), Button::new("Add").default_button(true));
+    h.prepare();
+    h.tree.set_focus(Some(field));
+    h.key(Key::Enter);
+    assert_eq!(only::<ButtonClicked>(&h.messages()), [(add, ButtonClicked)]);
+    h.tree.set_focus(Some(behind));
+    h.key(Key::Enter);
+    assert_eq!(
+        only::<ButtonClicked>(&h.messages()),
+        [(behind, ButtonClicked)]
+    );
+}
+
+#[test]
 fn checkboxes_toggle_by_click_and_space_and_mixed_turns_on() {
     let mut h = Harness::new();
     let check = h.add(Checkbox::new("Show hidden files"));

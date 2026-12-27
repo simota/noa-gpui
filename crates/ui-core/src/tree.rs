@@ -1537,10 +1537,13 @@ impl UiTree {
         let Some(scope) = self.modal_overlay().or(self.root) else {
             return false;
         };
-        // The focused scope (an inner window) is searched first; other scopes never.
+        // The overlay and the scope (an inner window) with the focus are searched first;
+        // other scopes never.
         let current = self.focus_scope_of_focus();
         let mut stack = vec![scope];
         if self.modal_overlay().is_none() {
+            let overlay = self.focused.and_then(|f| self.overlay_of(f));
+            stack.extend(overlay.map(|i| self.overlays[i].root));
             stack.extend(self.focus_scope_root());
         }
         let mut target = None;
