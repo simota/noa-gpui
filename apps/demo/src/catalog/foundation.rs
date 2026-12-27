@@ -21,10 +21,8 @@ use super::kit::{
     set_result, swatch, window_rect,
 };
 #[cfg(feature = "native")]
-use super::note_window::NoteWindow;
+use super::note_window::next_note;
 use super::{Demo, DemoCx, SectionSpec};
-#[cfg(feature = "native")]
-use noa_gpui_platform::WindowRequest;
 
 pub const SECTIONS: [SectionSpec; 9] = [
     SectionSpec {
@@ -1215,8 +1213,6 @@ struct WindowsDemo {
     #[cfg(feature = "native")]
     open: WidgetId,
     #[cfg(feature = "native")]
-    opened: u32,
-    #[cfg(feature = "native")]
     ask: WidgetId,
     #[cfg(feature = "native")]
     answer: WidgetId,
@@ -1245,15 +1241,8 @@ impl Demo for WindowsDemo {
         if message.source != self.open {
             return false;
         }
-        self.opened += 1;
-        cx.windows.push(WindowRequest {
-            title: format!("Note {}", self.opened),
-            size: (420.0, 360.0),
-            screen: Box::new(NoteWindow::new(self.opened, cx.tree.theme().clone())),
-            floating: false,
-            titlebar: Default::default(),
-            min_size: None,
-        });
+        let theme = cx.tree.theme().clone();
+        cx.windows.push(next_note(cx.notes_opened, theme));
         true
     }
 
@@ -1292,7 +1281,6 @@ fn windows(kit: &mut Kit) -> Box<dyn Demo> {
         let answer = result_label(kit.tree, alert, "Answered", "—");
         Box::new(WindowsDemo {
             open,
-            opened: 0,
             ask,
             answer,
             asking: false,

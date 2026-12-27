@@ -141,6 +141,8 @@ pub struct DemoCx<'a> {
     #[cfg(feature = "native")]
     pub windows: &'a mut Vec<WindowRequest>,
     #[cfg(feature = "native")]
+    pub notes_opened: &'a mut u32,
+    #[cfg(feature = "native")]
     pub file_dialogs: &'a mut Vec<FileDialogRequest>,
     /// Files to open or save, on the desktop and the Web.
     pub file_transfers: &'a mut Vec<noa_gpui_platform::FileTransfer>,
@@ -697,18 +699,9 @@ impl Catalog {
         match (title, label) {
             #[cfg(feature = "native")]
             ("File", "New Note Window") => {
-                self.notes_opened += 1;
-                self.window_requests.push(WindowRequest {
-                    title: format!("Note {}", self.notes_opened),
-                    size: (420.0, 360.0),
-                    screen: Box::new(note_window::NoteWindow::new(
-                        self.notes_opened,
-                        self.tree.theme().clone(),
-                    )),
-                    floating: false,
-                    titlebar: Default::default(),
-                    min_size: None,
-                });
+                let theme = self.tree.theme().clone();
+                let note = note_window::next_note(&mut self.notes_opened, theme);
+                self.window_requests.push(note);
             }
             ("File", "Export as PDF…") => self.export_pdf(),
             ("Go", "Go to Top") => self.go_to_overview(),
@@ -811,6 +804,8 @@ impl Catalog {
             follow_system: &mut self.follow_system,
             #[cfg(feature = "native")]
             windows: &mut self.window_requests,
+            #[cfg(feature = "native")]
+            notes_opened: &mut self.notes_opened,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
             file_transfers: &mut self.file_transfers,
@@ -1850,6 +1845,8 @@ impl Screen for Catalog {
             follow_system: &mut self.follow_system,
             #[cfg(feature = "native")]
             windows: &mut self.window_requests,
+            #[cfg(feature = "native")]
+            notes_opened: &mut self.notes_opened,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
             file_transfers: &mut self.file_transfers,
@@ -6706,6 +6703,23 @@ mod tests {
         }
         let glyphs: Vec<_> = written.iter().filter(|w| w.contains('⌘')).collect();
         assert!(glyphs.is_empty(), "{glyphs:?}");
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn note_windows_are_numbered_in_one_row_wherever_they_are_opened() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.perform("File", "New Note Window", &mut text);
+        let open = first_button_in(&catalog, "Windows");
+        catalog.tree.set_focus(Some(open));
+        press(&mut catalog, &mut text, Key::Space, viewport);
+        catalog.perform("File", "New Note Window", &mut text);
+        let titles: Vec<String> = catalog
+            .take_window_requests()
+            .into_iter()
+            .map(|request| request.title)
+            .collect();
+        assert_eq!(titles, ["Note 1", "Note 2", "Note 3"]);
     }
 
     #[test]
