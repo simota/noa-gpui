@@ -139,6 +139,10 @@ impl InlineEditor {
         self.edit.input_area(self.origin())
     }
 
+    pub fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.edit.ime_context(text, self.origin())
+    }
+
     pub fn removed(&mut self, text: &mut TextStore) {
         self.edit.removed(text);
     }
@@ -369,6 +373,10 @@ impl Widget for InlineEditableLabel {
 
     fn text_input_area(&self) -> Option<Rect> {
         self.editing.as_ref().map(InlineEditor::input_area)
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.editing.as_ref()?.ime_context(text)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

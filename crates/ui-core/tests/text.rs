@@ -1,8 +1,9 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    ComboBox, Container, FindAction, FindOptions, Label, LogLine, LogView, Menu, ReadingChanged,
-    SearchField, SearchSubmitted, SecureTextField, SelectionChanged, TextArea, TextChanged,
-    TextField, TextSubmitted, TextView, TokenField, TokensChanged, Truncation,
+    ComboBox, Container, FindAction, FindBar, FindOptions, InlineEditableLabel, Label, LogLine,
+    LogView, Menu, ReadingChanged, SearchField, SearchSubmitted, SecureTextField, SelectionChanged,
+    TextArea, TextChanged, TextField, TextSubmitted, TextView, TokenField, TokensChanged,
+    Truncation,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id, accesskit,
@@ -2268,4 +2269,28 @@ fn the_end_of_a_wrapped_line_is_on_that_line() {
     h.key(Key::ArrowLeft);
     h.key(Key::ArrowRight);
     assert_eq!((caret(&h), drawn(&h)), (end, (1, false)));
+}
+
+#[test]
+fn every_input_that_composes_answers_the_input_method_about_its_text() {
+    let mut h = Harness::new();
+    let ids = [
+        h.add(TextField::new("", 300.0)),
+        h.add(TextArea::new("").width(300.0)),
+        h.add(TextView::new(80.0).width(300.0)),
+        h.add(SearchField::new("", 300.0)),
+        h.add(FindBar::new()),
+        h.add(InlineEditableLabel::new("名前")),
+    ];
+    for id in ids {
+        h.focus(id);
+        h.key(Key::Enter);
+        h.key(Key::Backspace);
+        h.type_text("日本");
+        let context = h.tree.ime_context(&h.text);
+        let context = context.unwrap_or_else(|| panic!("widget {id:?} has none"));
+        assert_eq!(context.text, "日本");
+        let area = h.tree.text_input_area().unwrap();
+        assert_eq!((context.caret.x, context.caret.y), (area.x, area.y));
+    }
 }

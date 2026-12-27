@@ -457,6 +457,16 @@ impl FindBar {
         }
     }
 
+    /// The line that has the keyboard and where its text starts.
+    fn active_line(&self) -> (&SingleLine, Point) {
+        let (line, field) = if self.in_replace && self.replacing {
+            (&self.replace, self.replace_field())
+        } else {
+            (&self.search, self.search_field())
+        };
+        (line, Self::text_origin(line, field))
+    }
+
     fn emit_search(&mut self, cx: &mut EventCx) {
         let key = (self.query().to_owned(), self.options);
         if self.searched.as_ref() != Some(&key) {
@@ -870,12 +880,13 @@ impl Widget for FindBar {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        let (line, field) = if self.in_replace && self.replacing {
-            (&self.replace, self.replace_field())
-        } else {
-            (&self.search, self.search_field())
-        };
-        Some(line.edit.input_area(Self::text_origin(line, field)))
+        let (line, origin) = self.active_line();
+        Some(line.edit.input_area(origin))
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        let (line, origin) = self.active_line();
+        line.edit.ime_context(text, origin)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

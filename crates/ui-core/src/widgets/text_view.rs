@@ -259,6 +259,10 @@ impl Widget for TextView {
         (!self.edit.read_only).then(|| self.edit.input_area(self.origin()))
     }
 
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.edit.ime_context(text, self.origin())
+    }
+
     fn accessibility_role(&self) -> Option<accesskit::Role> {
         Some(accesskit::Role::MultilineTextInput)
     }
