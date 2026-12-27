@@ -2170,3 +2170,17 @@ fn dragging_during_a_composition_leaves_the_text_it_replaces_alone() {
         "some wordsか"
     );
 }
+
+#[test]
+fn text_pasted_while_a_token_is_selected_is_what_backspace_edits_next() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 300.0).with_tokens(["one", "two"]));
+    h.focus(field);
+    h.key(Key::Backspace);
+    assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), Some(1));
+    h.set_clipboard("abc");
+    h.command('v');
+    h.key(Key::Backspace);
+    let field = h.tree.get::<TokenField>(field).unwrap();
+    assert_eq!((field.input(), field.tokens().len()), ("ab", 2));
+}

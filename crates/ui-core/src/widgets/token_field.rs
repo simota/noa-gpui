@@ -256,7 +256,11 @@ impl TokenField {
             Event::Text(_) | Event::Composition { .. } => self.selected = None,
             _ => {}
         }
+        let before = self.input().len();
         self.edit.event(cx, event, self.input_origin);
+        if self.input().len() != before {
+            self.selected = None;
+        }
     }
 }
 
