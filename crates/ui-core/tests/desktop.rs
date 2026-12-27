@@ -1037,3 +1037,50 @@ fn place_window_and_open_handle_degenerate_areas_and_cascade_without_panicking()
     assert_eq!((r1.x, r1.y), (32.0, 24.0));
     assert_eq!((r2.x, r2.y), (58.0, 50.0));
 }
+
+#[test]
+fn a_drag_ended_by_disabling_the_window_leaves_no_preview_and_no_frame_behind() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(100.0, 40.0, 300.0, 200.0));
+    h.run(1.0);
+    let from = h.title(a);
+    h.down(from);
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(0.0, 200.0),
+    });
+    let desktop = h.manager.desktop();
+    let preview = |h: &Harness| h.tree.get::<Desktop>(desktop).unwrap().snap_preview();
+    assert!(preview(&h).is_some());
+    h.tree.set_enabled(a, false);
+    h.up(Point::new(0.0, 200.0));
+    assert_eq!(preview(&h), None);
+    h.tree.set_enabled(a, true);
+    h.prepare();
+    h.run(1.0);
+    let before = h.rect(a);
+    let from = h.title(a);
+    h.drag(
+        Point::new(from.x + 60.0, from.y),
+        Point::new(from.x + 90.0, from.y + 40.0),
+    );
+    let after = h.rect(a);
+    assert_eq!((after.x, after.y), (before.x + 30.0, before.y + 40.0));
+    assert_eq!((after.width, after.height), (before.width, before.height));
+
+    // The same for a resize.
+    let start = h.rect(a);
+    let corner = |r: Rect| Point::new(r.right() - 1.0, r.bottom() - 1.0);
+    h.down(corner(start));
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(start.right() + 49.0, start.bottom() - 1.0),
+    });
+    h.tree.set_enabled(a, false);
+    h.up(corner(start));
+    h.tree.set_enabled(a, true);
+    h.prepare();
+    let wider = h.rect(a);
+    assert_eq!(wider.width, start.width + 50.0);
+    let grab = corner(wider);
+    h.drag(grab, Point::new(grab.x + 10.0, grab.y));
+    assert_eq!(h.rect(a).width, wider.width + 10.0);
+}

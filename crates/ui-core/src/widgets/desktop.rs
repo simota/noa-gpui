@@ -71,6 +71,11 @@ pub enum WindowGesture {
     Zoom,
 }
 
+/// Tells the [`WindowManager`] that a drag or resize ended without its
+/// [`WindowGesture::DragEnd`] or [`WindowGesture::ResizeEnd`].
+#[derive(Debug, Clone, Copy)]
+struct GestureLost;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPlacement {
     /// Desktop coordinates.
@@ -608,7 +613,9 @@ impl Widget for InnerWindow {
                 if self.pressed_button.take().is_some() {
                     cx.request_paint();
                 }
-                self.gesture = None;
+                if self.gesture.take().is_some() {
+                    cx.emit(GestureLost);
+                }
             }
             Event::PointerMove { pos } => {
                 if let Some(button) = self.pressed_button {
@@ -1391,6 +1398,10 @@ impl WindowManager {
             };
         }
         self.index(source)?;
+        if message.downcast_ref::<GestureLost>().is_some() {
+            self.end_gesture(tree, source);
+            return None;
+        }
         match *message.downcast_ref::<WindowGesture>()? {
             WindowGesture::Pressed => {
                 if self.active() == Some(source) {
@@ -1484,8 +1495,8 @@ impl WindowManager {
         tree.update::<InnerWindow, _>(window, |w, cx| w.set_placement(cx, placement));
     }
 
-    /// Forget the drag or resize of `window`, which is closed or minimized while it
-    /// goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
+    /// Forget the drag or resize of `window`, which is closed, minimized or disabled while
+    /// it goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
     fn end_gesture(&mut self, tree: &mut UiTree, window: WidgetId) {
         if self.start.is_some_and(|(id, _)| id == window) {
             self.start = None;
