@@ -1618,7 +1618,7 @@ impl WindowManager {
             );
         }
         frame.x = frame.x.clamp(
-            KEEP_VISIBLE - frame.width,
+            (KEEP_VISIBLE - frame.width).min(0.0),
             (area.width - KEEP_VISIBLE).max(0.0),
         );
         frame.y = frame

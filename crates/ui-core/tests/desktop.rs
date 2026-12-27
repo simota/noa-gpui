@@ -1131,3 +1131,36 @@ fn the_dock_keeps_no_text_of_windows_that_left_it() {
     h.tree.remove(root, &mut h.text);
     assert_eq!(h.text.layouts().len(), 0);
 }
+
+#[test]
+fn a_window_narrower_than_what_stays_reachable_can_be_dragged_in_a_tiny_desktop() {
+    let mut tree = UiTree::new();
+    let mut text = store();
+    let root = tree.insert(None, Container::new(Style::default()));
+    let tiny = Style {
+        size: LayoutSize {
+            width: length(40.0),
+            height: length(120.0),
+        },
+        ..Default::default()
+    };
+    let mut manager = WindowManager::new(&mut tree, root, tiny);
+    let window = manager.open(&mut tree, "", Some(Rect::new(0.0, 0.0, 30.0, 60.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    let button = PointerButton::Primary;
+    let from = Point::new(8.0, 23.0);
+    for event in [
+        Event::PointerDown { pos: from, button },
+        Event::PointerMove {
+            pos: Point::new(12.0, 33.0),
+        },
+    ] {
+        tree.dispatch(event, &mut text);
+        for message in tree.take_messages() {
+            manager.handle(&mut tree, &mut text, &message);
+        }
+        tree.prepare(VIEWPORT, &mut text);
+    }
+    let rect = tree.window_rect(window).unwrap();
+    assert!(rect.x >= 0.0 && rect.x < 40.0, "{rect:?}");
+}
