@@ -969,7 +969,7 @@ impl Selector {
 
     /// Whether the selector matches the node `id` of `tree`, which is `node`.
     fn matches<T: StyleTree + ?Sized>(&self, node: &StyleNode, tree: &T, id: T::Id) -> bool {
-        self.subject.matches(node) && Self::match_chain(&self.chain, tree, id)
+        self.subject.matches(node) && Self::match_chain(&self.chain, tree, id) == Found::Yes
     }
 
     /// Whether the compounds in `rest` are found from the node `at`, which matched
@@ -978,29 +978,59 @@ impl Selector {
         rest: &[(Combinator, Compound)],
         tree: &T,
         at: T::Id,
-    ) -> bool {
+    ) -> Found {
         let Some(((combinator, compound), tail)) = rest.split_first() else {
-            return true;
+            return Found::Yes;
         };
-        let step = |id: T::Id| match combinator {
-            Combinator::Descendant | Combinator::Child => tree.style_parent(id),
-            Combinator::NextSibling | Combinator::SubsequentSibling => {
+        let among_siblings = matches!(
+            combinator,
+            Combinator::NextSibling | Combinator::SubsequentSibling
+        );
+        let step = |id: T::Id| {
+            if among_siblings {
                 tree.style_previous_sibling(id)
+            } else {
+                tree.style_parent(id)
             }
         };
         let once = matches!(combinator, Combinator::Child | Combinator::NextSibling);
         let mut candidate = step(at);
         while let Some(id) = candidate {
-            if compound.matches(&tree.style_node(id)) && Self::match_chain(tail, tree, id) {
-                return true;
-            }
-            if once {
-                return false;
+            let found = if compound.matches(&tree.style_node(id)) {
+                Self::match_chain(tail, tree, id)
+            } else {
+                Found::NotHere
+            };
+            let settled = match found {
+                Found::Yes | Found::NotAbove => true,
+                Found::NotBeside => among_siblings,
+                Found::NotHere => false,
+            };
+            if once || settled {
+                return found;
             }
             candidate = step(id);
         }
-        false
+        if among_siblings {
+            Found::NotBeside
+        } else {
+            Found::NotAbove
+        }
     }
+}
+
+/// What looking for the rest of a selector from a node tells about looking from others,
+/// so that no part of the selector is looked for twice over the same nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Yes,
+    /// Another candidate may do.
+    NotHere,
+    /// The siblings before the node ran out: none of them is a better start.
+    NotBeside,
+    /// The ancestors of the node ran out: none of them is a better start, nor is a
+    /// sibling, which has the same ones.
+    NotAbove,
 }
 
 /// `:nth-child(an+b)`, counted from the end for `:nth-last-child`.
@@ -2090,6 +2120,127 @@ mod tests {
         fn style_previous_sibling(&self, id: Self::Id) -> Option<Self::Id> {
             id?.checked_sub(1).map(Some)
         }
+    }
+
+    /// Nodes given by their parent and class, each after its parent and the siblings
+    /// before it.
+    struct Forest {
+        nodes: Vec<(Option<usize>, StyleMeta)>,
+        visited: std::cell::Cell<usize>,
+    }
+
+    impl Forest {
+        fn new(nodes: impl IntoIterator<Item = (Option<usize>, &'static str)>) -> Self {
+            Self {
+                nodes: (nodes.into_iter())
+                    .map(|(parent, class)| (parent, StyleMeta::new().class(class)))
+                    .collect(),
+                visited: Default::default(),
+            }
+        }
+    }
+
+    impl StyleTree for Forest {
+        type Id = usize;
+
+        fn style_node(&self, id: usize) -> StyleNode<'_> {
+            self.visited.set(self.visited.get() + 1);
+            StyleNode {
+                widget_type: "Container",
+                meta: &self.nodes[id].1,
+                state: StyleState::default(),
+                index: 0,
+                sibling_count: 1,
+            }
+        }
+
+        fn style_parent(&self, id: usize) -> Option<usize> {
+            self.nodes[id].0
+        }
+
+        fn style_previous_sibling(&self, id: usize) -> Option<usize> {
+            (0..id).rfind(|&i| self.nodes[i].0 == self.nodes[id].0)
+        }
+    }
+
+    #[test]
+    fn matching_visits_no_more_nodes_than_there_are_for_each_part_of_a_selector() {
+        let depth = 40_usize;
+        let nested = Forest::new((0..depth).map(|i| (i.checked_sub(1), "a")));
+        let siblings = Forest::new((0..depth).map(|i| ((i > 0).then_some(0), "a")));
+        for (tree, selector) in [
+            (&nested, ".b .a .a .a .a .a"),
+            (&nested, ".b > .a .a > .a .a .a"),
+            (&siblings, ".b ~ .a ~ .a ~ .a ~ .a ~ .a"),
+            (&siblings, ".b .a ~ .a ~ .a ~ .a ~ .a"),
+        ] {
+            let selector = Selector::parse(selector).unwrap();
+            let last = depth - 1;
+            tree.visited.set(0);
+            assert!(!selector.matches(&tree.style_node(last), tree, last));
+            let visited = tree.visited.get();
+            assert!(
+                visited <= depth * (selector.chain.len() + 1),
+                "{}: {visited} visits",
+                selector.source
+            );
+        }
+    }
+
+    /// Tries every way a selector's parts could lie on the nodes.
+    fn matches_somehow(rest: &[(Combinator, Compound)], tree: &Forest, at: usize) -> bool {
+        let Some(((combinator, compound), tail)) = rest.split_first() else {
+            return true;
+        };
+        let ancestors = std::iter::successors(tree.style_parent(at), |&i| tree.style_parent(i));
+        let earlier = std::iter::successors(tree.style_previous_sibling(at), |&i| {
+            tree.style_previous_sibling(i)
+        });
+        let candidates: Vec<usize> = match combinator {
+            Combinator::Descendant => ancestors.collect(),
+            Combinator::Child => ancestors.take(1).collect(),
+            Combinator::SubsequentSibling => earlier.collect(),
+            Combinator::NextSibling => earlier.take(1).collect(),
+        };
+        (candidates.into_iter())
+            .any(|i| compound.matches(&tree.style_node(i)) && matches_somehow(tail, tree, i))
+    }
+
+    #[test]
+    fn selectors_match_wherever_some_placement_of_their_parts_does() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let mut matched = 0;
+        for _ in 0..3000 {
+            let tree = Forest::new((0..12).map(|i| {
+                let parent = (i > 0).then(|| next(i));
+                (parent, ["a", "b", "c"][next(3)])
+            }));
+            let mut source = [".a", ".b", ".c"][next(3)].to_owned();
+            for _ in 0..1 + next(4) {
+                source += [" ", " > ", " + ", " ~ "][next(4)];
+                source += [".a", ".b", "Container"][next(3)];
+            }
+            let selector = Selector::parse(&source).unwrap();
+            for id in 0..12 {
+                let node = tree.style_node(id);
+                let expected =
+                    selector.subject.matches(&node) && matches_somehow(&selector.chain, &tree, id);
+                assert_eq!(
+                    selector.matches(&node, &tree, id),
+                    expected,
+                    "{source} at {id} of {:?}",
+                    tree.nodes
+                );
+                matched += usize::from(expected);
+            }
+        }
+        assert!(matched > 1000, "{matched} matches");
     }
 
     #[test]
