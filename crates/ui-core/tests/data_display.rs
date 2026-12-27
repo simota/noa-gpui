@@ -2781,3 +2781,28 @@ fn everything_drawn_is_finite(h: &Harness) -> bool {
         _ => true,
     })
 }
+
+#[test]
+fn a_fixed_range_must_be_finite_and_lines_to_values_far_outside_it_leave_its_edge() {
+    let mut h = Harness::new();
+    let id = h.add(
+        Chart::line(days(2))
+            .series(ChartSeries::new("A", vec![1.0, 2.0]))
+            .range(0.0, f64::INFINITY)
+            .width(300.0)
+            .height(160.0),
+    );
+    assert!(chart(&h, id).ticks().1.is_finite());
+    assert!(everything_drawn_is_finite(&h));
+
+    let mut h = Harness::new();
+    h.add(
+        Chart::line(days(3))
+            .series(ChartSeries::new("A", vec![0.5, 1e300, 1e300]))
+            .range(0.0, 1.0)
+            .width(300.0)
+            .height(160.0),
+    );
+    assert!(everything_drawn_is_finite(&h));
+    assert_eq!(lines_drawn(&h), 1, "up from the middle to the top edge");
+}

@@ -35,6 +35,7 @@ const LINE_WIDTH: f32 = 2.0;
 /// As a share of a category's width.
 const BAR_GAP: f32 = 0.25;
 const READOUT_PAD: f32 = 6.0;
+const FARTHEST: f64 = 1e6;
 
 /// A value of `f64::NAN` is missing: lines break there and no bar is drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -211,9 +212,10 @@ impl Chart {
         self
     }
 
-    /// Values outside are cut off at the edge.
+    /// Values outside are cut off at the edge. Ignored unless both are finite and `max` is
+    /// above `min`.
     pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.range = (max > min).then_some((min, max));
+        self.range = (max > min && min.is_finite() && max.is_finite()).then_some((min, max));
         self
     }
 
@@ -479,9 +481,10 @@ impl Chart {
         Self::y_free(plot, value.clamp(lo, hi), lo, hi)
     }
 
-    /// The y of `value`, above or below the plot when it is out of range.
+    /// The y of `value`, above or below the plot when it is out of range: at most
+    /// [`FARTHEST`] ranges away, which leaves the plot as good as upright.
     fn y_free(plot: Rect, value: f64, lo: f64, hi: f64) -> f32 {
-        let t = (half_span(lo, value) / half_span(lo, hi)) as f32;
+        let t = (half_span(lo, value) / half_span(lo, hi)).clamp(-FARTHEST, FARTHEST) as f32;
         plot.bottom() - plot.height * t
     }
 
