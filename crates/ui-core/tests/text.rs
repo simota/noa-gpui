@@ -1519,6 +1519,45 @@ fn text_fields_capture_the_reading_of_converted_text() {
 }
 
 #[test]
+fn the_reading_of_a_text_replaced_as_a_whole_is_that_of_the_new_one() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0).capture_reading(true));
+    h.focus(field);
+    let commit = |h: &mut Harness, kana: &str, text: &str| {
+        for composition in [kana, text, ""] {
+            h.compose(composition);
+        }
+        h.type_text(text);
+    };
+    let reading = |h: &Harness| {
+        let field = h.tree.get::<TextField>(field).unwrap();
+        (field.text().to_owned(), field.reading().to_owned())
+    };
+    commit(&mut h, "やまだ", "山田");
+    h.command('a');
+    commit(&mut h, "すずき", "鈴木");
+    assert_eq!(reading(&h), ("鈴木".into(), "すずき".into()));
+    assert_eq!(
+        values::<ReadingChanged>(&h.messages()),
+        [
+            ReadingChanged("やまだ".into()),
+            ReadingChanged("すずき".into()),
+        ]
+    );
+
+    h.command('a');
+    h.type_text("Smith");
+    assert_eq!(reading(&h), ("Smith".into(), String::new()));
+
+    h.command('a');
+    commit(&mut h, "さとう", "佐藤");
+    h.command('a');
+    h.set_clipboard("高橋");
+    h.command('v');
+    assert_eq!(reading(&h), ("高橋".into(), String::new()));
+}
+
+#[test]
 fn text_fields_capture_no_reading_unless_asked() {
     let mut h = Harness::new();
     let field = h.add(TextField::new("", 200.0));

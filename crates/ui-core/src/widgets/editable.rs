@@ -321,7 +321,9 @@ impl Editable {
     /// `origin` is the text layout's origin in widget coordinates. Emits [`TextChanged`]
     /// when the content changed, and [`ReadingChanged`] when the captured reading did.
     pub fn event(&mut self, cx: &mut EventCx, event: &Event, origin: Point) {
-        let reading_before = self.reading.as_ref().map(|r| r.text.len());
+        let replaces_all =
+            self.editor.has_selection() && self.editor.selection() == (0..self.editor.text().len());
+        let mut piece = None;
         let changed = match event {
             Event::FocusChanged(false) => {
                 if !self.preedit.is_empty() {
@@ -393,11 +395,8 @@ impl Editable {
                 self.preedit.clear();
                 self.preedit_cursor = None;
                 self.goal_x = None;
-                let piece = self.reading.as_mut().and_then(|r| r.committed(input));
+                piece = self.reading.as_mut().and_then(|r| r.committed(input));
                 let changed = self.editor.insert(input);
-                if let (true, Some(piece), Some(reading)) = (changed, piece, &mut self.reading) {
-                    reading.text.push_str(&piece);
-                }
                 cx.set_handled();
                 changed
             }
@@ -509,10 +508,12 @@ impl Editable {
         if changed {
             cx.emit(TextChanged(self.editor.text().to_owned()));
             if let Some(reading) = &mut self.reading {
-                if self.editor.text().is_empty() {
+                let before = reading.text.clone();
+                if replaces_all || self.editor.text().is_empty() {
                     reading.text.clear();
                 }
-                if reading_before != Some(reading.text.len()) {
+                reading.text.extend(piece);
+                if reading.text != before {
                     cx.emit(ReadingChanged(reading.text.clone()));
                 }
             }
