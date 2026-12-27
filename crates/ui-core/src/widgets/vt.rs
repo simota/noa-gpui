@@ -5,6 +5,7 @@
 //! and ignored.
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -1109,7 +1110,31 @@ pub(crate) fn char_width(c: char) -> usize {
     }
 }
 
+const MARK_BLOCK: usize = 256;
+/// The nonspacing marks of the first planes, a bit each, a block found when a character
+/// of it is first asked for: a grapheme segmentation per character printed and per cell
+/// painted costs several times the rest of the work.
+static MARK_BLOCKS: [OnceLock<[u64; MARK_BLOCK / 64]>; 0x20000 / MARK_BLOCK] =
+    [const { OnceLock::new() }; 0x20000 / MARK_BLOCK];
+
 fn is_nonspacing_mark(c: char) -> bool {
+    let at = c as usize;
+    let Some(block) = MARK_BLOCKS.get(at / MARK_BLOCK) else {
+        return joins_the_character_before(c);
+    };
+    let marks = block.get_or_init(|| {
+        let first = at / MARK_BLOCK * MARK_BLOCK;
+        let mut marks = [0; MARK_BLOCK / 64];
+        for i in 0..MARK_BLOCK {
+            let mark = char::from_u32((first + i) as u32).is_some_and(joins_the_character_before);
+            marks[i / 64] |= u64::from(mark) << (i % 64);
+        }
+        marks
+    });
+    marks[at % MARK_BLOCK / 64] >> (at % 64) & 1 == 1
+}
+
+fn joins_the_character_before(c: char) -> bool {
     let spacing_but_extends_its_cluster = matches!(
         u32::from(c),
         0x09be | 0x09d7 | 0x0b3e | 0x0b57 | 0x0bbe | 0x0bd7
@@ -1228,6 +1253,15 @@ mod tests {
     fn spacing_vowel_signs_and_halfwidth_sound_marks_take_a_column() {
         for c in ['\u{9be}', '\u{bbe}', 'ﾞ', 'ﾟ'] {
             assert_eq!(char_width(c), 1, "{}", c.escape_unicode());
+        }
+    }
+
+    #[test]
+    fn remembered_marks_are_those_segmentation_finds() {
+        let codes = (0..0x20100_u32).chain(0xe0000..0xe0200);
+        for c in codes.filter_map(char::from_u32) {
+            let found = joins_the_character_before(c);
+            assert_eq!(is_nonspacing_mark(c), found, "{}", c.escape_unicode());
         }
     }
 
