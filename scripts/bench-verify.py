@@ -17,9 +17,10 @@ or faster meets both. Run nothing else beside it.
   test       that test with nothing changed
 
 Every edit is a number never used before, so no earlier build fits it. The files are
-restored at the end. A run that fails is printed and left out of the summary.
+restored at the end. The first run that fails ends the measurement: the time of a failed
+check says nothing about that of one that passes.
 """
-import json, os, re, resource, statistics, subprocess, sys, tempfile, time
+import json, os, re, resource, signal, statistics, subprocess, sys, tempfile, time
 
 LEAF = ("apps/demo/src/catalog/status.rs", "fn column_style() -> Style {\n")
 CORE = ("crates/ui-scene/src/geometry.rs", "    pub fn right(&self) -> f32 {\n")
@@ -45,16 +46,20 @@ def edit(tree, where):
 
 def run(tree, condition):
     change, command = CONDITIONS[condition]
+    print(f"{condition} {tree}", file=sys.stderr, flush=True)
     if change:
         edit(tree, change)
     with tempfile.TemporaryDirectory() as target:
         env = dict(os.environ, **({"CARGO_TARGET_DIR": target} if condition == "cold" else {}))
         before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.time()
-        done = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
+        # Under `nohup` the checks would inherit an ignored SIGHUP, and the terminal tests fail.
+        done = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True,
+                              preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         wall, after = time.time() - start, resource.getrusage(resource.RUSAGE_CHILDREN)
     cpu = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
-    return {"tree": tree, "condition": condition, "wall": round(wall, 2), "cpu": round(cpu, 1),
-            "status": done.returncode}, done.stdout + done.stderr
+    if done.returncode != 0:
+        sys.exit(f"{(done.stdout + done.stderr)[-4000:]}\n{condition} failed in {tree} ({done.returncode})")
+    return {"tree": tree, "condition": condition, "wall": round(wall, 2), "cpu": round(cpu, 1)}
 
 
 def main():
@@ -75,12 +80,9 @@ def main():
                     run(tree, condition)
             for i in range(rounds):
                 for tree in trees if i % 2 == 0 else trees[::-1]:
-                    row, output = run(tree, condition)
+                    row = run(tree, condition)
                     print(json.dumps(row), flush=True)
-                    if row["status"] == 0:
-                        results.setdefault((condition, tree), []).append(row)
-                    else:
-                        print(output[-2000:])
+                    results.setdefault((condition, tree), []).append(row)
     finally:
         for path, text in kept.items():
             with open(path, "w") as f:
