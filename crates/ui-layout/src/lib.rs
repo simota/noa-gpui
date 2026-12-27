@@ -131,6 +131,36 @@ pub struct LayoutTree<K> {
     height_limited: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
 }
 
+/// Taffy's algorithms for `root`, with `measure` giving the size of measured leaves and
+/// `None` for the others.
+///
+/// Neither `K` nor the caller's closure is a type parameter here: a generic function is
+/// compiled in each crate that calls it, at that crate's `opt-level`, and Taffy's
+/// algorithms are most of a layout. This way they are compiled once, in this crate.
+fn compute_layout(
+    taffy: &mut TaffyTree,
+    root: LayoutId,
+    space: taffy::Size<AvailableSpace>,
+    measure: &mut dyn FnMut(LayoutId, MeasureInput) -> Option<Size>,
+) {
+    taffy
+        .compute_layout_with_measure(root, space, |inputs, node, _, style| {
+            taffy::compute_leaf_layout(
+                inputs,
+                style,
+                |_, _| 0.0,
+                |known, available| match measure(node, MeasureInput { known, available }) {
+                    Some(size) => taffy::Size {
+                        width: known.width.unwrap_or(size.width),
+                        height: known.height.unwrap_or(size.height),
+                    },
+                    None => taffy::Size::ZERO,
+                },
+            )
+        })
+        .expect("live layout root");
+}
+
 impl<K> Default for LayoutTree<K> {
     fn default() -> Self {
         let mut taffy = TaffyTree::new();
@@ -288,26 +318,10 @@ impl<K> LayoutTree<K> {
                 taffy.mark_dirty(node).expect("live layout node");
             }
         }
-        taffy
-            .compute_layout_with_measure(root, space, |inputs, node, _, style| {
-                let key = keys.get_mut(&node);
-                taffy::compute_leaf_layout(
-                    inputs,
-                    style,
-                    |_, _| 0.0,
-                    |known, available| match key {
-                        Some(key) => {
-                            let size = measure(key, MeasureInput { known, available });
-                            taffy::Size {
-                                width: known.width.unwrap_or(size.width),
-                                height: known.height.unwrap_or(size.height),
-                            }
-                        }
-                        None => taffy::Size::ZERO,
-                    },
-                )
-            })
-            .expect("live layout root");
+        compute_layout(taffy, root, space, &mut |node, input| {
+            let key = keys.get_mut(&node)?;
+            Some(measure(key, input))
+        });
     }
 
     /// Whether `node`'s size is independent of its content, so changes inside it can be
