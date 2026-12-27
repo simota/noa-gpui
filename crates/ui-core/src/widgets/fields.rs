@@ -105,6 +105,8 @@ const MAX_RECENTS: usize = 10;
 pub struct SearchField {
     line: SingleLine,
     recents: Vec<String>,
+    /// The recents as the menu lists them: the app may set others while it is open.
+    listed: Vec<String>,
     capsule: bool,
 }
 
@@ -116,6 +118,7 @@ impl SearchField {
         Self {
             line,
             recents: Vec::new(),
+            listed: Vec::new(),
             capsule: true,
         }
     }
@@ -200,11 +203,12 @@ impl SearchField {
     }
 
     fn open_recents(&mut self, cx: &mut EventCx) {
-        let items = if self.recents.is_empty() {
+        self.listed.clone_from(&self.recents);
+        let items = if self.listed.is_empty() {
             vec![MenuItem::new("No Recent Searches").enabled(false)]
         } else {
             let mut items = vec![MenuItem::new("Recent Searches").enabled(false)];
-            items.extend(self.recents.iter().map(MenuItem::new));
+            items.extend(self.listed.iter().map(MenuItem::new));
             items.push(MenuItem::separator());
             items.push(MenuItem::new("Clear Recent Searches"));
             items
@@ -328,9 +332,9 @@ impl Widget for SearchField {
                 return;
             }
             Event::MenuClosed { chosen: Some(i) } => {
-                let n = self.recents.len();
+                let n = self.listed.len();
                 if (1..=n).contains(i) {
-                    let search = self.recents[i - 1].clone();
+                    let search = self.listed[i - 1].clone();
                     self.line.edit.editor.set_text(&search);
                     self.remember(&search);
                     cx.emit(TextChanged(search.clone()));

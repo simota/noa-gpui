@@ -2184,3 +2184,19 @@ fn text_pasted_while_a_token_is_selected_is_what_backspace_edits_next() {
     let field = h.tree.get::<TokenField>(field).unwrap();
     assert_eq!((field.input(), field.tokens().len()), ("ab", 2));
 }
+
+#[test]
+fn a_recent_search_chosen_is_the_one_its_menu_showed() {
+    let mut h = Harness::new();
+    let search = h.add(SearchField::new("", 240.0).with_recents(["one", "two"]));
+    h.press(h.at(search, 14.0, 14.0));
+    h.tree.update::<SearchField, _>(search, |s, cx| {
+        s.set_recents(cx, ["zero", "one", "two"]);
+    });
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(
+        values::<SearchSubmitted>(&h.messages()),
+        [SearchSubmitted("one".into())]
+    );
+}
