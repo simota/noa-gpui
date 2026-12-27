@@ -1945,9 +1945,10 @@ mod tests {
             }
             stack.extend_from_slice(catalog.tree.children(id));
         }
-        assert!(
+        assert_eq!(
             labels.iter().any(|t| t == "Answered: —"),
-            "Windows OS alert card should use Answered: —"
+            cfg!(feature = "native"),
+            "the OS alert card, in desktop builds only, should use Answered: —"
         );
         assert!(
             labels.iter().any(|t| t == "Target: 20%"),
