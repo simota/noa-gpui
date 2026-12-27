@@ -174,7 +174,7 @@ pub struct Toolbar {
     /// Typing goes to the search field: it was clicked last, or the keyboard brought
     /// the focus.
     searching: bool,
-    /// The focus about to come follows a press or a closed menu, not the keyboard.
+    /// The focus about to come follows a press, not the keyboard.
     focus_from_pointer: bool,
     width: f32,
 }
@@ -725,13 +725,13 @@ impl Widget for Toolbar {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if let Event::PointerDown { .. } | Event::MenuClosed { .. } = event {
+        if let Event::PointerDown { .. } | Event::ContextPress { .. } = event {
             self.focus_from_pointer = true;
         }
         match event {
             Event::FocusChanged(focused) => {
                 let from_pointer = std::mem::take(&mut self.focus_from_pointer);
-                if *focused && !from_pointer {
+                if *focused && !from_pointer && !cx.focus_returned() {
                     self.searching = true;
                     cx.request_paint();
                 }

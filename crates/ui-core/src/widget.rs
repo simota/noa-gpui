@@ -554,6 +554,7 @@ pub struct EventCx<'a> {
     pub(crate) size: Size,
     pub(crate) content_size: Size,
     pub(crate) focused: bool,
+    pub(crate) focus_returned: bool,
     pub(crate) hovered: bool,
     pub(crate) captured: bool,
     pub(crate) now: f64,
@@ -618,6 +619,11 @@ impl EventCx<'_> {
 
     pub fn is_hovered(&self) -> bool {
         self.hovered
+    }
+
+    /// Whether the focus last moved back to where it was before an overlay took it.
+    pub(crate) fn focus_returned(&self) -> bool {
+        self.focus_returned
     }
 
     pub fn has_capture(&self) -> bool {

@@ -1,8 +1,8 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    Button, Container, ContextMenuArea, Menu, MenuBar, MenuBarChosen, MenuBarMenu, MenuChosen,
-    MenuItem, TextChanged, TextSubmitted, Toolbar, ToolbarItem, ToolbarItemClicked, ToolbarSymbol,
-    menu_index, menu_item,
+    Alert, Button, Container, ContextMenuArea, Menu, MenuBar, MenuBarChosen, MenuBarMenu,
+    MenuChosen, MenuItem, TextChanged, TextSubmitted, Toolbar, ToolbarItem, ToolbarItemClicked,
+    ToolbarSymbol, menu_index, menu_item,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Shortcut, Style, UiTree, WidgetId, access_id,
@@ -961,6 +961,60 @@ fn tab_reaches_the_search_field_of_a_toolbar() {
     let t = toolbar(&mut h, 250.0);
     let origin = h.rect(t);
     h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+    h.key(Key::Escape);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+}
+
+#[test]
+fn the_focus_given_back_to_a_toolbar_leaves_its_search_field_as_it_was() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK").default_button(true));
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let alert = |h: &mut Harness| {
+        let alert = Alert::new("Delete?").open(&mut h.tree);
+        h.prepare();
+        assert_ne!(h.tree.focused(), Some(t));
+        h.tree.close_overlay(alert, &mut h.text);
+        h.prepare();
+        assert_eq!(h.tree.focused(), Some(t));
+        h.messages();
+    };
+    let add = center(tb(&h, t).item_rect(3).unwrap());
+    h.click(Point::new(origin.x + add.x, origin.y + add.y));
+    alert(&mut h);
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+    h.key(Key::Enter);
+    let messages = h.messages();
+    assert!(values::<TextSubmitted>(&messages).is_empty());
+    assert!(messages.iter().any(|m| m.source == ok));
+
+    let field = center(tb(&h, t).item_rect(7).unwrap());
+    h.click(Point::new(origin.x + field.x, origin.y + field.y));
+    alert(&mut h);
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
+}
+
+#[test]
+fn a_context_menu_opened_on_a_toolbar_does_not_start_a_search() {
+    let mut h = Harness::new();
+    let area = Style {
+        size: LayoutSize {
+            width: length(800.0),
+            height: length(60.0),
+        },
+        flex_direction: FlexDirection::Column,
+        ..Default::default()
+    };
+    let items = vec![MenuItem::new("Customize Toolbar…")];
+    let area = h.add(ContextMenuArea::new(area, items));
+    let t = h.add_to(area, Toolbar::new(toolbar_items()));
+    h.right_click(center(h.rect(t)));
+    assert_eq!(h.menus().len(), 1);
     h.key(Key::Escape);
     assert_eq!(h.tree.focused(), Some(t));
     h.type_text("x");

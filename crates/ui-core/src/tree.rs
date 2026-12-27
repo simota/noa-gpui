@@ -236,6 +236,8 @@ pub struct UiTree {
     /// [`Event::HoverChanged`].
     hover_lost: Vec<WidgetId>,
     reveal_focus: bool,
+    /// The focus last moved back to where it was before an overlay took it.
+    focus_returned: bool,
     tab_continues_from: Option<WidgetId>,
     reduce_motion: bool,
     /// States restored with [`UiTree::restore_view_state`], and those of named widgets
@@ -325,6 +327,7 @@ impl Default for UiTree {
             capture_lost: Vec::new(),
             hover_lost: Vec::new(),
             reveal_focus: false,
+            focus_returned: false,
             tab_continues_from: None,
             reduce_motion: false,
             view_state: ViewState::default(),
@@ -2667,6 +2670,7 @@ impl UiTree {
             self.focus_events.extend(id.map(|n| (n, true)));
             self.focus_visible = !self.pointer_input;
             self.reveal_focus = id.is_some() && self.focus_visible;
+            self.focus_returned = false;
             self.refresh_style_transition(old, id, true);
         }
     }
@@ -2703,6 +2707,7 @@ impl UiTree {
     fn return_focus(&mut self, to: Option<WidgetId>) {
         let place = self.tab_continues_from;
         self.set_focus(to);
+        self.focus_returned = true;
         self.tab_continues_from = place;
     }
 
@@ -3593,8 +3598,18 @@ impl UiTree {
         text: &mut TextStore,
     ) -> Option<(bool, Option<WidgetId>)> {
         let origin = self.window_origin(id)?;
-        let (focused, hovered, captured, now, modifiers, reduce_motion, click_count) = (
+        let (
+            focused,
+            focus_returned,
+            hovered,
+            captured,
+            now,
+            modifiers,
+            reduce_motion,
+            click_count,
+        ) = (
             self.focused == Some(id),
+            self.focus_returned,
             self.hovered == Some(id),
             self.captured == Some(id),
             self.now,
@@ -3616,6 +3631,7 @@ impl UiTree {
             size: Size::new(node.layout.rect.width, node.layout.rect.height),
             content_size: node.layout.content_size,
             focused,
+            focus_returned,
             hovered,
             captured,
             now,
