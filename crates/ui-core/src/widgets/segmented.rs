@@ -97,15 +97,8 @@ impl SegmentedControl {
         if self.mode == SegmentMode::Momentary {
             return self;
         }
-        self.selected.iter_mut().for_each(|s| *s = false);
-        for &i in indices {
-            if let Some(s) = self.selected.get_mut(i) {
-                *s = true;
-                if self.mode == SegmentMode::SelectOne {
-                    self.cursor = i;
-                    break;
-                }
-            }
+        if let Some(selected) = self.selection(indices) {
+            self.selected = selected;
         }
         self
     }
@@ -116,22 +109,26 @@ impl SegmentedControl {
         if self.mode == SegmentMode::Momentary {
             return;
         }
+        if let Some(selected) = self.selection(indices) {
+            self.selected = selected;
+            cx.request_paint();
+        }
+    }
+
+    /// The segments with `indices` selected, or `None` when that would leave a `SelectOne`
+    /// control without one. Moves the keyboard to the one selected there.
+    fn selection(&mut self, indices: &[usize]) -> Option<Vec<bool>> {
         let mut selected = vec![false; self.labels.len()];
         for &i in indices {
             if let Some(s) = selected.get_mut(i) {
                 *s = true;
                 if self.mode == SegmentMode::SelectOne {
                     self.cursor = i;
-                    break;
+                    return Some(selected);
                 }
             }
         }
-        // A `SelectOne` control keeps one segment selected.
-        if self.mode == SegmentMode::SelectOne && !selected.contains(&true) {
-            return;
-        }
-        self.selected = selected;
-        cx.request_paint();
+        (self.mode != SegmentMode::SelectOne).then_some(selected)
     }
 
     pub fn selected(&self) -> &[bool] {

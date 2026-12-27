@@ -1043,3 +1043,14 @@ fn a_button_told_it_is_not_the_default_or_cancel_button_keeps_its_other_key() {
     );
     assert_eq!(key(button().cancel_button(true).cancel_button(false)), None);
 }
+
+#[test]
+fn a_segmented_control_that_selects_one_never_starts_with_none() {
+    let new = |mode| SegmentedControl::new(["Day", "Week", "Month"], mode);
+    let one = new(SegmentMode::SelectOne);
+    assert_eq!(one.with_selected(&[7]).selected(), [true, false, false]);
+    let one = new(SegmentMode::SelectOne).with_selected(&[7, 2]);
+    assert_eq!(one.selected(), [false, false, true]);
+    let any = new(SegmentMode::SelectAny);
+    assert_eq!(any.with_selected(&[]).selected(), [false, false, false]);
+}
