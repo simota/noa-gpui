@@ -232,14 +232,16 @@ pub struct DatePicker {
     /// Index into `pieces` of the selected field.
     selected: usize,
     typed: String,
-    /// The value before the first digit of `typed` and the one after its last. Each
-    /// digit is applied to the former: the range may have moved the latter, for a number
-    /// not typed to its end, in fields nobody typed in.
-    typed_over: Option<(DateTime, DateTime)>,
-    /// The day last typed and the value it went into: a day the month did not have
-    /// then (February 29 typed before the year 2024) comes back when the month or year
-    /// typed next allows it. Ignored once the value changes in another way.
-    typed_day: Option<(u32, DateTime)>,
+    /// The value and the date being typed (see `typing`) before the first digit of
+    /// `typed`, and the value after its last. Each digit is applied to the former: the
+    /// range may have moved the latter, for a number not typed to its end, in fields
+    /// nobody typed in.
+    typed_over: Option<(DateTime, DateTime, DateTime)>,
+    /// The date as typed so far and the value shown for it: a day the month did not have
+    /// then (February 29 typed before the year 2024), or a month outside the range,
+    /// comes back when what is typed next allows it. Ignored once the value changes in
+    /// another way.
+    typing: Option<(DateTime, DateTime)>,
     stepper_pressed: Option<bool>,
     popover_open: bool,
     shown: DateTime,
@@ -274,7 +276,7 @@ impl DatePicker {
             selected: 0,
             typed: String::new(),
             typed_over: None,
-            typed_day: None,
+            typing: None,
             stepper_pressed: None,
             popover_open: false,
             shown: value.first_of_month(),
@@ -649,11 +651,13 @@ impl DatePicker {
             return;
         };
         let twelve = self.format.twelve_hour;
-        let before = match self.typed_over {
-            Some((before, after)) if !self.typed.is_empty() && after == self.value => before,
-            _ => match self.typed_day {
-                Some((day, after)) if after == self.value => DateTime { day, ..after },
-                _ => self.value,
+        let (shown, typing) = match self.typed_over {
+            Some((shown, typing, after)) if !self.typed.is_empty() && after == self.value => {
+                (shown, typing)
+            }
+            _ => match self.typing {
+                Some((typing, shown)) if shown == self.value => (shown, typing),
+                _ => (self.value, self.value),
             },
         };
         self.typed.push(digit);
@@ -662,7 +666,7 @@ impl DatePicker {
             // Up to the longest the month can be (any year), or 31 when the month is
             // typed after the day.
             Segment::Day if self.format.order == DateOrder::DayMonthYear => 31,
-            Segment::Day => days_in_month(2000, self.value.month),
+            Segment::Day => days_in_month(2000, typing.month),
             Segment::Year => 9999,
             Segment::Hour if twelve => 12,
             Segment::Hour => 23,
@@ -682,23 +686,38 @@ impl DatePicker {
             Segment::Hour | Segment::Minute | Segment::Period => true,
         };
         if valid {
-            let mut v = before;
-            match segment {
-                Segment::Month => v.month = n,
-                Segment::Day => v.day = n,
-                Segment::Year => v.year = n as i32,
-                // Typing an hour on a 12-hour clock keeps AM or PM.
-                Segment::Hour if twelve => v.hour = n % 12 + if v.hour >= 12 { 12 } else { 0 },
-                Segment::Hour => v.hour = n,
-                Segment::Minute => v.minute = n,
-                Segment::Period => {}
-            }
-            let day = v.day;
-            v.day = v.day.min(days_in_month(v.year, v.month));
-            self.apply(cx, v);
-            self.typed_day = (day != self.value.day).then_some((day, self.value));
+            let with_segment = |mut v: DateTime| {
+                match segment {
+                    Segment::Month => v.month = n,
+                    Segment::Day => v.day = n,
+                    Segment::Year => v.year = n as i32,
+                    // Typing an hour on a 12-hour clock keeps AM or PM.
+                    Segment::Hour if twelve => {
+                        v.hour = n % 12 + if v.hour >= 12 { 12 } else { 0 };
+                    }
+                    Segment::Hour => v.hour = n,
+                    Segment::Minute => v.minute = n,
+                    Segment::Period => {}
+                }
+                v
+            };
+            let typed = with_segment(typing);
+            let on_a_day_there_is = |v: DateTime| DateTime {
+                day: typed.day.min(days_in_month(v.year, v.month)),
+                ..v
+            };
+            let whole = on_a_day_there_is(typed);
+            // Until the whole date is in the range, the field typed goes into what is
+            // shown.
+            let value = if self.clamp(whole) == whole {
+                whole
+            } else {
+                on_a_day_there_is(with_segment(shown))
+            };
+            self.apply(cx, value);
+            self.typing = (typed != self.value).then_some((typed, self.value));
         }
-        self.typed_over = Some((before, self.value));
+        self.typed_over = Some((shown, typing, self.value));
         if complete {
             let last = self.selected;
             self.move_selection(true);
@@ -1007,7 +1026,15 @@ impl DatePicker {
             }
             Event::Increment => self.step_selected(cx, 1),
             Event::Decrement => self.step_selected(cx, -1),
-            Event::FocusChanged(false) => self.typed.clear(),
+            Event::FocusChanged(false) => {
+                self.typed.clear();
+                if let Some((typing, shown)) = &mut self.typing {
+                    *typing = DateTime {
+                        day: typing.day,
+                        ..*shown
+                    };
+                }
+            }
             Event::FromPopover(message) => {
                 if let Some(&DateChanged(date)) = message.downcast_ref() {
                     // The calendar edits only the date.

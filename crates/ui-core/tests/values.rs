@@ -1144,3 +1144,50 @@ fn a_picker_given_a_gray_keeps_the_hue_it_shows() {
     let (hue, saturation, _) = to_hsv(h.tree.get::<ColorPicker>(picker).unwrap().color());
     assert!((hue - 225.0).abs() < 1.0 && saturation > 0.99);
 }
+
+#[test]
+fn a_date_typed_through_months_outside_the_range_ends_on_that_date() {
+    let range = (Some(date(2026, 2, 15)), Some(date(2027, 1, 20)));
+    for (format, typed) in [
+        (DateFormat::default(), ["01", "05", "2027"]),
+        (DateFormat::for_locale("de-DE"), ["05", "01", "2027"]),
+        (DateFormat::ISO, ["2027", "01", "05"]),
+    ] {
+        let mut h = Harness::new();
+        let picker = h.add(
+            DatePicker::new(date(2026, 3, 10))
+                .format(format)
+                .range(range.0, range.1),
+        );
+        h.tree.set_focus(Some(picker));
+        for field in typed {
+            h.type_text(field);
+        }
+        let value = |h: &Harness| h.tree.get::<DatePicker>(picker).unwrap().value();
+        assert_eq!(value(&h), date(2027, 1, 5), "{typed:?}");
+        for changed in values::<DateChanged>(&h.messages()) {
+            assert!(changed.0 >= range.0.unwrap() && changed.0 <= range.1.unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_month_shown_instead_of_the_one_typed_is_the_one_edited_later() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(date(2026, 3, 10)).range(Some(date(2026, 2, 15)), Some(date(2028, 1, 20))),
+    );
+    let other = h.add(Stepper::new(0.0, 1.0, 0.0));
+    let value = |h: &Harness| h.tree.get::<DatePicker>(picker).unwrap().value();
+    h.tree.set_focus(Some(picker));
+    h.type_text("01");
+    assert_eq!(value(&h), date(2026, 2, 15));
+    h.type_text("20");
+    assert_eq!(value(&h), date(2026, 2, 20));
+    h.tree.set_focus(Some(other));
+    h.prepare();
+    h.tree.set_focus(Some(picker));
+    h.prepare();
+    h.type_text("2027");
+    assert_eq!(value(&h), date(2027, 2, 20));
+}
