@@ -649,7 +649,7 @@ impl Meter {
 
     fn set_target(&mut self, cx: &mut UpdateCx, target: f32) {
         self.value
-            .animate_to(target, cx.now(), 0.6, Easing::EaseInOut);
+            .animate_to(target, cx.now(), cx.motion(0.6), Easing::EaseInOut);
         cx.request_animation_frame();
     }
 
@@ -1953,5 +1953,22 @@ mod tests {
             labels.iter().any(|t| t == "Target: 20%"),
             "Animation card should report its target"
         );
+    }
+
+    #[test]
+    fn reduced_motion_takes_the_meter_to_its_end_in_one_frame() {
+        use crate::a11y_audit::press_as_assistive_technology;
+        for (reduced, shown_after_a_frame) in [(false, 0.2..0.5), (true, 1.0..1.1)] {
+            let (mut catalog, mut text, viewport) = make_catalog();
+            catalog.tree.set_reduce_motion(reduced);
+            press_as_assistive_technology(&mut catalog, &mut text, viewport, "100 %");
+            catalog.animate(catalog.tree.now() + 1.0 / 60.0, &mut text);
+            let mut meters = all_ids(&catalog.tree).into_iter();
+            let shown = meters
+                .find_map(|id| catalog.tree.get::<Meter>(id))
+                .unwrap()
+                .shown;
+            assert!(shown_after_a_frame.contains(&shown), "{reduced}: {shown}");
+        }
     }
 }
