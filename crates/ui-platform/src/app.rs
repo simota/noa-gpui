@@ -952,7 +952,18 @@ impl App {
         window.request_redraw();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn dispatch_text_area_events(&mut self) {
+        if let Some(events) = self.web_ime.as_ref().map(|ime| ime.take_events())
+            && !events.is_empty()
+        {
+            self.dispatch(events);
+        }
+    }
+
     fn input(&mut self, event: &WindowEvent) {
+        #[cfg(target_arch = "wasm32")]
+        self.dispatch_text_area_events();
         let Some(window) = &self.window else {
             return;
         };
@@ -1162,11 +1173,7 @@ impl ApplicationHandler<Wake> for App {
             self.apply_main_window_request();
         }
         #[cfg(target_arch = "wasm32")]
-        if let Some(events) = self.web_ime.as_ref().map(|ime| ime.take_events())
-            && !events.is_empty()
-        {
-            self.dispatch(events);
-        }
+        self.dispatch_text_area_events();
         // Actions from assistive technology run on the next redraw.
         #[cfg(target_arch = "wasm32")]
         if self.web_a11y.as_ref().is_some_and(|a| a.has_actions())
