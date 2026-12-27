@@ -1099,6 +1099,9 @@ impl OutlineView {
         for &id in &self.visible {
             shown[id] = true;
         }
+        if self.renamer.item().is_some_and(|id| !shown[id]) {
+            self.renamer.cancel();
+        }
         let selected = self.selection.ids();
         if selected.iter().all(|&id| shown[id]) {
             return;

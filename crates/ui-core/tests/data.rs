@@ -6997,3 +6997,16 @@ fn assistive_technology_clicks_headings_as_the_pointer_does() {
         }]
     );
 }
+
+#[test]
+fn collapsing_the_items_over_a_rename_ends_it() {
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(tree_items()).renamable(true).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.select_item(cx, Some(2));
+        view.rename_item(cx, 2);
+        view.set_expanded(cx, 0, false);
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).renaming(), None);
+}
