@@ -6864,3 +6864,21 @@ fn a_range_goes_on_from_its_anchor_after_the_data_was_replaced_by_key() {
     h.key_with(Key::ArrowDown, SHIFT);
     assert_eq!(get(&h, t).selected_rows(), [3, 4], "from \"d\", its anchor");
 }
+
+#[test]
+fn a_sidebar_heading_that_became_a_row_is_drawn_as_one() {
+    let x = || OutlineItem::new("Pictures").child(OutlineItem::new("Beach"));
+    let nested = || vec![OutlineItem::new("Home").expanded(true).child(x())];
+    let mut h = Harness::new();
+    let s = h.add(
+        OutlineView::new(vec![OutlineItem::new("Home"), x()])
+            .sidebar()
+            .width(220.0),
+    );
+    h.tree
+        .update::<OutlineView, _>(s, |view, cx| view.set_items(cx, nested()));
+    h.prepare();
+    let mut fresh = Harness::new();
+    fresh.add(OutlineView::new(nested()).sidebar().width(220.0));
+    assert_eq!(drawn_text_sizes(&h), drawn_text_sizes(&fresh));
+}

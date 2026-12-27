@@ -611,6 +611,7 @@ impl Hasher for CellHasher {
 #[derive(Debug, Default)]
 struct Entry {
     text: CachedText,
+    style: Option<TextStyle>,
     fit: Option<Fit>,
 }
 
@@ -675,6 +676,11 @@ impl<K: Hash + Eq + Copy> TextCache<K> {
         let entry = live
             .entry(key)
             .or_insert_with(|| previous.remove(&key).unwrap_or_default());
+        if entry.style != Some(style) {
+            entry.text.release(store);
+            entry.fit = None;
+            entry.style = Some(style);
+        }
         let fit = fit.filter(|(_, truncation)| *truncation != Truncation::None);
         match fit {
             Some((room, truncation)) => {
