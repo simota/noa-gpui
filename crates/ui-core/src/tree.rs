@@ -378,8 +378,6 @@ struct Overlay {
     root: WidgetId,
     placement: Placement,
     options: OverlayOptions,
-    /// Whether the overlay is a [`crate::widgets::Menu`] (the owner gets
-    /// [`Event::MenuClosed`] rather than [`Event::PopoverClosed`]).
     owner: Option<WidgetId>,
     /// Whether the overlay is a [`crate::widgets::Menu`] (the owner gets
     /// [`Event::MenuClosed`] rather than [`Event::PopoverClosed`]).
@@ -387,9 +385,6 @@ struct Overlay {
     /// Focus before the overlay opened, restored when it closes if the owner does not
     /// take focus (a context menu's owner may be a plain container).
     previous_focus: Option<WidgetId>,
-    /// The widget the overlay was opened from (a button showing a popover): a press on
-    /// it that dismisses the overlay goes no further, so it toggles the overlay closed
-    /// instead of opening it again.
     keeps_focus: bool,
     /// The widget the overlay was opened from (a button showing a popover): a press on
     /// it that dismisses the overlay goes no further, so it toggles the overlay closed
