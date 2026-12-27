@@ -125,6 +125,24 @@ impl LevelIndicator {
         (self.max - self.min).round().clamp(0.0, 100.0) as usize
     }
 
+    /// How many segments to draw, `gap` apart in `width`, and how many are filled. One
+    /// for each unit where they fit; else each stands for several, the first filled
+    /// from the first unit and the last with the last.
+    fn segments(&self, width: f32, gap: f32) -> (usize, usize) {
+        const NARROWEST: f32 = 1.0;
+        let fitting = ((width + gap) / (NARROWEST + gap)) as usize;
+        let n = self.units().min(fitting).max(1);
+        let units = (self.max - self.min).round();
+        let level = self.value - self.min;
+        if units <= n as f64 {
+            return (n, level.round() as usize);
+        }
+        let share = (level / (self.max - self.min) * n as f64).round() as usize;
+        let least = usize::from(level > 0.0);
+        let most = if self.value < self.max { n - 1 } else { n };
+        (n, share.max(least).min(most))
+    }
+
     fn constrain(&self, value: f64) -> f64 {
         let (_, _, value) = super::ordered_range(self.min, self.max, value);
         if self.whole_units() {
@@ -229,10 +247,9 @@ impl Widget for LevelIndicator {
                 }
             }
             LevelStyle::DiscreteCapacity => {
-                let n = self.units().max(1);
                 let gap = 2.0;
+                let (n, filled) = self.segments(bounds.width, gap);
                 let w = (bounds.width - gap * (n - 1) as f32) / n as f32;
-                let filled = (self.value - self.min).round() as usize;
                 for i in 0..n {
                     let rect = Rect::new(i as f32 * (w + gap), 0.0, w, bounds.height);
                     let color = if i < filled { fill } else { empty };

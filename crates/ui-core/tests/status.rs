@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id, accesskit,
 };
-use noa_gpui_scene::{ImageId, Point, Rect, Size};
+use noa_gpui_scene::{DrawCommand, ImageId, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
 
 const VIEWPORT: Size = Size::new(400.0, 300.0);
@@ -464,4 +464,39 @@ fn whole_units_are_counted_from_the_minimum() {
     h.key(Key::End);
     h.key(Key::ArrowRight);
     assert_eq!(values(&h.messages()), [5.5]);
+}
+
+#[test]
+fn a_discrete_level_of_many_units_draws_segments_that_fit_and_fills_its_share() {
+    let segments = |max: f64, value: f64| -> Vec<(f32, bool)> {
+        let mut h = Harness::new();
+        h.add(LevelIndicator::new(
+            LevelStyle::DiscreteCapacity,
+            0.0,
+            max,
+            value,
+        ));
+        let quads: Vec<_> = (h.tree.display_list().commands().iter())
+            .filter_map(|c| match c {
+                DrawCommand::Quad { rect, color, .. } if rect.height == 18.0 => {
+                    Some((rect.width, *color))
+                }
+                _ => None,
+            })
+            .collect();
+        (quads.iter())
+            .map(|&(width, color)| (width, color == LEVEL_NORMAL))
+            .collect()
+    };
+    for max in [10.0, 100.0, 1000.0] {
+        let drawn = segments(max, max / 2.0);
+        assert!(drawn.len() >= 10);
+        assert!(drawn.iter().all(|&(w, _)| w >= 1.0), "{max}: {drawn:?}");
+        let filled = drawn.iter().filter(|&&(_, on)| on).count();
+        assert_eq!(filled, drawn.len().div_ceil(2), "{max}");
+    }
+    assert_eq!(segments(10.0, 3.0).iter().filter(|s| s.1).count(), 3);
+    // A level that is not empty shows, and one that is not full is not shown full.
+    assert!(segments(1000.0, 1.0)[0].1);
+    assert!(!segments(1000.0, 999.0).last().unwrap().1);
 }
