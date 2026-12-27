@@ -1301,6 +1301,10 @@ impl Widget for CommandPalette {
                 }
                 return;
             }
+            Event::ActivateItem(row) => {
+                self.choose(cx, self.first + row);
+                return;
+            }
             Event::Wheel { delta, .. } => {
                 let rows = self.rows();
                 let max_first = self.found.len().saturating_sub(rows);

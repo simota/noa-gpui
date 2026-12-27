@@ -8,7 +8,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style, UiTree,
-    Widget, WidgetId,
+    Widget, WidgetId, accesskit,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size, VectorIcon};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -2227,4 +2227,30 @@ fn a_title_cut_short_is_as_bold_as_one_first_drawn_with_its_highlight() {
         assert_eq!(drawn(width, &[0, 1]), drawn(width, &[1]), "{width}");
         assert_eq!(drawn(width, &[1, 0]), drawn(width, &[0]), "{width}");
     }
+}
+
+#[test]
+fn assistive_technology_chooses_the_palette_row_it_clicks() {
+    let mut h = Harness::new();
+    let commands = (0..12).map(|i| PaletteCommand::new(format!("Go to {i:02}")));
+    let id = CommandPalette::new(commands.collect()).open(&mut h.tree);
+    h.prepare();
+    // Scrolled: the first row shown is the third command.
+    for _ in 0..9 {
+        h.key(Key::ArrowDown);
+    }
+    let update = h.tree.accessibility_update(1.0);
+    let (node, _) = (update.nodes.iter())
+        .find(|(_, n)| n.label() == Some("Go to 04"))
+        .expect("in view");
+    let request = accesskit::ActionRequest {
+        action: accesskit::Action::Click,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node: *node,
+        data: None,
+    };
+    h.tree.accessibility_action(&request, &mut h.text);
+    let messages = h.messages();
+    assert_eq!(values::<CommandChosen>(&messages), [CommandChosen(4)]);
+    assert_eq!(messages[0].source, id);
 }
