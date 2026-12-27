@@ -324,6 +324,7 @@ struct SecondaryScreen {
     inner: Box<dyn Screen>,
     return_to_catalog: std::rc::Rc<std::cell::Cell<bool>>,
     closed_by_os: bool,
+    appearance_was_chosen: bool,
 }
 
 #[cfg(feature = "native")]
@@ -341,7 +342,9 @@ impl Screen for SecondaryScreen {
     }
 
     fn set_system_appearance(&mut self, appearance: Appearance) {
-        self.inner.set_system_appearance(appearance);
+        if !self.appearance_was_chosen {
+            self.inner.set_system_appearance(appearance);
+        }
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
@@ -695,6 +698,8 @@ impl Screen for Shell {
 
     #[cfg(feature = "native")]
     fn take_window_requests(&mut self) -> Vec<noa_gpui_platform::WindowRequest> {
+        let shown = self.demo.tree().theme().appearance;
+        let appearance_was_chosen = self.system_appearance.is_some_and(|s| s != shown);
         self.demo
             .take_window_requests()
             .into_iter()
@@ -703,6 +708,7 @@ impl Screen for Shell {
                     inner: request.screen,
                     return_to_catalog: self.return_to_catalog.clone(),
                     closed_by_os: false,
+                    appearance_was_chosen,
                 });
                 request
             })
@@ -2025,5 +2031,26 @@ mod tests {
             shell.wants_close(),
             "the 5-frame benchmark finished without restarting"
         );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_window_opened_in_a_chosen_appearance_keeps_it_from_the_system() {
+        use Appearance::{Dark, Light};
+        for (chosen, follows) in [("Appearance: Dark", false), ("Appearance: System", true)] {
+            let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+            shell.set_system_appearance(Light);
+            choose_in_the_palette(&mut shell, &mut text, chosen);
+            choose_in_the_palette(&mut shell, &mut text, "New Note Window");
+            let mut note = shell.take_window_requests().pop().unwrap();
+            let shown = shell.tree().theme().appearance;
+            note.screen.set_system_appearance(Light);
+            assert_eq!(note.screen.tree().theme().appearance, shown, "{chosen}");
+            note.screen.set_system_appearance(Dark);
+            assert_eq!(note.screen.tree().theme().appearance, Dark, "{chosen}");
+            note.screen.set_system_appearance(Light);
+            let after = if follows { Light } else { Dark };
+            assert_eq!(note.screen.tree().theme().appearance, after, "{chosen}");
+        }
     }
 }
