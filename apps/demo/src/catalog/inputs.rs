@@ -700,8 +700,12 @@ impl Demo for FuriganaDemo {
         {
             let normalized = kana::normalize_width(text);
             if &normalized != text {
-                cx.tree
-                    .update::<TextField, _>(self.code, |f, cx| f.set_text(cx, normalized));
+                cx.tree.update::<TextField, _>(self.code, |f, cx| {
+                    let before_the_caret = &f.text()[..f.caret()];
+                    let caret = kana::normalize_width(before_the_caret).len();
+                    f.set_text(cx, normalized);
+                    f.select(cx, caret..caret);
+                });
             }
             return true;
         }

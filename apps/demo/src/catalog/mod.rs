@@ -6606,4 +6606,25 @@ mod tests {
             assert_eq!(error.is_some(), is_short, "after {typed}");
         }
     }
+
+    #[test]
+    fn typing_inside_the_normalized_code_goes_on_where_the_caret_was() {
+        use noa_gpui_core::widgets::TextField;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let fields = below(&catalog.tree, section_of(&catalog, "Furigana"));
+        let mut fields = fields.into_iter();
+        let code = fields.rfind(|&id| catalog.tree.get::<TextField>(id).is_some());
+        let code = code.unwrap();
+        catalog.tree.set_focus(Some(code));
+        type_text(&mut catalog, &mut text, "ABCD", viewport);
+        for _ in 0..2 {
+            press(&mut catalog, &mut text, Key::ArrowLeft, viewport);
+        }
+        for typed in ["１", "ｶﾞ", "２"] {
+            type_text(&mut catalog, &mut text, typed, viewport);
+        }
+        let field = catalog.tree.get::<TextField>(code).unwrap();
+        assert_eq!(field.text(), "AB1ガ2CD");
+        assert_eq!(field.caret(), "AB1ガ2".len());
+    }
 }
