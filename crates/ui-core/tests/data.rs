@@ -7029,3 +7029,21 @@ fn a_table_squeezed_to_nothing_while_a_column_is_dragged_still_draws() {
     h.up(to);
     assert_eq!(get(&h, t).column_order(), [1, 0, 2]);
 }
+
+#[test]
+fn hiding_the_focused_cells_column_reports_the_cell_focused_instead() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, true);
+    h.click(cell(&h, t, 2, 1));
+    h.messages();
+    let p = h.at(t, 200.0, TABLE_HEADER / 2.0);
+    right_click(&mut h, p);
+    assert_eq!(menu_items(&h)[1].0, "Size");
+    choose(&mut h, 1);
+    assert_eq!(get(&h, t).focused_cell(), Some((2, 2)));
+    let changes = values::<CellSelectionChanged>(&h.messages());
+    assert_eq!(
+        changes.iter().map(|c| c.focus).collect::<Vec<_>>(),
+        [(2, 2)]
+    );
+}

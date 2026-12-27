@@ -6440,8 +6440,12 @@ impl Widget for TableView {
                     }
                     Some(HeaderAction::ToggleVisible(column)) if self.column_chooser => {
                         let visible = self.columns[column].hidden;
+                        let cells = (self.cell_focus, self.selected_cells());
                         if self.change_visibility(column, visible) {
                             cx.emit(ColumnVisibilityChanged { column, visible });
+                            if (self.cell_focus, self.selected_cells()) != cells {
+                                self.cells_changed(cx);
+                            }
                             cx.request_paint();
                         }
                     }
