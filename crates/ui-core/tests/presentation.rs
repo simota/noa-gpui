@@ -2,8 +2,8 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     Alert, AlertResponse, AlertStyle, Button, ButtonClicked, ColorPanel, Container,
     ContextMenuArea, FontChoice, FontPanel, Label, MenuItem, PANEL_TITLE_BAR, POPOVER_ARROW, Panel,
-    PanelClosed, PanelStyle, PopUpButton, Popover, Pressable, Sheet, SheetClosed, TableView,
-    TextField, Tooltip,
+    PanelClosed, PanelStyle, PopUpButton, Popover, Pressable, Sheet, SheetClosed, TabView,
+    TableView, TextField, Tooltip,
 };
 use noa_gpui_core::{
     Edge, Event, Key, Message, Modifiers, OverlayDismissed, PointerButton, Shortcut,
@@ -487,6 +487,40 @@ fn a_modal_alert_blocks_clicks_keys_text_shortcuts_and_context_menus_below_it() 
     for expected in ["click", "context menu", "text", "shortcut"] {
         assert!(got.iter().any(|g| g == expected), "{expected} in {got:?}");
     }
+}
+
+#[test]
+fn a_menu_and_a_popover_opened_over_a_sheet_take_the_keys() {
+    let mut h = Harness::new();
+    let sheet = Sheet::new(320.0).open(&mut h.tree, 0.0);
+    let sizes = h
+        .tree
+        .insert(Some(sheet), PopUpButton::new(["Small", "Medium", "Large"]));
+    h.prepare();
+    h.run(0.5);
+    h.tree.set_focus(Some(sizes));
+    h.key(Key::Space);
+    assert_eq!(h.overlays().len(), 2);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(h.overlays(), [sheet]);
+    assert_eq!(h.tree.get::<PopUpButton>(sizes).unwrap().selected(), 1);
+
+    let popover = Popover::new().open_from(&mut h.tree, sizes, Edge::Bottom);
+    let name = h.tree.insert(Some(popover), TextField::new("Name", 100.0));
+    let ok = h
+        .tree
+        .insert(Some(popover), Button::new("OK").default_button(true));
+    h.prepare();
+    h.tree.set_focus(Some(name));
+    h.dispatch(Event::Text("x".into()));
+    assert_eq!(h.tree.get::<TextField>(name).unwrap().text(), "x");
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(ok));
+    h.tree.set_focus(Some(name));
+    h.messages();
+    h.key(Key::Enter);
+    assert_eq!(find::<ButtonClicked>(&h.messages()).map(|m| m.0), Some(ok));
 }
 
 #[test]
@@ -1007,6 +1041,24 @@ fn a_tooltip_closes_when_its_widget_is_removed_or_hidden() {
 }
 
 #[test]
+fn a_tooltip_closes_with_the_page_its_widget_is_on() {
+    let mut h = Harness::new();
+    let tabs = h.add(TabView::new(["One", "Two"]).width(300.0));
+    let button = h.tree.insert(Some(tabs), Button::new("A").tooltip("First"));
+    h.tree.insert(Some(tabs), Label::new("Second page"));
+    h.prepare();
+    h.hover(h.center(button));
+    h.run(1.0);
+    assert!(h.tree.tooltip_overlay().is_some());
+    h.tree
+        .update::<TabView, _>(tabs, |t, cx| t.set_selected(cx, 1));
+    while h.tree.needs_update(VIEWPORT) {
+        h.prepare();
+    }
+    assert!(h.tree.tooltip_overlay().is_none());
+}
+
+#[test]
 fn a_panel_held_against_the_window_edge_keeps_its_grab_point() {
     let mut h = Harness::new();
     let panel = Panel::new("Inspector").open(&mut h.tree, Point::new(10.0, 100.0));
@@ -1337,4 +1389,210 @@ fn a_press_outside_a_drawer_closes_it_but_not_a_sheet() {
     h.click(outside);
     h.run(0.5);
     assert!(h.tree.contains(sheet), "a sheet waits for its answer");
+}
+
+#[test]
+fn a_panel_title_longer_than_the_panel_is_cut_at_its_edge() {
+    let mut h = Harness::new();
+    let panel = Panel::new("Adjustments for the selected layers and their masks")
+        .width(160.0)
+        .open(&mut h.tree, Point::new(100.0, 60.0));
+    h.prepare();
+    let edge = h.rect(panel).right();
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut seen = Vec::new();
+    for c in h.tree.display_list().commands() {
+        match c {
+            DrawCommand::PushClip { rect } => clips.push(*rect),
+            DrawCommand::PopClip => drop(clips.pop()),
+            DrawCommand::Text { rect, .. } => {
+                seen.push(clips.iter().fold(rect.right(), |r, c| r.min(c.right())));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0] <= edge, "{seen:?} past {edge}");
+}
+
+#[test]
+fn a_font_panel_keeps_the_size_it_was_given_until_another_is_chosen() {
+    for size in [15.5, 100.0, 8.0] {
+        let mut h = Harness::new();
+        let choice = FontChoice {
+            family: "Inter".into(),
+            size,
+            bold: false,
+            italic: false,
+        };
+        let mut panel = FontPanel::open(
+            &mut h.tree,
+            &h.text,
+            choice.clone(),
+            Point::new(100.0, 60.0),
+        );
+        h.prepare();
+        assert_eq!(*panel.choice(), choice);
+        let controls = h.tree.children(panel.panel())[1];
+        let [typeface, sizes] = *h.tree.children(controls) else {
+            panic!("two pop-up buttons");
+        };
+        h.tree.set_focus(Some(typeface));
+        h.key(Key::ArrowDown);
+        let changed: Vec<FontChoice> = (h.messages().iter())
+            .filter_map(|m| panel.handle(&mut h.tree, m))
+            .collect();
+        let italic = FontChoice {
+            italic: true,
+            ..choice
+        };
+        assert_eq!(changed, [italic]);
+        // Its neighbor in the list is a listed size.
+        h.tree.set_focus(Some(sizes));
+        h.key(if size > 72.0 {
+            Key::ArrowUp
+        } else {
+            Key::ArrowDown
+        });
+        for m in h.messages() {
+            panel.handle(&mut h.tree, &m);
+        }
+        let next = match size {
+            15.5 => 18.0,
+            100.0 => 72.0,
+            _ => 9.0,
+        };
+        assert_eq!(panel.choice().size, next);
+    }
+}
+
+#[test]
+fn a_long_suppression_label_stays_below_the_text_above_it() {
+    let mut h = Harness::new();
+    Alert::new("Move to Trash?")
+        .informative_text("The file can be put back.")
+        .suppression("Do not ask me again when I move files of this kind to the Trash")
+        .button("OK")
+        .open(&mut h.tree);
+    h.prepare();
+    let mut texts: Vec<Rect> = (h.tree.display_list().commands().iter())
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    texts.sort_by(|a, b| a.y.total_cmp(&b.y));
+    assert_eq!(texts.len(), 4);
+    assert!(texts[2].height > texts[1].height * 1.5, "it wraps");
+    let gaps: Vec<f32> = texts.windows(2).map(|t| t[1].y - t[0].bottom()).collect();
+    assert!((gaps[1] - 14.0).abs() < 1.0, "{gaps:?}");
+    assert!(gaps[2] >= 14.0, "{gaps:?}");
+}
+
+#[test]
+fn a_popover_closes_with_the_widget_it_was_opened_from() {
+    for remove in [false, true] {
+        let mut h = Harness::new();
+        let group = h
+            .tree
+            .insert(Some(h.root), Container::new(Style::default()));
+        let sizes = h.tree.insert(Some(group), Button::new("Sizes"));
+        h.prepare();
+        let popover = Popover::new().open_from(&mut h.tree, sizes, Edge::Bottom);
+        h.tree.insert(Some(popover), Label::new("Small"));
+        h.prepare();
+        assert_eq!(h.overlays(), [popover]);
+
+        if remove {
+            h.tree.remove(group, &mut h.text);
+        } else {
+            h.tree.set_hidden(group, true);
+        }
+        h.prepare();
+        assert_eq!(h.overlays(), [], "remove: {remove}");
+        assert_eq!(
+            find::<OverlayDismissed>(&h.messages()).map(|m| m.0),
+            Some(popover),
+            "remove: {remove}"
+        );
+        assert!(!h.tree.needs_update(VIEWPORT), "remove: {remove}");
+    }
+}
+
+fn wheel(h: &mut Harness, pos: Point, dy: f32) {
+    h.dispatch(Event::Wheel {
+        pos,
+        delta: Point::new(0.0, dy),
+        glide: false,
+    });
+}
+
+/// The bounds of `alert`'s control `i`, in window coordinates.
+fn control(h: &Harness, alert: WidgetId, i: usize) -> Rect {
+    let update = h.tree.accessibility_update(1.0);
+    let id = noa_gpui_core::access_item_id(alert, i);
+    let node = update.nodes.iter().find(|(node, _)| *node == id);
+    let b = node.and_then(|(_, n)| n.bounds()).unwrap();
+    Rect::new(
+        b.x0 as f32,
+        b.y0 as f32,
+        (b.x1 - b.x0) as f32,
+        (b.y1 - b.y0) as f32,
+    )
+}
+
+#[test]
+fn an_alert_taller_than_the_window_scrolls_to_its_buttons() {
+    let long = "The changes made since the last backup are not on the disk. ".repeat(12);
+    for as_sheet in [false, true] {
+        let mut h = Harness::new();
+        h.viewport = Size::new(500.0, 220.0);
+        let open = |h: &mut Harness| {
+            let alert = Alert::new("Delete the disk?")
+                .informative_text(long.clone())
+                .button("Delete")
+                .button("Cancel");
+            let alert = if as_sheet {
+                alert.open_as_sheet(&mut h.tree, 30.0)
+            } else {
+                alert.open(&mut h.tree)
+            };
+            h.prepare();
+            h.run(0.5);
+            alert
+        };
+        let inside = |h: &Harness, alert, i| {
+            let (panel, button) = (h.rect(alert), control(h, alert, i));
+            button.y >= panel.y && button.bottom() <= panel.bottom()
+        };
+
+        let alert = open(&mut h);
+        let panel = h.rect(alert);
+        assert!(panel.y >= 0.0 && panel.bottom() <= 220.0, "{panel:?}");
+        assert!(!inside(&h, alert, 0));
+        // Where the button is, under the bottom edge, is outside the alert.
+        h.click(center(control(&h, alert, 0)));
+        assert!(find::<AlertResponse>(&h.messages()).is_none());
+
+        wheel(&mut h, center(panel), -5000.0);
+        assert!(inside(&h, alert, 0) && inside(&h, alert, 1));
+        h.click(center(control(&h, alert, 1)));
+        assert_eq!(find::<AlertResponse>(&h.messages()).unwrap().1.button, 1);
+        h.run(1.0);
+
+        let alert = open(&mut h);
+        h.key(Key::Tab);
+        assert_eq!(h.tree.get::<Alert>(alert).unwrap().focused_control(), 1);
+        assert!(inside(&h, alert, 1), "Tab brings the button into view");
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        h.key(Key::PageUp);
+        assert!(!inside(&h, alert, 1), "the text can be read again");
+    }
+}
+
+fn center(r: Rect) -> Point {
+    Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0)
 }

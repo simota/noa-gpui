@@ -39,6 +39,17 @@ struct Entry {
     short_bold: bool,
 }
 
+impl Entry {
+    /// Drop [`Entry::short`] if it was shaped in the other weight.
+    fn match_weight(&mut self, store: &mut TextStore, bold: bool) {
+        if self.short_bold != bold {
+            self.short.release(store);
+            self.short_for = None;
+            self.short_bold = bold;
+        }
+    }
+}
+
 /// Links to the sections of a [`ScrollView`] that highlight the section being read (a
 /// scroll spy). The nav cannot see the scroll view, so the application calls
 /// [`AnchorNav::sync`] after input and after each frame's layout (momentum scrolling
@@ -377,6 +388,7 @@ impl AnchorNav {
             return layout.map(|layout| (layout, full));
         }
         let entry = &mut self.entries[e];
+        entry.match_weight(cx.text_store(), active);
         if entry.short_for != Some((room, active)) {
             let store = cx.text_store();
             let shown = fit_measured_line(
@@ -407,11 +419,7 @@ impl AnchorNav {
     ) -> Option<(noa_gpui_scene::TextLayoutId, Size)> {
         let style = Self::text_style(active);
         let entry = &mut self.entries[e];
-        if entry.short_bold != active {
-            entry.short.release(store);
-            entry.short_for = None;
-            entry.short_bold = active;
-        }
+        entry.match_weight(store, active);
         let whole = if active { &entry.bold } else { &entry.text };
         if whole.size().height <= Self::title_height_limit() + 0.5 {
             entry.short_for = None;
@@ -550,7 +558,10 @@ impl Widget for AnchorNav {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let Some(pressed) = self.pressed.take() else {
                     return;
                 };

@@ -16,11 +16,11 @@ pub mod style {
 
 pub use taffy::{AvailableSpace, NodeId as LayoutId, Style};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use noa_gpui_scene::{Rect, Size};
-use taffy::TaffyTree;
+use taffy::{TaffyTree, TraversePartialTree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct NodeLayout {
@@ -122,6 +122,13 @@ pub struct LayoutTree<K> {
     /// The measure keys of measured leaves. Kept here rather than as Taffy's node
     /// contexts, which it looks up through a SipHash map.
     keys: HashMap<LayoutId, K, BuildHasherDefault<IdHasher>>,
+    /// Roots last laid out at their content size: there is nothing their own
+    /// percentages could be of.
+    fitted: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
+    /// Absolutely positioned nodes with a share of their parent's height as a limit.
+    /// Taffy 0.15.1 takes a size it cached for one whatever height the parent had then
+    /// (`CacheKey::x_axis_parent_size` in its `tree/cache.rs`).
+    height_limited: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
 }
 
 impl<K> Default for LayoutTree<K> {
@@ -134,6 +141,8 @@ impl<K> Default for LayoutTree<K> {
         Self {
             taffy,
             keys: HashMap::default(),
+            fitted: HashSet::default(),
+            height_limited: HashSet::default(),
         }
     }
 }
@@ -146,8 +155,12 @@ impl<K> LayoutTree<K> {
     /// Add a node. Nodes with a `measure_key` are leaves whose size comes from the
     /// measure function passed to [`LayoutTree::compute`].
     pub fn add(&mut self, style: Style, measure_key: Option<K>) -> LayoutId {
-        let node = (self.taffy.new_leaf(contain_absolute(style)))
-            .expect("taffy node allocation cannot fail");
+        let style = contain_absolute(style);
+        let limited = height_limited_by_parent(&style);
+        let node = (self.taffy.new_leaf(style)).expect("taffy node allocation cannot fail");
+        if limited {
+            self.height_limited.insert(node);
+        }
         if let Some(key) = measure_key {
             self.keys.insert(node, key);
         }
@@ -155,9 +168,26 @@ impl<K> LayoutTree<K> {
     }
 
     pub fn set_style(&mut self, node: LayoutId, style: Style) {
-        self.taffy
-            .set_style(node, contain_absolute(style))
-            .expect("live layout node");
+        let style = contain_absolute(style);
+        if height_limited_by_parent(&style) {
+            self.height_limited.insert(node);
+        } else {
+            self.height_limited.remove(&node);
+        }
+        self.taffy.set_style(node, style).expect("live layout node");
+    }
+
+    /// Whether what is in `node` can be laid out differently with `style`, even at the same
+    /// size: any style but where the node itself goes. A percentage inside may have had
+    /// nothing fixed to refer to in the old style.
+    pub fn restyles_contents(&self, node: LayoutId, style: &Style) -> bool {
+        let anywhere = |style: Style| Style {
+            inset: Style::<String>::DEFAULT.inset,
+            margin: Style::<String>::DEFAULT.margin,
+            ..style
+        };
+        self.taffy.child_count(node) > 0
+            && anywhere(self.style(node).clone()) != anywhere(contain_absolute(style.clone()))
     }
 
     pub fn set_children(&mut self, node: LayoutId, children: &[LayoutId]) {
@@ -175,6 +205,8 @@ impl<K> LayoutTree<K> {
     pub fn remove(&mut self, node: LayoutId) {
         self.taffy.remove(node).expect("live layout node");
         self.keys.remove(&node);
+        self.fitted.remove(&node);
+        self.height_limited.remove(&node);
     }
 
     /// Invalidate `node`'s cached layout and that of its ancestors.
@@ -199,6 +231,7 @@ impl<K> LayoutTree<K> {
             width: AvailableSpace::Definite(available.width),
             height: AvailableSpace::Definite(available.height),
         };
+        self.fitted.remove(&root);
         self.compute_in(root, space, measure);
     }
 
@@ -209,10 +242,31 @@ impl<K> LayoutTree<K> {
         root: LayoutId,
         measure: impl FnMut(&mut K, MeasureInput) -> Size,
     ) {
+        self.fit_content(root, AvailableSpace::MaxContent, measure);
+    }
+
+    /// [`LayoutTree::compute_fit_content`], with `height` offered to the measured leaves
+    /// ([`MeasureInput::available`]), which may have a way to do with less.
+    pub fn compute_fit_content_in_height(
+        &mut self,
+        root: LayoutId,
+        height: f32,
+        measure: impl FnMut(&mut K, MeasureInput) -> Size,
+    ) {
+        self.fit_content(root, AvailableSpace::Definite(height), measure);
+    }
+
+    fn fit_content(
+        &mut self,
+        root: LayoutId,
+        height: AvailableSpace,
+        measure: impl FnMut(&mut K, MeasureInput) -> Size,
+    ) {
         let space = taffy::Size {
             width: AvailableSpace::MaxContent,
-            height: AvailableSpace::MaxContent,
+            height,
         };
+        self.fitted.insert(root);
         self.compute_in(root, space, measure);
     }
 
@@ -222,7 +276,18 @@ impl<K> LayoutTree<K> {
         space: taffy::Size<AvailableSpace>,
         mut measure: impl FnMut(&mut K, MeasureInput) -> Size,
     ) {
-        let Self { taffy, keys } = self;
+        let Self {
+            taffy,
+            keys,
+            height_limited,
+            ..
+        } = self;
+        for &node in &*height_limited {
+            let mut ancestors = std::iter::successors(Some(node), |&at| taffy.parent(at));
+            if ancestors.any(|at| at == root) {
+                taffy.mark_dirty(node).expect("live layout node");
+            }
+        }
         taffy
             .compute_layout_with_measure(root, space, |inputs, node, _, style| {
                 let key = keys.get_mut(&node);
@@ -263,6 +328,19 @@ impl<K> LayoutTree<K> {
             && self.fixed(node, Axis::Y, 0)
     }
 
+    /// Whether `node`'s contents can move while its own size stays the same: its padding,
+    /// border or size limits are a share of its parent's size.
+    pub fn depends_on_parent(&self, node: LayoutId) -> bool {
+        depends_on_parent(self.style(node))
+    }
+
+    /// Whether content reaching out of `node` widens its ancestors' content (see
+    /// [`NodeLayout::content_size`]): it does unless the node clips or scrolls it.
+    pub fn spills_overflow(&self, node: LayoutId) -> bool {
+        let overflow = self.style(node).overflow;
+        [overflow.x, overflow.y].contains(&taffy::Overflow::Visible)
+    }
+
     fn style(&self, node: LayoutId) -> &Style {
         self.taffy.style(node).expect("live layout node")
     }
@@ -274,22 +352,62 @@ impl<K> LayoutTree<K> {
         }
         let style = self.style(node);
         let parent = self.taffy.parent(node);
-        if let Some(parent) = parent {
+        let in_flow = parent.filter(|_| style.position != taffy::Position::Absolute);
+        if let Some(parent) = in_flow {
             let container = self.style(parent);
             if container.display == taffy::Display::Flex
                 && axis.is_main_of(container)
-                && (style.flex_grow != 0.0 || style.flex_shrink != 0.0)
+                && sized_by_flex(style)
             {
                 return self.flex_main_fixed(node, parent, axis, depth);
             }
         }
         match axis.of(style.size).expand() {
             D::Length(_) => true,
-            D::Percent(_) => parent.is_none_or(|p| self.fixed(p, axis, depth + 1)),
-            D::Auto => parent
+            D::Percent(_) => {
+                in_flow.is_none_or(|p| self.area_fixed(p, axis))
+                    && match parent {
+                        Some(parent) => self.fixed(parent, axis, depth + 1),
+                        None => !self.fitted.contains(&node),
+                    }
+            }
+            D::Auto => in_flow
                 .is_some_and(|p| self.stretched(node, p, axis) && self.fixed(p, axis, depth + 1)),
             _ => false,
         }
+    }
+
+    /// Whether what a percentage of an item in `container` refers to is a part of the
+    /// container's size alone. A grid's areas are not when a track (one of its template
+    /// or one added for more items) is as large as its content.
+    fn area_fixed(&self, container: LayoutId, axis: Axis) -> bool {
+        let style = self.style(container);
+        if style.display != taffy::Display::Grid {
+            return true;
+        }
+        let (tracks, across, adds_tracks_along) = match axis {
+            Axis::X => (
+                &style.grid_template_columns,
+                &style.grid_template_rows,
+                taffy::AbsoluteAxis::Vertical,
+            ),
+            Axis::Y => (
+                &style.grid_template_rows,
+                &style.grid_template_columns,
+                taffy::AbsoluteAxis::Horizontal,
+            ),
+        };
+        let items = self.taffy.children(container).expect("live layout node");
+        items.len() <= MAX_FLEX_SIBLINGS
+            && tracks.iter().all(track_fixed)
+            && !tracks.is_empty()
+            && (style.grid_auto_flow.primary_axis() != adds_tracks_along
+                || items.len() <= tracks.len() * across.len().max(1))
+            && items.iter().all(|&item| {
+                let style = self.style(item);
+                style.grid_row == Style::<String>::DEFAULT.grid_row
+                    && style.grid_column == Style::<String>::DEFAULT.grid_column
+            })
     }
 
     /// Cross-axis stretch: the size comes from the flex container, not the content.
@@ -326,7 +444,7 @@ impl<K> LayoutTree<K> {
                 let s = self.style(sibling);
                 if s.position == taffy::Position::Absolute || s.display == taffy::Display::None {
                     true
-                } else if s.flex_grow != 0.0 || s.flex_shrink != 0.0 || sibling == node {
+                } else if sized_by_flex(s) || sibling == node {
                     flex_inputs_fixed(sibling)
                 } else {
                     self.fixed(sibling, axis, depth + 1)
@@ -354,6 +472,9 @@ impl<K> LayoutTree<K> {
                 width: taffy::Dimension::length(size.width),
                 height: taffy::Dimension::length(size.height),
             },
+            box_sizing: taffy::BoxSizing::BorderBox,
+            min_size: Style::<String>::DEFAULT.min_size,
+            max_size: Style::<String>::DEFAULT.max_size,
             margin: taffy::Rect::zero(),
             ..style.clone()
         };
@@ -381,6 +502,28 @@ impl<K> LayoutTree<K> {
             ),
         }
     }
+}
+
+fn height_limited_by_parent(style: &Style) -> bool {
+    use taffy::style::ExpandedLengthPercentageAuto as A;
+    style.position == taffy::Position::Absolute
+        && [style.min_size, style.max_size]
+            .iter()
+            .any(|limit| !matches!(limit.height.expand(), A::Length(_) | A::Auto))
+}
+
+fn track_fixed(track: &taffy::GridTemplateComponent<String>) -> bool {
+    let taffy::GridTemplateComponent::Single(track) = track else {
+        return false;
+    };
+    let (min, max) = (track.min_sizing_function(), track.max_sizing_function());
+    !min.is_intrinsic() && !max.is_intrinsic()
+}
+
+/// Whether an item's main size may be other than its `size`: it flexes, or a basis
+/// replaces the size (which its content's minimum then still raises).
+fn sized_by_flex(style: &Style) -> bool {
+    style.flex_grow != 0.0 || style.flex_shrink != 0.0 || !style.flex_basis.is_auto()
 }
 
 /// Whether `style` gives the node's padding, border or size limits as a part of its

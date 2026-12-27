@@ -1,11 +1,12 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::text_edit::{TextEditor, TextFinder};
 use noa_gpui_core::widgets::{
-    Button, CollectionItem, CollectionView, ComboBox, Container, DatePicker, DatePickerStyle,
-    DateRangeChanged, FindAction, FindBar, FindOptions, FormField, InlineEditableLabel,
-    ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView, REPEAT_DELAY, RangeChanged,
-    SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider, TableColumn, TableView, TextArea,
-    TextChanged, TextField, TextView, TokenField, TokensChanged, ValueChanged, drive_find,
+    Button, CollectionItem, CollectionView, ComboBox, Container, DateElements, DatePicker,
+    DatePickerStyle, DateRangeChanged, FindAction, FindBar, FindOptions, FormField,
+    InlineEditableLabel, ItemRenamed, LabelEdited, NumberInput, OutlineItem, OutlineView,
+    REPEAT_DELAY, RangeChanged, SelectionChanged, ShortcutChanged, ShortcutRecorder, Slider,
+    TableColumn, TableView, TextArea, TextChanged, TextField, TextView, TokenField, TokensChanged,
+    ValueChanged, drive_find,
 };
 use noa_gpui_core::{
     DateTime, Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style,
@@ -1703,4 +1704,223 @@ fn shift_tab_leaves_a_recording_shortcut_recorder() {
     assert!(!h.get::<ShortcutRecorder>(id).is_recording());
     assert_eq!(h.tree.focused(), Some(before));
     assert_eq!(h.get::<ShortcutRecorder>(id).shortcut(), None);
+}
+
+#[test]
+fn recording_shortcuts_releases_the_keycaps_no_longer_shown() {
+    let mut h = Harness::new();
+    let shortcut = Shortcut::command('s');
+    let id = h.add(ShortcutRecorder::new(None));
+    let set = |h: &mut Harness, shortcut| {
+        h.tree
+            .update::<ShortcutRecorder, _>(id, |r, cx| r.set_shortcut(cx, shortcut));
+        h.prepare();
+        h.text.layouts().len()
+    };
+    set(&mut h, Some(shortcut));
+    let without = set(&mut h, None);
+    for _ in 0..3 {
+        set(&mut h, Some(shortcut));
+        assert_eq!(set(&mut h, None), without);
+    }
+}
+
+#[test]
+fn leaving_an_unedited_number_input_keeps_its_value() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    h.focus(Some(id));
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 2.6);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+    // Nothing to put back: Escape is left to what is around the field.
+    h.tree.add_shortcut(Shortcut::key(Key::Escape), h.root);
+    h.focus(Some(id));
+    h.key(Key::Escape);
+    assert_eq!(values::<ShortcutPressed>(&h.messages()).len(), 1);
+    h.type_text("4");
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 4.0);
+}
+
+#[test]
+fn a_huge_number_with_decimals_stays_finite() {
+    let input = NumberInput::new(f64::NAN, f64::NAN, 1e307).decimals(2);
+    assert_eq!(input.value(), 1e307);
+}
+
+#[test]
+fn a_query_set_while_the_bar_is_open_is_searched_when_it_gets_the_focus() {
+    let (mut h, bar, view) = find_setup("cat dog cat");
+    h.type_text("cat");
+    pump(&mut h, bar, view);
+    h.focus(Some(view));
+    h.tree
+        .update::<FindBar, _>(bar, |b, cx| b.set_query(cx, "dog"));
+    h.focus(Some(bar));
+    pump(&mut h, bar, view);
+    assert_eq!(
+        h.get::<TextView>(view).found_ranges().first(),
+        Some(&(4..7))
+    );
+    assert_eq!(h.get::<FindBar>(bar).status().total, 1);
+}
+
+#[test]
+fn completions_open_for_the_text_accepted_before_the_field_was_emptied() {
+    let mut h = Harness::new();
+    let combo = h.add(ComboBox::new(["猫", "犬"], 220.0).completion_list(true));
+    h.focus(Some(combo));
+    for _ in 0..2 {
+        h.type_text("猫");
+        assert!(h.get::<ComboBox>(combo).completions_open());
+        h.key(Key::Enter);
+        assert_eq!(h.get::<ComboBox>(combo).text(), "猫");
+        h.tree
+            .update::<ComboBox, _>(combo, |c, cx| c.set_text(cx, ""));
+        h.prepare();
+    }
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+}
+
+#[test]
+fn keys_leave_the_list_closed_after_a_combo_boxs_text_was_set_or_chosen() {
+    let mut h = Harness::new();
+    let combo = h.add(ComboBox::new(["Apple", "Banana"], 220.0).completion_list(true));
+    h.focus(Some(combo));
+    h.tree
+        .update::<ComboBox, _>(combo, |c, cx| c.set_text(cx, "Apple"));
+    h.prepare();
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+    h.click(h.at(combo, 205.0, 14.0));
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(h.get::<ComboBox>(combo).text(), "Banana");
+    h.key(Key::ArrowLeft);
+    assert!(!h.get::<ComboBox>(combo).completions_open());
+}
+
+#[test]
+fn a_range_of_days_takes_the_time_set_on_the_clock() {
+    let mut h = Harness::new();
+    let at = |day, hour| DateTime::new(2026, 11, day, hour, 30).unwrap();
+    let id = h.add(
+        DatePicker::new(at(12, 12))
+            .style(DatePickerStyle::Graphical)
+            .elements(DateElements::DateAndTime)
+            .range_selection(true),
+    );
+    h.focus(Some(id));
+    h.key_with(Key::ArrowRight, shift());
+    h.key(Key::Tab);
+    h.messages();
+    h.key(Key::PageDown);
+    assert_eq!(
+        h.get::<DatePicker>(id).date_range(),
+        Some((at(12, 11), at(13, 11)))
+    );
+    assert_eq!(
+        values::<DateRangeChanged>(&h.messages()),
+        [DateRangeChanged {
+            start: at(12, 11),
+            end: at(13, 11)
+        }]
+    );
+    // Back to one day, with the time set after the range was started.
+    h.key_with(Key::Tab, shift());
+    h.key_with(Key::ArrowLeft, shift());
+    let (start, end) = h.get::<DatePicker>(id).date_range().unwrap();
+    assert!(start <= end, "{start:?} {end:?}");
+}
+
+#[test]
+fn assistive_technology_moves_a_range_of_days_as_the_arrows_do() {
+    let mut h = Harness::new();
+    let id = h.add(
+        DatePicker::new(date(2026, 11, 12))
+            .style(DatePickerStyle::Graphical)
+            .range_selection(true),
+    );
+    for (action, day) in [
+        (accesskit::Action::Increment, 13),
+        (accesskit::Action::Decrement, 12),
+    ] {
+        let request = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: access_id(id),
+            data: None,
+        };
+        h.tree.accessibility_action(&request, &mut h.text);
+        h.prepare();
+        let picker = h.get::<DatePicker>(id);
+        let day = date(2026, 11, day);
+        assert_eq!(picker.value(), day);
+        assert_eq!(picker.date_range(), Some((day, day)));
+    }
+}
+
+#[test]
+fn setting_the_value_of_a_range_selection_selects_that_day() {
+    let mut h = Harness::new();
+    let id = h.add(
+        DatePicker::new(date(2026, 11, 12))
+            .style(DatePickerStyle::Graphical)
+            .range_selection(true),
+    );
+    let set = |h: &mut Harness, value| {
+        (h.tree).update::<DatePicker, _>(id, |p, cx| p.set_value(cx, value));
+        h.prepare();
+    };
+    let range = |h: &Harness| h.get::<DatePicker>(id).date_range();
+    h.tree.update::<DatePicker, _>(id, |p, cx| {
+        p.set_date_range(cx, date(2026, 11, 10), date(2026, 11, 17));
+    });
+    let nine = |day| DateTime {
+        hour: 9,
+        ..date(2026, 11, day)
+    };
+    set(&mut h, nine(17));
+    assert_eq!(range(&h), Some((nine(10), nine(17))), "only the time");
+    set(&mut h, nine(20));
+    assert_eq!(range(&h), Some((nine(20), nine(20))));
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    h.tree.set_focus(Some(id));
+    h.key_with(Key::ArrowRight, shift);
+    assert_eq!(range(&h), Some((nine(20), nine(21))), "extended from it");
+}
+
+#[test]
+fn the_number_already_shown_is_taken_when_it_is_typed() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    let value = |h: &Harness| h.get::<NumberInput>(id).value();
+    assert_eq!(h.get::<NumberInput>(id).text(), "3");
+    h.focus(Some(id));
+    h.type_text("3");
+    h.key(Key::Enter);
+    assert_eq!(value(&h), 3.0);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(3.0)]);
+    h.focus(None);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+
+    // Typing taken back is no edit.
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    h.focus(Some(id));
+    h.type_text("4");
+    h.key_with(
+        Key::Char('z'),
+        Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(h.get::<NumberInput>(id).text(), "3");
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 2.6);
 }

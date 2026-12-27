@@ -1,7 +1,9 @@
-use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
+use noa_gpui_core::style::{
+    FlexDirection, Rect as LayoutRect, Size as LayoutSize, length, percent,
+};
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, ScrollView, Sheet,
-    TextArea, TextChanged, TextField, Toast,
+    Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, Pressable,
+    ScrollView, Sheet, TextArea, TextChanged, TextField, Toast,
 };
 use noa_gpui_core::{
     Design, DragData, Edge, Event, Key, Modifiers, OverlayDismissed, OverlayOptions, Placement,
@@ -843,6 +845,56 @@ fn scrolled_list_row_update_matches_full_layout() {
 }
 
 #[test]
+fn content_growing_out_of_a_fixed_row_makes_the_view_around_it_scroll_further() {
+    let mut text = text_store();
+    let (mut tree, scroll, items) = scrolling_list(&mut text, 10);
+    let label = tree.insert(Some(items[9]), Label::new("x"));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let before = tree.layout(scroll).unwrap().content_size.height;
+
+    tree.update::<Label, _>(label, |l, cx| l.set_text(cx, "line\n".repeat(20)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    let grown = all_layouts(&tree);
+    assert!(tree.layout(scroll).unwrap().content_size.height > before);
+    assert_eq!(grown, full_layout(&mut tree, &mut text));
+}
+
+#[test]
+fn padding_that_is_a_share_of_the_parent_follows_a_parent_resized_in_the_window() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let parent = tree.insert(Some(root), Container::new(fixed(200.0, 100.0)));
+    let padded = tree.insert(
+        Some(parent),
+        Container::new(Style {
+            padding: LayoutRect {
+                left: percent(0.1),
+                ..LayoutRect::zero()
+            },
+            ..fixed(100.0, 50.0)
+        }),
+    );
+    let inside = tree.insert(Some(padded), Container::new(fixed(10.0, 10.0)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    assert_eq!(tree.layout(inside).unwrap().rect.x, 20.0);
+
+    tree.update::<Container, _>(parent, |c, cx| c.set_style(cx, fixed(300.0, 100.0)));
+    tree.prepare(VIEWPORT, &mut text).unwrap();
+    assert_eq!(tree.layout(inside).unwrap().rect.x, 30.0);
+}
+
+#[test]
+fn the_top_edge_of_each_row_of_a_long_list_belongs_to_the_row() {
+    let mut text = text_store();
+    let (tree, _, items) = scrolling_list(&mut text, 100);
+    for (i, &item) in items.iter().take(5).enumerate() {
+        let top = tree.window_origin(item).unwrap().y;
+        assert_eq!(tree.hit_test(Point::new(10.0, top)), Some(item), "row {i}");
+    }
+}
+
+#[test]
 fn reversed_lists_are_culled_and_hit_tested_correctly() {
     // Column-reverse places later children above earlier ones: not sorted top to bottom,
     // so culling and hit testing must not rely on binary search.
@@ -1198,6 +1250,210 @@ fn escape_closes_the_top_light_dismiss_overlay_only() {
 }
 
 #[test]
+fn a_toast_shown_over_a_popover_does_not_keep_it_open() {
+    for escape in [false, true] {
+        let (mut tree, mut text, _, overlay, _) = tree_with_overlay(OverlayOptions::POPOVER);
+        let toast = Toast::new("Saved").show(&mut tree);
+        tree.prepare(VIEWPORT, &mut text);
+        if escape {
+            key(&mut tree, &mut text, Key::Escape, false);
+        } else {
+            click(&mut tree, &mut text, Point::new(200.0, 10.0));
+        }
+        assert!(!tree.contains(overlay), "escape: {escape}");
+        assert!(tree.contains(toast), "escape: {escape}");
+    }
+
+    let (mut tree, mut text, _, overlay, _) = tree_with_overlay(OverlayOptions::POPOVER);
+    let alert = tree.open_overlay(
+        Container::new(fixed(50.0, 50.0)),
+        Placement::Center,
+        OverlayOptions::MODAL,
+    );
+    tree.prepare(VIEWPORT, &mut text);
+    key(&mut tree, &mut text, Key::Escape, false);
+    click(&mut tree, &mut text, Point::new(200.0, 10.0));
+    assert!(tree.contains(overlay), "the alert takes both");
+    assert!(tree.contains(alert));
+}
+
+/// Opens a menu with Space and closes it when text is typed; opens a popup with Return.
+struct Opener;
+
+impl noa_gpui_core::Widget for Opener {
+    fn style(&self) -> Style {
+        fixed(40.0, 20.0)
+    }
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+        match event {
+            Event::KeyDown {
+                key: Key::Space, ..
+            } => {
+                let items = vec![MenuItem::new("Item")];
+                let at = Placement::Below(cx.window_rect());
+                cx.open_menu(items, at, 0.0, None);
+                cx.set_handled();
+            }
+            Event::KeyDown {
+                key: Key::Enter, ..
+            } => {
+                let at = Placement::Below(cx.window_rect());
+                cx.open_popup(Pressable::new(fixed(40.0, 40.0)), at);
+                cx.set_handled();
+            }
+            Event::Text(_) => cx.close_child_menus(),
+            _ => {}
+        }
+    }
+}
+
+fn tree_with_opener() -> (UiTree, TextStore, WidgetId, WidgetId) {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    let root = tree.insert(None, Container::new(column()));
+    let before = tree.insert(Some(root), Button::new("Before"));
+    let opener = tree.insert(Some(root), Opener);
+    tree.prepare(VIEWPORT, &mut text);
+    (tree, text, before, opener)
+}
+
+#[test]
+fn a_widget_closing_its_menu_leaves_a_toast_shown_since() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    let menu = tree.overlays().next().unwrap();
+    let toast = Toast::new("Saved").show(&mut tree);
+    tree.set_focus(Some(opener));
+    tree.dispatch(Event::Text("x".into()), &mut text);
+    assert!(!tree.contains(menu));
+    assert!(tree.contains(toast));
+}
+
+#[test]
+fn a_menu_closes_with_the_widget_or_the_overlay_it_was_opened_from() {
+    let (mut tree, mut text, before, opener) = tree_with_opener();
+    tree.set_focus(Some(before));
+    let panel = tree.open_overlay(
+        Container::new(column()),
+        Placement::At(Point::new(100.0, 100.0)),
+        OverlayOptions::PASSIVE,
+    );
+    let inside = tree.insert(Some(panel), Opener);
+    tree.prepare(VIEWPORT, &mut text);
+    tree.set_focus(Some(inside));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 2);
+    tree.close_overlay(panel, &mut text);
+    assert_eq!(tree.overlays().count(), 0);
+    assert_eq!(tree.focused(), Some(before));
+
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 1);
+    tree.remove(opener, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 0);
+}
+
+#[test]
+fn a_popup_that_was_clicked_gives_the_focus_back_when_it_closes() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Enter, false);
+    tree.prepare(VIEWPORT, &mut text);
+    let popup = tree.overlays().next().unwrap();
+    assert_eq!(tree.focused(), Some(opener));
+    let pos = center(&tree, popup);
+    click(&mut tree, &mut text, pos);
+    assert_eq!(tree.focused(), Some(popup));
+    key(&mut tree, &mut text, Key::Escape, false);
+    assert!(!tree.contains(popup));
+    assert_eq!(tree.focused(), Some(opener));
+}
+
+#[test]
+fn the_focus_returns_past_an_overlay_closed_before_the_one_above_it() {
+    let (mut tree, mut text, field, _) = tree_with_opener();
+    tree.set_focus(Some(field));
+    let mut open = |tree: &mut UiTree| {
+        let overlay = tree.open_overlay(
+            Container::new(Style::default()),
+            Placement::Center,
+            OverlayOptions::MODAL,
+        );
+        let button = tree.insert(Some(overlay), Button::new("OK"));
+        tree.prepare(VIEWPORT, &mut text);
+        tree.set_focus(Some(button));
+        overlay
+    };
+    let lower = open(&mut tree);
+    let upper = open(&mut tree);
+    tree.close_overlay(lower, &mut text);
+    tree.close_overlay(upper, &mut text);
+    assert_eq!(tree.focused(), Some(field));
+}
+
+#[test]
+fn a_menu_closes_when_the_window_gets_too_narrow_for_its_widget() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_stylesheet(
+        noa_gpui_core::StyleSheet::parse("@media (max-width: 300px) { Opener { display: none } }")
+            .unwrap(),
+    );
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 1);
+    let narrow = Size::new(280.0, 300.0);
+    while tree.needs_update(narrow) {
+        tree.prepare(narrow, &mut text);
+    }
+    assert!(tree.is_hidden(opener));
+    assert_eq!(tree.overlays().count(), 0);
+    key(&mut tree, &mut text, Key::Tab, false);
+    assert_eq!(
+        tree.focused(),
+        tree.children(tree.root().unwrap()).first().copied()
+    );
+}
+
+#[test]
+fn an_overlay_with_percentage_sizes_grows_with_its_content() {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    tree.insert(None, Container::new(column()));
+    let overlay = tree.open_overlay(
+        Container::new(column()),
+        Placement::At(Point::new(20.0, 20.0)),
+        OverlayOptions::PASSIVE,
+    );
+    let row = tree.insert(
+        Some(overlay),
+        Container::new(Style {
+            size: LayoutSize {
+                width: percent(1.0),
+                height: length(20.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        })
+        .clip(true),
+    );
+    let label = tree.insert(Some(row), Label::new("x"));
+    tree.prepare(VIEWPORT, &mut text);
+    tree.update::<Label, _>(label, |l, cx| l.set_text(cx, "a longer label"));
+    tree.prepare(VIEWPORT, &mut text);
+    let width = |id| tree.layout(id).unwrap().rect.width;
+    assert_eq!(width(row), width(label));
+    assert_eq!(width(overlay), width(label));
+}
+
+#[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);
     assert_eq!(tree.hit_test(center(&tree, anchor)), Some(overlay));
@@ -1263,6 +1519,48 @@ fn hover_animates_over_frames_and_stops_asking_for_frames_when_done() {
     tree.animate(20.5, &mut text);
     assert_eq!(amount(&tree), 0.0);
     assert!(!tree.wants_animation_frame());
+}
+
+/// A [`Pressable`] under the pointer, fully highlighted.
+fn hovered_pressable() -> (UiTree, TextStore, WidgetId) {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    let root = tree.insert(None, Container::new(column()));
+    let id = tree.insert(Some(root), Pressable::new(fixed(80.0, 40.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = center(&tree, id);
+    tree.dispatch(Event::PointerMove { pos }, &mut text);
+    tree.animate(1.0, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(highlight(&tree, id), 1.0);
+    (tree, text, id)
+}
+
+fn highlight(tree: &UiTree, id: WidgetId) -> f32 {
+    tree.get::<Pressable>(id).unwrap().hover_amount()
+}
+
+#[test]
+fn a_widget_disabled_or_hidden_under_the_pointer_loses_its_highlight() {
+    for hide in [false, true] {
+        let (mut tree, mut text, id) = hovered_pressable();
+        if hide {
+            tree.set_hidden(id, true);
+        } else {
+            tree.set_enabled(id, false);
+        }
+        assert!(tree.needs_update(VIEWPORT));
+        tree.prepare(VIEWPORT, &mut text);
+        let pos = Point::new(300.0, 200.0);
+        tree.dispatch(Event::PointerMove { pos }, &mut text);
+        tree.set_hidden(id, false);
+        tree.set_enabled(id, true);
+        for now in [2.0, 3.0] {
+            tree.prepare(VIEWPORT, &mut text);
+            tree.animate(now, &mut text);
+        }
+        assert_eq!(highlight(&tree, id), 0.0, "hide: {hide}");
+        assert!(!tree.wants_animation_frame());
+    }
 }
 
 #[test]
@@ -2204,6 +2502,36 @@ fn accessibility_actions_ignore_widgets_hidden_since_the_previous_update() {
 }
 
 #[test]
+fn accessibility_actions_do_not_reach_behind_a_modal_overlay() {
+    use noa_gpui_core::accesskit;
+    let (mut tree, mut text, behind, modal, item) = tree_with_overlay(OverlayOptions::MODAL);
+    let menu = tree.open_overlay(
+        Container::new(fixed(80.0, 50.0)),
+        Placement::At(Point::new(300.0, 200.0)),
+        OverlayOptions::MENU,
+    );
+    let above = tree.insert(Some(menu), Button::new("Above"));
+    tree.prepare(VIEWPORT, &mut text);
+    tree.set_focus(Some(item));
+    let clicked = |tree: &mut UiTree, text: &mut TextStore, id| {
+        let request = accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: noa_gpui_core::access_id(id),
+            data: None,
+        };
+        tree.accessibility_action(&request, text);
+        tree.take_messages().len()
+    };
+    assert_eq!(clicked(&mut tree, &mut text, behind), 0);
+    assert_eq!(tree.focused(), Some(item));
+    assert_eq!(clicked(&mut tree, &mut text, item), 1);
+    assert_eq!(clicked(&mut tree, &mut text, above), 1);
+    tree.close_overlay(modal, &mut text);
+    assert_eq!(clicked(&mut tree, &mut text, behind), 1);
+}
+
+#[test]
 fn accessibility_item_actions_reject_a_reused_widget_slot() {
     use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
     use noa_gpui_core::widgets::RadioGroup;
@@ -2752,6 +3080,65 @@ fn a_drag_ended_by_the_tree_ends_its_sources_capture() {
 }
 
 #[test]
+fn a_widget_moved_to_another_tree_loses_the_hover_and_the_focus_and_keeps_its_timers() {
+    struct Mover(Log);
+    impl noa_gpui_core::Widget for Mover {
+        fn style(&self) -> Style {
+            fixed(20.0, 20.0)
+        }
+        fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+        fn focusable(&self) -> bool {
+            true
+        }
+        fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+            self.0.borrow_mut().push(match event {
+                Event::Activate => {
+                    cx.request_animation_frame();
+                    cx.request_timer(2.0);
+                    return;
+                }
+                Event::HoverChanged(true) => "hover",
+                Event::HoverChanged(false) => "leave",
+                Event::FocusChanged(true) => "focus",
+                Event::FocusChanged(false) => "blur",
+                Event::AnimationFrame { .. } => "frame",
+                Event::Timer { .. } => "timer",
+                _ => return,
+            });
+        }
+    }
+    let (log, mut text) = (Log::default(), text_store());
+    let mut tree = UiTree::new();
+    tree.set_now(100.0);
+    let id = tree.insert(None, Mover(log.clone()));
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = Point::new(10.0, 10.0);
+    tree.dispatch(Event::PointerMove { pos }, &mut text);
+    tree.set_focus(Some(id));
+    let request = noa_gpui_core::accesskit::ActionRequest {
+        action: noa_gpui_core::accesskit::Action::Click,
+        target_tree: noa_gpui_core::accesskit::TreeId::ROOT,
+        target_node: noa_gpui_core::access_id(id),
+        data: None,
+    };
+    tree.accessibility_action(&request, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["hover", "focus"]);
+
+    let subtree = tree.take_subtree(id).unwrap();
+    assert_eq!(tree.next_timer(), None);
+    let mut other = UiTree::new();
+    other.set_now(5.0);
+    other.insert_subtree(None, subtree);
+    other.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["leave", "blur"]);
+    assert!(other.wants_animation_frame());
+    assert_eq!(other.next_timer(), Some(7.0));
+    other.animate(7.0, &mut text);
+    assert_eq!(take(&log), ["timer", "frame"]);
+}
+
+#[test]
 fn a_widget_disabled_mid_press_and_moved_before_a_frame_is_told_in_its_new_tree() {
     for hide in [false, true] {
         let (mut tree, mut text, id, log, pos) = grip(true);
@@ -3010,4 +3397,89 @@ fn a_tree_hands_its_clipboard_to_the_tree_that_replaces_it() {
         Some("copied in the first")
     );
     assert_eq!(first.clipboard().read_text(), None);
+}
+
+#[test]
+fn a_hidden_overlay_is_not_there_for_input() {
+    for options in [OverlayOptions::MODAL, OverlayOptions::MENU] {
+        let mut text = text_store();
+        let mut tree = UiTree::new();
+        let root = tree.insert(None, Container::new(column()));
+        let button = tree.insert(Some(root), Button::new("Save"));
+        let overlay = tree.open_overlay(
+            Container::new(fixed(80.0, 40.0)),
+            Placement::Center,
+            options,
+        );
+        tree.prepare(VIEWPORT, &mut text);
+        tree.set_hidden(overlay, true);
+        tree.prepare(VIEWPORT, &mut text);
+
+        let at = center(&tree, button);
+        assert_eq!(tree.hit_test(at), Some(button), "{options:?}");
+        click(&mut tree, &mut text, at);
+        let clicked = |tree: &mut UiTree| {
+            (tree.take_messages().iter())
+                .any(|m| m.source == button && m.downcast_ref::<ButtonClicked>().is_some())
+        };
+        assert!(clicked(&mut tree), "{options:?}: the pointer");
+        tree.set_focus(None);
+        key(&mut tree, &mut text, Key::Tab, false);
+        assert_eq!(tree.focused(), Some(button), "{options:?}: Tab");
+        key(&mut tree, &mut text, Key::Space, false);
+        assert!(clicked(&mut tree), "{options:?}: a key");
+        key(&mut tree, &mut text, Key::Escape, false);
+
+        tree.set_hidden(overlay, false);
+        tree.prepare(VIEWPORT, &mut text);
+        assert!(tree.contains(overlay), "{options:?}: it can come back");
+        assert_eq!(
+            tree.hit_test(at),
+            Some(if options.modal { overlay } else { button }),
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
+fn a_tree_without_a_root_settles_after_one_empty_frame() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Button::new("Save"));
+    tree.prepare(VIEWPORT, &mut text);
+    let shown = tree.display_list().len();
+    assert!(shown > 0);
+
+    tree.remove(root, &mut text);
+    assert!(tree.needs_update(VIEWPORT));
+    let list = tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(list.map(|l| l.len()), Some(0), "the button is gone");
+    assert!(!tree.needs_update(VIEWPORT), "nothing asks for a frame");
+    assert!(tree.prepare(VIEWPORT, &mut text).is_none());
+
+    let wide = Size::new(800.0, 600.0);
+    assert!(tree.needs_update(wide));
+    tree.prepare(wide, &mut text);
+    assert!(!tree.needs_update(wide));
+
+    let root = tree.insert(None, Button::new("Save"));
+    assert!(tree.needs_update(wide));
+    tree.prepare(wide, &mut text);
+    assert_eq!(tree.display_list().len(), shown);
+    assert_eq!(tree.hit_test(center(&tree, root)), Some(root));
+}
+
+#[test]
+fn an_overlay_is_shown_and_takes_input_without_a_root() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let overlay = tree.open_overlay(
+        Button::new("Save"),
+        Placement::Center,
+        OverlayOptions::PASSIVE,
+    );
+    assert!(tree.prepare(VIEWPORT, &mut text).is_some());
+    assert!(!tree.display_list().is_empty());
+    assert_eq!(tree.hit_test(center(&tree, overlay)), Some(overlay));
+    assert!(!tree.needs_update(VIEWPORT));
 }

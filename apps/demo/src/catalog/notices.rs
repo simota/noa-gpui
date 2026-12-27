@@ -108,8 +108,8 @@ impl Demo for ToastDemo {
         if message.downcast_ref::<ButtonClicked>().is_none() {
             return false;
         }
-        self.count += 1;
         let (toast, note) = if message.source == self.plain {
+            self.count += 1;
             let msg = format!("Message {} sent", self.count);
             (Toast::new(&msg), msg)
         } else if message.source == self.undo {
@@ -306,7 +306,11 @@ impl Demo for BadgeDemo {
             return false;
         }
         if message.source == self.more {
-            self.count = if self.count == 0 { 1 } else { self.count * 4 };
+            self.count = if self.count == 0 {
+                1
+            } else {
+                self.count.saturating_mul(4)
+            };
         } else if message.source == self.clear {
             self.count = 0;
         } else {

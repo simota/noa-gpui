@@ -14,8 +14,8 @@ use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, Find
 use super::find::{compile, regex_found, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
-    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, pinned_group,
-    reveal_rect, step,
+    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, fold_case, lay_out,
+    pinned_group, reveal_rect, step,
 };
 use super::scroller::Scroller;
 use super::toggles::{CheckState, paint_check_box};
@@ -333,6 +333,14 @@ impl TableData for Vec<Vec<String>> {
         }
     }
 }
+
+/// What the pointer tints: a displayed row, a button (its data row, column and index) and
+/// a header's filter button.
+type HoverTarget = (
+    Option<usize>,
+    Option<(usize, Option<usize>, usize)>,
+    Option<usize>,
+);
 
 type RowCondition = Box<dyn Fn(&dyn TableData, usize) -> bool>;
 
@@ -866,6 +874,8 @@ enum Press {
         width: f32,
     },
     Row {
+        /// The data row pressed.
+        row: usize,
         at: Point,
         /// The press kept a multiple selection; without a drag the click applies on
         /// release.
@@ -893,6 +903,31 @@ enum Press {
     Check(Option<usize>),
     /// Pressing a column's filter button in the header.
     FilterButton(usize),
+}
+
+impl Press {
+    /// The data row pressed.
+    fn row(self) -> Option<usize> {
+        match self {
+            Press::Row { row, .. } | Press::Button { row, .. } | Press::Action { row, .. } => {
+                Some(row)
+            }
+            Press::Check(row) => row,
+            _ => None,
+        }
+    }
+
+    /// The same press on data row `to`.
+    fn on_row(mut self, to: usize) -> Self {
+        match &mut self {
+            Press::Row { row, .. }
+            | Press::Button { row, .. }
+            | Press::Action { row, .. }
+            | Press::Check(Some(row)) => *row = to,
+            _ => {}
+        }
+        self
+    }
 }
 
 /// Rows of cells under column headers (`NSTableView`).
@@ -1013,6 +1048,9 @@ pub struct TableView {
     /// The header menu asked for next comes from the keyboard with no cell focused, so
     /// it names no column.
     header_menu_keys: Cell<bool>,
+    /// The key that asks for a menu is being handled: the header's menu then opens in a
+    /// table that shows no header too.
+    menu_key: Cell<bool>,
     /// The column whose value filter panel is open.
     filter_panel: Option<usize>,
 }
@@ -1118,6 +1156,7 @@ impl TableView {
             value_filters: false,
             header_actions: RefCell::new(Vec::new()),
             header_menu_keys: Cell::new(false),
+            menu_key: Cell::new(false),
             filter_panel: None,
         };
         table.column_order = (0..table.columns.len()).collect();
@@ -1505,7 +1544,7 @@ impl TableView {
                     .find(|&c| !self.columns[c].hidden)
                     .map_or(v.right(), |c| spans[c].1)
             };
-            let edge = edge.clamp(v.x + 1.0, v.right() - 1.0);
+            let edge = edge.clamp(v.x + 1.0, (v.right() - 1.0).max(v.x + 1.0));
             cx.fill_rect(Rect::new(edge - 1.0, 0.0, 2.0, v.bottom()), accent);
         }
         let (left, right) = spans[column];
@@ -1698,7 +1737,11 @@ impl TableView {
             }
         }
         if self.filter.is_active() {
+            let shown = std::mem::take(&mut self.order);
             self.refilter();
+            if self.order != shown {
+                self.cells_reordered();
+            }
         }
         self.sync(self.size);
         true
@@ -2416,8 +2459,8 @@ impl TableView {
     pub fn update_data(&mut self, cx: &mut UpdateCx, data: impl TableData + 'static) {
         self.find.stale = true;
         let rows = data.row_count();
-        let same = rows == self.data.row_count()
-            && (0..rows).all(|r| data.is_group_row(r) == self.is_group_row(r));
+        let same =
+            rows == self.groups.len() && (0..rows).all(|r| data.is_group_row(r) == self.groups[r]);
         if !same {
             self.set_data(cx, data);
             return;
@@ -2427,8 +2470,10 @@ impl TableView {
     }
 
     /// Replace the rows like [`TableView::set_data`] but keep the selection: a row of the
-    /// new data stays selected (and the lead stays the lead) when `key` gives it the same
-    /// key as a row selected before. The scroll position is kept.
+    /// new data stays selected (and the lead stays the lead, and a Shift range goes on from
+    /// where it started) when `key` gives it the same key as a row selected before. A press
+    /// or an open [`TableView::cell_menu`] stays with its row, or ends when the row is
+    /// gone. The scroll position is kept.
     pub fn set_data_keeping_selection<K: Eq + Hash>(
         &mut self,
         cx: &mut UpdateCx,
@@ -2442,7 +2487,20 @@ impl TableView {
             .map(|row| key(&*self.data, row))
             .collect();
         let lead = self.selection.lead.map(|row| key(&*self.data, row));
+        let anchor = (self.selection.anchor()).map(|row| key(&*self.data, row));
+        let pressed = (self.press.row())
+            .filter(|&row| self.groups.get(row) == Some(&false))
+            .map(|row| key(&*self.data, row));
+        let menu = (self.menu_cell.get()).map(|(row, column)| (key(&*self.data, row), column));
         self.set_data(cx, data);
+        let row_of = |wanted: K| {
+            (0..self.groups.len()).find(|&row| !self.groups[row] && key(&*self.data, row) == wanted)
+        };
+        let menu = menu.and_then(|(key, column)| Some((row_of(key)?, column)));
+        if let Some(key) = pressed {
+            self.press = row_of(key).map_or(Press::None, |row| self.press.on_row(row));
+        }
+        self.menu_cell.set(menu);
         if selected.is_empty() {
             return;
         }
@@ -2455,12 +2513,15 @@ impl TableView {
             })
             .collect();
         self.selection.set_many(kept);
-        if let Some(lead) = lead {
-            let new_lead = (0..rows)
-                .find(|&row| self.selection.is_selected(row) && key(&*self.data, row) == lead);
-            if new_lead.is_some() {
-                self.selection.lead = new_lead;
-            }
+        let selected_row = |table: &Self, wanted: K| {
+            (0..rows)
+                .find(|&row| table.selection.is_selected(row) && key(&*table.data, row) == wanted)
+        };
+        if let Some(row) = lead.and_then(|key| selected_row(self, key)) {
+            self.selection.lead = Some(row);
+        }
+        if let Some(row) = anchor.and_then(|key| selected_row(self, key)) {
+            self.selection.set_anchor(row);
         }
     }
 
@@ -2858,6 +2919,9 @@ impl TableView {
     fn index_groups(&mut self) {
         // The buttons drawn last are of rows that may be elsewhere or gone now.
         self.hits.clear();
+        if (self.menu_cell.get()).is_some_and(|(row, _)| self.groups.get(row) != Some(&false)) {
+            self.menu_cell.set(None);
+        }
         self.position.clear();
         self.position.resize(self.groups.len(), HIDDEN);
         for (pos, &id) in self.order.iter().enumerate() {
@@ -3145,7 +3209,8 @@ impl TableView {
             self.total_width() + 2.0 * self.content_inset + self.lead_width(),
             self.order.len() as f32 * self.row_height,
         );
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
         if let Some((id, column)) = self.pending_reveal.take()
             && self.shown_at(id).is_some()
         {
@@ -3413,12 +3478,12 @@ impl TableView {
         );
     }
 
-    fn hover_target(&self, p: Option<Point>) -> (Option<usize>, Option<usize>, Option<usize>) {
+    fn hover_target(&self, p: Option<Point>) -> HoverTarget {
         let Some(p) = p else {
             return (None, None, None);
         };
         let row = self.position_at(p).filter(|_| self.hover_rows);
-        let button = self.action_at(p).map(|hit| hit.index);
+        let button = (self.action_at(p)).map(|hit| (hit.row, hit.column, hit.index));
         (
             row,
             button,
@@ -3959,7 +4024,7 @@ impl TableView {
                 return false;
             }
         }
-        self.typed.push_str(&text.to_lowercase());
+        self.typed.push_str(&fold_case(text));
         self.typed_at = now;
         let n = self.order.len();
         if n == 0 || self.columns.is_empty() {
@@ -3979,15 +4044,10 @@ impl TableView {
         let found = (0..n).map(|i| (start + i) % n).find(|&pos| {
             let id = self.order[pos];
             !self.groups[id]
-                && self
-                    .data
-                    .cell(id, column)
-                    .trim_start()
-                    .to_lowercase()
-                    .starts_with(&self.typed)
+                && fold_case(self.data.cell(id, column).trim_start()).starts_with(&self.typed)
         });
         if let Some(pos) = found {
-            if self.selection.move_to(&self.order, pos, false) {
+            if self.selection.step_to(&self.order, pos, false) {
                 self.changed(cx);
             }
             if self.reveal(pos) {
@@ -4014,9 +4074,9 @@ impl TableView {
         }
         let n = self.order.len();
         let columns = self.columns.len();
-        if n == 0 || columns == 0 {
+        let Some(first_column) = self.first_visible().filter(|_| n > 0) else {
             return false;
-        }
+        };
         let current = self.cell_focus.map(|(id, c)| (self.position[id], c));
         match key {
             Key::Char('c') if command => self.copy(cx),
@@ -4076,7 +4136,7 @@ impl TableView {
                     ),
                     // Nothing is focused yet: either key starts at the first cell.
                     None => match self.skip_groups(0, true) {
-                        Some(pos) => (pos, self.first_visible().unwrap_or(0)),
+                        Some(pos) => (pos, first_column),
                         None => return true,
                     },
                 };
@@ -4088,7 +4148,7 @@ impl TableView {
                     return true;
                 };
                 let c = if key == Key::Home {
-                    self.first_visible().unwrap_or(0)
+                    first_column
                 } else {
                     (self.visible_from(columns - 1, false))
                         .unwrap_or(self.column_order[columns - 1])
@@ -4098,7 +4158,7 @@ impl TableView {
             }
             Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
                 let page = (self.viewport().height / self.row_height) as usize;
-                let column = current.map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
+                let column = current.map_or(first_column, |(_, c)| c);
                 let down = matches!(key, Key::ArrowDown | Key::PageDown | Key::Home);
                 let target = step(key, current.map(|(pos, _)| pos), n, page).and_then(|pos| {
                     self.skip_groups(pos, down)
@@ -4191,12 +4251,14 @@ impl TableView {
         }
         match self.press {
             Press::Row {
+                row,
                 at,
                 click,
                 dragging,
                 ..
             } => {
                 self.press = Press::Row {
+                    row,
                     at,
                     click,
                     dragging,
@@ -4981,7 +5043,7 @@ impl TableView {
                         .or_else(|| self.skip_groups(pos, !down))
                 });
                 if let Some(pos) = target {
-                    if self.selection.move_to(&self.order, pos, shift) {
+                    if self.selection.step_to(&self.order, pos, shift) {
                         self.drop_group_rows();
                         self.changed(cx);
                     }
@@ -5483,6 +5545,7 @@ impl Widget for TableView {
         let pressed = self.pressed_cell.take();
         // Set by the key that asks for this menu, and only for it.
         let any_column = self.header_menu_keys.take();
+        let by_key = self.menu_key.take();
         if let Some(menu) = &self.cell_menu
             && let Some((row, column)) = pressed.or_else(|| {
                 self.menu_cell_at(local)
@@ -5498,7 +5561,7 @@ impl Widget for TableView {
                 items
             });
         }
-        if local.y >= TABLE_HEADER {
+        if local.y >= self.header_height() && !by_key {
             return None;
         }
         // From the keyboard the menu is asked for at the table's top left corner,
@@ -5996,6 +6059,13 @@ impl Widget for TableView {
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
         self.pressed_cell.set(None);
+        self.menu_key.set(matches!(
+            event,
+            Event::KeyDown {
+                key: Key::ContextMenu | Key::F10,
+                ..
+            }
+        ));
         // The press or drag is over; the scroll bars below end theirs too.
         if matches!(event, Event::CaptureLost)
             && (!matches!(self.press, Press::None) || self.autoscroll.is_some())
@@ -6119,6 +6189,7 @@ impl Widget for TableView {
                 }
                 if self.reorderable && self.selection.is_selected(id) {
                     self.press = Press::Row {
+                        row: id,
                         at: p,
                         click: keep,
                         dragging: false,
@@ -6172,6 +6243,7 @@ impl Widget for TableView {
                         cx.set_handled();
                     }
                     Press::Row {
+                        row,
                         at,
                         click,
                         dragging,
@@ -6181,6 +6253,7 @@ impl Widget for TableView {
                         let next = self.drop_position(p.y);
                         if (moved || dragging) && (!dragging || next != drop) {
                             self.press = Press::Row {
+                                row,
                                 at,
                                 click,
                                 dragging: true,
@@ -6205,7 +6278,10 @@ impl Widget for TableView {
                 self.hover_to(cx, Some(p));
             }
             Event::PointerLeave | Event::HoverChanged(false) => self.hover_to(cx, None),
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let p = cx.local(*pos);
                 self.autoscroll = None;
                 match std::mem::replace(&mut self.press, Press::None) {
@@ -6236,15 +6312,20 @@ impl Widget for TableView {
                         });
                     }
                     Press::Row {
+                        row,
                         click,
                         dragging,
-                        drop,
                         ..
                     } => {
                         if dragging {
-                            self.move_selected(cx, drop);
+                            // Where the pointer is now: the rows may have scrolled or
+                            // changed since it last moved.
+                            self.move_selected(cx, self.drop_position(p.y));
                             cx.request_paint();
-                        } else if click && let Some(pos) = self.position_at(p) {
+                        } else if click
+                            && let Some(pos) = self.shown_at(row)
+                            && !self.is_group_at(pos)
+                        {
                             // A plain click on a selected row selects only it.
                             if self.selection.click(&self.order, pos, cx.modifiers()) {
                                 self.changed(cx);
@@ -6382,12 +6463,16 @@ impl Widget for TableView {
                     None => {}
                 }
             }
+            Event::ActivateItem(i) if self.is_group_at(self.visible_rows().start + i) => {
+                cx.emit(GroupRowClicked(self.order[self.visible_rows().start + i]));
+            }
             Event::ActivateItem(i) if self.cell_mode => {
                 let pos = self.visible_rows().start + i;
-                if pos < self.order.len() && !self.is_group_at(pos) {
-                    let column = self
-                        .cell_focus
-                        .map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
+                let focused = self.cell_focus.map(|(_, c)| c);
+                if pos < self.order.len()
+                    && !self.is_group_at(pos)
+                    && let Some(column) = focused.or_else(|| self.first_visible())
+                {
                     self.focus_cell(cx, pos, column, false);
                 }
             }
@@ -6415,8 +6500,12 @@ impl Widget for TableView {
                     }
                     Some(HeaderAction::ToggleVisible(column)) if self.column_chooser => {
                         let visible = self.columns[column].hidden;
+                        let cells = (self.cell_focus, self.selected_cells());
                         if self.change_visibility(column, visible) {
                             cx.emit(ColumnVisibilityChanged { column, visible });
+                            if (self.cell_focus, self.selected_cells()) != cells {
+                                self.cells_changed(cx);
+                            }
                             cx.request_paint();
                         }
                     }
@@ -6478,6 +6567,10 @@ impl Widget for TableView {
 
     fn text_input_area(&self) -> Option<Rect> {
         self.editor.input_area()
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.editor.ime_context(text)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

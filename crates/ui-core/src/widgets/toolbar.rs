@@ -171,8 +171,11 @@ pub struct Toolbar {
     overflow: Vec<usize>,
     pressed: Option<usize>,
     hovered: Option<usize>,
-    /// Typing goes to the search field (it was clicked last).
+    /// Typing goes to the search field: it was clicked last, or the keyboard brought
+    /// the focus.
     searching: bool,
+    /// The focus about to come follows a press, not the keyboard.
+    focus_from_pointer: bool,
     width: f32,
 }
 
@@ -200,6 +203,7 @@ impl Toolbar {
             pressed: None,
             hovered: None,
             searching: false,
+            focus_from_pointer: false,
             width: 0.0,
         }
     }
@@ -298,27 +302,23 @@ impl Toolbar {
             widths[s] -= shrink;
             used -= shrink;
         }
+        let mut last = n;
+        if used > avail {
+            self.hide_spacing_at_end(&mut shown, &mut last);
+            used = total(&widths, &shown);
+        }
         let overflowing = used > avail;
         let room = if overflowing {
             avail - CHEVRON - GAP
         } else {
             avail
         };
-        let mut last = n;
         while total(&widths, &shown) > room && last > 0 {
             last -= 1;
             shown[last] = false;
         }
-        // No lone separator or space at the end.
-        while last > 0
-            && matches!(
-                self.items[last - 1].kind,
-                Kind::Space | Kind::Separator | Kind::FlexibleSpace
-            )
-            && overflowing
-        {
-            last -= 1;
-            shown[last] = false;
+        if overflowing {
+            self.hide_spacing_at_end(&mut shown, &mut last);
         }
         let used = total(&widths, &shown);
         let flexible: Vec<usize> = (0..n)
@@ -360,6 +360,14 @@ impl Toolbar {
             &mut self.search,
         ) {
             search.width = widths[s];
+        }
+    }
+
+    /// Hide the separators and spaces that end the first `last` items.
+    fn hide_spacing_at_end(&self, shown: &mut [bool], last: &mut usize) {
+        while *last > 0 && !self.items[*last - 1].enabled_kind() {
+            *last -= 1;
+            shown[*last] = false;
         }
     }
 
@@ -721,7 +729,20 @@ impl Widget for Toolbar {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        if let Event::PointerDown { .. } | Event::ContextPress { .. } = event {
+            self.focus_from_pointer = cx.is_focused();
+        }
         match event {
+            Event::FocusChanged(focused) => {
+                let from_pointer = std::mem::take(&mut self.focus_from_pointer);
+                if *focused && !from_pointer && !cx.focus_returned() {
+                    self.searching = true;
+                    cx.request_paint();
+                }
+                if !focused {
+                    self.forward(cx, event);
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -773,11 +794,16 @@ impl Widget for Toolbar {
                     cx.request_paint();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let Some(i) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
-                    if self.rects[i].is_some_and(|r| r.contains(cx.local(*pos))) {
+                    if self.items[i].enabled
+                        && self.rects[i].is_some_and(|r| r.contains(cx.local(*pos)))
+                    {
                         cx.emit(ToolbarItemClicked(i));
                     }
                     cx.set_handled();
@@ -790,13 +816,18 @@ impl Widget for Toolbar {
                     cx.request_paint();
                 }
             }
-            Event::KeyDown { .. } | Event::Text(_) | Event::Composition { .. }
+            Event::KeyDown { .. }
+            | Event::Text(_)
+            | Event::Composition { .. }
+            | Event::ImeSelect(_)
                 if cx.is_focused() && self.searching =>
             {
                 self.forward(cx, event);
             }
             Event::MenuClosed { chosen } => {
-                if let Some(&i) = chosen.and_then(|k| self.overflow.get(k)) {
+                if let Some(&i) = chosen.and_then(|k| self.overflow.get(k))
+                    && self.items[i].enabled
+                {
                     cx.emit(ToolbarItemClicked(i));
                 }
             }
@@ -822,6 +853,11 @@ impl Widget for Toolbar {
         }
         let origin = self.search_origin()?;
         Some(self.search.as_ref()?.edit.input_area(origin))
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        let search = self.search.as_ref().filter(|_| self.searching)?;
+        search.edit.ime_context(text, self.search_origin()?)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

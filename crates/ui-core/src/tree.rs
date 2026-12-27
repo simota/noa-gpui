@@ -92,6 +92,9 @@ struct Node {
     dirty: Dirty,
     /// Layout results under this node may have changed in the current layout pass.
     layout_touched: bool,
+    /// Its own style changed in the current layout pass, which can move everything in it
+    /// while every size stays.
+    contents_restyled: bool,
     /// A widget is enabled only if all its ancestors are.
     enabled: bool,
     hidden: bool,
@@ -150,6 +153,14 @@ pub struct Subtree {
     /// The widget held the pointer capture when it was taken out: it gets
     /// [`Event::CaptureLost`] in the tree it is inserted into.
     lost_capture: bool,
+    /// Likewise for the hover and the keyboard focus, with [`Event::HoverChanged`] and
+    /// [`Event::FocusChanged`].
+    lost_hover: bool,
+    lost_focus: bool,
+    /// It waited for an [`Event::AnimationFrame`].
+    animating: bool,
+    /// Seconds until the timer it asked for.
+    timer: Option<f64>,
 }
 
 struct Slot {
@@ -211,6 +222,7 @@ pub struct UiTree {
     group_focus: Vec<(WidgetId, WidgetId)>,
     clipboard: Box<dyn Clipboard>,
     modifiers: crate::event::Modifiers,
+    taken_key: Option<TakenKey>,
     drag: Option<Drag>,
     drop_accepted: bool,
     shortcut_glyphs: bool,
@@ -224,7 +236,12 @@ pub struct UiTree {
     focus_events: Vec<(WidgetId, bool)>,
     /// Widgets owed [`Event::CaptureLost`], oldest first.
     capture_lost: Vec<WidgetId>,
+    /// Widgets that stopped being hovered by being disabled or hidden, owed
+    /// [`Event::HoverChanged`].
+    hover_lost: Vec<WidgetId>,
     reveal_focus: bool,
+    /// The focus last moved back to where it was before an overlay took it.
+    focus_returned: bool,
     tab_continues_from: Option<WidgetId>,
     reduce_motion: bool,
     /// States restored with [`UiTree::restore_view_state`], and those of named widgets
@@ -302,6 +319,7 @@ impl Default for UiTree {
             group_focus: Vec::new(),
             clipboard: Box::new(MemoryClipboard::default()),
             modifiers: Default::default(),
+            taken_key: None,
             drag: None,
             drop_accepted: false,
             shortcut_glyphs: cfg!(target_vendor = "apple"),
@@ -312,7 +330,9 @@ impl Default for UiTree {
             timers: Vec::new(),
             focus_events: Vec::new(),
             capture_lost: Vec::new(),
+            hover_lost: Vec::new(),
             reveal_focus: false,
+            focus_returned: false,
             tab_continues_from: None,
             reduce_motion: false,
             view_state: ViewState::default(),
@@ -363,8 +383,6 @@ struct Overlay {
     root: WidgetId,
     placement: Placement,
     options: OverlayOptions,
-    /// Whether the overlay is a [`crate::widgets::Menu`] (the owner gets
-    /// [`Event::MenuClosed`] rather than [`Event::PopoverClosed`]).
     owner: Option<WidgetId>,
     /// Whether the overlay is a [`crate::widgets::Menu`] (the owner gets
     /// [`Event::MenuClosed`] rather than [`Event::PopoverClosed`]).
@@ -372,14 +390,31 @@ struct Overlay {
     /// Focus before the overlay opened, restored when it closes if the owner does not
     /// take focus (a context menu's owner may be a plain container).
     previous_focus: Option<WidgetId>,
-    /// The widget the overlay was opened from (a button showing a popover): a press on
-    /// it that dismisses the overlay goes no further, so it toggles the overlay closed
-    /// instead of opening it again.
     keeps_focus: bool,
     /// The widget the overlay was opened from (a button showing a popover): a press on
     /// it that dismisses the overlay goes no further, so it toggles the overlay closed
     /// instead of opening it again.
     anchor: Option<WidgetId>,
+}
+
+/// A key press a widget or a shortcut took. The text it types comes as an event of its
+/// own, after the app has acted on the press, and goes nowhere but to that target.
+#[derive(Debug, Clone, Copy)]
+struct TakenKey {
+    key: Key,
+    modifiers: crate::event::Modifiers,
+    target: Option<WidgetId>,
+}
+
+impl TakenKey {
+    fn types(&self, text: &str) -> bool {
+        let command = self.modifiers.ctrl || self.modifiers.meta || self.modifiers.command;
+        match self.key {
+            Key::Space => text == " ",
+            Key::Char(_) => !command && text.chars().count() == 1,
+            _ => false,
+        }
+    }
 }
 
 impl UiTree {
@@ -443,6 +478,7 @@ impl UiTree {
             painted_first_child: None,
             dirty: Dirty::PAINT,
             layout_touched: true,
+            contents_restyled: false,
             enabled: true,
             hidden: false,
             hidden_by_parent,
@@ -493,6 +529,10 @@ impl UiTree {
     /// Keeps the widgets and their state. The other tree must use the same
     /// [`TextStore`]: the widgets keep their text layouts.
     pub fn take_subtree(&mut self, id: WidgetId) -> Option<Subtree> {
+        self.node(id)?;
+        if (self.hover_card.source).is_some_and(|source| self.ancestors(source).any(|a| a == id)) {
+            self.put_card_back();
+        }
         let node = self.node(id)?;
         let (parent, states) = (node.parent, self.interaction_targets());
         if let Some(parent) = node.parent {
@@ -533,6 +573,18 @@ impl UiTree {
         let queued = self.capture_lost.len();
         self.capture_lost.retain(|&lost| lost != id);
         let lost_capture = self.captured == Some(id) || self.capture_lost.len() != queued;
+        let queued = self.hover_lost.len();
+        self.hover_lost.retain(|&lost| lost != id);
+        let lost_hover = self.hovered == Some(id) || self.hover_lost.len() != queued;
+        let queued = self.focus_events.len();
+        self.focus_events.retain(|&(changed, _)| changed != id);
+        let lost_focus = self.focused == Some(id) || self.focus_events.len() != queued;
+        let animating = self.animating.contains(&id);
+        self.animating.retain(|&waiting| waiting != id);
+        let timer = (self.timers.iter())
+            .find(|&&(_, waiting)| waiting == id)
+            .map(|&(at, _)| at - self.now);
+        self.timers.retain(|&(_, waiting)| waiting != id);
         for state in [&mut self.focused, &mut self.hovered, &mut self.captured] {
             if *state == Some(id) {
                 *state = None;
@@ -549,6 +601,10 @@ impl UiTree {
             enabled: node.enabled,
             hidden: node.hidden,
             lost_capture,
+            lost_hover,
+            lost_focus,
+            animating,
+            timer,
         }
     }
 
@@ -566,10 +622,26 @@ impl UiTree {
             enabled,
             hidden,
             lost_capture,
+            lost_hover,
+            lost_focus,
+            animating,
+            timer,
         } = subtree;
         let id = self.insert_node(parent, widget);
         if lost_capture {
             self.capture_lost.push(id);
+        }
+        if lost_hover {
+            self.hover_lost.push(id);
+        }
+        if lost_focus {
+            self.focus_events.push((id, false));
+        }
+        if animating {
+            self.request_animation(id);
+        }
+        if let Some(left) = timer {
+            self.set_timer(id, self.now + left);
         }
         self.node_mut(id).expect("just inserted").access_label = access_label;
         if let Some(name) = autosave {
@@ -920,11 +992,11 @@ impl UiTree {
         text: &mut TextStore,
     ) {
         // An action is input too: presses interrupted since end first.
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         let Some(id) = self.widget_for_access_id(request.target_node) else {
             return;
         };
-        if !self.is_enabled(id) || self.is_hidden(id) {
+        if !self.is_enabled(id) || self.is_hidden(id) || self.is_behind_modal(id) {
             return;
         }
         self.tab_continues_from = None;
@@ -1198,7 +1270,7 @@ impl UiTree {
     /// passed.
     pub fn animate(&mut self, now: f64, text: &mut TextStore) {
         self.now = now;
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         if self.tooltip.due.is_some_and(|due| due <= now) {
             self.show_tooltip();
         }
@@ -1337,6 +1409,18 @@ impl UiTree {
         }
     }
 
+    /// The topmost overlay from `bottom` up that a press outside or Escape closes, unless
+    /// a modal one is above it. The passive ones above it (toasts, panels) stay.
+    fn dismissable_overlay(&self, bottom: usize) -> Option<&Overlay> {
+        self.overlays
+            .iter()
+            .skip(bottom)
+            .rev()
+            .filter(|o| self.is_shown(o))
+            .find(|o| o.options.light_dismiss || o.options.modal)
+            .filter(|o| o.options.light_dismiss)
+    }
+
     /// All of them if `hit` is not in an overlay. Returns whether the press should go no
     /// further.
     fn dismiss_overlays_outside(&mut self, hit: Option<WidgetId>, text: &mut TextStore) -> bool {
@@ -1346,11 +1430,7 @@ impl UiTree {
         });
         let keep = containing.map_or(0, |i| i + 1);
         let mut consume = false;
-        while self.overlays.len() > keep {
-            let top = self.overlays.last().expect("len > keep");
-            if !top.options.light_dismiss {
-                break;
-            }
+        while let Some(top) = self.dismissable_overlay(keep) {
             consume |= top.options.consume_dismissing_press
                 || top
                     .anchor
@@ -1423,13 +1503,17 @@ impl UiTree {
     }
 
     fn close_overlays_owned_by(&mut self, owner: WidgetId, text: &mut TextStore) {
-        let Some(index) = self.overlays.iter().position(|o| o.owner == Some(owner)) else {
-            return;
-        };
-        while self.overlays.len() > index {
-            let root = self.overlays.last().expect("len > index").root;
+        while let Some(root) = self.topmost_overlay(|_, o| o.owner == Some(owner)) {
             self.close_owned_overlay(root, None, text);
         }
+    }
+
+    fn topmost_overlay(&self, matches: impl Fn(&Self, &Overlay) -> bool) -> Option<WidgetId> {
+        self.overlays
+            .iter()
+            .rev()
+            .find(|o| matches(self, o))
+            .map(|o| o.root)
     }
 
     fn context_menu_at(
@@ -1476,7 +1560,13 @@ impl UiTree {
         self.overlays.iter().position(|o| o.root == top)
     }
 
+    /// The overlays opened from inside it close first.
     fn close_owned_overlay(&mut self, root: WidgetId, chosen: Option<usize>, text: &mut TextStore) {
+        while let Some(inner) = self.topmost_overlay(|tree, o| {
+            (o.owner).is_some_and(|owner| tree.ancestors(owner).any(|a| a == root))
+        }) {
+            self.close_owned_overlay(inner, None, text);
+        }
         let Some(overlay) = self.overlays.iter().find(|o| o.root == root) else {
             return;
         };
@@ -1486,19 +1576,28 @@ impl UiTree {
             overlay.previous_focus,
             overlay.keeps_focus,
         );
+        let had_focus =
+            (self.focused).is_some_and(|focused| self.ancestors(focused).any(|a| a == root));
+        for i in 0..self.overlays.len() {
+            let inside = (self.overlays[i].previous_focus)
+                .is_some_and(|focus| self.ancestors(focus).any(|a| a == root));
+            if inside {
+                self.overlays[i].previous_focus = previous;
+            }
+        }
         self.remove(root, text);
+        let owner = owner.filter(|&o| self.contains(o));
         if owner.is_none() && self.focused.is_none() {
             self.return_focus(previous.filter(|&p| self.contains(p)));
         }
-        if let Some(owner) = owner.filter(|&o| self.contains(o)) {
-            let takes_focus = self.node(owner).is_some_and(|n| n.widget.focusable());
-            let focus = if takes_focus {
-                Some(owner)
-            } else {
-                previous.filter(|&p| self.contains(p))
-            };
-            // A popup never had the focus: leave it where it is.
-            if !keeps_focus {
+        if let Some(owner) = owner {
+            let focus = [Some(owner), previous]
+                .into_iter()
+                .flatten()
+                .find(|&id| self.can_focus(id));
+            // A popup was opened without the focus: leave it where it is, unless a press
+            // moved it into the popup.
+            if !keeps_focus || had_focus {
                 self.return_focus(focus);
             }
             let event = if menu {
@@ -1516,13 +1615,12 @@ impl UiTree {
         modifiers: crate::event::Modifiers,
         text: &mut TextStore,
     ) -> bool {
-        let Some(scope) = self.modal_overlay().or(self.root) else {
-            return false;
-        };
-        // The focused scope (an inner window) is searched first; other scopes never.
+        // The overlay and the scope (an inner window) with the focus are searched first;
+        // other scopes never.
         let current = self.focus_scope_of_focus();
-        let mut stack = vec![scope];
-        if self.modal_overlay().is_none() {
+        let mut stack = Vec::from_iter(self.modal_overlay().or(self.root));
+        if let Some(focused) = self.focused.filter(|&f| !self.is_behind_modal_overlay(f)) {
+            stack.extend(self.overlay_of(focused).map(|i| self.overlays[i].root));
             stack.extend(self.focus_scope_root());
         }
         let mut target = None;
@@ -1568,13 +1666,26 @@ impl UiTree {
         }
     }
 
-    /// The topmost modal overlay, which receives all input while open.
+    /// The topmost modal overlay, which receives all input while open, but for what
+    /// overlays opened above it take.
     fn modal_overlay(&self) -> Option<WidgetId> {
+        self.modal_index().map(|i| self.overlays[i].root)
+    }
+
+    fn modal_index(&self) -> Option<usize> {
         self.overlays
             .iter()
-            .rev()
-            .find(|o| o.options.modal)
-            .map(|o| o.root)
+            .rposition(|o| o.options.modal && self.is_shown(o))
+    }
+
+    fn is_shown(&self, overlay: &Overlay) -> bool {
+        !self.is_hidden(overlay.root)
+    }
+
+    /// Whether `id` is neither in the topmost modal overlay nor in one above it.
+    fn is_behind_modal_overlay(&self, id: WidgetId) -> bool {
+        self.modal_index()
+            .is_some_and(|modal| self.overlay_of(id).is_none_or(|own| own < modal))
     }
 
     pub fn theme(&self) -> &Theme {
@@ -1765,14 +1876,19 @@ impl UiTree {
         }
     }
 
-    /// Tell the widgets whose capture was taken away (see [`Event::CaptureLost`]),
-    /// before anything else reaches them.
-    fn deliver_capture_losses(&mut self, text: &mut TextStore) {
+    /// Tell the widgets whose capture (see [`Event::CaptureLost`]) or hover was taken
+    /// away, before anything else reaches them.
+    fn deliver_losses(&mut self, text: &mut TextStore) {
         for id in std::mem::take(&mut self.capture_lost) {
             // A widget that got the capture back since (pressed again) is not told: its
             // new press is under way.
             if self.captured != Some(id) && self.contains(id) {
                 self.deliver(id, &Event::CaptureLost, text);
+            }
+        }
+        for id in std::mem::take(&mut self.hover_lost) {
+            if self.hovered != Some(id) && self.contains(id) {
+                self.deliver(id, &Event::HoverChanged(false), text);
             }
         }
     }
@@ -1877,7 +1993,7 @@ impl UiTree {
                 self.set_focus(None);
             }
             if self.hovered.is_some_and(|h| subtree.contains(&h)) {
-                self.set_hovered(None);
+                self.lose_hover();
             }
             if self.captured.is_some_and(|c| subtree.contains(&c)) {
                 self.set_captured(None);
@@ -1958,7 +2074,7 @@ impl UiTree {
             self.set_focus(None);
         }
         if self.hovered.is_some_and(|h| subtree.contains(&h)) {
-            self.set_hovered(None);
+            self.lose_hover();
         }
         if self.captured.is_some_and(|c| subtree.contains(&c)) {
             self.set_captured(None);
@@ -2050,22 +2166,26 @@ impl UiTree {
     }
 
     pub fn needs_update(&self, viewport: Size) -> bool {
-        // Focus can be lost while a frame is put together (a hidden page held it); the
-        // next `prepare` tells the widgets.
+        // Focus can be lost while a frame is put together (a hidden page held it), and a
+        // menu or tooltip left behind; the next `prepare` tells the widgets and closes it.
         !self.pending.is_empty()
             || self.viewport != Some(viewport)
             || !self.focus_events.is_empty()
             || !self.capture_lost.is_empty()
+            || !self.hover_lost.is_empty()
+            || self.orphaned_overlay().is_some()
+            || self.unanchored_overlay().is_some()
+            || self.has_orphaned_tooltip()
+            || self.has_orphaned_hover_card()
     }
 
     /// `viewport` is in logical pixels. Returns `None` when nothing changed since the last
     /// call.
     pub fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> Option<&DisplayList> {
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.deliver_focus_changes(text);
         self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
-        let root = self.root?;
         let resized = self.viewport != Some(viewport);
         if resized {
             self.pending |= Dirty::LAYOUT | Dirty::COMPOSITE;
@@ -2084,7 +2204,7 @@ impl UiTree {
             return None;
         }
         if self.pending.contains(Dirty::LAYOUT) {
-            self.run_layout(root, viewport, resized, text);
+            self.run_layout(viewport, resized, text);
         }
         if std::mem::take(&mut self.reveal_focus) {
             self.reveal_focused();
@@ -2092,7 +2212,7 @@ impl UiTree {
         if self.pending.contains(Dirty::PAINT) {
             self.run_paint(text);
         }
-        self.assemble(root, viewport);
+        self.assemble(viewport);
         self.pending = Dirty::NONE;
         Some(&self.list)
     }
@@ -2106,7 +2226,7 @@ impl UiTree {
         self.stats
     }
 
-    fn run_layout(&mut self, root: WidgetId, viewport: Size, resized: bool, text: &mut TextStore) {
+    fn run_layout(&mut self, viewport: Size, resized: bool, text: &mut TextStore) {
         self.viewport = Some(viewport);
         let mut changed = Vec::new();
         // Hiding a child can restyle (it loses focus or hover) and so queue more layout:
@@ -2118,6 +2238,11 @@ impl UiTree {
                 {
                     node.dirty.remove(Dirty::LAYOUT);
                     let (layout_id, style) = (node.layout_id, node.layout_style());
+                    if self.layout.restyles_contents(layout_id, &style)
+                        && let Some(node) = self.node_mut(id)
+                    {
+                        node.contents_restyled = true;
+                    }
                     self.layout.set_style(layout_id, style);
                     self.layout.mark_dirty(layout_id);
                     changed.push(id);
@@ -2136,14 +2261,14 @@ impl UiTree {
         self.stats.layout = true;
 
         let mut resized_widgets = Vec::new();
-        match boundaries {
-            Some(boundaries) => {
-                self.stats.partial_layouts = boundaries.len();
-                for boundary in boundaries {
-                    self.layout_boundary(boundary, text, &mut resized_widgets);
-                }
-            }
-            None => {
+        let contained = boundaries.is_some_and(|boundaries| {
+            self.stats.partial_layouts = boundaries.len();
+            (boundaries.into_iter())
+                .all(|boundary| self.layout_boundary(boundary, text, &mut resized_widgets))
+        });
+        if !contained {
+            self.stats.partial_layouts = 0;
+            if let Some(root) = self.root {
                 let root_layout = self.node(root).expect("root is alive").layout_id;
                 let Self {
                     slots,
@@ -2173,8 +2298,8 @@ impl UiTree {
                     &mut self.stats,
                     &mut resized_widgets,
                 );
-                self.layout_overlays(resized, text, &mut resized_widgets);
             }
+            self.layout_overlays(resized, text, &mut resized_widgets);
         }
         for id in resized_widgets {
             self.invalidate(id, Dirty::PAINT);
@@ -2203,7 +2328,7 @@ impl UiTree {
                 stats,
                 ..
             } = self;
-            let measure = |id: &mut WidgetId, input| {
+            let mut measure = |id: &mut WidgetId, input| {
                 stats.measured += 1;
                 let node = slots[id.index as usize]
                     .node
@@ -2219,7 +2344,13 @@ impl UiTree {
             };
             match area {
                 Some(area) => layout.compute(root_layout, area, measure),
-                None => layout.compute_fit_content(root_layout, measure),
+                None => {
+                    layout.compute_fit_content(root_layout, &mut measure);
+                    let height = layout.layout(root_layout).rect.height;
+                    if let Some(viewport) = self.viewport.filter(|v| v.height < height) {
+                        layout.compute_fit_content_in_height(root_layout, viewport.height, measure);
+                    }
+                }
             }
             read_back(
                 &mut self.slots,
@@ -2264,12 +2395,15 @@ impl UiTree {
         Some(outer)
     }
 
+    /// Returns whether the change stays inside `boundary`: `false` when the content that
+    /// reaches out of it did not end up as far as before, which its ancestors' content
+    /// sizes follow (the whole tree must then be laid out).
     fn layout_boundary(
         &mut self,
         boundary: WidgetId,
         text: &mut TextStore,
         resized: &mut Vec<WidgetId>,
-    ) {
+    ) -> bool {
         let node = self.node(boundary).expect("alive");
         let (layout_id, rect) = (node.layout_id, node.layout.rect);
         {
@@ -2301,7 +2435,11 @@ impl UiTree {
 
         // The boundary keeps its position; only its content extent can change.
         let content_size = self.layout.layout(layout_id).content_size;
+        let spills = self.layout.spills_overflow(layout_id);
         let node = self.node_mut(boundary).expect("alive");
+        if spills && node.layout.content_size != content_size {
+            return false;
+        }
         node.layout_touched = false;
         if node.layout.content_size != content_size {
             node.layout.content_size = content_size;
@@ -2319,6 +2457,7 @@ impl UiTree {
                 &mut self.stats,
                 resized,
             );
+            place_in_parent(&mut self.slots, boundary, child);
         }
         update_subtree_bounds(&mut self.slots, boundary);
 
@@ -2347,6 +2486,7 @@ impl UiTree {
             parent_node.subtree_bounds = union;
             child = parent;
         }
+        true
     }
 
     fn run_paint(&mut self, text: &mut TextStore) {
@@ -2413,18 +2553,20 @@ impl UiTree {
         }
     }
 
-    fn assemble(&mut self, root: WidgetId, viewport: Size) {
+    fn assemble(&mut self, viewport: Size) {
         self.list.clear();
         let window = Rect::new(0.0, 0.0, viewport.width, viewport.height);
-        emit(
-            &self.slots,
-            root,
-            Point::default(),
-            window,
-            1.0,
-            &mut self.list,
-            &mut self.stats,
-        );
+        if let Some(root) = self.root {
+            emit(
+                &self.slots,
+                root,
+                Point::default(),
+                window,
+                1.0,
+                &mut self.list,
+                &mut self.stats,
+            );
+        }
         let modal = self.modal_overlay();
         for overlay in &self.overlays {
             if Some(overlay.root) == modal {
@@ -2472,11 +2614,10 @@ impl UiTree {
     }
 
     fn hit_test_with(&self, pos: Point, disabled: bool) -> Option<WidgetId> {
-        let root = self.root?;
         let viewport = self.viewport?;
         let window = Rect::new(0.0, 0.0, viewport.width, viewport.height);
         for overlay in self.overlays.iter().rev() {
-            if overlay.options.pass_through {
+            if overlay.options.pass_through || !self.is_shown(overlay) {
                 continue;
             }
             if let Some(found) = hit(
@@ -2493,7 +2634,14 @@ impl UiTree {
                 return Some(overlay.root);
             }
         }
-        hit(&self.slots, root, Point::default(), window, pos, disabled)
+        hit(
+            &self.slots,
+            self.root?,
+            Point::default(),
+            window,
+            pos,
+            disabled,
+        )
     }
 
     /// In window coordinates.
@@ -2547,9 +2695,7 @@ impl UiTree {
     /// disabled or hidden cannot take focus; the request is then ignored.
     pub fn set_focus(&mut self, id: Option<WidgetId>) {
         if let Some(target) = id
-            && !(self.node(target).is_some_and(|n| n.widget.focusable())
-                && self.is_enabled(target)
-                && !self.is_hidden(target))
+            && !self.can_focus(target)
         {
             return;
         }
@@ -2571,8 +2717,15 @@ impl UiTree {
             self.focus_events.extend(id.map(|n| (n, true)));
             self.focus_visible = !self.pointer_input;
             self.reveal_focus = id.is_some() && self.focus_visible;
+            self.focus_returned = false;
             self.refresh_style_transition(old, id, true);
         }
+    }
+
+    fn can_focus(&self, id: WidgetId) -> bool {
+        self.node(id).is_some_and(|n| n.widget.focusable())
+            && self.is_enabled(id)
+            && !self.is_hidden(id)
     }
 
     pub fn continue_tab_from(&mut self, place: WidgetId) {
@@ -2601,6 +2754,7 @@ impl UiTree {
     fn return_focus(&mut self, to: Option<WidgetId>) {
         let place = self.tab_continues_from;
         self.set_focus(to);
+        self.focus_returned = true;
         self.tab_continues_from = place;
     }
 
@@ -2693,12 +2847,16 @@ impl UiTree {
         self.focus_events.clear();
     }
 
-    /// While a modal overlay is open, focus cycles inside it; otherwise through the main
-    /// tree and then the open overlays.
+    /// While a modal overlay is open, focus cycles inside it and what is open above it;
+    /// otherwise through the main tree and then the open overlays.
     pub fn focus_next(&mut self, reverse: bool) {
         let mut order = Vec::new();
-        match (self.modal_overlay(), self.focus_scope_root()) {
-            (Some(modal), _) => self.collect_focusable(modal, &mut order),
+        match (self.modal_index(), self.focus_scope_root()) {
+            (Some(modal), _) => {
+                for overlay in &self.overlays[modal..] {
+                    self.collect_focusable(overlay.root, &mut order);
+                }
+            }
             (None, Some(scope)) => {
                 for &child in self.children(scope) {
                     self.collect_focusable(child, &mut order);
@@ -2807,6 +2965,17 @@ impl UiTree {
         modal_child_of(&self.slots, self.node(scope)?)
     }
 
+    /// Whether a modal overlay, or a widget modal within a scope `id` is in, takes the
+    /// input meant for `id`.
+    fn is_behind_modal(&self, id: WidgetId) -> bool {
+        let path: Vec<WidgetId> = self.ancestors(id).collect();
+        self.is_behind_modal_overlay(id)
+            || path.windows(2).any(|pair| {
+                self.node(pair[1]).is_some_and(|n| n.widget.focus_scope())
+                    && self.modal_child(pair[1]).is_some_and(|m| m != pair[0])
+            })
+    }
+
     fn focus_scope_root(&self) -> Option<WidgetId> {
         let scope = self.focus_scope_of_focus()?;
         Some(self.modal_child(scope).unwrap_or(scope))
@@ -2833,7 +3002,15 @@ impl UiTree {
         if node.widget.focusable() {
             out.push(id);
         }
-        for &child in &node.children {
+        let modal = node
+            .widget
+            .focus_scope()
+            .then(|| self.modal_child(id))
+            .flatten();
+        for &child in modal
+            .as_ref()
+            .map_or(&node.children[..], std::slice::from_ref)
+        {
             self.collect_focusable(child, out);
         }
     }
@@ -2894,6 +3071,12 @@ impl UiTree {
         }
     }
 
+    /// The hovered widget can no longer be: it learns when the tree next runs.
+    fn lose_hover(&mut self) {
+        self.hover_lost.extend(self.hovered);
+        self.set_hovered(None);
+    }
+
     fn set_hovered(&mut self, id: Option<WidgetId>) {
         if id != self.hovered {
             let old = std::mem::replace(&mut self.hovered, id);
@@ -2913,9 +3096,9 @@ impl UiTree {
         {
             steps.push(step);
         }
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.dispatch_event(event, text);
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.deliver_focus_changes(text);
     }
 
@@ -3101,7 +3284,13 @@ impl UiTree {
             Event::KeyDown { key, modifiers } => {
                 self.modifiers = *modifiers;
                 self.hide_tooltip(true, text);
-                let handled = match self.key_target() {
+                let target = self.key_target();
+                self.taken_key = Some(TakenKey {
+                    key: *key,
+                    modifiers: *modifiers,
+                    target,
+                });
+                let handled = match target {
                     Some(target) => self.bubble(target, &event, text),
                     None => false,
                 };
@@ -3140,8 +3329,7 @@ impl UiTree {
                     return;
                 }
                 if *key == Key::Escape
-                    && let Some(top) = self.overlays.last()
-                    && top.options.light_dismiss
+                    && let Some(top) = self.dismissable_overlay(0)
                 {
                     let root = top.root;
                     self.dismiss_overlay(root, text);
@@ -3159,10 +3347,19 @@ impl UiTree {
                 {
                     self.messages
                         .push(Message::new(target, Box::new(ShortcutPressed(shortcut))));
+                    return;
                 }
+                self.taken_key = None;
             }
             Event::Text(_) | Event::Composition { .. } | Event::ImeSelect(_) => {
-                if let Some(target) = self.key_target() {
+                let target = self.key_target();
+                if let Some(taken) = self.taken_key.take()
+                    && taken.target != target
+                    && matches!(&event, Event::Text(typed) if taken.types(typed))
+                {
+                    return;
+                }
+                if let Some(target) = target {
                     self.bubble(target, &event, text);
                 }
             }
@@ -3190,14 +3387,10 @@ impl UiTree {
     }
 
     /// Where keys and text go: the focused widget, or the topmost modal overlay's root if
-    /// focus is not inside it (nothing below a modal overlay gets keys).
+    /// focus is behind it (nothing below a modal overlay gets keys).
     fn key_target(&self) -> Option<WidgetId> {
         match self.modal_overlay() {
-            Some(modal)
-                if !self
-                    .focused
-                    .is_some_and(|f| self.ancestors(f).any(|a| a == modal)) =>
-            {
+            Some(modal) if self.focused.is_none_or(|f| self.is_behind_modal_overlay(f)) => {
                 Some(modal)
             }
             Some(_) => self.focused,
@@ -3364,28 +3557,43 @@ impl UiTree {
         }
     }
 
-    /// Close the tooltip and hover card of a widget removed or hidden since they opened:
-    /// nothing else closes them until the pointer moves.
+    /// Close the tooltip and hover card of a widget removed or hidden since they opened
+    /// (nothing else closes them until the pointer moves), and the menus and popovers it
+    /// opened.
     fn close_orphaned_popups(&mut self, text: &mut TextStore) {
-        let gone = |tree: &Self, id: WidgetId| !tree.contains(id) || tree.is_hidden_in_path(id);
-        if let Some((source, _)) = &self.tooltip.source
-            && gone(self, *source)
-        {
+        while let Some(root) = self.orphaned_overlay() {
+            self.close_owned_overlay(root, None, text);
+        }
+        while let Some(root) = self.unanchored_overlay() {
+            self.dismiss_overlay(root, text);
+        }
+        if self.has_orphaned_tooltip() {
             self.hide_tooltip(false, text);
         }
-        if self.hover_card.panel.is_some()
-            && self
-                .hover_card
-                .source
-                .is_none_or(|source| gone(self, source))
-        {
+        if self.has_orphaned_hover_card() {
             self.hide_hover_card(text);
         }
     }
 
-    fn is_hidden_in_path(&self, id: WidgetId) -> bool {
-        self.ancestors(id)
-            .any(|a| self.node(a).is_some_and(|n| n.hidden))
+    fn is_gone(&self, id: WidgetId) -> bool {
+        !self.contains(id) || self.is_hidden(id)
+    }
+
+    fn orphaned_overlay(&self) -> Option<WidgetId> {
+        self.topmost_overlay(|tree, o| o.owner.is_some_and(|owner| tree.is_gone(owner)))
+    }
+
+    fn unanchored_overlay(&self) -> Option<WidgetId> {
+        self.topmost_overlay(|tree, o| o.anchor.is_some_and(|anchor| tree.is_gone(anchor)))
+    }
+
+    fn has_orphaned_tooltip(&self) -> bool {
+        (self.tooltip.source.as_ref()).is_some_and(|&(source, _)| self.is_gone(source))
+    }
+
+    fn has_orphaned_hover_card(&self) -> bool {
+        self.hover_card.panel.is_some()
+            && (self.hover_card.source).is_none_or(|source| self.is_gone(source))
     }
 
     fn show_hover_card(&mut self) {
@@ -3412,15 +3620,22 @@ impl UiTree {
     fn hide_hover_card(&mut self, text: &mut TextStore) {
         self.hover_card.due = None;
         self.hover_card.close_due = None;
+        self.put_card_back();
         if let Some(panel) = self.hover_card.panel.take() {
-            let card = self.children(panel).first().copied();
-            if let (Some(card), Some(source)) =
-                (card, self.hover_card.source.filter(|&s| self.contains(s)))
-            {
-                self.reparent(card, source);
-            }
             self.remove(panel, text);
             self.hover_card.source = None;
+        }
+    }
+
+    /// The card shown in the hover card's panel becomes a child of its widget again.
+    fn put_card_back(&mut self) {
+        let card = (self.hover_card.panel)
+            .and_then(|panel| self.children(panel).first())
+            .copied();
+        if let (Some(card), Some(source)) =
+            (card, self.hover_card.source.filter(|&s| self.contains(s)))
+        {
+            self.reparent(card, source);
         }
     }
 
@@ -3452,8 +3667,18 @@ impl UiTree {
         text: &mut TextStore,
     ) -> Option<(bool, Option<WidgetId>)> {
         let origin = self.window_origin(id)?;
-        let (focused, hovered, captured, now, modifiers, reduce_motion, click_count) = (
+        let (
+            focused,
+            focus_returned,
+            hovered,
+            captured,
+            now,
+            modifiers,
+            reduce_motion,
+            click_count,
+        ) = (
             self.focused == Some(id),
+            self.focus_returned,
             self.hovered == Some(id),
             self.captured == Some(id),
             self.now,
@@ -3475,6 +3700,7 @@ impl UiTree {
             size: Size::new(node.layout.rect.width, node.layout.rect.height),
             content_size: node.layout.content_size,
             focused,
+            focus_returned,
             hovered,
             captured,
             now,
@@ -3645,8 +3871,13 @@ fn read_back(
     }
     node.layout = new;
     // Taffy only re-lays out a clean subtree when its available space changes, which
-    // shows up as a size change here. Otherwise the subtree's relative layout is intact.
-    let descend = force || node.layout_touched || size_changed;
+    // shows up as a size change here, when its padding is a share of its parent's size,
+    // or when the style of a node around it changed. Otherwise the subtree's relative
+    // layout is intact.
+    let restyled = std::mem::take(&mut node.contents_restyled);
+    let force = force || restyled;
+    let descend =
+        force || node.layout_touched || size_changed || layout.depends_on_parent(node.layout_id);
     node.layout_touched = false;
     if !descend {
         return;
@@ -3660,6 +3891,7 @@ fn read_back(
             .expect("alive")
             .children[i];
         read_back(slots, layout, child, force, stats, resized);
+        place_in_parent(slots, id, child);
     }
 
     let node = node_at(slots, id);
@@ -3670,6 +3902,14 @@ fn read_back(
         resized.push(id);
     }
     update_subtree_bounds(slots, id);
+}
+
+fn place_in_parent(slots: &mut [Slot], parent: WidgetId, child: WidgetId) {
+    let node = node_at(slots, parent);
+    let size = Size::new(node.layout.rect.width, node.layout.rect.height);
+    let origin = (node.widget).place_child(node_at(slots, child).layout.rect, size);
+    let child = slots[child.index as usize].node.as_mut().expect("alive");
+    (child.layout.rect.x, child.layout.rect.y) = (origin.x, origin.y);
 }
 
 /// Where `node`'s first child that is not hidden was laid out.
@@ -3751,6 +3991,7 @@ fn modal_child_of(slots: &[Slot], node: &Node) -> Option<WidgetId> {
     })
 }
 
+/// The children that may reach into `top..=bottom`, a part of `node`'s content.
 fn children_in_band(slots: &[Slot], node: &Node, top: f32, bottom: f32) -> std::ops::Range<usize> {
     let children = &node.children;
     if !node.children_sorted_y || children.len() < BINARY_SEARCH_MIN_CHILDREN {
@@ -3758,7 +3999,7 @@ fn children_in_band(slots: &[Slot], node: &Node, top: f32, bottom: f32) -> std::
     }
     let first = children.partition_point(|&c| vertical_extent(node_at(slots, c)).1 <= top);
     let count =
-        children[first..].partition_point(|&c| vertical_extent(node_at(slots, c)).0 < bottom);
+        children[first..].partition_point(|&c| vertical_extent(node_at(slots, c)).0 <= bottom);
     first..first + count
 }
 
@@ -3862,12 +4103,7 @@ fn hit(
     if let Some(child_clip) = child_clip {
         let offset = node.widget.child_offset();
         let origin = Point::new(x - offset.x, y - offset.y);
-        let band = children_in_band(
-            slots,
-            node,
-            pos.y - origin.y,
-            pos.y - origin.y + f32::EPSILON,
-        );
+        let band = children_in_band(slots, node, pos.y - origin.y, pos.y - origin.y);
         // A child modal within this scope is the only content that takes the pointer.
         if node.widget.focus_scope()
             && let Some(modal) = modal_child_of(slots, node)

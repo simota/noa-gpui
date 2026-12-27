@@ -204,6 +204,11 @@ impl WebTextInput {
         events
     }
 
+    pub fn blur(&mut self) -> Vec<Event> {
+        self.paste_pending = None;
+        self.modifiers_changed(DomModifiers::default())
+    }
+
     fn modifiers_changed(&mut self, dom: DomModifiers) -> Vec<Event> {
         // AltGr is neither Ctrl nor Alt (the desktop leaves it out too). Not on Apple
         // platforms, where a browser may report Option as AltGraph: Option is Alt there.
@@ -582,6 +587,37 @@ mod tests {
             [Event::ModifiersChanged(m)] if m == Modifiers::default()
         ));
         assert!(input.key_up(key("Control")).is_empty());
+    }
+
+    #[test]
+    fn modifiers_held_as_the_text_area_loses_focus_are_let_go() {
+        let mut input = WebTextInput::new(false);
+        let shift = DomModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let tab = DomKey {
+            modifiers: shift,
+            ..key("Tab")
+        };
+        input.key_down(tab);
+        assert_eq!(
+            input.blur(),
+            [Event::ModifiersChanged(Modifiers::default())]
+        );
+        assert_eq!(input.blur(), []);
+        assert!(matches!(
+            input.key_down(tab).events[..],
+            [Event::ModifiersChanged(m), Event::KeyDown { .. }] if m.shift
+        ));
+    }
+
+    #[test]
+    fn a_paste_key_whose_focus_went_elsewhere_pastes_nothing_later() {
+        let mut input = WebTextInput::new(true);
+        input.key_down(command(&input, "v"));
+        input.blur();
+        assert_eq!(key_downs(&input.key_up(key("v"))), []);
     }
 
     #[test]

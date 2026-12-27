@@ -2,7 +2,7 @@ use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{
     Dimension, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
-use noa_gpui_scene::{Point, Rect, Size};
+use noa_gpui_scene::{Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{CaretPosition, TextStore, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -73,8 +73,13 @@ pub(crate) struct Editable {
     pub secure: bool,
     preedit: String,
     preedit_cursor: Option<(usize, usize)>,
+    /// The wrap width of the last [`Editable::shape`].
+    wrap: Option<f32>,
     /// Geometry of the last [`Editable::shape`], in text layout coordinates.
     caret: CaretPosition,
+    /// The caret when it was put at the end of a line that wraps there: it is drawn on
+    /// that line, not at the start of the next, while it stays at this byte.
+    above_wrap: Option<usize>,
     selection: Vec<Rect>,
     preedit_spans: Vec<Rect>,
     clause_spans: Vec<Rect>,
@@ -89,6 +94,8 @@ pub(crate) struct Editable {
     pub text_color: Option<crate::theme::Paint>,
     /// `Some` when the reading of the text is captured from the IME.
     pub reading: Option<Reading>,
+    /// An event edited the text, if only to what it was, since the owner cleared this.
+    pub edited: bool,
 }
 
 impl Editable {
@@ -102,11 +109,13 @@ impl Editable {
             secure: false,
             preedit: String::new(),
             preedit_cursor: None,
+            wrap: None,
             caret: CaretPosition {
                 x: 0.0,
                 top: 0.0,
                 height: style.line_height,
             },
+            above_wrap: None,
             selection: Vec::new(),
             preedit_spans: Vec::new(),
             clause_spans: Vec::new(),
@@ -118,6 +127,7 @@ impl Editable {
             base_style: style,
             text_color: None,
             reading: None,
+            edited: false,
         }
     }
 
@@ -140,6 +150,22 @@ impl Editable {
 
     pub fn composition(&self) -> &str {
         &self.preedit
+    }
+
+    /// Read-only text takes no composition: one under way is dropped.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+        if read_only {
+            self.cancel_composition();
+        }
+    }
+
+    fn cancel_composition(&mut self) {
+        if let Some(reading) = &mut self.reading {
+            reading.pending = None;
+        }
+        self.preedit.clear();
+        self.preedit_cursor = None;
     }
 
     pub fn showing_placeholder(&self) -> bool {
@@ -197,6 +223,7 @@ impl Editable {
 
     /// Returns the text size.
     pub fn shape(&mut self, store: &mut TextStore, wrap: Option<f32>) -> Size {
+        self.wrap = wrap;
         let shown = self.display();
         let size = self.shaped.shape(store, &shown, self.style, wrap);
         let layout = self.shaped.layout().expect("shaped above");
@@ -213,7 +240,6 @@ impl Editable {
             };
             return size;
         }
-        let caret = self.editor.caret();
         if self.preedit.is_empty() && !self.secure {
             let len = self.editor.text().len();
             let current = self.finder.current();
@@ -230,7 +256,7 @@ impl Editable {
             }
         }
         if self.preedit.is_empty() {
-            self.caret = store.caret(layout, self.shown_index(caret));
+            self.caret = self.caret_in(store, layout);
             if self.editor.has_selection() {
                 let range = self.editor.selection();
                 let (start, end) = (self.shown_index(range.start), self.shown_index(range.end));
@@ -253,20 +279,60 @@ impl Editable {
         size
     }
 
+    /// Where `layout`, of the committed text, has the caret.
+    fn caret_in(&self, store: &TextStore, layout: TextLayoutId) -> CaretPosition {
+        let caret = self.editor.caret();
+        if self.above_wrap == Some(caret) {
+            store.caret_above_wrap(layout, self.shown_index(caret))
+        } else {
+            store.caret(layout, self.shown_index(caret))
+        }
+    }
+
+    /// The layout of the committed text as it is now, which may have changed since the
+    /// last [`Editable::shape`]. `None` before the first one and for an empty text.
+    fn layout_now(&mut self, store: &mut TextStore) -> Option<TextLayoutId> {
+        self.shaped.layout()?;
+        if self.editor.text().is_empty() {
+            return None;
+        }
+        if self.secure {
+            let shown = self.display();
+            self.shaped.shape(store, &shown, self.style, self.wrap);
+        } else {
+            let text = self.editor.text();
+            self.shaped.shape(store, text, self.style, self.wrap);
+        }
+        self.shaped.layout()
+    }
+
+    /// Move the caret to where `layout` has the point `(x, y)`.
+    fn move_to_point(
+        &mut self,
+        store: &TextStore,
+        layout: TextLayoutId,
+        (x, y): (f32, f32),
+        extend: bool,
+    ) {
+        let shown = store.hit(layout, x, y);
+        self.editor.move_to(self.content_index(shown), extend);
+        // The start of the line below, for a point past the text of a wrapped line.
+        let wraps_there = store.caret(layout, shown).top > y;
+        self.above_wrap = wraps_there.then_some(self.editor.caret());
+    }
+
     /// `origin` is the text layout's origin in widget coordinates. Emits [`TextChanged`]
     /// when the content changed, and [`ReadingChanged`] when the captured reading did.
     pub fn event(&mut self, cx: &mut EventCx, event: &Event, origin: Point) {
-        let reading_before = self.reading.as_ref().map(|r| r.text.len());
+        let replaces_all =
+            self.editor.has_selection() && self.editor.selection() == (0..self.editor.text().len());
+        let mut piece = None;
         let changed = match event {
             Event::FocusChanged(false) => {
-                if let Some(reading) = &mut self.reading {
-                    reading.pending = None;
-                }
                 if !self.preedit.is_empty() {
-                    self.preedit.clear();
                     cx.request_layout();
                 }
-                self.preedit_cursor = None;
+                self.cancel_composition();
                 self.goal_x = None;
                 if self.dragging {
                     self.dragging = false;
@@ -291,7 +357,7 @@ impl Editable {
                     }
                     _ => {
                         let extend = cx.is_focused() && cx.modifiers().shift;
-                        self.editor.move_to(index, extend);
+                        self.move_to_pointer(cx, *pos, origin, extend);
                     }
                 }
                 self.goal_x = None;
@@ -300,9 +366,8 @@ impl Editable {
                 cx.set_handled();
                 false
             }
-            Event::PointerMove { pos } if self.dragging => {
-                let index = self.hit(cx, *pos, origin);
-                self.editor.move_to(index, true);
+            Event::PointerMove { pos } if self.dragging && self.preedit.is_empty() => {
+                self.move_to_pointer(cx, *pos, origin, true);
                 false
             }
             Event::PointerUp {
@@ -333,11 +398,8 @@ impl Editable {
                 self.preedit.clear();
                 self.preedit_cursor = None;
                 self.goal_x = None;
-                let piece = self.reading.as_mut().and_then(|r| r.committed(input));
+                piece = self.reading.as_mut().and_then(|r| r.committed(input));
                 let changed = self.editor.insert(input);
-                if let (true, Some(piece), Some(reading)) = (changed, piece, &mut self.reading) {
-                    reading.text.push_str(&piece);
-                }
                 cx.set_handled();
                 changed
             }
@@ -420,7 +482,11 @@ impl Editable {
                     cx.request_layout();
                     return;
                 }
+                let caret = self.editor.caret();
                 let outcome = self.editor.handle_key(*key, *modifiers, cx.clipboard());
+                if self.editor.caret() != caret {
+                    self.above_wrap = None;
+                }
                 if let Some(vertical) = outcome.vertical {
                     let key = if vertical.down {
                         Key::ArrowDown
@@ -443,12 +509,15 @@ impl Editable {
         };
         cx.request_layout();
         if changed {
+            self.edited = true;
             cx.emit(TextChanged(self.editor.text().to_owned()));
             if let Some(reading) = &mut self.reading {
-                if self.editor.text().is_empty() {
+                let before = reading.text.clone();
+                if replaces_all || self.editor.text().is_empty() {
                     reading.text.clear();
                 }
-                if reading_before != Some(reading.text.len()) {
+                reading.text.extend(piece);
+                if reading.text != before {
                     cx.emit(ReadingChanged(reading.text.clone()));
                 }
             }
@@ -471,16 +540,25 @@ impl Editable {
         !(navigation || command('a') || command('c'))
     }
 
-    /// Moves through visual lines. Needs the shaped layout.
+    /// Moves through the visual lines of the text as it is now, which may have changed
+    /// since the last layout.
     fn move_vertically(&mut self, cx: &mut EventCx, key: Key, extend: bool) {
+        if self.shaped.layout().is_none() {
+            return;
+        }
+        self.shape(cx.text_store(), self.wrap);
         let Some(layout) = self.shaped.layout() else {
             return;
         };
         let store = cx.text_store();
-        let caret = store.caret(layout, self.editor.caret());
+        let caret = self.caret_in(store, layout);
         let middle = caret.top + caret.height / 2.0;
-        let target = match key {
-            Key::ArrowUp if caret.top <= 0.0 => 0,
+        let point = match key {
+            Key::ArrowUp if caret.top <= 0.0 => {
+                self.above_wrap = None;
+                self.editor.move_to(0, extend);
+                return;
+            }
             Key::ArrowUp | Key::ArrowDown => {
                 let x = *self.goal_x.get_or_insert(caret.x);
                 let y = if key == Key::ArrowUp {
@@ -488,20 +566,25 @@ impl Editable {
                 } else {
                     middle + caret.height
                 };
-                let size = store.size(layout);
-                if y > size.height {
-                    self.editor.text().len()
-                } else {
-                    store.hit(layout, x, y)
-                }
+                (x, y)
             }
-            Key::Home => store.hit(layout, 0.0, middle),
-            _ => store.hit(layout, f32::MAX / 4.0, middle),
+            Key::Home => (0.0, middle),
+            _ => (f32::MAX / 4.0, middle),
         };
         if matches!(key, Key::Home | Key::End) {
             self.goal_x = None;
         }
-        self.editor.move_to(target, extend);
+        self.move_to_point(store, layout, point, extend);
+    }
+
+    fn move_to_pointer(&mut self, cx: &mut EventCx, pos: Point, origin: Point, extend: bool) {
+        let Some(layout) = self.layout_now(cx.text_store()) else {
+            self.editor.move_to(0, extend);
+            return;
+        };
+        let local = cx.local(pos);
+        let point = (local.x - origin.x, local.y - origin.y);
+        self.move_to_point(cx.text_store(), layout, point, extend);
     }
 
     fn hit(&self, cx: &mut EventCx, pos: Point, origin: Point) -> usize {
@@ -679,6 +762,17 @@ impl Editable {
 
 pub(crate) const FIELD_PAD_Y: f32 = 7.0;
 
+/// The scroll position nearest to `scroll_x` that shows the caret at `caret` of a line of
+/// `width` in `visible`, with no more room after the line than the caret takes.
+pub(crate) fn scrolled_to_caret(scroll_x: f32, caret: f32, width: f32, visible: f32) -> f32 {
+    let scroll_x = if caret - scroll_x > visible - 1.0 {
+        caret - visible + 1.0
+    } else {
+        scroll_x.min(caret)
+    };
+    scroll_x.min((width + 1.0 - visible).max(0.0)).max(0.0)
+}
+
 /// A single-line [`Editable`] that scrolls horizontally to keep the caret visible.
 /// Shared by the text field, secure field, search field and combo box.
 #[derive(Debug)]
@@ -777,16 +871,7 @@ impl SingleLine {
     pub fn measure(&mut self, store: &mut TextStore) -> Size {
         let size = self.edit.shape(store, None);
         let visible = self.visible();
-        let caret = self.edit.caret().x;
-        if caret - self.scroll_x > visible - 1.0 {
-            self.scroll_x = caret - visible + 1.0;
-        } else if caret < self.scroll_x {
-            self.scroll_x = caret;
-        }
-        self.scroll_x = self
-            .scroll_x
-            .min((size.width + 1.0 - visible).max(0.0))
-            .max(0.0);
+        self.scroll_x = scrolled_to_caret(self.scroll_x, self.edit.caret().x, size.width, visible);
         Size::new(size.width.min(visible), self.edit.style.line_height)
     }
 

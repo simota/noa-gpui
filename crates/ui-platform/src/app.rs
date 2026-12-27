@@ -1,6 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "native")]
+use noa_gpui_core::recording::Step;
 use noa_gpui_render_wgpu::{AcquireError, FrameStats, GpuContext, Renderer, Viewport, wgpu};
 use noa_gpui_text::{FontOptions, TextStore};
 use web_time::Instant;
@@ -229,11 +231,12 @@ pub struct App {
 struct InputRecorder {
     path: std::path::PathBuf,
     file: Option<std::fs::File>,
+    started: bool,
 }
 
 #[cfg(feature = "native")]
 impl InputRecorder {
-    fn write(&mut self, steps: &[noa_gpui_core::recording::Step]) {
+    fn write(&mut self, steps: &[Step]) {
         let mut lines = String::new();
         for line in steps.iter().filter_map(noa_gpui_core::recording::step_line) {
             lines.push_str(&line);
@@ -256,6 +259,17 @@ impl InputRecorder {
             self.file = None;
         }
     }
+}
+
+#[cfg(feature = "native")]
+fn dispatch_recorded(
+    screen: &mut dyn Screen,
+    event: noa_gpui_core::Event,
+    text: &mut TextStore,
+    steps: &mut Vec<Step>,
+) {
+    steps.extend(Step::new(screen.tree().now(), &event));
+    screen.dispatch(event, text);
 }
 
 impl App {
@@ -378,7 +392,11 @@ impl App {
         let file = std::fs::File::create(&path)
             .map_err(|e| log::warn!("input not recorded to {}: {e}", path.display()))
             .ok();
-        self.recorder = Some(InputRecorder { path, file });
+        self.recorder = Some(InputRecorder {
+            path,
+            file,
+            started: false,
+        });
         self
     }
 
@@ -686,7 +704,7 @@ impl App {
         let frame = match gfx.ctx.acquire() {
             Ok(frame) => frame,
             Err(AcquireError::Retry) => {
-                window.request_redraw();
+                retry_unless_occluded(&window);
                 return;
             }
             Err(AcquireError::SurfaceLost) => {
@@ -952,7 +970,18 @@ impl App {
         window.request_redraw();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn dispatch_text_area_events(&mut self) {
+        if let Some(events) = self.web_ime.as_ref().map(|ime| ime.take_events())
+            && !events.is_empty()
+        {
+            self.dispatch(events);
+        }
+    }
+
     fn input(&mut self, event: &WindowEvent) {
+        #[cfg(target_arch = "wasm32")]
+        self.dispatch_text_area_events();
         let Some(window) = &self.window else {
             return;
         };
@@ -974,14 +1003,15 @@ impl App {
         crate::input::sync_multi_click(gfx.screen.tree_mut());
         #[cfg(feature = "native")]
         if let Some(recorder) = &mut self.recorder
-            && !gfx.screen.tree().is_recording()
+            && !std::mem::replace(&mut recorder.started, true)
         {
-            gfx.screen.tree_mut().start_recording();
             // Replay counts clicks as this session did, with the OS's interval.
             recorder.write_line(&noa_gpui_core::recording::multi_click_line(
                 gfx.screen.tree().multi_click(),
             ));
         }
+        #[cfg(feature = "native")]
+        let mut steps = Vec::new();
         let inspecting = self.inspector.as_ref().is_some_and(|i| i.is_active());
         for event in events {
             if let Some(inspector) = &mut self.inspector
@@ -989,6 +1019,9 @@ impl App {
             {
                 continue;
             }
+            #[cfg(feature = "native")]
+            dispatch_recorded(gfx.screen.as_mut(), event, &mut self.text, &mut steps);
+            #[cfg(not(feature = "native"))]
             gfx.screen.dispatch(event, &mut self.text);
         }
         #[cfg(feature = "native")]
@@ -1000,7 +1033,7 @@ impl App {
         }
         #[cfg(feature = "native")]
         if let Some(recorder) = &mut self.recorder {
-            recorder.write(&gfx.screen.tree_mut().take_recorded());
+            recorder.write(&steps);
         }
         // A click on the canvas takes focus from the text area while a text widget
         // keeps it.
@@ -1146,6 +1179,16 @@ fn visibility_change(hidden: bool, request: Option<bool>) -> Option<bool> {
     request.filter(|&visible| visible == hidden)
 }
 
+/// Redraw a window whose surface gave no frame. Metal gives an occluded window (covered,
+/// minimized, hidden) none until it shows, which [`WindowEvent::Occluded`] reports.
+pub(crate) fn retry_unless_occluded(window: &Window) {
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    if crate::titlebar::is_occluded(window) {
+        return;
+    }
+    window.request_redraw();
+}
+
 /// Whether a frame must deliver animation frames or a due timer to `tree`.
 pub(crate) fn wants_frame(tree: &noa_gpui_core::UiTree, now: f64) -> bool {
     tree.wants_animation_frame() || tree.next_timer().is_some_and(|t| t <= now)
@@ -1162,14 +1205,17 @@ impl ApplicationHandler<Wake> for App {
             self.apply_main_window_request();
         }
         #[cfg(target_arch = "wasm32")]
-        if let Some(events) = self.web_ime.as_ref().map(|ime| ime.take_events())
-            && !events.is_empty()
-        {
-            self.dispatch(events);
-        }
+        self.dispatch_text_area_events();
         // Actions from assistive technology run on the next redraw.
         #[cfg(target_arch = "wasm32")]
         if self.web_a11y.as_ref().is_some_and(|a| a.has_actions())
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
+        // The text area and the web views move with the canvas on the next redraw.
+        #[cfg(target_arch = "wasm32")]
+        if self.web_ime.as_ref().is_some_and(|i| i.take_canvas_moved())
             && let Some(window) = &self.window
         {
             window.request_redraw();
@@ -1283,6 +1329,11 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Occluded(false) => {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             // The page was hidden (another tab, a minimized browser) or is being left:
             // it may not run again.
             #[cfg(target_arch = "wasm32")]
@@ -1474,6 +1525,47 @@ mod tests {
                 .app_id
                 .as_deref(),
             Some("com.example.roa")
+        );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn input_a_screen_takes_before_its_tree_is_recorded_once_like_the_rest() {
+        use crate::screen::Screen;
+        use noa_gpui_core::{Event, Message, UiTree};
+        use noa_gpui_text::{FontOptions, TextStore};
+
+        struct Calculator(UiTree);
+        impl Screen for Calculator {
+            fn tree(&self) -> &UiTree {
+                &self.0
+            }
+            fn tree_mut(&mut self) -> &mut UiTree {
+                &mut self.0
+            }
+            fn handle(&mut self, _message: Message, _text: &mut TextStore) {}
+            fn dispatch(&mut self, event: Event, text: &mut TextStore) {
+                if event != Event::Text("7".into()) {
+                    self.0.dispatch(event, text);
+                }
+            }
+        }
+
+        let mut text = TextStore::new(FontOptions::default());
+        let mut screen = Calculator(UiTree::new());
+        let mut steps = Vec::new();
+        for (at, typed) in [(1.0, "7"), (2.0, "x")] {
+            screen.0.set_now(at);
+            let event = Event::Text(typed.into());
+            super::dispatch_recorded(&mut screen, event, &mut text, &mut steps);
+        }
+        let recorded: Vec<_> = steps.into_iter().map(|s| (s.at, s.event)).collect();
+        assert_eq!(
+            recorded,
+            [
+                (1.0, Event::Text("7".into())),
+                (2.0, Event::Text("x".into()))
+            ]
         );
     }
 

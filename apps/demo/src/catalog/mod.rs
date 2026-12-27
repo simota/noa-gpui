@@ -141,6 +141,8 @@ pub struct DemoCx<'a> {
     #[cfg(feature = "native")]
     pub windows: &'a mut Vec<WindowRequest>,
     #[cfg(feature = "native")]
+    pub notes_opened: &'a mut u32,
+    #[cfg(feature = "native")]
     pub file_dialogs: &'a mut Vec<FileDialogRequest>,
     /// Files to open or save, on the desktop and the Web.
     pub file_transfers: &'a mut Vec<noa_gpui_platform::FileTransfer>,
@@ -697,18 +699,9 @@ impl Catalog {
         match (title, label) {
             #[cfg(feature = "native")]
             ("File", "New Note Window") => {
-                self.notes_opened += 1;
-                self.window_requests.push(WindowRequest {
-                    title: format!("Note {}", self.notes_opened),
-                    size: (420.0, 360.0),
-                    screen: Box::new(note_window::NoteWindow::new(
-                        self.notes_opened,
-                        self.tree.theme().clone(),
-                    )),
-                    floating: false,
-                    titlebar: Default::default(),
-                    min_size: None,
-                });
+                let theme = self.tree.theme().clone();
+                let note = note_window::next_note(&mut self.notes_opened, theme);
+                self.window_requests.push(note);
             }
             ("File", "Export as PDF…") => self.export_pdf(),
             ("Go", "Go to Top") => self.go_to_overview(),
@@ -811,6 +804,8 @@ impl Catalog {
             follow_system: &mut self.follow_system,
             #[cfg(feature = "native")]
             windows: &mut self.window_requests,
+            #[cfg(feature = "native")]
+            notes_opened: &mut self.notes_opened,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
             file_transfers: &mut self.file_transfers,
@@ -1605,6 +1600,11 @@ impl Catalog {
         self.demo_switch.take()
     }
 
+    #[cfg(feature = "native")]
+    pub fn follows_system_appearance(&self) -> bool {
+        self.follow_system
+    }
+
     pub fn keep_appearance(&mut self, appearance: Appearance) {
         self.set_appearance(match appearance {
             Appearance::Light => "Light",
@@ -1845,6 +1845,8 @@ impl Screen for Catalog {
             follow_system: &mut self.follow_system,
             #[cfg(feature = "native")]
             windows: &mut self.window_requests,
+            #[cfg(feature = "native")]
+            notes_opened: &mut self.notes_opened,
             #[cfg(feature = "native")]
             file_dialogs: &mut self.file_dialogs,
             file_transfers: &mut self.file_transfers,
@@ -2904,6 +2906,20 @@ mod tests {
             .update::<TableView, _>(grid, |t, cx| t.move_column(cx, 3, 3))
             .unwrap();
         assert_eq!(csv(&catalog), before);
+
+        // Asked twice: the first chooser gives way to the second, whose file is read.
+        click(&mut catalog, &mut text, "Import CSV…");
+        click(&mut catalog, &mut text, "Import CSV…");
+        catalog.file_transfer_finished(FileTransferResult::Cancelled, &mut text);
+        catalog.file_transfer_finished(
+            FileTransferResult::Opened(vec![OpenedFile {
+                name: "second.csv".into(),
+                path: None,
+                contents: b"North,1,2,3,4,5,6\n".to_vec(),
+            }]),
+            &mut text,
+        );
+        assert!(shows(&catalog, "imported 1 regions from second.csv"));
     }
 
     #[test]
@@ -6527,5 +6543,354 @@ mod tests {
         let (mut catalog, mut text, viewport) = catalog_at(1920.0);
         settle(&mut catalog, &mut text, viewport);
         assert!(!Screen::prepare(&mut catalog, viewport, &mut text));
+    }
+
+    fn press_control(catalog: &mut Catalog, text: &mut TextStore, name: &str, viewport: Size) {
+        crate::a11y_audit::press_as_assistive_technology(catalog, text, viewport, name);
+    }
+
+    fn says(catalog: &Catalog, title: &str, line: &str) {
+        let texts = texts_below(&catalog.tree, section_of(catalog, title));
+        assert!(texts.iter().any(|t| t == line), "{line:?} in {texts:?}");
+    }
+
+    fn type_text(catalog: &mut Catalog, text: &mut TextStore, typed: &str, viewport: Size) {
+        catalog.dispatch(Event::Text(typed.into()), text);
+        Screen::prepare(catalog, viewport, text);
+    }
+
+    #[test]
+    fn a_toasts_number_counts_the_messages_sent_and_no_other_button() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for button in ["Disable the group", "Enable the group", "With Undo", "Show"] {
+            press_control(&mut catalog, &mut text, button, viewport);
+        }
+        says(&catalog, "Toast", "Last event: Message 1 sent");
+        press_control(&mut catalog, &mut text, "Show", viewport);
+        says(&catalog, "Toast", "Last event: Message 2 sent");
+    }
+
+    #[test]
+    fn a_badges_count_stops_at_the_largest_it_can_hold() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for _ in 0..20 {
+            press_control(&mut catalog, &mut text, "More", viewport);
+        }
+        let full = format!("Count: {} (shown as 99+)", u32::MAX);
+        says(&catalog, "Badge and tag", &full);
+    }
+
+    #[test]
+    fn the_logs_status_counts_the_lines_it_holds() {
+        use noa_gpui_core::widgets::LogView;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let log = first_in::<LogView>(&catalog, "Log view");
+        press_control(&mut catalog, &mut text, "Add 100 lines", viewport);
+        says(&catalog, "Log view", "Status: 2100 lines");
+        let add = first_button_in(&catalog, "Log view");
+        assert_eq!(
+            catalog.tree.get::<Button>(add).unwrap().label(),
+            "Add 100 lines"
+        );
+        catalog.tree.set_focus(Some(add));
+        for _ in 0..80 {
+            let (key, modifiers) = (Key::Space, Default::default());
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        }
+        assert_eq!(
+            catalog.tree.get::<LogView>(log).unwrap().line_count(),
+            10_000
+        );
+        says(&catalog, "Log view", "Status: 10000 lines");
+        press_control(&mut catalog, &mut text, "Copy all", viewport);
+        let copied = catalog.tree.clipboard().read_text().unwrap();
+        assert_eq!(copied.lines().count(), 10_000);
+        says(&catalog, "Log view", "Status: copied 10000 lines");
+    }
+
+    #[test]
+    fn a_password_is_as_long_as_its_characters() {
+        use noa_gpui_core::widgets::{FormField, SecureTextField};
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let password = first_in::<SecureTextField>(&catalog, "Form field");
+        let form = catalog.tree.parent(password).unwrap();
+        for (typed, is_short) in [("ひみつ", true), ("のことば", true), ("です", false)] {
+            catalog.tree.set_focus(Some(password));
+            type_text(&mut catalog, &mut text, typed, viewport);
+            press_control(&mut catalog, &mut text, "Sign Up", viewport);
+            let error = catalog.tree.get::<FormField>(form).unwrap().error();
+            assert_eq!(error.is_some(), is_short, "after {typed}");
+        }
+    }
+
+    #[test]
+    fn typing_inside_the_normalized_code_goes_on_where_the_caret_was() {
+        use noa_gpui_core::widgets::TextField;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let fields = below(&catalog.tree, section_of(&catalog, "Furigana"));
+        let mut fields = fields.into_iter();
+        let code = fields.rfind(|&id| catalog.tree.get::<TextField>(id).is_some());
+        let code = code.unwrap();
+        catalog.tree.set_focus(Some(code));
+        type_text(&mut catalog, &mut text, "ABCD", viewport);
+        for _ in 0..2 {
+            press(&mut catalog, &mut text, Key::ArrowLeft, viewport);
+        }
+        for typed in ["１", "ｶﾞ", "２"] {
+            type_text(&mut catalog, &mut text, typed, viewport);
+        }
+        let field = catalog.tree.get::<TextField>(code).unwrap();
+        assert_eq!(field.text(), "AB1ガ2CD");
+        assert_eq!(field.caret(), "AB1ガ2".len());
+    }
+
+    #[test]
+    fn a_recorded_shortcut_is_written_as_the_platform_writes_it() {
+        use noa_gpui_core::widgets::ShortcutRecorder;
+        for (glyphs, written) in [(true, "⌥⌘J"), (false, "Ctrl+Alt+J")] {
+            let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+            catalog.tree.set_shortcut_glyphs(glyphs);
+            let recorder = first_in::<ShortcutRecorder>(&catalog, "Shortcut recorder");
+            catalog.tree.set_focus(Some(recorder));
+            press(&mut catalog, &mut text, Key::Space, viewport);
+            let modifiers = noa_gpui_core::Modifiers {
+                command: true,
+                meta: true,
+                alt: true,
+                command_is_meta: true,
+                ..Default::default()
+            };
+            let key = Key::Char('j');
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            let line = format!("Last event: ShortcutChanged({written})");
+            says(&catalog, "Shortcut recorder", &line);
+        }
+    }
+
+    #[test]
+    fn a_section_writes_its_shortcuts_as_the_platform_does() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut written = Vec::new();
+        for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
+            let mut tree = UiTree::new();
+            tree.set_shortcut_glyphs(false);
+            let grid = tree.insert(None, Container::column());
+            let mut kit = kit::Kit {
+                tree: &mut tree,
+                assets: &assets,
+                grid,
+                waker: None,
+                captions: Vec::new(),
+                cards: Vec::new(),
+            };
+            (spec.build)(&mut kit);
+            written.append(&mut kit.captions);
+            written.extend(texts_below(&tree, grid));
+            let mut stack = vec![grid];
+            while let Some(id) = stack.pop() {
+                if let Some(button) = tree.get::<Button>(id) {
+                    written.push(button.label().to_owned());
+                }
+                stack.extend(tree.children(id));
+            }
+        }
+        for shortcut in ["Show Find Bar (Ctrl+F)", "Find & Replace… (Ctrl+F)"] {
+            assert!(written.iter().any(|w| w == shortcut), "{shortcut}");
+        }
+        let glyphs: Vec<_> = written.iter().filter(|w| w.contains('⌘')).collect();
+        assert!(glyphs.is_empty(), "{glyphs:?}");
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn note_windows_are_numbered_in_one_row_wherever_they_are_opened() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.perform("File", "New Note Window", &mut text);
+        let open = first_button_in(&catalog, "Windows");
+        catalog.tree.set_focus(Some(open));
+        press(&mut catalog, &mut text, Key::Space, viewport);
+        catalog.perform("File", "New Note Window", &mut text);
+        let titles: Vec<String> = catalog
+            .take_window_requests()
+            .into_iter()
+            .map(|request| request.title)
+            .collect();
+        assert_eq!(titles, ["Note 1", "Note 2", "Note 3"]);
+    }
+
+    #[test]
+    fn a_place_moved_to_is_counted_from_one() {
+        use noa_gpui_core::widgets::TabView;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let tabs = below(&catalog.tree, section_of(&catalog, "Tab view"))
+            .into_iter()
+            .rfind(|&id| catalog.tree.get::<TabView>(id).is_some())
+            .unwrap();
+        catalog.tree.set_focus(Some(tabs));
+        press(&mut catalog, &mut text, Key::Home, viewport);
+        let modifiers = noa_gpui_core::Modifiers {
+            alt: true,
+            command: true,
+            ..Default::default()
+        };
+        let key = Key::ArrowRight;
+        catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        says(&catalog, "Tab view", "Status: moved tab 1 to place 2");
+
+        let tasks = below(&catalog.tree, section_of(&catalog, "Table view"))
+            .into_iter()
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Tasks"))
+            .unwrap();
+        catalog.scroll_to(section_titled("Table view").unwrap());
+        let tall = Size::new(viewport.width, 4000.0);
+        settle(&mut catalog, &mut text, tall);
+        let r = catalog.tree.window_rect(tasks).unwrap();
+        let row = |i: f32| Point::new(r.x + 80.0, r.y + 28.0 + 24.0 * i);
+        let button = noa_gpui_core::PointerButton::Primary;
+        for event in [
+            Event::PointerDown {
+                pos: row(1.5),
+                button,
+            },
+            Event::PointerMove { pos: row(1.0) },
+            Event::PointerMove { pos: row(0.1) },
+            Event::PointerUp {
+                pos: row(0.1),
+                button,
+            },
+        ] {
+            catalog.dispatch(event, &mut text);
+            settle(&mut catalog, &mut text, tall);
+        }
+        let texts = texts_below(&catalog.tree, section_of(&catalog, "Table view"));
+        assert!(
+            texts.iter().any(|t| t.starts_with("moved 1 to place 1: ")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_quantity_typed_moves_the_stepper_its_line_reports() {
+        use noa_gpui_core::widgets::TextField;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let field = first_in::<TextField>(&catalog, "Stepper");
+        let all = noa_gpui_core::Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        for (typed, stands_at) in [("50", "50.0"), ("1000", "100.0"), ("nan", "100.0")] {
+            catalog.tree.set_focus(Some(field));
+            let key = Key::Char('a');
+            let modifiers = all;
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            type_text(&mut catalog, &mut text, typed, viewport);
+            says(&catalog, "Stepper", &format!("Stepper: {stands_at}"));
+        }
+    }
+
+    #[test]
+    fn the_guides_active_section_is_the_one_its_list_highlights() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.scroll_to(section_titled("Anchor navigation").unwrap());
+        settle(&mut catalog, &mut text, viewport);
+        says(&catalog, "Anchor navigation", "Active section: Overview");
+        let page = first_in::<ScrollView>(&catalog, "Anchor navigation");
+        let pos = crate::bench::center_of(&catalog.tree, page);
+        let delta = Point::new(0.0, -400.0);
+        let glide = false;
+        catalog.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        catalog.dispatch(Event::PointerMove { pos }, &mut text);
+        let nav = first_in::<AnchorNav>(&catalog, "Anchor navigation");
+        let highlighted = catalog.tree.get::<AnchorNav>(nav).unwrap().active();
+        assert_eq!(highlighted, Some(2));
+        says(&catalog, "Anchor navigation", "Active section: Configure");
+    }
+
+    #[test]
+    fn each_inner_window_can_have_a_sheet_of_its_own() {
+        use noa_gpui_core::widgets::InnerWindow;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let sheets = |catalog: &Catalog| {
+            below(&catalog.tree, section_of(catalog, "Inner windows"))
+                .into_iter()
+                .filter(|&id| catalog.tree.get::<Sheet>(id).is_some())
+                .collect::<Vec<_>>()
+        };
+        let first = first_in::<InnerWindow>(&catalog, "Inner windows");
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        assert_eq!(sheets(&catalog).len(), 1);
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        assert_eq!(sheets(&catalog).len(), 1, "one at a time in a window");
+
+        catalog.scroll_to(section_titled("Inner windows").unwrap());
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let r = rect(&catalog, first);
+        let pos = Point::new(r.x + 100.0, r.y + 10.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+        catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        let both = sheets(&catalog);
+        assert_eq!(both.len(), 2, "one in each window");
+
+        for sheet in both {
+            let done = below(&catalog.tree, sheet).into_iter().find(|&id| {
+                let button = catalog.tree.get::<Button>(id);
+                button.is_some_and(|b| b.label() == "Done")
+            });
+            catalog.tree.set_focus(done);
+            press(&mut catalog, &mut text, Key::Space, viewport);
+            says(&catalog, "Inner windows", "Last event: sheet Done");
+        }
+        settle(&mut catalog, &mut text, viewport);
+        assert!(sheets(&catalog).is_empty());
+    }
+
+    #[test]
+    fn assistive_technology_chooses_an_item_of_the_menu_overlay() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        press_control(&mut catalog, &mut text, "Edit menu", viewport);
+        let menu = catalog.tree.overlays().last().unwrap();
+        press_control(&mut catalog, &mut text, "Select All", viewport);
+        says(&catalog, "Overlay", "Last event: Select All");
+        assert!(!catalog.tree.contains(menu));
+    }
+
+    #[test]
+    fn the_files_status_names_a_sort_restored_from_saved_view_state() {
+        use noa_gpui_core::ViewState;
+        use noa_gpui_core::widgets::TableView;
+        let (mut left, mut text, viewport) = catalog_at(1280.0);
+        let table = first_in::<TableView>(&left, "Table view");
+        assert_eq!(left.tree.accessible_label(table), Some("Files"));
+        left.scroll_to(section_titled("Table view").unwrap());
+        Screen::prepare(&mut left, viewport, &mut text);
+        let r = rect(&left, table);
+        let pos = Point::new(r.x + 40.0, r.y + 10.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        left.dispatch(Event::PointerDown { pos, button }, &mut text);
+        left.dispatch(Event::PointerUp { pos, button }, &mut text);
+        says(
+            &left,
+            "Table view",
+            "100000 rows · 0 selected · sorted by Name ↑",
+        );
+
+        let (mut next, mut text, viewport) = catalog_at(1280.0);
+        let saved = ViewState::parse(&left.tree.view_state().to_text());
+        next.tree.restore_view_state(saved);
+        Screen::prepare(&mut next, viewport, &mut text);
+        let pos = Point::new(5.0, 5.0);
+        next.dispatch(Event::PointerMove { pos }, &mut text);
+        says(
+            &next,
+            "Table view",
+            "100000 rows · 0 selected · sorted by Name ↑",
+        );
     }
 }

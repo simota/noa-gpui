@@ -463,6 +463,12 @@ fn log_line(i: usize, appearance: Appearance) -> LogLine {
     }
 }
 
+impl LogDemo {
+    fn lines_held(&self, tree: &UiTree) -> usize {
+        tree.get::<LogView>(self.log).map_or(0, LogView::line_count)
+    }
+}
+
 impl Demo for LogDemo {
     fn after_input(&mut self, tree: &mut UiTree) {
         let appearance = tree.theme().appearance;
@@ -485,24 +491,16 @@ impl Demo for LogDemo {
                 cx.tree.update::<LogView, _>(self.log, |l, cx| {
                     l.extend(cx, (from..from + 100).map(|i| log_line(i, appearance)))
                 });
-                set_result(
-                    cx.tree,
-                    self.status,
-                    "Status",
-                    format!("{} lines", self.added),
-                );
+                let lines = format!("{} lines", self.lines_held(cx.tree));
+                set_result(cx.tree, self.status, "Status", lines);
                 return true;
             }
             if message.source == self.copy {
                 let text = cx.tree.get::<LogView>(self.log).map(LogView::all_text);
                 if let Some(text) = text {
                     cx.tree.clipboard().write_text(&text);
-                    set_result(
-                        cx.tree,
-                        self.status,
-                        "Status",
-                        format!("copied {} lines", self.added),
-                    );
+                    let copied = format!("copied {} lines", self.lines_held(cx.tree));
+                    set_result(cx.tree, self.status, "Status", copied);
                 }
                 return true;
             }

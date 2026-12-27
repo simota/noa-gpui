@@ -370,3 +370,42 @@ test("repeated scene options, extra question marks and bare view-state open the 
     await page.context().close();
   }
 });
+
+test("the text area and a web view follow the canvas when the page scrolls it", async () => {
+  const page = await pageInNewProfile();
+  await open(page, `?scene=catalog&backend=${backend}&view-state=off`);
+  await page.evaluate(() => {
+    const scroller = document.createElement("div");
+    scroller.id = "scroller";
+    scroller.style.cssText = "position: fixed; inset: 0; overflow: auto";
+    const app = document.getElementById("app");
+    app.style.cssText = "position: relative; height: 100vh; margin-bottom: 200vh";
+    app.replaceWith(scroller);
+    scroller.append(app);
+  });
+  const offsets = selector =>
+    page.evaluate(selector => {
+      const element = document.querySelector(selector)?.getBoundingClientRect();
+      const canvas = document.querySelector("canvas").getBoundingClientRect();
+      return element && [canvas.top, element.left - canvas.left, element.top - canvas.top];
+    }, selector);
+  const follows = async selector => {
+    const [, left, top] = await offsets(selector);
+    for (const y of [120, 0]) {
+      await page.evaluate(y => document.getElementById("scroller").scrollTo(0, y), y);
+      await eventually(() => offsets(selector), [0 - y, left, top], `${selector} scrolled to ${y}`);
+    }
+  };
+
+  const field = await mirroredElement(page, "textbox", "Sample text");
+  await page.evaluate(field => document.querySelector(field).focus(), field);
+  await page.waitForFunction(() => document.activeElement.tagName === "TEXTAREA");
+  await page.waitForTimeout(1000);
+  await follows("textarea");
+
+  await clickAsAssistiveTechnology(page, "link", "Web view");
+  await page.waitForFunction(() => document.querySelector("iframe")?.getBoundingClientRect().height > 0);
+  await page.waitForTimeout(1000);
+  await follows("iframe");
+  await page.context().close();
+});

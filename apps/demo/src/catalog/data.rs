@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, auto, length, percent};
 use noa_gpui_core::widgets::{
@@ -13,7 +14,7 @@ use noa_gpui_core::widgets::{
     TableColumn, TableData, TableView, TextChanged, Tone, ValueFilterChanged, drive_find, from_hsv,
     hex_string,
 };
-use noa_gpui_core::{Message, Role, ShortcutPressed, Style, UiTree, WidgetId};
+use noa_gpui_core::{Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
 
 use super::kit::{Kit, fluid_width, gap, row_style};
@@ -630,6 +631,13 @@ fn stack_counts(stack: usize) -> (usize, usize) {
     })
 }
 
+#[derive(PartialEq)]
+struct FilesCounted {
+    shown: usize,
+    filtered_columns: Vec<usize>,
+    sort_keys: Vec<(usize, bool)>,
+}
+
 struct TableDemo {
     table: WidgetId,
     search: WidgetId,
@@ -647,9 +655,9 @@ struct TableDemo {
     stack_list: WidgetId,
     stack_list_status: WidgetId,
     collapsed: Vec<bool>,
-    /// The files shown and the columns filtered by value when the status was last
-    /// written: filters restored from a saved view state change them with no message.
-    counted: (usize, Vec<usize>),
+    /// What the status last said of the files: a sort and filters restored from a saved
+    /// view state change it with no message.
+    counted: FilesCounted,
 }
 
 impl TableDemo {
@@ -657,9 +665,13 @@ impl TableDemo {
         Self::describe_files(cx.tree, self.table)
     }
 
-    fn files_counted(tree: &UiTree, table: WidgetId) -> (usize, Vec<usize>) {
+    fn files_counted(tree: &UiTree, table: WidgetId) -> FilesCounted {
         let table = tree.get::<TableView>(table).unwrap();
-        (table.matching_row_count(), table.value_filtered_columns())
+        FilesCounted {
+            shown: table.matching_row_count(),
+            filtered_columns: table.value_filtered_columns(),
+            sort_keys: table.sort_keys().to_vec(),
+        }
     }
 
     fn describe_files(tree: &UiTree, table: WidgetId) -> String {
@@ -822,7 +834,12 @@ impl Demo for TableDemo {
                     .iter()
                     .map(|&r| self.tasks[r])
                     .collect();
-                let text = format!("moved {} to {to}: {}", rows.len(), names.join(", "));
+                let text = format!(
+                    "moved {} to place {}: {}",
+                    rows.len(),
+                    to + 1,
+                    names.join(", ")
+                );
                 set_status(cx, self.list_status, text);
             }
             return true;
@@ -1047,7 +1064,7 @@ fn tables(kit: &mut Kit) -> Box<dyn Demo> {
         stack_list,
         stack_list_status,
         collapsed,
-        counted: (100_000, Vec::new()),
+        counted: TableDemo::files_counted(kit.tree, table),
     })
 }
 
@@ -1589,8 +1606,9 @@ struct GridDemo {
     /// Export CSV… and Import CSV… buttons: the OS's file panels on the desktop, a
     /// download and the browser's file chooser on the Web.
     files: (WidgetId, WidgetId),
-    /// A transfer is under way: `true` to save the CSV, `false` to open one.
-    choosing: Option<bool>,
+    /// The transfers under way, whose results come in this order: `true` to save the CSV,
+    /// `false` to open one.
+    choosing: VecDeque<bool>,
     /// The grid's data, kept in step with its edits for the chart.
     rows: Vec<Vec<String>>,
     region: usize,
@@ -1725,7 +1743,7 @@ impl Demo for GridDemo {
                 } else {
                     FileTransfer::open("Import CSV", "CSV", &["csv", "tsv", "txt"])
                 });
-                self.choosing = Some(save);
+                self.choosing.push_back(save);
             }
             return true;
         }
@@ -1802,7 +1820,7 @@ impl Demo for GridDemo {
         result: &noa_gpui_platform::FileTransferResult,
     ) {
         use noa_gpui_platform::FileTransferResult;
-        let Some(save) = self.choosing.take() else {
+        let Some(save) = self.choosing.pop_front() else {
             return;
         };
         let text = match result {
@@ -1905,9 +1923,8 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let buttons = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let export = kit.tree.insert(Some(buttons), Button::new("Export CSV…"));
     let import = kit.tree.insert(Some(buttons), Button::new("Import CSV…"));
-    let show = kit
-        .tree
-        .insert(Some(buttons), Button::new("Find & Replace… (⌘F)"));
+    let show = format!("Find & Replace… ({})", kit.written(Shortcut::command('f')));
+    let show = kit.tree.insert(Some(buttons), Button::new(show));
     let status = status_label(kit, card, "Click a cell");
     Box::new(GridDemo {
         grid,
@@ -1916,7 +1933,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
         chart,
         status,
         files: (export, import),
-        choosing: None,
+        choosing: VecDeque::new(),
         rows,
         region: 0,
     })

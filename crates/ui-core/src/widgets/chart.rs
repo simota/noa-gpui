@@ -32,9 +32,14 @@ const LABEL_ROW: f32 = 18.0;
 const LEGEND_SWATCH: f32 = 8.0;
 const LEGEND_GAP: f32 = 14.0;
 const LINE_WIDTH: f32 = 2.0;
+const MOST_DECIMALS: usize = 15;
+/// Smaller values are written with an exponent when their axis needs more than
+/// [`MOST_DECIMALS`].
+const LEAST_WITHOUT_EXPONENT: f64 = 1e-5;
 /// As a share of a category's width.
 const BAR_GAP: f32 = 0.25;
 const READOUT_PAD: f32 = 6.0;
+const FARTHEST: f64 = 1e6;
 
 /// A value of `f64::NAN` is missing: lines break there and no bar is drawn.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,16 +89,23 @@ pub fn nice_ticks(min: f64, max: f64, count: usize) -> (f64, f64, f64) {
         let pad = min.abs() * 0.5;
         (min - pad, max + pad)
     };
-    let raw = (max - min) / count.max(1) as f64;
+    let (min, max) = (min.max(f64::MIN), max.min(f64::MAX));
+    let raw = (half_span(min, max) / count.max(1) as f64 * 2.0).clamp(f64::MIN_POSITIVE, f64::MAX);
     let magnitude = 10f64.powf(raw.log10().floor());
     let step = [1.0, 2.0, 2.5, 5.0, 10.0]
         .iter()
         .map(|m| m * magnitude)
         .find(|&s| s >= raw)
-        .unwrap_or(10.0 * magnitude);
-    let lo = (min / step).floor() * step;
-    let hi = (max / step).ceil() * step;
+        .unwrap_or(10.0 * magnitude)
+        .min(f64::MAX);
+    let lo = ((min / step).floor() * step).max(f64::MIN);
+    let hi = ((max / step).ceil() * step).min(f64::MAX);
     (lo, hi, step)
+}
+
+/// Half of `hi - lo`, which may itself be more than an `f64` holds.
+fn half_span(lo: f64, hi: f64) -> f64 {
+    hi / 2.0 - lo / 2.0
 }
 
 /// The default text of a value: whole numbers without decimals, others with as few
@@ -110,17 +122,30 @@ fn format_value(value: f64, step: f64) -> String {
         (value, step, "", 0)
     };
     let decimals = if step > 0.0 && step.is_finite() {
-        (0..=6usize)
-            .find(|&d| {
-                let scaled = step * 10f64.powi(d as i32);
-                (scaled - scaled.round()).abs() < 1e-6 * scaled.max(1.0)
-            })
-            .unwrap_or(6)
+        let enough = (0..=MOST_DECIMALS).find(|&d| {
+            let scaled = step * 10f64.powi(d as i32);
+            scaled.round() >= 1.0 && (scaled - scaled.round()).abs() < 1e-6 * scaled
+        });
+        if enough.is_none() && value != 0.0 && abs < LEAST_WITHOUT_EXPONENT {
+            return with_exponent(value, step);
+        }
+        enough.unwrap_or(MOST_DECIMALS)
     } else {
         0
     }
     .max(least);
     trim(format!("{value:.decimals$}")) + suffix
+}
+
+/// `value` as `2.5e-16`, with a digit more than `step`'s first.
+fn with_exponent(value: f64, step: f64) -> String {
+    let digits = value.abs().log10().floor() - step.log10().floor() + 1.0;
+    let digits = digits.clamp(0.0, MOST_DECIMALS as f64) as usize;
+    let text = format!("{value:.digits$e}");
+    match text.split_once('e') {
+        Some((mantissa, exponent)) => format!("{}e{exponent}", trim(mantissa.to_owned())),
+        None => text,
+    }
 }
 
 fn trim(text: String) -> String {
@@ -204,9 +229,10 @@ impl Chart {
         self
     }
 
-    /// Values outside are cut off at the edge.
+    /// Values outside are cut off at the edge. Ignored unless both are finite and `max` is
+    /// above `min`.
     pub fn range(mut self, min: f64, max: f64) -> Self {
-        self.range = (max > min).then_some((min, max));
+        self.range = (max > min && min.is_finite() && max.is_finite()).then_some((min, max));
         self
     }
 
@@ -472,9 +498,10 @@ impl Chart {
         Self::y_free(plot, value.clamp(lo, hi), lo, hi)
     }
 
-    /// The y of `value`, above or below the plot when it is out of range.
+    /// The y of `value`, above or below the plot when it is out of range: at most
+    /// [`FARTHEST`] ranges away, which leaves the plot as good as upright.
     fn y_free(plot: Rect, value: f64, lo: f64, hi: f64) -> f32 {
-        let t = ((value - lo) / (hi - lo)) as f32;
+        let t = (half_span(lo, value) / half_span(lo, hi)).clamp(-FARTHEST, FARTHEST) as f32;
         plot.bottom() - plot.height * t
     }
 
@@ -753,8 +780,10 @@ impl Widget for Chart {
 
             // Value axis labels: the widest sets the plot's left edge.
             // A fixed range need not be a whole number of steps: no line past its top.
-            let count = ((hi - lo) / step + 1e-6).floor().max(1.0) as usize;
-            let ticks: Vec<f64> = (0..=count).map(|k| lo + step * k as f64).collect();
+            let count = (half_span(lo, hi) / step * 2.0 + 1e-6).floor().max(1.0) as usize;
+            let ticks: Vec<f64> = (0..=count)
+                .map(|k| (lo / 2.0 + step / 2.0 * k as f64) * 2.0)
+                .collect();
             let shaped: Vec<_> = ticks
                 .iter()
                 .enumerate()
@@ -1032,6 +1061,39 @@ mod tests {
         assert_eq!(format_value(1_500_000.0, 500_000.0), "1.5M");
         assert_eq!(format_value(12_250.0, 250.0), "12250");
         assert_eq!(format_value(-1_250_000.0, 250_000.0), "-1.25M");
+    }
+
+    #[test]
+    fn the_smallest_axis_steps_are_told_apart() {
+        let written = |min: f64, max: f64| {
+            let (lo, _, step) = nice_ticks(min, max, 4);
+            (0..4)
+                .map(|k| format_value(lo + step * k as f64, step))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            written(0.0, 1e-13),
+            [
+                "0",
+                "0.000000000000025",
+                "0.00000000000005",
+                "0.000000000000075"
+            ]
+        );
+        assert_eq!(written(0.0, 1e-15), ["0", "2.5e-16", "5e-16", "7.5e-16"]);
+        assert_eq!(
+            written(-4e-20, 0.0),
+            ["-4e-20", "-3e-20", "-2e-20", "-1e-20"]
+        );
+        assert_eq!(
+            written(9.6e-16, 1.02e-15),
+            ["9.6e-16", "9.8e-16", "1e-15", "1.02e-15"]
+        );
+        assert_eq!(
+            written(0.0, 1e-300),
+            ["0", "2.5e-301", "5e-301", "7.5e-301"]
+        );
+        assert_eq!(format_value(1.0, 2.5e-16), "1");
     }
 
     #[test]

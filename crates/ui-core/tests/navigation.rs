@@ -3,12 +3,12 @@ use noa_gpui_core::widgets::{
     AnchorNav, AnchorSelected, COMMAND_PALETTE_SHORTCUTS, CommandChosen, CommandPalette, Container,
     DIVIDER, Menu, MenuBarChosen, MenuBarMenu, MenuItem, OUTLINE_RAIL_WIDTH, OutlineItem,
     OutlineView, PaletteCommand, PanesChanged, PathControl, PathItem, PathItemClicked,
-    PathSeparator, RAIL_DURATION, RecentCommands, ScrollView, SplitPane, SplitView, menu_commands,
-    menu_item,
+    PathSeparator, PathStyle, RAIL_DURATION, RecentCommands, ScrollView, SplitPane, SplitView,
+    menu_commands, menu_item,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style, UiTree,
-    Widget, WidgetId,
+    Widget, WidgetId, accesskit,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size, VectorIcon};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -864,6 +864,29 @@ fn the_palette_opens_from_its_shortcuts_with_focus() {
     let rect = h.rect(id);
     assert_eq!(rect.y, 72.0, "hangs near the top");
     assert_eq!(rect.x, (VIEWPORT.width - rect.width) / 2.0, "centered");
+}
+
+#[test]
+fn a_command_is_found_whichever_sigma_it_is_spelt_with() {
+    let mut h = Harness::new();
+    let commands = vec![
+        PaletteCommand::new("Νέα οδός"),
+        PaletteCommand::new("Street").keywords("οδος"),
+    ];
+    let id = CommandPalette::new(commands).open(&mut h.tree);
+    h.prepare();
+    h.type_text("ΟΔΌΣ");
+    assert_eq!(palette(&h, id).matches(), [0]);
+    h.dispatch(Event::KeyDown {
+        key: Key::Char('a'),
+        modifiers: Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    });
+    h.type_text("ΟΔΟΣ");
+    assert_eq!(palette(&h, id).matches(), [1]);
 }
 
 #[test]
@@ -2138,4 +2161,119 @@ fn nothing_is_highlighted_above_the_first_section_when_asked() {
         AnchorNav::sync(&mut h.tree, usual);
         assert_eq!((active(&h, idle), active(&h, usual)), (expected, Some(0)));
     }
+}
+
+#[test]
+fn a_component_replaced_while_pressed_or_listed_in_a_menu_is_not_chosen() {
+    let mut h = Harness::new();
+    let path = h.add(PathControl::new(["Home", "Notes"]));
+    let set = |h: &mut Harness, path, items: &[&str]| {
+        h.tree
+            .update::<PathControl, _>(path, |p, cx| p.set_items(cx, items.iter().copied()));
+        h.prepare();
+    };
+    let press = |h: &mut Harness, down: bool| {
+        let (pos, button) = (h.at(path, 10.0, 10.0), PointerButton::Primary);
+        h.dispatch(if down {
+            Event::PointerDown { pos, button }
+        } else {
+            Event::PointerUp { pos, button }
+        });
+    };
+    press(&mut h, true);
+    set(&mut h, path, &["Trash", "Notes"]);
+    press(&mut h, false);
+    assert_eq!(values::<PathItemClicked>(&h.messages()), []);
+    // The same path given again is still pressed.
+    press(&mut h, true);
+    set(&mut h, path, &["Trash", "Notes"]);
+    press(&mut h, false);
+    assert_eq!(
+        values::<PathItemClicked>(&h.messages()),
+        [PathItemClicked(0)]
+    );
+
+    for style in [PathStyle::PopUp, PathStyle::Standard] {
+        let mut h = Harness::new();
+        let column = h.add(Harness::sized(160.0, 60.0));
+        let path = h.add_to(column, PathControl::new(DEEP).style(style));
+        h.tree.set_focus(Some(path));
+        if style == PathStyle::Standard {
+            assert!(
+                !h.tree
+                    .get::<PathControl>(path)
+                    .unwrap()
+                    .collapsed()
+                    .is_empty()
+            );
+            h.key(Key::ArrowLeft);
+        }
+        h.key(Key::Space);
+        assert_eq!(h.tree.overlays().count(), 1);
+        set(&mut h, path, &["Home"]);
+        h.key(Key::ArrowDown);
+        h.key(Key::Enter);
+        assert_eq!(h.tree.overlays().count(), 0);
+        assert_eq!(values::<PathItemClicked>(&h.messages()), [], "{style:?}");
+        // A menu opened after that chooses again.
+        set(&mut h, path, &DEEP);
+        h.key(Key::Space);
+        if style == PathStyle::PopUp {
+            h.key(Key::Enter);
+        }
+        let last = PathItemClicked(DEEP.len() - 1);
+        assert_eq!(
+            values::<PathItemClicked>(&h.messages()),
+            [last],
+            "{style:?}"
+        );
+    }
+}
+
+#[test]
+fn a_title_cut_short_is_as_bold_as_one_first_drawn_with_its_highlight() {
+    let drawn = |width: f32, highlights: &[usize]| {
+        let mut h = Harness::new();
+        let (scroll, _, sections) = page(&mut h);
+        let column = h.add(Harness::sized(width, 200.0));
+        let nav = AnchorNav::new(scroll)
+            .anchor("Windows inside a window", sections[0])
+            .anchor("Empty state and status bar", sections[1]);
+        let nav = h.tree.insert(Some(column), nav);
+        for &i in highlights {
+            highlight(&mut h, nav, Some(i));
+        }
+        texts_in(&h, h.rect(nav))
+    };
+    for width in 60..160 {
+        let width = width as f32;
+        assert_eq!(drawn(width, &[0, 1]), drawn(width, &[1]), "{width}");
+        assert_eq!(drawn(width, &[1, 0]), drawn(width, &[0]), "{width}");
+    }
+}
+
+#[test]
+fn assistive_technology_chooses_the_palette_row_it_clicks() {
+    let mut h = Harness::new();
+    let commands = (0..12).map(|i| PaletteCommand::new(format!("Go to {i:02}")));
+    let id = CommandPalette::new(commands.collect()).open(&mut h.tree);
+    h.prepare();
+    // Scrolled: the first row shown is the third command.
+    for _ in 0..9 {
+        h.key(Key::ArrowDown);
+    }
+    let update = h.tree.accessibility_update(1.0);
+    let (node, _) = (update.nodes.iter())
+        .find(|(_, n)| n.label() == Some("Go to 04"))
+        .expect("in view");
+    let request = accesskit::ActionRequest {
+        action: accesskit::Action::Click,
+        target_tree: accesskit::TreeId::ROOT,
+        target_node: *node,
+        data: None,
+    };
+    h.tree.accessibility_action(&request, &mut h.text);
+    let messages = h.messages();
+    assert_eq!(values::<CommandChosen>(&messages), [CommandChosen(4)]);
+    assert_eq!(messages[0].source, id);
 }

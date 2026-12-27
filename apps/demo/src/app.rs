@@ -185,6 +185,11 @@ trait DemoScreen: Screen {
         None
     }
 
+    #[cfg(feature = "native")]
+    fn follows_system_appearance(&self) -> bool {
+        true
+    }
+
     fn keep_appearance(&mut self, appearance: Appearance) {
         let theme = self.tree().theme().clone().with_appearance(appearance);
         self.tree_mut().set_theme(theme);
@@ -200,6 +205,11 @@ impl DemoScreen for UiDemo {
 impl DemoScreen for Catalog {
     fn take_demo_switch(&mut self) -> Option<DemoScene> {
         Catalog::take_demo_switch(self)
+    }
+
+    #[cfg(feature = "native")]
+    fn follows_system_appearance(&self) -> bool {
+        Catalog::follows_system_appearance(self)
     }
 
     fn keep_appearance(&mut self, appearance: Appearance) {
@@ -324,6 +334,7 @@ struct SecondaryScreen {
     inner: Box<dyn Screen>,
     return_to_catalog: std::rc::Rc<std::cell::Cell<bool>>,
     closed_by_os: bool,
+    appearance_was_chosen: bool,
 }
 
 #[cfg(feature = "native")]
@@ -341,7 +352,9 @@ impl Screen for SecondaryScreen {
     }
 
     fn set_system_appearance(&mut self, appearance: Appearance) {
-        self.inner.set_system_appearance(appearance);
+        if !self.appearance_was_chosen {
+            self.inner.set_system_appearance(appearance);
+        }
     }
 
     fn before_frame(&mut self, text: &mut TextStore) {
@@ -605,6 +618,8 @@ impl Shell {
         let look = Look::of(old);
         let tree = next.tree_mut();
         tree.set_now(old.now());
+        let (interval, distance) = old.multi_click();
+        tree.set_multi_click(interval, distance);
         tree.set_clipboard(old.take_clipboard());
         tree.set_stylesheet(old.stylesheet().clone());
         tree.restore_view_state(old.view_state());
@@ -669,6 +684,7 @@ impl Screen for Shell {
             return;
         }
         self.demo.set_system_appearance(appearance);
+        self.controls_show_the_look = false;
         if let Some(text) = self.look_until_the_system_appearance_is_known.take() {
             self.show_look(Look::from_text(&text, appearance));
         }
@@ -695,6 +711,7 @@ impl Screen for Shell {
 
     #[cfg(feature = "native")]
     fn take_window_requests(&mut self) -> Vec<noa_gpui_platform::WindowRequest> {
+        let appearance_was_chosen = !self.demo.follows_system_appearance();
         self.demo
             .take_window_requests()
             .into_iter()
@@ -703,6 +720,7 @@ impl Screen for Shell {
                     inner: request.screen,
                     return_to_catalog: self.return_to_catalog.clone(),
                     closed_by_os: false,
+                    appearance_was_chosen,
                 });
                 request
             })
@@ -2025,5 +2043,75 @@ mod tests {
             shell.wants_close(),
             "the 5-frame benchmark finished without restarting"
         );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_window_opened_in_a_chosen_appearance_keeps_it_from_the_system() {
+        use Appearance::{Dark, Light};
+        for (chosen, follows) in [("Appearance: Dark", false), ("Appearance: System", true)] {
+            let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+            shell.set_system_appearance(Light);
+            choose_in_the_palette(&mut shell, &mut text, chosen);
+            choose_in_the_palette(&mut shell, &mut text, "New Note Window");
+            let mut note = shell.take_window_requests().pop().unwrap();
+            let shown = shell.tree().theme().appearance;
+            note.screen.set_system_appearance(Light);
+            assert_eq!(note.screen.tree().theme().appearance, shown, "{chosen}");
+            note.screen.set_system_appearance(Dark);
+            assert_eq!(note.screen.tree().theme().appearance, Dark, "{chosen}");
+            note.screen.set_system_appearance(Light);
+            let after = if follows { Light } else { Dark };
+            assert_eq!(note.screen.tree().theme().appearance, after, "{chosen}");
+        }
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_window_keeps_an_appearance_chosen_while_the_system_had_the_same() {
+        use Appearance::{Dark, Light};
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Dark);
+        choose_in_the_palette(&mut shell, &mut text, "Appearance: Light");
+        shell.set_system_appearance(Light);
+        choose_in_the_palette(&mut shell, &mut text, "New Note Window");
+        let mut note = shell.take_window_requests().pop().unwrap();
+        shell.set_system_appearance(Dark);
+        note.screen.set_system_appearance(Dark);
+        assert_eq!(shell.tree().theme().appearance, Light);
+        assert_eq!(note.screen.tree().theme().appearance, Light);
+    }
+
+    #[test]
+    fn what_a_demo_colors_itself_follows_the_system_appearance_in_the_next_frame() {
+        use noa_gpui_core::widgets::LogView;
+        fn log(tree: &UiTree) -> &LogView {
+            let mut stack: Vec<_> = tree.root().into_iter().collect();
+            while let Some(id) = stack.pop() {
+                if let Some(log) = tree.get::<LogView>(id) {
+                    return log;
+                }
+                stack.extend(tree.children(id));
+            }
+            panic!("the catalog shows a log");
+        }
+        let warning = |shell: &Shell| format!("{:?}", log(shell.tree()).line(3).unwrap());
+        let (mut shell, mut text) = shell_at(&["scene=catalog"], WIDE);
+        shell.set_system_appearance(Appearance::Light);
+        shell.prepare(WIDE, &mut text);
+        let light = warning(&shell);
+        shell.set_system_appearance(Appearance::Dark);
+        shell.prepare(WIDE, &mut text);
+        assert_ne!(warning(&shell), light);
+    }
+
+    #[test]
+    fn the_next_demo_counts_clicks_as_the_one_it_replaces() {
+        let (mut shell, mut text) = shell_at(&[], WIDE);
+        shell.tree_mut().set_multi_click(1.25, 9.0);
+        click_without_the_next_frame(&mut shell, &mut text, "Mini OS demo");
+        shell.prepare(WIDE, &mut text);
+        assert_eq!(shows(&shell), Some(DemoScene::MiniOs));
+        assert_eq!(shell.tree().multi_click(), (1.25, 9.0));
     }
 }

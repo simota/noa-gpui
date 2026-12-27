@@ -24,8 +24,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use noa_gpui_scene::{
-    Border, Color, CornerRadii, Direction, DisplayList, DrawCommand, IconPaint, ImageId,
-    PathCommand, Point, Rect, Shape, Size, VectorIcon,
+    Border, Clip, ClipStack, Color, CornerRadii, Direction, DisplayList, DrawCommand, IconPaint,
+    ImageId, PathCommand, Point, Rect, Shape, Size, VectorIcon,
 };
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{Command, SwashCache};
@@ -118,7 +118,15 @@ impl PdfDocument {
                 out.rect(Rect::new(0.0, 0.0, size.width, size.height));
             });
         }
+        let mut clips = ClipStack::default();
         for command in list.commands() {
+            let hidden = clips.current() == Clip::Empty;
+            if hidden && !matches!(command, DrawCommand::PushClip { .. } | DrawCommand::PopClip) {
+                continue;
+            }
+            if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
+                continue;
+            }
             match command {
                 DrawCommand::Quad {
                     rect,
@@ -138,11 +146,15 @@ impl PdfDocument {
                     color,
                 } => self.text(&mut out, text, *rect, *layout, *color),
                 DrawCommand::PushClip { rect } => {
+                    clips.push(*rect);
                     out.op(format_args!("q"));
                     out.rect(*rect);
                     out.op(format_args!("W n"));
                 }
-                DrawCommand::PopClip => out.op(format_args!("Q")),
+                DrawCommand::PopClip => {
+                    clips.pop();
+                    out.op(format_args!("Q"));
+                }
             }
         }
         self.pages.push(Page {
@@ -273,6 +285,9 @@ impl PdfDocument {
         color: Color,
     ) {
         const OCTILES: [f32; 8] = [1.534, 0.887, 0.489, 0.157, -0.157, -0.489, -0.887, -1.534];
+        if rect.is_empty() {
+            return;
+        }
         if blur <= 0.0 {
             self.quad(out, rect, radius, color, Border::default());
             return;
@@ -332,7 +347,11 @@ impl PdfDocument {
                     })
                     .collect();
                 if outline > 0.0 {
-                    self.stroke_with(out, color, outline, |out| out.polygon(&corners));
+                    out.op(format_args!("q"));
+                    out.polygon(&corners);
+                    out.op(format_args!("W n"));
+                    self.stroke_with(out, color, 2.0 * outline, |out| out.polygon(&corners));
+                    out.op(format_args!("Q"));
                 } else {
                     self.fill_with(out, color, |out| out.polygon(&corners));
                 }
@@ -1032,6 +1051,39 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_painted_in_a_clip_of_no_size() {
+        let mut list = DisplayList::new();
+        let all = Rect::new(0.0, 0.0, 100.0, 100.0);
+        for clip in [
+            Rect::new(50.0, 0.0, 0.0, 100.0),
+            Rect::new(0.0, 50.0, 100.0, 0.0),
+        ] {
+            list.push_clip(clip);
+            list.push_clip(all);
+            list.fill_rect(all, Color::BLACK);
+            list.pop_clip();
+            list.fill_rect(all, Color::BLACK);
+            list.pop_clip();
+        }
+        list.push_clip(Rect::new(0.0, 0.0, 50.0, 100.0));
+        list.push_clip(Rect::new(50.0, 0.0, 50.0, 100.0));
+        list.fill_rect(all, Color::BLACK);
+        list.pop_clip();
+        list.pop_clip();
+        list.fill_rect(Rect::new(1.0, 2.0, 3.0, 4.0), Color::BLACK);
+        let mut text = TextStore::new(FontOptions::default());
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(&list, &mut text, Size::new(100.0, 100.0), None);
+        let content = &pdf.pages[0].content;
+        assert_eq!(content.matches("\nf\n").count(), 1, "{content}");
+        assert!(content.contains("1 2 3 4 re\nf"), "{content}");
+        assert_eq!(
+            content.lines().filter(|l| l.starts_with('q')).count(),
+            content.lines().filter(|l| l.ends_with('Q')).count()
+        );
+    }
+
+    #[test]
     fn icons_print_in_the_color_they_are_drawn_in() {
         // The path has the SVG's default fill, black; it is drawn white, as on screen.
         let icon = VectorIcon::from_svg(r#"<svg viewBox="0 0 4 4"><path d="M0 0H4V4H0Z"/></svg>"#)
@@ -1206,5 +1258,68 @@ mod tests {
         );
         // The triangle pointing down: its tip at the bottom middle.
         assert!(content.contains("5 10 m\n0 0 l\n10 0 l\nh"), "{content}");
+    }
+
+    /// The content of a page showing `list`.
+    fn content_of(list: &DisplayList, text: &mut TextStore) -> String {
+        let mut pdf = PdfDocument::new();
+        pdf.add_page(list, text, Size::new(100.0, 100.0), None);
+        objects(&pdf.finish())[4].clone()
+    }
+
+    #[test]
+    fn commands_of_no_size_paint_nothing() {
+        let mut text = TextStore::new(FontOptions::default());
+        let layout = text.create("Hello", TextStyle::new(20.0), None);
+        let icon = VectorIcon::builder(1.0, 1.0)
+            .fill("M0 0H1V1H0Z")
+            .unwrap()
+            .build();
+        for rect in [
+            Rect::new(10.0, 10.0, 0.0, 20.0),
+            Rect::new(10.0, 10.0, 20.0, 0.0),
+            Rect::new(10.0, 10.0, -5.0, 20.0),
+        ] {
+            let mut list = DisplayList::new();
+            list.fill_rect(rect, Color::BLACK);
+            list.text(rect, layout, Color::BLACK);
+            list.push(DrawCommand::Icon {
+                rect,
+                icon: icon.clone(),
+                color: Color::BLACK,
+            });
+            list.push(DrawCommand::Shape {
+                shape: Shape::Shadow {
+                    rect,
+                    radius: [0.0; 4],
+                    blur: 8.0,
+                },
+                color: Color::BLACK,
+            });
+            let content = content_of(&list, &mut text);
+            let painted: Vec<&str> = (content.lines())
+                .filter(|op| matches!(*op, "f" | "f*" | "S"))
+                .collect();
+            assert!(painted.is_empty(), "{rect:?}: {content}");
+        }
+    }
+
+    #[test]
+    fn a_star_s_outline_stays_inside_its_edge() {
+        let mut list = DisplayList::new();
+        list.push(DrawCommand::Shape {
+            shape: Shape::Star {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                outline: 1.5,
+            },
+            color: Color::BLACK,
+        });
+        let mut text = TextStore::new(FontOptions::default());
+        let content = content_of(&list, &mut text);
+        // Clipped to the star, the inner half of a line twice as wide is left.
+        let clip = content.find("h\nW n\n").expect("a clip");
+        assert!(content[..clip].contains("10 1 m"), "{content}");
+        assert!(content[clip..].contains("0 0 0 RG 3 w"), "{content}");
+        assert!(content[clip..].contains("10 1 m"), "{content}");
     }
 }

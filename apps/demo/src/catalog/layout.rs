@@ -827,7 +827,7 @@ impl Demo for DocumentsDemo {
                     self.close(cx, *tab);
                 }
             } else if let Some(TabMoved { from, to }) = message.downcast_ref() {
-                self.status(cx, format!("moved tab {from} to {to}"));
+                self.status(cx, format!("moved tab {} to place {}", from + 1, to + 1));
             }
             return true;
         }

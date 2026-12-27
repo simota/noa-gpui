@@ -71,7 +71,9 @@ impl Rect {
 
     /// Whether the two rectangles share any area (touching edges do not count).
     pub fn intersects(&self, other: &Rect) -> bool {
-        self.x < other.right()
+        !self.is_empty()
+            && !other.is_empty()
+            && self.x < other.right()
             && other.x < self.right()
             && self.y < other.bottom()
             && other.y < self.bottom()
@@ -156,6 +158,19 @@ mod tests {
         let b = Rect::new(10.0, 0.0, 10.0, 10.0);
         assert_eq!(a.intersect(&b), None);
         assert!(!a.intersects(&b));
+    }
+
+    #[test]
+    fn an_empty_rect_inside_another_shares_no_area_with_it() {
+        let a = Rect::new(0.0, 0.0, 10.0, 10.0);
+        for b in [
+            Rect::new(5.0, 5.0, 0.0, 0.0),
+            Rect::new(5.0, 5.0, 3.0, 0.0),
+            Rect::new(5.0, 5.0, -2.0, 3.0),
+        ] {
+            assert_eq!(a.intersect(&b), None, "{b:?}");
+            assert!(!a.intersects(&b) && !b.intersects(&a), "{b:?}");
+        }
     }
 
     #[test]

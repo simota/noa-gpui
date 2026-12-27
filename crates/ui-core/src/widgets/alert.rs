@@ -1,9 +1,10 @@
 use noa_gpui_layout::style::{Size as LayoutSize, length};
-use noa_gpui_layout::{MeasureInput, Style};
+use noa_gpui_layout::{AvailableSpace, MeasureInput, Style};
 use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextAlign, TextStore, TextStyle};
 
 use super::appear::{Appear, shadow};
+use super::scroller::Scroller;
 use super::{CachedText, Icon};
 use crate::event::{Event, Key, PointerButton};
 use crate::overlay::{OverlayOptions, Placement};
@@ -18,6 +19,8 @@ const BUTTON_H: f32 = 28.0;
 const BUTTON_GAP: f32 = 8.0;
 const CHECK: f32 = 14.0;
 const RADIUS: f32 = 12.0;
+/// How far an arrow key scrolls an alert taller than the window.
+const LINE: f32 = 40.0;
 /// Seconds.
 const APPEAR: f64 = 0.18;
 
@@ -68,7 +71,9 @@ pub struct Alert {
     informative_text: CachedText,
     suppression_text: CachedText,
     button_texts: Vec<CachedText>,
+    /// Before scrolling.
     layout: Layout,
+    scroller: Scroller,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -83,6 +88,9 @@ struct Layout {
 
 impl Alert {
     pub fn new(message: impl Into<String>) -> Self {
+        let mut scroller = Scroller::new();
+        scroller.elastic = false;
+        scroller.lasting = true;
         Self {
             message: message.into(),
             informative: String::new(),
@@ -103,6 +111,7 @@ impl Alert {
             suppression_text: CachedText::default(),
             button_texts: Vec::new(),
             layout: Layout::default(),
+            scroller,
         }
     }
 
@@ -198,6 +207,32 @@ impl Alert {
             Some(&rect) => rect,
             None => self.layout.checkbox,
         }
+    }
+
+    /// Take the alert's size, which layout may have kept to the window's.
+    fn sync_scroller(&mut self, size: Size) {
+        let content = Size::new(WIDTH, self.layout.height);
+        self.scroller
+            .set_geometry(Rect::new(0.0, 0.0, size.width, size.height), content);
+        if self.scroller.offset.y > self.scroller.max().y {
+            self.scroller.set_offset(self.scroller.offset);
+        }
+    }
+
+    fn scroll_by(&mut self, cx: &mut EventCx, delta: f32) {
+        let offset = self.scroller.offset;
+        if self
+            .scroller
+            .set_offset(Point::new(offset.x, offset.y + delta))
+        {
+            cx.request_paint();
+        }
+    }
+
+    fn control_under(&self, cx: &EventCx, pos: Point) -> Option<usize> {
+        let p = cx.local(pos);
+        cx.contains(pos)
+            .then(|| self.control_at(Point::new(p.x, p.y + self.scroller.offset.y)))?
     }
 
     fn control_at(&self, p: Point) -> Option<usize> {
@@ -356,7 +391,7 @@ impl Widget for Alert {
         true
     }
 
-    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
+    fn measure(&mut self, cx: &mut MeasureCx, input: MeasureInput) -> Size {
         self.with_default_button();
         let inner = WIDTH - 2.0 * PAD;
         let mut y = PAD + 4.0;
@@ -389,8 +424,10 @@ impl Widget for Alert {
                 suppression_style(),
                 Some(inner - CHECK - 6.0),
             );
-            layout.checkbox = Rect::new(PAD, y + 1.0, CHECK, CHECK);
-            y += size.height.max(CHECK);
+            // Beside the middle of a label of several lines.
+            let height = size.height.max(CHECK);
+            layout.checkbox = Rect::new(PAD, y + (height - CHECK) / 2.0, CHECK, CHECK);
+            y += height;
         }
         y += 16.0;
         self.button_texts
@@ -416,11 +453,16 @@ impl Widget for Alert {
         y += PAD;
         layout.height = y;
         self.layout = layout;
-        Size::new(WIDTH, y)
+        let height = match input.available.height {
+            AvailableSpace::Definite(room) => y.min(room),
+            _ => y,
+        };
+        Size::new(WIDTH, height)
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
+        self.sync_scroller(cx.size());
         let slide = self.slide();
         if self.sheet {
             cx.push_clip(Rect::new(
@@ -439,7 +481,12 @@ impl Widget for Alert {
             color: cx.color(Role::Outline),
         };
         cx.floating_surface(panel, radius, fill, border);
-        let at = |r: Rect| r.translate(0.0, slide);
+        let scrolls = self.scroller.max().y > 0.0;
+        if scrolls {
+            cx.push_clip(panel);
+        }
+        let scrolled = slide - self.scroller.offset.y;
+        let at = |r: Rect| r.translate(0.0, scrolled);
         self.paint_icon(cx, at(self.layout.icon));
         let ink = cx.color(Role::Text);
         if let Some(layout) = self.message_text.layout() {
@@ -519,12 +566,25 @@ impl Widget for Alert {
                 cx.text(r, layout, label);
             }
         }
+        if scrolls {
+            self.scroller.paint(cx);
+            cx.pop_clip();
+        }
         if self.sheet {
             cx.pop_clip();
         }
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        self.sync_scroller(cx.size());
+        let scrolls = self.scroller.max().y > 0.0;
+        if scrolls
+            && self.pressed.is_none()
+            && self.scroller.event(cx, event)
+            && !matches!(event, Event::AnimationFrame { .. })
+        {
+            return;
+        }
         if let Event::CaptureLost = event {
             // The press is over.
             if self.pressed.take().is_some() {
@@ -553,7 +613,7 @@ impl Widget for Alert {
                 button: PointerButton::Primary,
             } => {
                 cx.set_handled();
-                if let Some(i) = self.control_at(cx.local(*pos)) {
+                if let Some(i) = self.control_under(cx, *pos) {
                     self.pressed = Some(i);
                     self.hovered = Some(i);
                     cx.capture_pointer();
@@ -562,19 +622,22 @@ impl Widget for Alert {
             }
             Event::PointerMove { pos } => {
                 if self.pressed.is_some() {
-                    let over = self.control_at(cx.local(*pos));
+                    let over = self.control_under(cx, *pos);
                     if over != self.hovered {
                         self.hovered = over;
                         cx.request_paint();
                     }
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 cx.set_handled();
                 if let Some(pressed) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
-                    if self.control_at(cx.local(*pos)) == Some(pressed) {
+                    if self.control_under(cx, *pos) == Some(pressed) {
                         self.activate(cx, pressed);
                     }
                 }
@@ -604,8 +667,15 @@ impl Widget for Alert {
                         } else {
                             (self.focus + 1) % n
                         };
+                        let r = self.control_rect(self.focus);
+                        let r = Rect::new(r.x, r.y - PAD, r.width, r.height + 2.0 * PAD);
+                        self.scroller.reveal(r);
                         cx.request_paint();
                     }
+                    Key::ArrowUp => self.scroll_by(cx, -LINE),
+                    Key::ArrowDown => self.scroll_by(cx, LINE),
+                    Key::PageUp => self.scroll_by(cx, LINE - cx.size().height),
+                    Key::PageDown => self.scroll_by(cx, cx.size().height - LINE),
                     _ => {}
                 }
             }
@@ -644,11 +714,12 @@ impl Widget for Alert {
     }
 
     fn accessibility_items(&self) -> Vec<accesskit::Node> {
+        let offset = self.scroller.offset.y;
         let bounds = |r: Rect| accesskit::Rect {
             x0: r.x as f64,
-            y0: r.y as f64,
+            y0: (r.y - offset) as f64,
             x1: r.right() as f64,
-            y1: r.bottom() as f64,
+            y1: (r.bottom() - offset) as f64,
         };
         let mut items: Vec<accesskit::Node> = self
             .buttons

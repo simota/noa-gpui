@@ -110,6 +110,7 @@ impl Inspector {
             Event::PointerLeave => self.pointer = None,
             _ => {}
         }
+        self.pinned = self.pinned_in(tree);
         match event {
             Event::KeyDown {
                 key: Key::Char('i'),
@@ -149,14 +150,16 @@ impl Inspector {
         }
     }
 
+    fn pinned_in(&self, tree: &UiTree) -> Option<WidgetId> {
+        self.pinned.filter(|id| tree.window_rect(*id).is_some())
+    }
+
     /// The widget shown: the pinned one, or the one under the pointer.
     pub fn target(&self, tree: &UiTree) -> Option<WidgetId> {
-        self.pinned
-            .filter(|id| tree.window_rect(*id).is_some())
-            .or_else(|| {
-                self.pointer
-                    .and_then(|pos| tree.hit_test_including_disabled(pos))
-            })
+        self.pinned_in(tree).or_else(|| {
+            self.pointer
+                .and_then(|pos| tree.hit_test_including_disabled(pos))
+        })
     }
 
     /// `app` with the highlight and the panel drawn over it, at `viewport` logical
@@ -366,6 +369,40 @@ mod tests {
         assert_eq!(inspector.target(&tree), Some(button), "pinned");
         inspector.compose(&app_list, &tree, &mut text, VIEWPORT);
         assert!(panel_text(&inspector).contains("pinned"));
+    }
+
+    #[test]
+    fn a_pinned_widget_that_is_gone_is_no_longer_pinned() {
+        let click = |pos| Event::PointerDown {
+            pos,
+            button: PointerButton::Primary,
+        };
+        let escape = Event::KeyDown {
+            key: Key::Escape,
+            modifiers: Modifiers::default(),
+        };
+        for reopen in [false, true] {
+            let (mut tree, button, mut text) = app();
+            let mut inspector = Inspector::new();
+            inspector.filter(&toggle(), &tree);
+            let rect = tree.window_rect(button).unwrap();
+            let over = Point::new(rect.x + 5.0, rect.y + 5.0);
+            inspector.filter(&click(over), &tree);
+            assert_eq!(inspector.target(&tree), Some(button));
+            tree.remove(button, &mut text);
+            tree.prepare(VIEWPORT, &mut text);
+            if reopen {
+                inspector.filter(&click(over), &tree);
+                assert!(
+                    inspector.pinned.is_some(),
+                    "the click pins what is there now"
+                );
+                assert_ne!(inspector.pinned, Some(button));
+            } else {
+                inspector.filter(&escape, &tree);
+                assert!(!inspector.is_active(), "nothing to unpin: Escape closes");
+            }
+        }
     }
 
     #[test]

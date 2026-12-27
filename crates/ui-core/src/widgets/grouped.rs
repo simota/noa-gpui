@@ -186,6 +186,7 @@ impl Group {
                     .members
                     .iter()
                     .filter_map(|&r| source.sort_number(r, column))
+                    .filter(|n| n.is_finite())
                     .collect();
                 aggregate.compute(&numbers, self.members.len())
             })

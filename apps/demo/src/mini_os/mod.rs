@@ -10,7 +10,7 @@ use noa_gpui_core::widgets::{
     RowActivated, RowSelectionChanged, ScrollView, SearchField, SegmentMode, SegmentedControl,
     SelectionChanged, SelectionMode, Separator, SvgIcon, TABLE_HEADER, TABLE_ROW, TableColumn,
     TableView, TextArea, TextChanged, Toast, ToastAction, ToastClosed, WINDOW_MIN_SIZE,
-    WINDOW_TITLE_BAR, WindowEvent, WindowManager, WindowPlacement, menu_item,
+    WINDOW_TITLE_BAR, WindowEvent, WindowGesture, WindowManager, WindowPlacement, menu_item,
 };
 use noa_gpui_core::{
     Appearance, Design, Event, Key, Message, OverlayDismissed, Paint, Placement, Role, Shortcut,
@@ -142,6 +142,10 @@ const KEYS: [&str; 20] = [
 
 const DIVIDE_BY_ZERO: &str = "Cannot divide by zero";
 const TOO_LARGE: &str = "Result too large";
+const DIGITS_AN_F64_KEEPS: usize = 15;
+const FIRST_NUMBER_WITH_MORE_DIGITS: f64 = 1e15;
+const DISPLAY_FONT: f32 = 24.0;
+const CHARACTERS_AT_DISPLAY_FONT: f32 = 13.0;
 
 /// Below this width the dock splits into a launcher row and a status + notifications row.
 const NARROW: f32 = 640.0;
@@ -181,6 +185,8 @@ struct Calculator {
     entry: String,
     left: Option<f64>,
     op: Option<char>,
+    /// An operator was the last key: another one takes its place.
+    awaits_operand: bool,
     /// The next digit starts a new number (after an operator or `=`).
     fresh: bool,
     /// Shown instead of the number until a digit or C starts again.
@@ -204,9 +210,7 @@ impl Calculator {
 
     fn set(&mut self, value: f64) {
         if value.is_finite() {
-            // Up to 10 significant decimals, without trailing zeros.
-            let text = format!("{value:.10}");
-            self.entry = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+            self.entry = shortest(value);
         } else {
             self.error = Some(TOO_LARGE);
         }
@@ -237,6 +241,7 @@ impl Calculator {
             }
             *self = Self::default();
         }
+        let replaces_operator = std::mem::take(&mut self.awaits_operand);
         match key {
             "C" => *self = Self::default(),
             "±" => {
@@ -249,16 +254,22 @@ impl Calculator {
             }
             "⌫" => {
                 self.entry.pop();
+                if matches!(self.entry.as_str(), "-" | "-0") || self.entry.contains('e') {
+                    self.entry.clear();
+                }
             }
             "=" => {
                 self.apply();
                 self.fresh = true;
             }
             "+" | "−" | "×" | "÷" => {
-                self.apply();
+                if !replaces_operator {
+                    self.apply();
+                }
                 if self.error.is_none() {
                     self.left = Some(self.value());
                     self.op = key.chars().next();
+                    self.awaits_operand = true;
                     self.fresh = true;
                 }
             }
@@ -274,11 +285,35 @@ impl Calculator {
                     if self.entry.is_empty() {
                         self.entry.push('0');
                     }
+                } else if self.entry == "0" {
+                    self.entry.clear();
+                }
+                let digits = self.entry.chars().filter(char::is_ascii_digit).count();
+                if digit != "." && digits >= DIGITS_AN_F64_KEEPS {
+                    return;
                 }
                 self.entry.push_str(digit);
             }
         }
     }
+}
+
+/// `value` to [`DIGITS_AN_F64_KEEPS`] digits and 10 decimals, without trailing zeros.
+fn shortest(value: f64) -> String {
+    if value.abs() >= FIRST_NUMBER_WITH_MORE_DIGITS {
+        let text = format!("{value:.*e}", DIGITS_AN_F64_KEEPS - 1);
+        let (number, exponent) = text.split_once('e').expect("written with an exponent");
+        let number = number.trim_end_matches('0').trim_end_matches('.');
+        return format!("{number}e{exponent}");
+    }
+    let whole_digits = format!("{:.0}", value.abs().trunc()).len();
+    let decimals = DIGITS_AN_F64_KEEPS.saturating_sub(whole_digits).min(10);
+    let text = format!("{value:.decimals$}");
+    let text = match text.split_once('.') {
+        Some(_) => text.trim_end_matches('0').trim_end_matches('.'),
+        None => &text,
+    };
+    if text == "-0" { "0" } else { text }.to_owned()
 }
 
 /// The calculator key a typed character stands for.
@@ -510,6 +545,7 @@ pub struct MiniOs {
     deleted: Option<Deleted>,
     about: Option<WidgetId>,
     notifications: NotificationCenter,
+    test_notifications_sent: u32,
     bell: WidgetId,
     badge: WidgetId,
     unread_shown: usize,
@@ -517,6 +553,7 @@ pub struct MiniOs {
     chrome: Option<Chrome>,
     /// The viewport the windows were last fitted to.
     fitted: Option<Size>,
+    zoomed_before_the_screen_changed: Vec<WidgetId>,
     /// Windows opened before the first layout, with their initial frames so the first
     /// `prepare` can place them for the real desktop size unless `--view-state` moved them.
     pending_placement: Vec<(WidgetId, Rect)>,
@@ -957,10 +994,11 @@ fn note_title(text: &str) -> String {
 
 /// Whether `text` holds each word of `query`, in any letter case.
 fn holds_words(text: &str, query: &str) -> bool {
-    let text = text.to_lowercase();
+    let lowercase = |text: &str| text.to_lowercase().replace('ς', "σ");
+    let text = lowercase(text);
     query
         .split_whitespace()
-        .all(|word| text.contains(&word.to_lowercase()))
+        .all(|word| text.contains(&lowercase(word)))
 }
 
 fn files(folder: usize) -> Vec<Vec<String>> {
@@ -1279,12 +1317,14 @@ impl MiniOs {
             deleted: None,
             about: None,
             notifications: NotificationCenter::default(),
+            test_notifications_sent: 0,
             bell,
             badge,
             unread_shown: 0,
             switcher: Switcher::default(),
             chrome: None,
             fitted: None,
+            zoomed_before_the_screen_changed: Vec::new(),
             pending_placement: Vec::new(),
         };
         os.launch("Finder");
@@ -1588,7 +1628,7 @@ impl MiniOs {
                     .background(Role::SurfaceAlt)
                     .radius(6.0),
                 );
-                let display = tree.insert(Some(screen), Label::new("0").font_size(24.0));
+                let display = tree.insert(Some(screen), Label::new("0").font_size(DISPLAY_FONT));
                 let grid = tree.insert(
                     Some(body),
                     Container::new(Style {
@@ -2055,7 +2095,8 @@ impl MiniOs {
                 self.notifications.toggle(&mut self.tree, text, desktop);
             }
             "Send Test Notification" => {
-                let n = self.notifications.items().len() + 1;
+                self.test_notifications_sent += 1;
+                let n = self.test_notifications_sent;
                 let body = format!("This is test notification number {n}.");
                 self.notify(text, "Mini OS", "Test Notification", &body);
             }
@@ -2077,6 +2118,7 @@ impl MiniOs {
             "Zoom" => {
                 if let Some(window) = active {
                     self.manager.zoom(&mut self.tree, window);
+                    self.fit_a_window_back_from_zoom(window);
                 }
             }
             "Close" => {
@@ -2144,6 +2186,11 @@ impl MiniOs {
         }
     }
 
+    fn something_up_front_takes_every_key(&self) -> bool {
+        let menu_open = (self.tree.focused()).is_some_and(|f| self.tree.get::<Menu>(f).is_some());
+        self.about.is_some() || menu_open || self.notifications.is_open()
+    }
+
     /// Keys the screen takes before the tree: moving between the menu bar, the dock and
     /// the front window, and typing into the Calculator. Returns whether `event` was
     /// taken.
@@ -2153,8 +2200,7 @@ impl MiniOs {
         if self.open_the_selected_file_on_return(event) {
             return true;
         }
-        let menu_open = (self.tree.focused()).is_some_and(|f| self.tree.get::<Menu>(f).is_some());
-        if self.about.is_some() || menu_open || self.notifications.is_open() {
+        if self.something_up_front_takes_every_key() {
             return false;
         }
         if let Event::KeyDown { key, modifiers } = event {
@@ -2829,34 +2875,65 @@ impl MiniOs {
     /// Fits the windows inside the desktop after the screen changed size, so none is
     /// out of reach. Returns whether one moved.
     fn fit_windows(&mut self) -> bool {
-        let desktop = self.desktop_rect();
-        if desktop.width <= 0.0 {
+        if self.desktop_rect().width <= 0.0 {
             return false;
         }
-        let area = Size::new(desktop.width, desktop.height - DESKTOP_DOCK);
+        self.zoomed_before_the_screen_changed.clear();
         let mut moved = false;
         for window in self.manager.windows() {
-            let Some(WindowPlacement::Frame(frame)) =
-                self.tree.get::<InnerWindow>(window).map(|w| w.placement())
-            else {
-                continue;
-            };
-            let fitted = fit(frame, area);
-            if fitted != frame {
-                moved = true;
-                self.tree.update::<InnerWindow, _>(window, |w, cx| {
-                    w.set_placement(cx, WindowPlacement::Frame(fitted));
-                });
+            if self.has_a_frame(window) {
+                moved |= self.fit_window(window);
+            } else {
+                self.zoomed_before_the_screen_changed.push(window);
             }
         }
         moved
+    }
+
+    fn has_a_frame(&self, window: WidgetId) -> bool {
+        let window = self.tree.get::<InnerWindow>(window);
+        window.is_some_and(|w| matches!(w.placement(), WindowPlacement::Frame(_)))
+    }
+
+    fn fit_window(&mut self, window: WidgetId) -> bool {
+        let Some(WindowPlacement::Frame(frame)) =
+            self.tree.get::<InnerWindow>(window).map(|w| w.placement())
+        else {
+            return false;
+        };
+        let desktop = self.desktop_rect();
+        let fitted = fit(
+            frame,
+            Size::new(desktop.width, desktop.height - DESKTOP_DOCK),
+        );
+        if fitted == frame {
+            return false;
+        }
+        self.tree.update::<InnerWindow, _>(window, |w, cx| {
+            w.set_placement(cx, WindowPlacement::Frame(fitted));
+        });
+        true
+    }
+
+    fn fit_a_window_back_from_zoom(&mut self, window: WidgetId) {
+        let zoomed = &mut self.zoomed_before_the_screen_changed;
+        if let Some(index) = zoomed.iter().position(|&w| w == window)
+            && self.has_a_frame(window)
+        {
+            self.zoomed_before_the_screen_changed.swap_remove(index);
+            self.fit_window(window);
+        }
     }
 }
 
 fn show_calculator(tree: &mut UiTree, display: WidgetId, calc: &Calculator) {
     let text = calc.display();
-    // A message is longer than a number, so it is set smaller to fit.
-    let size = if calc.error.is_some() { 15.0 } else { 24.0 };
+    let size = if calc.error.is_some() {
+        15.0
+    } else {
+        let characters = text.chars().count() as f32;
+        DISPLAY_FONT * (CHARACTERS_AT_DISPLAY_FONT / characters).min(1.0)
+    };
     tree.update::<Label, _>(display, |l, cx| {
         l.set_font(cx, None, size, 400, false);
         l.set_text(cx, text);
@@ -2933,6 +3010,10 @@ impl Screen for MiniOs {
             }
             return;
         }
+        if message.downcast_ref() == Some(&WindowGesture::Zoom) {
+            self.fit_a_window_back_from_zoom(source);
+            return;
+        }
         if source == self.menu_bar
             && let Some(&MenuBarChosen { menu, item }) = message.downcast_ref()
         {
@@ -2982,13 +3063,18 @@ impl Screen for MiniOs {
     /// The app switcher sees keys before the tree: Tab would otherwise move the focus.
     fn dispatch(&mut self, event: Event, text: &mut TextStore) {
         let apps = &self.apps;
-        let step = self.switcher.event(
-            &mut self.tree,
-            text,
-            &mut self.manager,
-            |w| Self::app_color(apps, w),
-            &event,
-        );
+        let may_open = !self.something_up_front_takes_every_key();
+        let step = if may_open || self.switcher.view().is_some() {
+            self.switcher.event(
+                &mut self.tree,
+                text,
+                &mut self.manager,
+                |w| Self::app_color(apps, w),
+                &event,
+            )
+        } else {
+            SwitchStep::Pass
+        };
         let released = matches!(event, Event::PointerUp { .. });
         if matches!(event, Event::PointerDown { .. }) {
             self.notifications.pointer(true);
@@ -3034,7 +3120,8 @@ impl Screen for MiniOs {
             self.tree.prepare(viewport, text);
         }
         let desktop = self.desktop_rect();
-        if self.notifications.fit(&mut self.tree, desktop) {
+        let panel_moved = self.notifications.fit(&mut self.tree, desktop);
+        if self.switcher.fit(&mut self.tree, desktop) || panel_moved {
             self.tree.prepare(viewport, text);
         }
         if self.place_toasts() {
@@ -3518,6 +3605,31 @@ mod tests {
         assert_eq!(run(&["1", ".", ".", "5"]), "1.5");
     }
 
+    #[test]
+    fn the_calculator_uses_the_last_operator_pressed() {
+        assert_eq!(run(&["1", "+", "−", "2", "="]), "-1");
+        assert_eq!(run(&["2", "+", "3", "×", "−", "1", "="]), "4");
+        assert_eq!(
+            run(&["5", "×", "±", "+", "1", "="]),
+            "-24",
+            "± is an operand"
+        );
+        assert_eq!(run(&["5", "+", "="]), "10", "= takes the number shown");
+    }
+
+    #[test]
+    fn the_calculator_shows_no_leading_zero_and_no_sign_without_a_number() {
+        assert_eq!(run(&["0", "0", "5"]), "5");
+        assert_eq!(run(&["0", ".", "0", "5"]), "0.05");
+        assert_eq!(run(&["0", "±"]), "0");
+        assert_eq!(run(&["±", "5"]), "5");
+        assert_eq!(run(&["9", "±", "⌫"]), "0");
+        assert_eq!(run(&["9", "±", "⌫", "4"]), "4");
+        assert_eq!(run(&["0", ".", "5", "±", "⌫", "⌫"]), "0");
+        assert_eq!(run(&["0", ".", "5", "±", "⌫", "⌫", "5"]), "5");
+        assert_eq!(run(&["0", "×", "3", "±", "="]), "0");
+    }
+
     /// The window, sidebar, search field and table of the Finder window open at start.
     fn finder(os: &MiniOs) -> (WidgetId, WidgetId, WidgetId, WidgetId) {
         os.apps
@@ -3658,6 +3770,14 @@ mod tests {
             cell.contains("Report.pdf,PDF document,2.4 MB,\"Nov 10, 2026\""),
             "{cell}"
         );
+    }
+
+    #[test]
+    fn a_word_is_held_whichever_sigma_it_is_written_with() {
+        for (text, query) in [("ΟΔΟΣΑ", "ΟΔΟΣ"), ("οδος", "ΟΔΟΣ"), ("ΟΔΟΣ", "οδοσ")]
+        {
+            assert!(holds_words(text, query), "{query} in {text}");
+        }
     }
 
     #[test]
@@ -4226,6 +4346,43 @@ mod tests {
         os.manager.activate(&mut os.tree, finder);
         send(&mut os, &mut text, Event::Text("7".into()));
         assert_eq!(shown(&os), "0");
+    }
+
+    #[test]
+    fn the_calculators_display_holds_every_number_whole() {
+        let (mut os, mut text) = setup();
+        os.launch("Calculator");
+        os.prepare(VIEWPORT, &mut text);
+        let App::Calculator { display, .. } = os.apps.last().unwrap().1 else {
+            panic!("the Calculator opened last");
+        };
+        let screen = os.tree.parent(display).unwrap();
+        for (typed, shown) in [
+            ("C0.123456789", "0.123456789"),
+            ("C123456789012345678901234567890", "123456789012345"),
+            ("C999999999999999*1000=", "9.99999999999999e17"),
+            ("C1234567890.5/7=", "176366841.5"),
+            ("C1/3=", "0.3333333333"),
+            ("C0-123456789012/7=", "-17636684144.5714"),
+        ] {
+            send(&mut os, &mut text, Event::Text(typed.into()));
+            let label = os.tree.get::<Label>(display).unwrap().text();
+            assert_eq!(label, shown, "{typed}");
+            let number = os.tree.window_rect(display).unwrap();
+            let screen = os.tree.window_rect(screen).unwrap();
+            assert!(
+                number.x >= screen.x && number.right() <= screen.right(),
+                "{shown}: {number:?} in {screen:?}"
+            );
+        }
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+        send(
+            &mut os,
+            &mut text,
+            Event::Text("999999999999999*10=".into()),
+        );
+        key(&mut os, &mut text, Key::Backspace, Modifiers::default());
+        assert_eq!(os.tree.get::<Label>(display).unwrap().text(), "0");
     }
 
     #[test]
@@ -5817,5 +5974,202 @@ mod tests {
         let scroll = os.tree.children(window)[0];
         let layout = os.tree.layout(scroll).unwrap();
         assert!(layout.content_size.height > layout.rect.height + 100.0);
+    }
+
+    #[test]
+    fn the_switcher_does_not_take_the_focus_from_an_alert_or_a_menu() {
+        let (mut os, mut text) = setup();
+        let notes = os.manager.active();
+        os.about();
+        os.prepare(VIEWPORT, &mut text);
+        let about = os.about.unwrap();
+        hold(&mut os, &mut text, ALT);
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open());
+        hold(&mut os, &mut text, Modifiers::default());
+        assert!(focus_in(&os, about), "the alert keeps the focus");
+        assert_eq!(os.manager.active(), notes);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        os.tree.animate(5.0, &mut text);
+        os.prepare(VIEWPORT, &mut text);
+
+        key(&mut os, &mut text, Key::F2, CTRL);
+        key(&mut os, &mut text, Key::Enter, Modifiers::default());
+        let open = |os: &MiniOs| os.tree.get::<MenuBar>(os.menu_bar).unwrap().open_menu();
+        assert_eq!(open(&os), Some(0));
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open(), "over an open menu");
+        key(&mut os, &mut text, Key::Escape, Modifiers::default());
+
+        let bell = os.bell;
+        click(&mut os, &mut text, bell);
+        key(&mut os, &mut text, Key::Tab, ALT);
+        assert!(!os.switcher.is_open(), "over the notification panel");
+        assert!(os.notifications.is_open());
+        assert_eq!(os.manager.active(), notes);
+    }
+
+    #[test]
+    fn the_switcher_shows_every_window_whole_on_a_phone_and_after_a_resize() {
+        let phone = Size::new(320.0, 640.0);
+        let (mut os, mut text) = setup_at(LAPTOP);
+        for app in ["Calculator", "Settings", "Notes"] {
+            os.launch(app);
+        }
+        os.prepare(LAPTOP, &mut text);
+        let tab = Event::KeyDown {
+            key: Key::Tab,
+            modifiers: ALT,
+        };
+        os.dispatch(tab, &mut text);
+        for viewport in [LAPTOP, phone, LAPTOP] {
+            os.prepare(viewport, &mut text);
+            let desktop = os.desktop_rect();
+            let view = os.switcher.view().unwrap();
+            let shown = os.tree.window_rect(view).unwrap();
+            assert!(
+                shown.x >= desktop.x && shown.right() <= desktop.right(),
+                "{shown:?} at {viewport:?}"
+            );
+            assert!(
+                shown.y >= desktop.y && shown.bottom() <= desktop.bottom(),
+                "{shown:?} at {viewport:?}"
+            );
+        }
+        os.prepare(phone, &mut text);
+        let view = os.switcher.view().unwrap();
+        let shown = os.tree.window_rect(view).unwrap();
+        let items = os.tree.get::<SwitcherView>(view).unwrap().items();
+        let (last, last_window) = (items.len() - 1, items.last().unwrap().window);
+        assert_eq!(last, 4);
+        let pos = Point::new(shown.x + 60.0, shown.bottom() - 60.0);
+        let button = PointerButton::Primary;
+        os.dispatch(Event::PointerMove { pos }, &mut text);
+        assert_eq!(
+            os.tree.get::<SwitcherView>(view).unwrap().selected(),
+            last,
+            "the first tile of the third row"
+        );
+        os.dispatch(Event::PointerDown { pos, button }, &mut text);
+        assert_eq!(os.manager.active(), Some(last_window));
+    }
+
+    #[test]
+    fn the_switcher_reaches_every_window_where_not_all_rows_fit() {
+        let phone = Size::new(320.0, 480.0);
+        let (mut os, mut text) = setup_at(phone);
+        for _ in 0..12 {
+            os.launch("Notes");
+        }
+        os.prepare(phone, &mut text);
+        let press = |os: &mut MiniOs, text: &mut TextStore, key, modifiers| {
+            os.dispatch(Event::KeyDown { key, modifiers }, text);
+            os.prepare(phone, text);
+        };
+        press(&mut os, &mut text, Key::Tab, ALT);
+        let view = os.switcher.view().unwrap();
+        let n = os.tree.get::<SwitcherView>(view).unwrap().items().len();
+        let (desktop, shown) = (os.desktop_rect(), os.tree.window_rect(view).unwrap());
+        assert!(n > 8, "{n}");
+        assert!(
+            shown.y >= desktop.y && shown.bottom() <= desktop.bottom(),
+            "{shown:?} in {desktop:?}"
+        );
+        let selected = |os: &MiniOs| os.tree.get::<SwitcherView>(view).unwrap().selected();
+        assert_eq!(selected(&os), 1);
+        for (arrow, chosen) in [
+            (Key::ArrowUp, 1),
+            (Key::ArrowDown, 3),
+            (Key::ArrowDown, 5),
+            (Key::ArrowUp, 3),
+        ] {
+            press(&mut os, &mut text, arrow, ALT);
+            assert_eq!(selected(&os), chosen, "{arrow:?}");
+        }
+        for _ in 0..n {
+            press(&mut os, &mut text, Key::ArrowDown, ALT);
+        }
+        assert_eq!(selected(&os), n - 1);
+        os.prepare(phone, &mut text);
+        let v = os.tree.get::<SwitcherView>(view).unwrap();
+        assert!(v.title_layout(n - 1).is_some(), "the last window is drawn");
+        let last_window = v.items()[n - 1].window;
+        let pos = Point::new(shown.right() - 60.0, shown.y + 60.0);
+        let delta = Point::new(0.0, 10_000.0);
+        let glide = false;
+        os.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+        os.dispatch(Event::PointerMove { pos }, &mut text);
+        assert_eq!(selected(&os), 1, "the wheel went back to the first row");
+        let backwards = Modifiers { shift: true, ..ALT };
+        press(&mut os, &mut text, Key::Tab, backwards);
+        press(&mut os, &mut text, Key::Tab, backwards);
+        assert_eq!(selected(&os), n - 1);
+        press(&mut os, &mut text, Key::Enter, ALT);
+        assert_eq!(os.manager.active(), Some(last_window));
+    }
+
+    #[test]
+    fn a_window_zoomed_before_the_screen_shrank_comes_back_within_reach() {
+        let phone = Size::new(390.0, 844.0);
+        for from_the_menu in [true, false] {
+            let (mut os, mut text) = setup_at(LAPTOP);
+            let window = os.manager.active().unwrap();
+            os.manager.zoom(&mut os.tree, window);
+            os.prepare(LAPTOP, &mut text);
+            os.prepare(phone, &mut text);
+            if from_the_menu {
+                os.menu_chosen(2, 1, &mut text);
+            } else {
+                let title_bar = os.tree.window_rect(window).unwrap();
+                let pos = Point::new(title_bar.x + 200.0, title_bar.y + 10.0);
+                let button = PointerButton::Primary;
+                for _ in 0..2 {
+                    os.dispatch(Event::PointerDown { pos, button }, &mut text);
+                    os.dispatch(Event::PointerUp { pos, button }, &mut text);
+                }
+            }
+            os.prepare(phone, &mut text);
+            let placement = os.tree.get::<InnerWindow>(window).unwrap().placement();
+            assert!(matches!(placement, WindowPlacement::Frame(_)));
+            let frame = frame_on_desktop(&os, window);
+            let case = format!("from the menu: {from_the_menu}");
+            assert_whole_on_the_desktop(&os, frame, &case);
+        }
+    }
+
+    #[test]
+    fn removing_notifications_from_the_keyboard_goes_on_to_the_next_one() {
+        let (mut os, mut text) = setup();
+        os.notify(&mut text, "Notes", "Saved", "Shopping list");
+        os.notify(&mut text, "Finder", "Copied", "3 files");
+        let desktop = os.desktop_rect();
+        os.notifications.open(&mut os.tree, &mut text, desktop);
+        os.prepare(VIEWPORT, &mut text);
+        let middle = os.notifications.remove_button(1);
+        os.tree.set_focus(middle);
+        for (left, next_below_or_last) in [(["Welcome", "Copied"].as_slice(), 0), (&["Copied"], 0)]
+        {
+            key(&mut os, &mut text, Key::Space, Modifiers::default());
+            let titles: Vec<&str> = (os.notifications.items().iter())
+                .map(|n| n.title.as_str())
+                .collect();
+            assert_eq!(titles, left);
+            let next = os.notifications.remove_button(next_below_or_last);
+            assert_eq!(os.tree.focused(), next, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn test_notifications_are_numbered_by_how_many_were_sent() {
+        let (mut os, mut text) = setup();
+        let send_test = |os: &mut MiniOs, text: &mut TextStore| {
+            os.menu_chosen(0, 5, text);
+            os.notifications.items().last().unwrap().body.clone()
+        };
+        let numbered = |n: u32| format!("This is test notification number {n}.");
+        assert_eq!(send_test(&mut os, &mut text), numbered(1));
+        assert_eq!(send_test(&mut os, &mut text), numbered(2));
+        os.notifications.clear(&mut os.tree, &mut text);
+        assert_eq!(send_test(&mut os, &mut text), numbered(3));
     }
 }

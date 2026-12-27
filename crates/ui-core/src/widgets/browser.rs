@@ -5,7 +5,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::focus_ring;
 use super::outline::{Node, OutlineItem, flatten};
-use super::rows::TextCache;
+use super::rows::{TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill};
 use crate::event::{Event, Key, PointerButton};
@@ -36,6 +36,8 @@ pub struct BrowserView {
     titles: TextCache<usize>,
     last_click: Option<(f64, usize)>,
     size: Size,
+    /// Scroll to the path once the view has a size.
+    pending_follow: bool,
 }
 
 impl std::fmt::Debug for BrowserView {
@@ -65,6 +67,7 @@ impl BrowserView {
             titles: TextCache::default(),
             last_click: None,
             size: Size::default(),
+            pending_follow: false,
         }
     }
 
@@ -115,9 +118,17 @@ impl BrowserView {
 
     /// Select the path of items (each a child of the one before).
     pub fn set_path(&mut self, cx: &mut UpdateCx, path: Vec<usize>) {
-        self.path = path;
+        self.change_path(path);
         self.follow();
         cx.request_paint();
+    }
+
+    /// Take `path`; the columns that still show the same items keep their scroll
+    /// positions.
+    fn change_path(&mut self, path: Vec<usize>) {
+        let same = (self.path.iter().zip(&path)).take_while(|(a, b)| a == b);
+        self.columns.truncate(same.count() + 1);
+        self.path = path;
     }
 
     fn sync(&mut self, size: Size) {
@@ -137,16 +148,21 @@ impl BrowserView {
         for c in 0..self.columns.len() {
             let x = 1.0 + c as f32 * self.column_width - self.sideways.offset.x;
             let rows = self.column_items(c).len() as f32;
-            self.columns[c].set_geometry(
+            lay_out(
+                &mut self.columns[c],
                 Rect::new(x, 1.0, self.column_width, h),
                 Size::new(self.column_width, rows * ROW),
             );
+        }
+        if size.width > 0.0 && size.height > 0.0 && std::mem::take(&mut self.pending_follow) {
+            self.follow();
         }
     }
 
     fn follow(&mut self) {
         let size = self.size;
         if size.width <= 0.0 || size.height <= 0.0 {
+            self.pending_follow = true;
             return;
         }
         self.sync(size);
@@ -180,9 +196,9 @@ impl BrowserView {
         if self.path.len() == column + 1 && self.path[column] == id {
             return;
         }
-        self.path.truncate(column);
-        self.path.push(id);
-        self.columns.truncate(self.column_count());
+        let mut path = self.path[..column].to_vec();
+        path.push(id);
+        self.change_path(path);
         self.follow();
         cx.emit(BrowserPathChanged(self.path.clone()));
         cx.request_paint();

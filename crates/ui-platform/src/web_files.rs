@@ -4,9 +4,10 @@
 //! The browser shows its file chooser only while the page has transient activation (a
 //! click or key press moments ago), which the transfers a screen asks for while
 //! handling input have. Only one chooser is open at a time; a newer open replaces one
-//! still waiting, which then ends as cancelled.
+//! still waiting for the user, which then ends as cancelled. One whose files are being
+//! read goes on.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use wasm_bindgen::closure::Closure;
@@ -27,8 +28,8 @@ const DOWNLOAD_LIFETIME: Duration = Duration::from_secs(60);
 pub(crate) struct WebFiles {
     document: Document,
     shared: Rc<RefCell<Shared>>,
-    /// The chooser waiting for the user, if any.
-    open: Option<Chooser>,
+    /// The chooser waiting for the user, if any, after those whose files are being read.
+    open: Vec<Chooser>,
     /// Object URLs of downloads and when they started, revoked once the browser has
     /// had time to fetch them.
     downloads: Vec<(String, Instant)>,
@@ -38,8 +39,6 @@ pub(crate) struct WebFiles {
 struct Shared {
     /// Results, handed out in the order the transfers started.
     finished: InOrder<FileTransferResult>,
-    /// The names of the files chosen, for the contents read.
-    names: Vec<String>,
 }
 
 /// An open in progress. Its closures live until it has answered.
@@ -47,6 +46,8 @@ struct Chooser {
     /// Where its result goes in `Shared::finished`.
     ticket: u64,
     input: HtmlInputElement,
+    /// The user has chosen, and the files' contents are on their way.
+    reading: Rc<Cell<bool>>,
     on_change: Callback,
     on_cancel: Callback,
     _on_read: Rc<Callback>,
@@ -70,7 +71,7 @@ impl WebFiles {
         Some(Self {
             document: web_sys::window()?.document()?,
             shared: Rc::default(),
-            open: None,
+            open: Vec::new(),
             downloads: Vec::new(),
         })
     }
@@ -97,7 +98,7 @@ impl WebFiles {
             FileTransfer::Open {
                 filters, multiple, ..
             } => {
-                if let Some(old) = self.open.take() {
+                for old in self.open.extract_if(.., |c| !c.reading.get()) {
                     old.remove();
                     // Unless it has answered already.
                     self.shared
@@ -107,7 +108,7 @@ impl WebFiles {
                 }
                 let ticket = self.shared.borrow_mut().finished.reserve();
                 match self.choose(ticket, &accept(&filters), multiple, waker) {
-                    Ok(chooser) => self.open = Some(chooser),
+                    Ok(chooser) => self.open.push(chooser),
                     Err(e) => {
                         let failed = FileTransferResult::Failed(format!("{e:?}"));
                         self.shared.borrow_mut().finished.fill(ticket, failed);
@@ -127,14 +128,14 @@ impl WebFiles {
             }
             keep
         });
-        let answered = self
-            .open
-            .as_ref()
-            .is_some_and(|c| self.shared.borrow().finished.is_filled(c.ticket));
-        if answered && let Some(chooser) = self.open.take() {
-            // Outside the chooser's own callbacks, which may now be dropped.
-            chooser.remove();
-        }
+        // Outside the choosers' own callbacks, which may now be dropped.
+        self.open.retain(|chooser| {
+            let answered = self.shared.borrow().finished.is_filled(chooser.ticket);
+            if answered {
+                chooser.remove();
+            }
+            !answered
+        });
         self.shared.borrow_mut().finished.take_ready()
     }
 
@@ -180,10 +181,13 @@ impl WebFiles {
                 waker.nudge();
             }
         };
+        let reading = Rc::new(Cell::new(false));
+        // The names of the files chosen, for the contents read.
+        let names: Rc<RefCell<Vec<String>>> = Rc::default();
         let on_read: Rc<Callback> = Rc::new(Closure::new({
-            let (shared, finish) = (self.shared.clone(), finish.clone());
+            let (names, finish) = (names.clone(), finish.clone());
             move |buffers: JsValue| {
-                let names = std::mem::take(&mut shared.borrow_mut().names);
+                let names = names.take();
                 let files = Array::from(&buffers)
                     .iter()
                     .zip(names)
@@ -206,7 +210,7 @@ impl WebFiles {
             }
         }));
         let on_change: Callback = Closure::new({
-            let (input, shared, finish) = (input.clone(), self.shared.clone(), finish.clone());
+            let (input, reading, finish) = (input.clone(), reading.clone(), finish.clone());
             let (on_read, on_error) = (on_read.clone(), on_error.clone());
             move |_: JsValue| {
                 let Some(list) = input.files().filter(|l| l.length() > 0) else {
@@ -214,14 +218,14 @@ impl WebFiles {
                     return;
                 };
                 let reads = Array::new();
-                let mut names = Vec::new();
+                let mut names = names.borrow_mut();
                 for i in 0..list.length() {
                     if let Some(file) = list.get(i) {
                         names.push(file.name());
                         reads.push(&file.array_buffer());
                     }
                 }
-                shared.borrow_mut().names = names;
+                reading.set(true);
                 let _ = js_sys::Promise::all(&reads).then2(&on_read, &on_error);
             }
         });
@@ -234,6 +238,7 @@ impl WebFiles {
         Ok(Chooser {
             ticket,
             input,
+            reading,
             on_change,
             on_cancel,
             _on_read: on_read,
@@ -244,7 +249,7 @@ impl WebFiles {
 
 impl Drop for WebFiles {
     fn drop(&mut self) {
-        if let Some(chooser) = self.open.take() {
+        for chooser in &self.open {
             chooser.remove();
         }
         for (url, _) in self.downloads.drain(..) {

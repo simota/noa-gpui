@@ -422,7 +422,7 @@ A container of child windows that behave like OS windows, added in [#16](https:/
 - **What was verified:** `tests/desktop.rs` checks moving, snapping, halves and maximizing, resizing, stacking order, minimizing and the dock, key operations, the scope of Tab and default buttons, blocking by in-window modals, moving to another tree, and accessibility. In the Web build (WebGPU), bringing to front, sheets and alerts, snapping to the left half with the preview frame, and minimizing to the dock were operated in headless Chrome and checked on screen.
 - **Known constraints:**
   - Tearing off into an OS window and bringing back have not been actually run and checked (the environment lacks input permissions; moving between trees is confirmed by tests). There is no operation to drag an OS window back into the area; a button brings it back.
-  - An alert taller than the window is cut off at the window's bottom edge (because contents are clipped to the window; confirmed on screen in the Web build). Sheets use the same mechanism and should also be cut off, but this has not been checked.
+  - A sheet taller than the window is cut off at the window's bottom edge (its contents are clipped to the window). Alerts and menus scroll.
   - In the macOS desktop build, ⌘M overlaps with "Minimize" in the OS Window menu. The OS menu is expected to receive it first, but this has not been checked by actually pressing it.
   - There are no open/close animations, no tabs, and no touch operation. *(Later added: `InnerWindow` position, size, and maximization ARE saved and restored via `ViewState` / `UiTree::set_autosave_name` + `Widget::save_state`/`restore_state`, and edge/corner resize cursors use `Widget::cursor`.)*
 

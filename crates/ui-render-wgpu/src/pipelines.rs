@@ -101,7 +101,11 @@ impl Pipelines {
             wgpu::VertexBufferLayout {
                 array_stride: size_of::<ImageInstance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x4,
+                    1 => Float32x4,
+                    2 => Float32,
+                ],
             },
         );
 

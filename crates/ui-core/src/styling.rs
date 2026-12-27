@@ -554,6 +554,7 @@ struct Media {
 impl Media {
     fn parse(query: &str) -> Result<Self, StyleError> {
         let mut media = Self::default();
+        let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         for part in query.split(" and ") {
             let feature = part
                 .trim()
@@ -561,10 +562,7 @@ impl Media {
                 .and_then(|part| part.strip_suffix(')'))
                 .and_then(|part| part.split_once(':'));
             let Some((name, value)) = feature else {
-                return Err(StyleError::new(format!(
-                    "unsupported media query: {}",
-                    query.trim()
-                )));
+                return Err(StyleError::new(format!("unsupported media query: {query}")));
             };
             let value = parse_pixels(value.trim())?;
             // A bound given twice keeps the stricter value: all of them must hold.
@@ -898,7 +896,7 @@ impl Selector {
             }
             if let Some(from) = start.take() {
                 let relation = combinator.take().unwrap_or(Combinator::Descendant);
-                compounds.push((relation, Compound::parse(&raw[from..i])?));
+                compounds.push((relation, Compound::parse(&raw[from..i], 0)?));
             }
             let explicit = match c {
                 '>' => Combinator::Child,
@@ -971,7 +969,7 @@ impl Selector {
 
     /// Whether the selector matches the node `id` of `tree`, which is `node`.
     fn matches<T: StyleTree + ?Sized>(&self, node: &StyleNode, tree: &T, id: T::Id) -> bool {
-        self.subject.matches(node) && Self::match_chain(&self.chain, tree, id)
+        self.subject.matches(node) && Self::match_chain(&self.chain, tree, id) == Found::Yes
     }
 
     /// Whether the compounds in `rest` are found from the node `at`, which matched
@@ -980,29 +978,59 @@ impl Selector {
         rest: &[(Combinator, Compound)],
         tree: &T,
         at: T::Id,
-    ) -> bool {
+    ) -> Found {
         let Some(((combinator, compound), tail)) = rest.split_first() else {
-            return true;
+            return Found::Yes;
         };
-        let step = |id: T::Id| match combinator {
-            Combinator::Descendant | Combinator::Child => tree.style_parent(id),
-            Combinator::NextSibling | Combinator::SubsequentSibling => {
+        let among_siblings = matches!(
+            combinator,
+            Combinator::NextSibling | Combinator::SubsequentSibling
+        );
+        let step = |id: T::Id| {
+            if among_siblings {
                 tree.style_previous_sibling(id)
+            } else {
+                tree.style_parent(id)
             }
         };
         let once = matches!(combinator, Combinator::Child | Combinator::NextSibling);
         let mut candidate = step(at);
         while let Some(id) = candidate {
-            if compound.matches(&tree.style_node(id)) && Self::match_chain(tail, tree, id) {
-                return true;
-            }
-            if once {
-                return false;
+            let found = if compound.matches(&tree.style_node(id)) {
+                Self::match_chain(tail, tree, id)
+            } else {
+                Found::NotHere
+            };
+            let settled = match found {
+                Found::Yes | Found::NotAbove => true,
+                Found::NotBeside => among_siblings,
+                Found::NotHere => false,
+            };
+            if once || settled {
+                return found;
             }
             candidate = step(id);
         }
-        false
+        if among_siblings {
+            Found::NotBeside
+        } else {
+            Found::NotAbove
+        }
     }
+}
+
+/// What looking for the rest of a selector from a node tells about looking from others,
+/// so that no part of the selector is looked for twice over the same nodes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Yes,
+    /// Another candidate may do.
+    NotHere,
+    /// The siblings before the node ran out: none of them is a better start.
+    NotBeside,
+    /// The ancestors of the node ran out: none of them is a better start, nor is a
+    /// sibling, which has the same ones.
+    NotAbove,
 }
 
 /// `:nth-child(an+b)`, counted from the end for `:nth-last-child`.
@@ -1027,7 +1055,14 @@ impl Nth {
 
     fn parse(argument: &str, from_end: bool) -> Result<Self, StyleError> {
         let invalid = || StyleError::new(format!("invalid nth-child argument: {argument}"));
-        let compact: String = argument.chars().filter(|c| !c.is_whitespace()).collect();
+        let words: Vec<&str> = argument.split_whitespace().collect();
+        // Space goes around the sign only: `1 2` is not 12.
+        if (words.windows(2))
+            .any(|pair| !pair[0].ends_with(['+', '-']) && !pair[1].starts_with(['+', '-']))
+        {
+            return Err(invalid());
+        }
+        let compact = words.concat();
         let number = |text: &str| text.parse::<i32>().map_err(|_| invalid());
         let (a, b) = match compact.as_str() {
             "odd" => (2, 1),
@@ -1068,6 +1103,9 @@ impl Nth {
     }
 }
 
+/// How deep `:not()` may nest, so that no selector can exhaust the stack.
+const MAX_NOT_DEPTH: usize = 64;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Compound {
     widget_type: Option<String>,
@@ -1086,7 +1124,13 @@ struct Compound {
 }
 
 impl Compound {
-    fn parse(raw: &str) -> Result<Self, StyleError> {
+    /// `depth` counts the `:not()` this compound is nested in.
+    fn parse(raw: &str, depth: usize) -> Result<Self, StyleError> {
+        if depth > MAX_NOT_DEPTH {
+            return Err(StyleError::new(format!(
+                ":not() may nest at most {MAX_NOT_DEPTH} deep"
+            )));
+        }
         let mut rest = raw.trim();
         if rest.is_empty() {
             return Err(StyleError::new("empty selector"));
@@ -1162,7 +1206,9 @@ impl Compound {
                         ("nth-last-child", Some(argument)) => {
                             selector.nth.push(Nth::parse(argument, true)?);
                         }
-                        ("not", Some(argument)) => selector.not.push(Self::parse(argument)?),
+                        ("not", Some(argument)) => {
+                            selector.not.push(Self::parse(argument, depth + 1)?)
+                        }
                         _ => {
                             return Err(StyleError::new(format!(
                                 "unsupported pseudo-class :{name}"
@@ -2007,6 +2053,9 @@ mod tests {
         for bad in [
             "Button:nth-child(2n3) { color: #fff; }",
             "Button:nth-last-child(n2) { color: #fff; }",
+            "Button:nth-child(1 2) { color: #fff; }",
+            "Button:nth-child(2n + 1 0) { color: #fff; }",
+            "Button:nth-child(o dd) { color: #fff; }",
             ".a { color: rgb(1,,2,3); }",
             ".a { color: rgb(1, 2, 3,); }",
             ".a { color: rgb(1 2, 3); }",
@@ -2071,6 +2120,127 @@ mod tests {
         fn style_previous_sibling(&self, id: Self::Id) -> Option<Self::Id> {
             id?.checked_sub(1).map(Some)
         }
+    }
+
+    /// Nodes given by their parent and class, each after its parent and the siblings
+    /// before it.
+    struct Forest {
+        nodes: Vec<(Option<usize>, StyleMeta)>,
+        visited: std::cell::Cell<usize>,
+    }
+
+    impl Forest {
+        fn new(nodes: impl IntoIterator<Item = (Option<usize>, &'static str)>) -> Self {
+            Self {
+                nodes: (nodes.into_iter())
+                    .map(|(parent, class)| (parent, StyleMeta::new().class(class)))
+                    .collect(),
+                visited: Default::default(),
+            }
+        }
+    }
+
+    impl StyleTree for Forest {
+        type Id = usize;
+
+        fn style_node(&self, id: usize) -> StyleNode<'_> {
+            self.visited.set(self.visited.get() + 1);
+            StyleNode {
+                widget_type: "Container",
+                meta: &self.nodes[id].1,
+                state: StyleState::default(),
+                index: 0,
+                sibling_count: 1,
+            }
+        }
+
+        fn style_parent(&self, id: usize) -> Option<usize> {
+            self.nodes[id].0
+        }
+
+        fn style_previous_sibling(&self, id: usize) -> Option<usize> {
+            (0..id).rfind(|&i| self.nodes[i].0 == self.nodes[id].0)
+        }
+    }
+
+    #[test]
+    fn matching_visits_no_more_nodes_than_there_are_for_each_part_of_a_selector() {
+        let depth = 40_usize;
+        let nested = Forest::new((0..depth).map(|i| (i.checked_sub(1), "a")));
+        let siblings = Forest::new((0..depth).map(|i| ((i > 0).then_some(0), "a")));
+        for (tree, selector) in [
+            (&nested, ".b .a .a .a .a .a"),
+            (&nested, ".b > .a .a > .a .a .a"),
+            (&siblings, ".b ~ .a ~ .a ~ .a ~ .a ~ .a"),
+            (&siblings, ".b .a ~ .a ~ .a ~ .a ~ .a"),
+        ] {
+            let selector = Selector::parse(selector).unwrap();
+            let last = depth - 1;
+            tree.visited.set(0);
+            assert!(!selector.matches(&tree.style_node(last), tree, last));
+            let visited = tree.visited.get();
+            assert!(
+                visited <= depth * (selector.chain.len() + 1),
+                "{}: {visited} visits",
+                selector.source
+            );
+        }
+    }
+
+    /// Tries every way a selector's parts could lie on the nodes.
+    fn matches_somehow(rest: &[(Combinator, Compound)], tree: &Forest, at: usize) -> bool {
+        let Some(((combinator, compound), tail)) = rest.split_first() else {
+            return true;
+        };
+        let ancestors = std::iter::successors(tree.style_parent(at), |&i| tree.style_parent(i));
+        let earlier = std::iter::successors(tree.style_previous_sibling(at), |&i| {
+            tree.style_previous_sibling(i)
+        });
+        let candidates: Vec<usize> = match combinator {
+            Combinator::Descendant => ancestors.collect(),
+            Combinator::Child => ancestors.take(1).collect(),
+            Combinator::SubsequentSibling => earlier.collect(),
+            Combinator::NextSibling => earlier.take(1).collect(),
+        };
+        (candidates.into_iter())
+            .any(|i| compound.matches(&tree.style_node(i)) && matches_somehow(tail, tree, i))
+    }
+
+    #[test]
+    fn selectors_match_wherever_some_placement_of_their_parts_does() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let mut matched = 0;
+        for _ in 0..3000 {
+            let tree = Forest::new((0..12).map(|i| {
+                let parent = (i > 0).then(|| next(i));
+                (parent, ["a", "b", "c"][next(3)])
+            }));
+            let mut source = [".a", ".b", ".c"][next(3)].to_owned();
+            for _ in 0..1 + next(4) {
+                source += [" ", " > ", " + ", " ~ "][next(4)];
+                source += [".a", ".b", "Container"][next(3)];
+            }
+            let selector = Selector::parse(&source).unwrap();
+            for id in 0..12 {
+                let node = tree.style_node(id);
+                let expected =
+                    selector.subject.matches(&node) && matches_somehow(&selector.chain, &tree, id);
+                assert_eq!(
+                    selector.matches(&node, &tree, id),
+                    expected,
+                    "{source} at {id} of {:?}",
+                    tree.nodes
+                );
+                matched += usize::from(expected);
+            }
+        }
+        assert!(matched > 1000, "{matched} matches");
     }
 
     #[test]
@@ -2494,5 +2664,30 @@ mod tests {
             sheet.parse_inline("padding: var(--gap);").unwrap().padding,
             [Some(Length::Px(4.0)); 4]
         );
+    }
+
+    #[test]
+    fn a_media_query_may_break_its_line_before_and() {
+        let query = "@media (min-width: 400px)\n\tand\n(max-width: 800px) { .a { width: 1px; } }";
+        let mut sheet = StyleSheet::parse(query).unwrap();
+        let meta = StyleMeta::new().class("a");
+        for (viewport, width) in [(600.0, Some(Length::Px(1.0))), (900.0, None)] {
+            sheet.set_viewport(viewport, 600.0);
+            let resolved = sheet.resolve("Label", &meta, StyleState::default());
+            assert_eq!(resolved.width, width, "{viewport}");
+        }
+    }
+
+    #[test]
+    fn deeply_nested_negations_are_an_error_not_a_stack_overflow() {
+        let nested = |levels: usize| {
+            let (open, close) = (":not(".repeat(levels), ")".repeat(levels));
+            StyleSheet::parse(&format!("Label{open}.a{close} {{ width: 1px; }}"))
+        };
+        let error = nested(10_000).unwrap_err();
+        assert!(error.to_string().contains("nest"), "{error}");
+        let sheet = nested(2).unwrap();
+        let resolved = sheet.resolve("Label", &StyleMeta::new().class("a"), StyleState::default());
+        assert_eq!(resolved.width, Some(Length::Px(1.0)));
     }
 }

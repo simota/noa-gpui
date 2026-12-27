@@ -41,6 +41,10 @@ pub(crate) struct WebIme {
     /// The caret area the text area was last placed at; `None` while no text widget
     /// has focus.
     area: Option<Rect>,
+    /// Where the canvas was then.
+    placed_at: (f64, f64),
+    /// The page moved the canvas since the last [`WebIme::take_canvas_moved`].
+    canvas_moved: Rc<Cell<bool>>,
     /// Removed from their targets when this is dropped.
     listeners: Vec<(EventTarget, &'static str, bool, Listener)>,
 }
@@ -85,13 +89,19 @@ impl WebIme {
         let queue = Rc::new(RefCell::new(Vec::new()));
         let clipboard = Rc::new(RefCell::new(ClipboardText::default()));
         let borrowed = Rc::new(Cell::new(false));
+        let focus_canvas_after_handler = Rc::new(Cell::new(false));
         let listen = |handle: Handler| {
             let (state, queue, waker) = (state.clone(), queue.clone(), waker.clone());
+            let (focus_canvas_after_handler, canvas) =
+                (focus_canvas_after_handler.clone(), canvas.clone());
             Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
                 let events = handle(&event, &mut state.borrow_mut());
                 if !events.is_empty() {
                     queue.borrow_mut().extend(events);
                     waker.nudge();
+                }
+                if focus_canvas_after_handler.take() {
+                    let _ = canvas.focus();
                 }
             })
         };
@@ -104,15 +114,14 @@ impl WebIme {
             (
                 "keyup",
                 listen(Box::new({
-                    let (borrowed, canvas) = (borrowed.clone(), canvas.clone());
+                    let (borrowed, focus_canvas_after_handler) =
+                        (borrowed.clone(), focus_canvas_after_handler.clone());
                     move |event, input| {
                         let Some(event) = event.dyn_ref::<KeyboardEvent>() else {
                             return vec![];
                         };
                         // No clipboard event came for a borrowed shortcut.
-                        if borrowed.take() {
-                            let _ = canvas.focus();
-                        }
+                        focus_canvas_after_handler.set(borrowed.take());
                         input.key_up(dom_key(event, &event.key()))
                     }
                 })),
@@ -122,7 +131,7 @@ impl WebIme {
                 listen(Box::new(copied(
                     clipboard.clone(),
                     borrowed.clone(),
-                    canvas.clone(),
+                    focus_canvas_after_handler.clone(),
                 ))),
             ),
             (
@@ -130,14 +139,17 @@ impl WebIme {
                 listen(Box::new(copied(
                     clipboard.clone(),
                     borrowed.clone(),
-                    canvas.clone(),
+                    focus_canvas_after_handler.clone(),
                 ))),
             ),
             (
                 "paste",
                 listen(Box::new({
-                    let (clipboard, borrowed, canvas) =
-                        (clipboard.clone(), borrowed.clone(), canvas.clone());
+                    let (clipboard, borrowed, focus_canvas_after_handler) = (
+                        clipboard.clone(),
+                        borrowed.clone(),
+                        focus_canvas_after_handler.clone(),
+                    );
                     move |event, input| {
                         let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
                             return vec![];
@@ -149,13 +161,12 @@ impl WebIme {
                             .and_then(|data| data.get_data("text/plain").ok())
                             .unwrap_or_default();
                         clipboard.borrow_mut().pasted(&text);
-                        if borrowed.take() {
-                            let _ = canvas.focus();
-                        }
+                        focus_canvas_after_handler.set(borrowed.take());
                         input.paste()
                     }
                 })),
             ),
+            ("blur", listen(Box::new(|_, input| input.blur()))),
             (
                 "input",
                 listen(Box::new(move |event, input| {
@@ -203,7 +214,7 @@ impl WebIme {
         // the text area, which gets focus for the clipboard event that follows.
         let window = web_sys::window()?;
         listeners.push((
-            window.into(),
+            window.clone().into(),
             "keydown",
             true,
             listen(Box::new({
@@ -231,6 +242,22 @@ impl WebIme {
                 }
             })),
         ));
+        let origin = Rc::new(Cell::new(origin(canvas)));
+        let canvas_moved = Rc::new(Cell::new(false));
+        // In the capture phase: scrolling an element does not bubble.
+        for name in ["scroll", "resize"] {
+            let (canvas, waker) = (canvas.clone(), waker.clone());
+            let (origin, canvas_moved) = (origin.clone(), canvas_moved.clone());
+            let follow = move |_: &web_sys::Event, _: &mut WebTextInput| {
+                let now = self::origin(&canvas);
+                if origin.replace(now) != now {
+                    canvas_moved.set(true);
+                    waker.nudge();
+                }
+                vec![]
+            };
+            listeners.push((window.clone().into(), name, true, listen(Box::new(follow))));
+        }
         for (target, name, capture, listener) in &listeners {
             let _ = target.add_event_listener_with_callback_and_bool(
                 name,
@@ -245,6 +272,8 @@ impl WebIme {
             clipboard,
             borrowed,
             area: None,
+            placed_at: origin.get(),
+            canvas_moved,
             listeners,
         })
     }
@@ -257,6 +286,11 @@ impl WebIme {
     /// The events the text area produced since the last call.
     pub fn take_events(&self) -> Vec<Event> {
         std::mem::take(&mut self.queue.borrow_mut())
+    }
+
+    /// Whether the page moved the canvas since the last call.
+    pub fn take_canvas_moved(&self) -> bool {
+        self.canvas_moved.take()
     }
 
     /// Keep the text area focused at the caret while a text widget has focus (`area`,
@@ -278,12 +312,13 @@ impl WebIme {
     pub fn sync(&mut self, area: Option<Rect>) {
         match area {
             Some(rect) => {
-                if self.area != Some(rect) {
-                    let canvas = self.canvas.get_bounding_client_rect();
+                let (left, top) = origin(&self.canvas);
+                if self.area != Some(rect) || self.placed_at != (left, top) {
+                    self.placed_at = (left, top);
                     let style = self.textarea.style();
                     let px = |v: f64| format!("{v}px");
-                    let _ = style.set_property("left", &px(canvas.left() + f64::from(rect.x)));
-                    let _ = style.set_property("top", &px(canvas.top() + f64::from(rect.y)));
+                    let _ = style.set_property("left", &px(left + f64::from(rect.x)));
+                    let _ = style.set_property("top", &px(top + f64::from(rect.y)));
                     let _ = style.set_property("height", &px(f64::from(rect.height)));
                     let _ = style.set_property("font-size", &px(f64::from(rect.height)));
                 }
@@ -325,6 +360,12 @@ impl Drop for WebIme {
         }
         self.textarea.remove();
     }
+}
+
+/// The canvas's top-left corner in the browser's viewport.
+fn origin(canvas: &HtmlCanvasElement) -> (f64, f64) {
+    let rect = canvas.get_bounding_client_rect();
+    (rect.left(), rect.top())
 }
 
 fn dom_key<'a>(event: &KeyboardEvent, key: &'a str) -> DomKey<'a> {
@@ -373,7 +414,7 @@ fn key_down(
 fn copied(
     clipboard: Rc<RefCell<ClipboardText>>,
     borrowed: Rc<Cell<bool>>,
-    canvas: HtmlCanvasElement,
+    focus_canvas_after_handler: Rc<Cell<bool>>,
 ) -> impl Fn(&web_sys::Event, &mut WebTextInput) -> Vec<Event> {
     move |event, _| {
         let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
@@ -391,9 +432,7 @@ fn copied(
         {
             field.set_value("");
         }
-        if borrowed.take() {
-            let _ = canvas.focus();
-        }
+        focus_canvas_after_handler.set(borrowed.take());
         vec![]
     }
 }

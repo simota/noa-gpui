@@ -38,8 +38,9 @@ const CAPTION: f32 = 34.0;
 const CURSOR: Size = Size::new(7.0, 13.0);
 /// Two presses on the title bar this close together (seconds) zoom the window.
 const DOUBLE_CLICK: f64 = 0.4;
-/// How much of a window must stay reachable when it is dragged past an edge.
-const KEEP_VISIBLE: f32 = 48.0;
+/// How much of a window must stay reachable past a side of the desktop: more than the
+/// title bar buttons, which do not move it.
+const KEEP_VISIBLE: f32 = 128.0;
 /// How far outside the desktop a window must be dropped to be torn off.
 const TEAR_OFF: f32 = 24.0;
 const PLACE_MARGIN: f32 = 12.0;
@@ -70,6 +71,11 @@ pub enum WindowGesture {
     Minimize,
     Zoom,
 }
+
+/// Tells the [`WindowManager`] that a drag or resize ended without its
+/// [`WindowGesture::DragEnd`] or [`WindowGesture::ResizeEnd`].
+#[derive(Debug, Clone, Copy)]
+struct GestureLost;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WindowPlacement {
@@ -608,7 +614,9 @@ impl Widget for InnerWindow {
                 if self.pressed_button.take().is_some() {
                     cx.request_paint();
                 }
-                self.gesture = None;
+                if self.gesture.take().is_some() {
+                    cx.emit(GestureLost);
+                }
             }
             Event::PointerMove { pos } => {
                 if let Some(button) = self.pressed_button {
@@ -632,12 +640,17 @@ impl Widget for InnerWindow {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: released,
+            } => {
                 if let Some(button) = self.pressed_button.take() {
                     cx.release_pointer();
                     cx.request_paint();
                     cx.set_handled();
-                    if self.button_at(cx.local(*pos)) == Some(button) {
+                    if *released == PointerButton::Primary
+                        && self.button_at(cx.local(*pos)) == Some(button)
+                    {
                         self.press_button(cx, button);
                     }
                     return;
@@ -813,6 +826,8 @@ impl Desktop {
     fn set_dock(&mut self, cx: &mut UpdateCx, items: Vec<String>) {
         if items != self.dock {
             self.dock = items;
+            // The place pressed may hold another window now.
+            self.pressed = None;
             cx.request_paint();
         }
     }
@@ -867,6 +882,9 @@ impl Widget for Desktop {
         cx.fill_rect(Rect::new(0.0, top, bounds.width, DESKTOP_DOCK), bar);
         let line = cx.color(Role::Separator);
         cx.fill_rect(Rect::new(0.0, top, bounds.width, 1.0), line);
+        for text in self.dock_texts.iter_mut().skip(self.dock.len()) {
+            text.release(cx.text_store());
+        }
         self.dock_texts
             .resize_with(self.dock.len(), CachedText::default);
         let mut x = 8.0;
@@ -925,7 +943,10 @@ impl Widget for Desktop {
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let Some(pressed) = self.pressed.take() {
                     cx.release_pointer();
                     cx.request_paint();
@@ -965,6 +986,14 @@ impl Widget for Desktop {
 
     fn clips_children(&self) -> bool {
         true
+    }
+
+    /// A window the desktop shrank away from stays within reach.
+    fn place_child(&self, child: Rect, size: Size) -> Point {
+        if Rect::from_origin_size(Point::default(), size).is_empty() {
+            return Point::new(child.x, child.y);
+        }
+        reachable_origin(child, above_the_dock(size))
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {
@@ -1076,7 +1105,7 @@ impl WindowManager {
             .windows
             .iter()
             .filter(|w| !w.minimized)
-            .filter_map(|w| self.frame(tree, w.id))
+            .filter_map(|w| self.shown_frame(tree, w.id))
             .collect();
         Self::place_window(size, area, &windows, avoid, self.opened)
     }
@@ -1383,6 +1412,10 @@ impl WindowManager {
             };
         }
         self.index(source)?;
+        if message.downcast_ref::<GestureLost>().is_some() {
+            self.end_gesture(tree, source);
+            return None;
+        }
         match *message.downcast_ref::<WindowGesture>()? {
             WindowGesture::Pressed => {
                 if self.active() == Some(source) {
@@ -1457,11 +1490,15 @@ impl WindowManager {
     }
 
     fn area(&self, tree: &UiTree) -> Size {
+        above_the_dock(self.size(tree))
+    }
+
+    fn size(&self, tree: &UiTree) -> Size {
         let rect = tree
             .layout(self.desktop)
             .map(|l| l.rect)
             .unwrap_or_default();
-        Size::new(rect.width, (rect.height - DESKTOP_DOCK).max(0.0))
+        Size::new(rect.width, rect.height)
     }
 
     /// Desktop coordinates, as laid out.
@@ -1472,12 +1509,24 @@ impl WindowManager {
         tree.layout(window).map(|l| l.rect)
     }
 
+    /// [`WindowManager::frame`], where the desktop shows it.
+    fn shown_frame(&self, tree: &UiTree, window: WidgetId) -> Option<Rect> {
+        let frame = self.frame(tree, window)?;
+        let origin = tree
+            .get::<Desktop>(self.desktop)?
+            .place_child(frame, self.size(tree));
+        Some(Rect::from_origin_size(
+            origin,
+            Size::new(frame.width, frame.height),
+        ))
+    }
+
     fn place(&mut self, tree: &mut UiTree, window: WidgetId, placement: WindowPlacement) {
         tree.update::<InnerWindow, _>(window, |w, cx| w.set_placement(cx, placement));
     }
 
-    /// Forget the drag or resize of `window`, which is closed or minimized while it
-    /// goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
+    /// Forget the drag or resize of `window`, which is closed, minimized or disabled while
+    /// it goes on: it sends no DragEnd or ResizeEnd, and the next gesture starts afresh.
     fn end_gesture(&mut self, tree: &mut UiTree, window: WidgetId) {
         if self.start.is_some_and(|(id, _)| id == window) {
             self.start = None;
@@ -1528,7 +1577,7 @@ impl WindowManager {
         let start = match self.start.filter(|&(id, _)| id == window) {
             Some((_, start)) => start,
             None => {
-                let current = self.frame(tree, window).unwrap_or_default();
+                let current = self.shown_frame(tree, window).unwrap_or_default();
                 // A maximized or half window comes off at its earlier size, under the
                 // pointer at the same fraction of its width.
                 let start = match self.earlier_frame(tree, index) {
@@ -1593,13 +1642,8 @@ impl WindowManager {
                 others.iter().map(|o| (o.y, o.bottom())),
             );
         }
-        frame.x = frame.x.clamp(
-            KEEP_VISIBLE - frame.width,
-            (area.width - KEEP_VISIBLE).max(0.0),
-        );
-        frame.y = frame
-            .y
-            .clamp(0.0, (area.height - WINDOW_TITLE_BAR).max(0.0));
+        let origin = reachable_origin(frame, area);
+        (frame.x, frame.y) = (origin.x, origin.y);
         self.place(tree, window, WindowPlacement::Frame(frame));
     }
 
@@ -1611,7 +1655,7 @@ impl WindowManager {
         let start = match self.start.filter(|&(id, _)| id == window) {
             Some((_, start)) => start,
             None => {
-                let start = self.frame(tree, window).unwrap_or_default();
+                let start = self.shown_frame(tree, window).unwrap_or_default();
                 self.start = Some((window, start));
                 self.windows[index].restore = None;
                 start
@@ -1621,6 +1665,23 @@ impl WindowManager {
         let frame = resize_rect(start, edges, delta, WINDOW_MIN_SIZE, unlimited, Some(area));
         self.place(tree, window, WindowPlacement::Frame(frame));
     }
+}
+
+fn above_the_dock(desktop: Size) -> Size {
+    Size::new(desktop.width, (desktop.height - DESKTOP_DOCK).max(0.0))
+}
+
+/// The origin nearest to `frame`'s that keeps its title bar within reach in `area`.
+fn reachable_origin(frame: Rect, area: Size) -> Point {
+    Point::new(
+        frame.x.clamp(
+            (KEEP_VISIBLE - frame.width).min(0.0),
+            (area.width - KEEP_VISIBLE).max(0.0),
+        ),
+        frame
+            .y
+            .clamp(0.0, (area.height - WINDOW_TITLE_BAR).max(0.0)),
+    )
 }
 
 /// How far to shift a span `near..far` so that one of its ends meets the start or end

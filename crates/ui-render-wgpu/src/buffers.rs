@@ -34,6 +34,7 @@ pub(crate) struct QuadInstance {
 pub(crate) struct ImageInstance {
     pub rect: [f32; 4],
     pub uv: [f32; 4],
+    pub opacity: f32,
 }
 
 /// Mirrors `Instance` in `icon.wgsl`.

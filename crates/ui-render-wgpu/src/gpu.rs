@@ -34,7 +34,8 @@ pub enum AcquireError {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct GpuOptions {
     /// Largest texture side to allow. Bounds the glyph atlases (which grow from 256 px
-    /// up to this size) and the largest image. `None` uses what the adapter supports.
+    /// up to this size) and the largest image. A larger window is drawn at the size that
+    /// fits, which the system scales to it. `None` uses what the adapter supports.
     pub max_texture_size: Option<u32>,
     /// The window shows what is behind it where the frame is not opaque (the clear
     /// color's alpha and what is drawn over it). Off: the surface is opaque.
@@ -126,6 +127,17 @@ pub fn surface_formats(
     })
 }
 
+/// `width` × `height`, scaled down to fit `max` on both sides.
+fn fitting(width: u32, height: u32, max: u32) -> (u32, u32) {
+    let longest = u64::from(width.max(height).max(max));
+    let fit = |side: u32| ((u64::from(side) * u64::from(max) / longest) as u32).max(1);
+    (fit(width), fit(height))
+}
+
+fn surface_size(device: &wgpu::Device, width: u32, height: u32) -> (u32, u32) {
+    fitting(width, height, device.limits().max_texture_dimension_2d)
+}
+
 fn surface_view_formats(adapter: &wgpu::Adapter) -> bool {
     adapter
         .get_downlevel_capabilities()
@@ -195,11 +207,12 @@ impl GpuContext {
         let formats = surface_formats(&caps.formats, surface_view_formats(&adapter))
             .ok_or(InitError::NoSurfaceFormat)?;
 
+        let (width, height) = surface_size(&device, width, height);
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: formats.surface,
-            width: width.max(1),
-            height: height.max(1),
+            width,
+            height,
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
             alpha_mode: alpha_mode(&caps.alpha_modes, options.transparent),
@@ -248,8 +261,7 @@ impl GpuContext {
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        (self.config.width, self.config.height) = surface_size(&self.device, width, height);
         self.surface.configure(&self.device, &self.config);
     }
 
@@ -279,11 +291,12 @@ impl GpuContext {
                 .ok_or(InitError::NoSurfaceFormat)?;
             (formats.surface, formats.view_formats())
         };
+        let (width, height) = surface_size(&self.device, width, height);
         let config = wgpu::SurfaceConfiguration {
             format,
             view_formats,
-            width: width.max(1),
-            height: height.max(1),
+            width,
+            height,
             alpha_mode: caps.alpha_modes[0],
             ..self.config.clone()
         };
@@ -313,8 +326,7 @@ impl WindowSurface {
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
+        (self.config.width, self.config.height) = surface_size(device, width, height);
         self.surface.configure(device, &self.config);
     }
 
@@ -335,7 +347,12 @@ fn acquire(
 ) -> Result<wgpu::SurfaceTexture, AcquireError> {
     match surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame) => Ok(frame),
-        wgpu::CurrentSurfaceTexture::Suboptimal(_) | wgpu::CurrentSurfaceTexture::Outdated => {
+        wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+            drop(frame);
+            surface.configure(device, config);
+            Err(AcquireError::Retry)
+        }
+        wgpu::CurrentSurfaceTexture::Outdated => {
             surface.configure(device, config);
             Err(AcquireError::Retry)
         }
@@ -410,5 +427,13 @@ mod tests {
         let formats = surface_formats(&[F::Rgba16Float], true).unwrap();
         assert_eq!(formats.render, F::Rgba16Float);
         assert_eq!(surface_formats(&[], true), None);
+    }
+
+    #[test]
+    fn a_surface_fits_the_texture_limit_in_the_windows_proportions() {
+        assert_eq!(fitting(1280, 800, 2048), (1280, 800));
+        assert_eq!(fitting(0, 0, 2048), (1, 1));
+        assert_eq!(fitting(1280, 800, 1024), (1024, 640));
+        assert_eq!(fitting(u32::MAX, 700, 16384), (16384, 1));
     }
 }

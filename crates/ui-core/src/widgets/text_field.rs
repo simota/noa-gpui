@@ -101,8 +101,8 @@ impl TextField {
     }
 
     pub fn set_read_only(&mut self, cx: &mut UpdateCx, read_only: bool) {
-        self.line.edit.read_only = read_only;
-        cx.request_paint();
+        self.line.edit.set_read_only(read_only);
+        cx.request_layout();
     }
 
     pub fn is_read_only(&self) -> bool {

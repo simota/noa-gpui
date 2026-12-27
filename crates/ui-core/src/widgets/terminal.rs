@@ -102,6 +102,7 @@ impl Terminal {
     /// position report), to write back to it.
     pub fn feed(&mut self, cx: &mut UpdateCx, bytes: &[u8]) -> Vec<u8> {
         let selected = self.selected_text();
+        let top = self.top_line();
         self.screen.feed(bytes);
         for inserted in self.screen.take_inserted_lines() {
             let ends = self.selected.iter_mut().flat_map(|(a, b)| [a, b]);
@@ -115,8 +116,26 @@ impl Terminal {
         if selected.is_some() && self.selected_text() != selected {
             self.selected = None;
         }
+        self.scroll = if self.screen.is_alternate_screen() {
+            0
+        } else {
+            self.scroll_back_to(top)
+        };
         cx.request_paint();
         self.screen.take_responses()
+    }
+
+    /// The line at the top of the view while it is scrolled back, counted as in a
+    /// [`CellPos`].
+    fn top_line(&self) -> Option<usize> {
+        let end = self.screen.dropped_lines() + self.scrollback_len();
+        (self.scroll > 0).then(|| end - self.scroll.min(self.scrollback_len()))
+    }
+
+    /// The scroll offset with line `top` at the top of the view, or the oldest line kept.
+    fn scroll_back_to(&self, top: Option<usize>) -> usize {
+        let end = self.screen.dropped_lines() + self.scrollback_len();
+        top.map_or(0, |top| end - top.clamp(self.screen.dropped_lines(), end))
     }
 
     pub fn grid_size(&self) -> (usize, usize) {
@@ -256,10 +275,11 @@ impl Terminal {
             .floor()
             .max(1.0) as usize;
         if (cols, rows) != self.screen.size() {
+            let top = self.top_line();
             self.screen.resize(cols, rows);
             self.resized = Some((cols, rows));
             self.selected = None;
-            self.scroll = self.scroll.min(self.screen.scrollback().len());
+            self.scroll = self.scroll_back_to(top);
         }
     }
 
@@ -323,6 +343,19 @@ fn line_text(line: &[TerminalCell]) -> String {
         .map(|c| c.ch)
         .collect();
     text.trim_end().to_owned()
+}
+
+/// Where the text from cell `start` stops keeping pace with the cells: a wide character
+/// comes from another font, whose advance is not two cells.
+fn aligned_end(line: &[TerminalCell], start: usize) -> usize {
+    let is_wide = |cell: &TerminalCell| char_width(cell.ch) == 2;
+    if is_wide(&line[start]) {
+        return (start + 2).min(line.len());
+    }
+    line[start..]
+        .iter()
+        .position(is_wide)
+        .map_or(line.len(), |columns| start + columns)
 }
 
 /// The columns of line `row` between `start` and `end`, widened to whole wide characters.
@@ -466,27 +499,27 @@ impl Widget for Terminal {
                 if bg != background {
                     cx.fill_rect(Rect::new(x, y, width, cell.height), bg);
                 }
-                text.clear();
-                text.extend(
-                    line[start..end]
-                        .iter()
-                        .filter(|c| c.ch != WIDE_TAIL)
-                        .map(|c| c.ch),
-                );
-                let shown = text.trim_end();
-                if !shown.is_empty() {
-                    let text_style = self.text_style(family, style.bold, style.italic);
-                    let key = (view_row, start, style.bold, style.italic);
-                    let (layout, size) = self.runs.get(cx.text_store(), key, shown, text_style);
-                    if let Some(layout) = layout {
+                let text_style = self.text_style(family, style.bold, style.italic);
+                let mut at = start;
+                while at < end {
+                    let piece = at..aligned_end(&line[..end], at);
+                    text.clear();
+                    text.extend(line[piece.clone()].iter().map(|c| c.ch));
+                    let shown = text.trim_end_matches([' ', WIDE_TAIL]);
+                    let key = (view_row, piece.start, style.bold, style.italic);
+                    if !shown.is_empty()
+                        && let (Some(layout), size) =
+                            self.runs.get(cx.text_store(), key, shown, text_style)
+                    {
                         let rect = Rect::new(
-                            x,
+                            PAD + piece.start as f32 * cell.width,
                             y + (cell.height - size.height) / 2.0,
                             size.width,
                             size.height,
                         );
                         cx.text(rect, layout, fg);
                     }
+                    at = piece.end;
                 }
                 if style.underline {
                     let base = y + cell.height - 1.5;

@@ -501,6 +501,29 @@ fn skeletons_shimmer_only_while_started() {
     assert!(!h.tree.wants_animation_frame());
 }
 
+#[test]
+fn a_skeleton_s_shimmer_fades_out_without_changing_color() {
+    let mut h = Harness::new();
+    let line = h.add(Skeleton::line(160.0));
+    h.tree
+        .update::<Skeleton, _>(line, |s, cx| s.start_animation(cx));
+    h.frame(SHIMMER_PERIOD / 2.0);
+    let ends: Vec<[noa_gpui_scene::Color; 2]> = (h.tree.display_list().commands().iter())
+        .filter_map(|command| match command {
+            noa_gpui_scene::DrawCommand::Shape {
+                shape: noa_gpui_scene::Shape::Gradient { end, .. },
+                color,
+            } => Some([*color, *end]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 2, "the band's two halves");
+    for [start, end] in ends {
+        assert_ne!(start.a, end.a);
+        assert_eq!(start.with_alpha(1.0), end.with_alpha(1.0));
+    }
+}
+
 fn hover_card(h: &mut Harness) -> (WidgetId, WidgetId, WidgetId) {
     let card = h.add(HoverCard::new());
     let name = h.tree.insert(Some(card), Label::new("@ada"));
@@ -650,4 +673,43 @@ fn a_hover_card_closes_when_its_widget_is_removed() {
     h.prepare();
     assert!(h.tree.hover_card_overlay().is_none());
     assert!(!h.tree.contains(panel));
+}
+
+#[test]
+fn a_toast_that_is_leaving_takes_no_second_click() {
+    let mut h = Harness::new();
+    let undo = Toast::new("Message archived")
+        .action("Undo")
+        .show(&mut h.tree);
+    h.prepare();
+    let r = h.tree.window_rect(undo).unwrap();
+    let action = Point::new(r.right() - 14.0 - 20.0 - 6.0 - 15.0, r.y + r.height / 2.0);
+    h.click(action);
+    assert!(h.tree.contains(undo), "it fades out");
+    h.click(action);
+    let messages = h.messages();
+    let actions = messages
+        .iter()
+        .filter(|m| m.downcast_ref::<ToastAction>().is_some());
+    assert_eq!(actions.count(), 1);
+}
+
+#[test]
+fn a_widget_moved_while_its_hover_card_shows_takes_the_card_along() {
+    let mut h = Harness::new();
+    let (card, name, follow) = hover_card(&mut h);
+    h.tree.set_now(1.0);
+    h.dispatch(Event::PointerMove {
+        pos: h.at(name, 5.0, 5.0),
+    });
+    h.frame(1.0 + HOVER_CARD_DELAY);
+    assert!(h.tree.hover_card_overlay().is_some());
+    let (parent, widgets) = (h.tree.parent(card).unwrap(), h.tree.len());
+    let subtree = h.tree.take_subtree(card).unwrap();
+    let moved = h.tree.insert_subtree(Some(parent), subtree);
+    h.prepare();
+    assert!(h.tree.hover_card_overlay().is_none());
+    assert!(!h.tree.contains(follow), "it has a new id with the card");
+    assert_eq!(h.tree.children(moved).len(), 2);
+    assert_eq!(h.tree.len(), widgets - 1, "all but the panel");
 }

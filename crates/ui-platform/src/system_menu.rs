@@ -128,7 +128,7 @@ mod native {
             ..Default::default()
         };
         let app = Submenu::with_items(
-            name,
+            without_mnemonic(name),
             true,
             &[
                 &PredefinedMenuItem::about(None, Some(about)),
@@ -146,7 +146,7 @@ mod native {
         bar.append(&app).ok();
         let mut help = None;
         for (m, menu) in menus.iter().enumerate() {
-            let submenu = Submenu::new(&menu.title, true);
+            let submenu = Submenu::new(without_mnemonic(&menu.title), true);
             let mut index = 0;
             for item in build(&menu.items, &format!("{APP}{m}/"), &mut index, true) {
                 submenu.append(item.as_ref()).ok();
@@ -203,7 +203,8 @@ mod native {
                 .then(|| item.shortcut_key().and_then(accelerator))
                 .flatten();
             if !item.submenu_items().is_empty() {
-                let submenu = Submenu::with_id(id, item.label(), item.is_enabled());
+                let submenu =
+                    Submenu::with_id(id, without_mnemonic(item.label()), item.is_enabled());
                 for child in build(item.submenu_items(), prefix, index, accelerators) {
                     submenu.append(child.as_ref()).ok();
                 }
@@ -211,7 +212,7 @@ mod native {
             } else if item.is_checked() {
                 out.push(Box::new(CheckMenuItem::with_id(
                     id,
-                    item.label(),
+                    without_mnemonic(item.label()),
                     item.is_enabled(),
                     true,
                     accelerator,
@@ -219,13 +220,17 @@ mod native {
             } else {
                 out.push(Box::new(MenuItem::with_id(
                     id,
-                    item.label(),
+                    without_mnemonic(item.label()),
                     item.is_enabled(),
                     accelerator,
                 )));
             }
         }
         out
+    }
+
+    fn without_mnemonic(text: &str) -> String {
+        text.replace('&', "&&")
     }
 
     /// The native accelerator for a shortcut; the command key is Cmd on macOS and Ctrl on
@@ -321,6 +326,17 @@ mod native {
             }
         }
         Icon::from_rgba(rgba, SIZE, SIZE).expect("valid icon")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::without_mnemonic;
+
+        #[test]
+        fn an_ampersand_in_a_label_is_shown_not_taken_as_a_mnemonic() {
+            assert_eq!(without_mnemonic("Find & Replace"), "Find && Replace");
+            assert_eq!(without_mnemonic("Open"), "Open");
+        }
     }
 }
 

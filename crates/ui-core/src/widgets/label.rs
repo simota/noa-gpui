@@ -586,10 +586,14 @@ impl Widget for Label {
         if let Some(align) = self.styled(styling, TextProperty::TextAlign, styling.text_align) {
             style = style.align(align);
         }
+        let restyled = self.shaped_style != Some(style);
         if let Some(edit) = &mut self.select {
             edit.style = style;
+            if restyled {
+                edit.shaped.release(cx.text);
+            }
         }
-        if self.shaped_style != Some(style) {
+        if restyled {
             self.shaped.release(cx.text);
             self.shaped_style = Some(style);
         }

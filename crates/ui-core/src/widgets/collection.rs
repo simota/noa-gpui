@@ -7,7 +7,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::focus_ring;
 use super::inline_label::{ItemRenamed, RenameStep, Renamer};
-use super::rows::{EdgeScroll, Selection, SelectionMode, TextCache};
+use super::rows::{EdgeScroll, Selection, SelectionMode, TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::{RowActivated, RowsMoved, selection_fill};
 use crate::event::{Event, Key, PointerButton};
@@ -21,6 +21,8 @@ const DRAG_START: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy)]
 struct ItemDrag {
+    /// The item pressed.
+    item: usize,
     /// Widget coordinates.
     at: Point,
     /// The press kept a selection of several items: if it is released without
@@ -87,6 +89,8 @@ pub struct CollectionView {
     reorderable: bool,
     drag: Option<ItemDrag>,
     autoscroll: EdgeScroll,
+    /// An item to scroll to once the view has a size.
+    pending_reveal: Option<usize>,
 }
 
 impl std::fmt::Debug for CollectionView {
@@ -118,6 +122,7 @@ impl CollectionView {
             reorderable: false,
             drag: None,
             autoscroll: EdgeScroll::default(),
+            pending_reveal: None,
         }
     }
 
@@ -162,6 +167,10 @@ impl CollectionView {
             .collect();
         self.selection.remap(n, &map);
         self.renamer.remap(|i| map.get(i).copied().flatten());
+        self.pending_reveal = self.pending_reveal.and_then(|i| map[i]);
+        if let Some(drag) = &mut self.drag {
+            drag.item = order.iter().position(|&i| i == drag.item).expect("moved");
+        }
         true
     }
 
@@ -351,6 +360,7 @@ impl CollectionView {
         self.drag = None;
         self.marquee = None;
         self.last_click = None;
+        self.pending_reveal = None;
         self.autoscroll.stop();
         let n = items.len();
         self.items = items;
@@ -435,10 +445,21 @@ impl CollectionView {
         self.size = size;
         let height = self.lines() as f32 * self.line_height() + self.spacing;
         let content = Size::new(self.viewport().width, height);
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
+        if let Some(i) = self.pending_reveal.take() {
+            self.reveal(i);
+        }
     }
 
+    /// Scroll item `i` into view, as the items are now: they may have changed since the
+    /// last paint.
     fn reveal(&mut self, i: usize) -> bool {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_reveal = Some(i);
+            return false;
+        }
+        self.sync(self.size);
         let r = self.item_rect(i);
         let rect = Rect::new(0.0, r.y - self.spacing, 1.0, r.height + 2.0 * self.spacing);
         self.scroller.reveal(rect)
@@ -523,7 +544,7 @@ impl CollectionView {
             (Key::End, _) => n - 1,
             _ => return false,
         };
-        if self.selection.move_to(&self.order, next, shift) {
+        if self.selection.step_to(&self.order, next, shift) {
             self.changed(cx);
         }
         if self.reveal(next) {
@@ -732,6 +753,7 @@ impl Widget for CollectionView {
                         }
                         if self.reorderable && self.selection.is_selected(i) {
                             self.drag = Some(ItemDrag {
+                                item: i,
                                 at: p,
                                 click: keep,
                                 dragging: false,
@@ -786,7 +808,10 @@ impl Widget for CollectionView {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.drag.is_some() => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.drag.is_some() => {
                 let p = cx.local(*pos);
                 self.autoscroll.stop();
                 let Some(drag) = self.drag.take() else { return };
@@ -797,9 +822,7 @@ impl Widget for CollectionView {
                     let (to, ..) = self.drop_at(p);
                     self.drop_selected(cx, to);
                     cx.request_paint();
-                } else if drag.click
-                    && let Some(i) = self.item_at(p)
-                    && self.selection.click(&self.order, i, cx.modifiers())
+                } else if drag.click && self.selection.click(&self.order, drag.item, cx.modifiers())
                 {
                     self.changed(cx);
                 }
@@ -856,6 +879,10 @@ impl Widget for CollectionView {
 
     fn text_input_area(&self) -> Option<Rect> {
         self.renamer.input_area()
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.renamer.ime_context(text)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

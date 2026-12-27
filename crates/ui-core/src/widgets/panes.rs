@@ -358,13 +358,14 @@ impl Widget for SplitView {
             },
             ..Default::default()
         };
+        let across = vec![GridTemplateComponent::Single(minmax(length(0.0), fr(1.0)))];
         if self.side_by_side {
             style.grid_template_columns = tracks;
-            style.grid_template_rows = vec![GridTemplateComponent::Single(fr(1.0))];
+            style.grid_template_rows = across;
             style.gap.width = length(DIVIDER);
         } else {
             style.grid_template_rows = tracks;
-            style.grid_template_columns = vec![GridTemplateComponent::Single(fr(1.0))];
+            style.grid_template_columns = across;
             style.gap.height = length(DIVIDER);
         }
         style
@@ -466,6 +467,10 @@ impl Widget for SplitView {
             }
             Event::CaptureLost => {
                 if self.dragging.take().is_some() {
+                    // Moved to another tree, it has no size until that is laid out.
+                    if total > 0.0 {
+                        self.report(cx, total);
+                    }
                     cx.request_paint();
                 }
             }
@@ -879,9 +884,17 @@ impl TabView {
             view.modified.remove(index);
             view.icons.remove(index);
             view.stale.push(view.shaped.remove(index));
+            if index < view.tabs.len() {
+                view.tabs.remove(index);
+            }
             if index < view.selected || view.selected >= view.titles.len() {
                 view.selected = view.selected.saturating_sub(1);
             }
+            view.menu_tab.set(match view.menu_tab.get() {
+                Some(tab) if tab == index => None,
+                Some(tab) if tab > index => Some(tab - 1),
+                tab => tab,
+            });
             // A press on any tab or segment was on the tabs as they were.
             view.press = TabPress::None;
             cx.request_layout();
@@ -906,7 +919,6 @@ impl TabView {
         if from >= n || from == to {
             return false;
         }
-        let selected = self.selected;
         let title = self.titles.remove(from);
         self.titles.insert(to, title);
         let shaped = self.shaped.remove(from);
@@ -917,15 +929,10 @@ impl TabView {
         self.modified.insert(to, modified);
         let icon = self.icons.remove(from);
         self.icons.insert(to, icon);
-        self.selected = if selected == from {
-            to
-        } else if from < selected && to >= selected {
-            selected - 1
-        } else if from > selected && to <= selected {
-            selected + 1
-        } else {
-            selected
-        };
+        self.selected = position_after_move(self.selected, from, to);
+        let menu_tab = self.menu_tab.get();
+        self.menu_tab
+            .set(menu_tab.map(|tab| position_after_move(tab, from, to)));
         true
     }
 
@@ -1266,8 +1273,14 @@ impl TabView {
         let n = self.titles.len();
         match event {
             Event::CaptureLost => {
-                if std::mem::replace(&mut self.press, TabPress::None) != TabPress::None {
+                let press = std::mem::replace(&mut self.press, TabPress::None);
+                if press != TabPress::None {
                     cx.request_paint();
+                }
+                if let TabPress::Tab { at, from, .. } = press
+                    && at != from
+                {
+                    cx.emit(TabMoved { from, to: at });
                 }
             }
             Event::PointerDown {
@@ -1344,7 +1357,10 @@ impl TabView {
                     cx.request_paint();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let press = std::mem::replace(&mut self.press, TabPress::None);
                 if press == TabPress::None {
                     return;
@@ -1548,6 +1564,11 @@ impl Widget for TabView {
         }
         let n = self.titles.len();
         match event {
+            Event::CaptureLost => {
+                if std::mem::replace(&mut self.press, TabPress::None) != TabPress::None {
+                    cx.request_paint();
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -1556,12 +1577,17 @@ impl Widget for TabView {
                 if let Some(i) = self.tabs.iter().position(|r| r.contains(p)) {
                     self.press = TabPress::Segment(i);
                     cx.request_focus();
+                    cx.capture_pointer();
                     cx.request_paint();
                     cx.set_handled();
                 }
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 if let TabPress::Segment(i) = std::mem::replace(&mut self.press, TabPress::None) {
+                    cx.release_pointer();
                     cx.request_paint();
                     if self.tabs[i].contains(cx.local(*pos)) {
                         self.select(cx, i);
@@ -1647,6 +1673,19 @@ impl Widget for TabView {
         for cached in self.shaped.iter_mut().chain(self.stale.iter_mut()) {
             cached.release(text);
         }
+    }
+}
+
+/// Where tab `tab` is once the tab at `from` was moved to `to`.
+fn position_after_move(tab: usize, from: usize, to: usize) -> usize {
+    if tab == from {
+        to
+    } else if from < tab && to >= tab {
+        tab - 1
+    } else if from > tab && to <= tab {
+        tab + 1
+    } else {
+        tab
     }
 }
 

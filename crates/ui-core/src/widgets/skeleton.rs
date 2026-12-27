@@ -1,5 +1,5 @@
 use noa_gpui_layout::{MeasureInput, Style};
-use noa_gpui_scene::{Border, Color, Rect, Size};
+use noa_gpui_scene::{Border, Rect, Size};
 
 use crate::event::Event;
 use crate::theme::{Corner, Role, mix};
@@ -118,7 +118,7 @@ impl Widget for Skeleton {
                 if let Some(phase) = self.phase() {
                     let w = bounds.width * BAND;
                     let x = -w + phase * (bounds.width + w);
-                    let clear = Color::TRANSPARENT;
+                    let clear = light.with_alpha(0.0);
                     cx.push_clip(bounds);
                     let half = w / 2.0;
                     let left = Rect::new(x, 0.0, half, bounds.height);

@@ -457,6 +457,16 @@ impl FindBar {
         }
     }
 
+    /// The line that has the keyboard and where its text starts.
+    fn active_line(&self) -> (&SingleLine, Point) {
+        let (line, field) = if self.in_replace && self.replacing {
+            (&self.replace, self.replace_field())
+        } else {
+            (&self.search, self.search_field())
+        };
+        (line, Self::text_origin(line, field))
+    }
+
     fn emit_search(&mut self, cx: &mut EventCx) {
         let key = (self.query().to_owned(), self.options);
         if self.searched.as_ref() != Some(&key) {
@@ -798,14 +808,17 @@ impl Widget for FindBar {
                 }
                 cx.request_paint();
             }
-            // Shown again after closing: search the query again.
+            // Shown again after closing, or given another query meanwhile.
             Event::FocusChanged(true) => {
-                if self.searched.is_none() && !self.query().is_empty() {
+                if self.searched.is_some() || !self.query().is_empty() {
                     self.emit_search(cx);
                 }
                 return;
             }
-            Event::PointerUp { pos, .. } if self.pressed.is_some() => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.pressed.is_some() => {
                 let part = self.pressed.take().expect("checked");
                 cx.release_pointer();
                 if self.rect(part).contains(cx.local(*pos)) {
@@ -870,12 +883,13 @@ impl Widget for FindBar {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        let (line, field) = if self.in_replace && self.replacing {
-            (&self.replace, self.replace_field())
-        } else {
-            (&self.search, self.search_field())
-        };
-        Some(line.edit.input_area(Self::text_origin(line, field)))
+        let (line, origin) = self.active_line();
+        Some(line.edit.input_area(origin))
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        let (line, origin) = self.active_line();
+        line.edit.ime_context(text, origin)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

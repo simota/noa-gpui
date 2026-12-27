@@ -64,14 +64,14 @@ fn build(items: &[Item], index: &mut usize) -> Vec<Native<Tray>> {
         };
         if !item.submenu_items().is_empty() {
             out.push(Native::SubMenu(SubMenu {
-                label: item.label().to_owned(),
+                label: without_access_key(item.label()),
                 enabled: item.is_enabled(),
                 submenu: build(item.submenu_items(), index),
                 ..Default::default()
             }));
         } else if item.is_checked() {
             out.push(Native::Checkmark(CheckmarkItem {
-                label: item.label().to_owned(),
+                label: without_access_key(item.label()),
                 enabled: item.is_enabled(),
                 checked: true,
                 activate: Box::new(activate),
@@ -79,7 +79,7 @@ fn build(items: &[Item], index: &mut usize) -> Vec<Native<Tray>> {
             }));
         } else {
             out.push(Native::Standard(StandardItem {
-                label: item.label().to_owned(),
+                label: without_access_key(item.label()),
                 enabled: item.is_enabled(),
                 activate: Box::new(activate),
                 ..Default::default()
@@ -87,6 +87,10 @@ fn build(items: &[Item], index: &mut usize) -> Vec<Native<Tray>> {
         }
     }
     out
+}
+
+fn without_access_key(text: &str) -> String {
+    text.replace('_', "__")
 }
 
 /// A ring around a dot, in the panel's text gray (StatusNotifierItem has no template
@@ -192,6 +196,12 @@ impl SystemMenus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_underscore_in_a_label_is_shown_not_taken_as_an_access_key() {
+        assert_eq!(without_access_key("my_file.txt"), "my__file.txt");
+        assert_eq!(without_access_key("Open"), "Open");
+    }
 
     #[test]
     fn items_are_numbered_depth_first_as_the_screen_counts_them() {

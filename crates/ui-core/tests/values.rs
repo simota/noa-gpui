@@ -1030,3 +1030,164 @@ fn bounds_given_the_wrong_way_around_or_not_a_number_do_not_panic() {
     assert_eq!(Slider::new(100.0, 0.0, 30.0).value(), 30.0);
     assert_eq!(Stepper::new(100.0, 0.0, 30.0).value(), 30.0);
 }
+
+#[test]
+fn a_stepper_keeps_its_value_when_set_to_one_that_is_not_a_number() {
+    let mut h = Harness::new();
+    let id = h.add(Stepper::new(0.0, 10.0, 3.0));
+    h.tree
+        .update::<Stepper, _>(id, |s, cx| s.set_value(cx, f64::NAN));
+    assert_eq!(h.tree.get::<Stepper>(id).unwrap().value(), 3.0);
+    h.tree.set_focus(Some(id));
+    h.key(Key::ArrowUp);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(4.0)]);
+}
+
+#[test]
+fn stepping_the_year_stops_at_the_years_a_date_holds() {
+    let mut h = Harness::new();
+    for (year, key) in [(i32::MAX, Key::ArrowUp), (i32::MIN, Key::ArrowDown)] {
+        let picker = h.add(DatePicker::new(date(year, 6, 15)).format(DateFormat::ISO));
+        h.tree.set_focus(Some(picker));
+        h.key(key);
+        assert_eq!(
+            h.tree.get::<DatePicker>(picker).unwrap().value(),
+            date(year, 6, 15)
+        );
+    }
+}
+
+#[test]
+fn a_digit_typed_after_leaving_a_date_field_starts_a_new_number() {
+    let mut h = Harness::new();
+    let picker = h.add(DatePicker::new(date(2026, 11, 12)));
+    let other = h.add(Stepper::new(0.0, 1.0, 0.0));
+    h.tree.set_focus(Some(picker));
+    h.type_text("1");
+    h.tree.set_focus(Some(other));
+    h.prepare();
+    h.tree.set_focus(Some(picker));
+    h.prepare();
+    h.type_text("2");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        date(2026, 2, 12)
+    );
+}
+
+#[test]
+fn a_first_digit_below_the_range_does_not_change_the_other_fields() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(DateTime::new(2026, 3, 15, 14, 45).unwrap())
+            .elements(DateElements::Time)
+            .range(DateTime::new(2026, 3, 15, 9, 30), None),
+    );
+    h.tree.set_focus(Some(picker));
+    // "1" alone would be 01:45, before the range.
+    h.type_text("1");
+    h.type_text("2");
+    assert_eq!(
+        h.tree.get::<DatePicker>(picker).unwrap().value(),
+        DateTime::new(2026, 3, 15, 12, 45).unwrap()
+    );
+}
+
+#[test]
+fn a_slider_stays_inside_its_bounds_whatever_it_is_set_to() {
+    let mut h = Harness::new();
+    let slider = h.add(Slider::new(0.0, 100.0, 40.0));
+    h.tree
+        .update::<Slider, _>(slider, |s, cx| s.set_value(cx, f64::NAN));
+    let value = |h: &Harness, id| h.tree.get::<Slider>(id).unwrap().value();
+    assert_eq!(value(&h, slider), 0.0);
+    h.tree.set_focus(Some(slider));
+    h.key(Key::ArrowRight);
+    assert_eq!(value(&h, slider), 5.0);
+
+    // -2 + (-0.9 - -2) is a little more than -0.9.
+    let ticks = h.add(
+        Slider::new(-2.0, -0.9, -2.0)
+            .tick_marks(3)
+            .snap_to_ticks(true),
+    );
+    h.tree.set_focus(Some(ticks));
+    h.key(Key::End);
+    assert_eq!(value(&h, ticks), -0.9);
+}
+
+#[test]
+fn a_picker_given_a_gray_keeps_the_hue_it_shows() {
+    let mut h = Harness::new();
+    let picker = h.add(ColorPicker::new(Color::hex(0x0040ff)));
+    // To the left edge (white) and back, the app handing each color back.
+    h.down(h.at(picker, 12.0 + 90.0, 12.0));
+    for x in [0.0, 180.0] {
+        h.drag_to(h.at(picker, 12.0 + x, 12.0));
+        for ColorChanged(color) in values::<ColorChanged>(&h.messages()) {
+            h.tree
+                .update::<ColorPicker, _>(picker, |p, cx| p.set_color(cx, color));
+        }
+    }
+    let shown = h.tree.get::<ColorPicker>(picker).unwrap().color();
+    let (hue, saturation, value) = to_hsv(shown);
+    assert!((hue - 225.0).abs() < 1.0, "{hue}");
+    assert!(saturation > 0.99 && value > 0.99);
+
+    // At black the saturation stays too.
+    h.drag_to(h.at(picker, 12.0 + 180.0, 12.0 + 140.0));
+    for ColorChanged(color) in values::<ColorChanged>(&h.messages()) {
+        h.tree
+            .update::<ColorPicker, _>(picker, |p, cx| p.set_color(cx, color));
+    }
+    h.key(Key::ArrowUp);
+    let (hue, saturation, _) = to_hsv(h.tree.get::<ColorPicker>(picker).unwrap().color());
+    assert!((hue - 225.0).abs() < 1.0 && saturation > 0.99);
+}
+
+#[test]
+fn a_date_typed_through_months_outside_the_range_ends_on_that_date() {
+    let range = (Some(date(2026, 2, 15)), Some(date(2027, 1, 20)));
+    for (format, typed) in [
+        (DateFormat::default(), ["01", "05", "2027"]),
+        (DateFormat::for_locale("de-DE"), ["05", "01", "2027"]),
+        (DateFormat::ISO, ["2027", "01", "05"]),
+    ] {
+        let mut h = Harness::new();
+        let picker = h.add(
+            DatePicker::new(date(2026, 3, 10))
+                .format(format)
+                .range(range.0, range.1),
+        );
+        h.tree.set_focus(Some(picker));
+        for field in typed {
+            h.type_text(field);
+        }
+        let value = |h: &Harness| h.tree.get::<DatePicker>(picker).unwrap().value();
+        assert_eq!(value(&h), date(2027, 1, 5), "{typed:?}");
+        for changed in values::<DateChanged>(&h.messages()) {
+            assert!(changed.0 >= range.0.unwrap() && changed.0 <= range.1.unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_month_shown_instead_of_the_one_typed_is_the_one_edited_later() {
+    let mut h = Harness::new();
+    let picker = h.add(
+        DatePicker::new(date(2026, 3, 10)).range(Some(date(2026, 2, 15)), Some(date(2028, 1, 20))),
+    );
+    let other = h.add(Stepper::new(0.0, 1.0, 0.0));
+    let value = |h: &Harness| h.tree.get::<DatePicker>(picker).unwrap().value();
+    h.tree.set_focus(Some(picker));
+    h.type_text("01");
+    assert_eq!(value(&h), date(2026, 2, 15));
+    h.type_text("20");
+    assert_eq!(value(&h), date(2026, 2, 20));
+    h.tree.set_focus(Some(other));
+    h.prepare();
+    h.tree.set_focus(Some(picker));
+    h.prepare();
+    h.type_text("2027");
+    assert_eq!(value(&h), date(2027, 2, 20));
+}

@@ -117,8 +117,10 @@ impl OverlayOptions {
 }
 
 /// Emitted (with the overlay's root as the source) when an overlay closes by light
-/// dismiss, or when a [`crate::widgets::Popover::closes_on_click`] popover closes after a
-/// click on a button in it. The overlay has already been removed.
+/// dismiss, when a [`crate::widgets::Popover::closes_on_click`] popover closes after a
+/// click on a button in it, or when the widget a popover was opened from
+/// ([`crate::widgets::Popover::open_from`]) is removed or hidden. The overlay has already
+/// been removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverlayDismissed;
 

@@ -162,6 +162,7 @@ impl SecondaryWindow {
                 self.window.request_redraw();
             }
             WindowEvent::RedrawRequested => self.redraw(instance, gpu, text, now),
+            WindowEvent::Occluded(false) => self.window.request_redraw(),
             WindowEvent::ThemeChanged(theme) => {
                 self.screen.set_system_appearance(appearance(theme));
                 self.window.request_redraw();
@@ -260,7 +261,7 @@ impl SecondaryWindow {
         let frame = match self.surface.acquire(&gpu.device) {
             Ok(frame) => frame,
             Err(AcquireError::Retry) => {
-                self.window.request_redraw();
+                crate::app::retry_unless_occluded(&self.window);
                 return;
             }
             Err(AcquireError::SurfaceLost) => {

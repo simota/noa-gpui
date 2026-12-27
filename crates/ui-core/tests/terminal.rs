@@ -1,7 +1,7 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{Button, Container, TermColor, Terminal, TerminalInput};
 use noa_gpui_core::{Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId};
-use noa_gpui_scene::{Point, Size};
+use noa_gpui_scene::{DrawCommand, Point, Size};
 use noa_gpui_text::{FontOptions, TextStore, TextStyle};
 
 struct Harness {
@@ -693,4 +693,165 @@ fn ctrl_with_super_elsewhere_interrupts_rather_than_copies() {
     };
     assert_eq!(h.key_with(Key::Char('c'), ctrl_super), [3]);
     assert_eq!(h.tree.clipboard().read_text(), None);
+}
+
+#[test]
+fn an_empty_last_sgr_parameter_resets_the_style() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    h.feed(b"\x1b[31;1mA\x1b[1;mB\x1b[;mC");
+    assert!(h.term().cell(0, 0).style.bold);
+    assert_eq!(h.term().cell(1, 0).style, Default::default());
+    assert_eq!(h.term().cell(2, 0).style, Default::default());
+}
+
+#[test]
+fn a_full_reset_keeps_the_replies_the_program_asked_for_before_it() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    assert_eq!(h.feed(b"ab\x1b[6n\x1bc"), b"\x1b[1;3R");
+    assert_eq!(h.line(0), "");
+}
+
+#[test]
+fn a_cancelled_string_does_not_swallow_the_text_after_it() {
+    for cancel in ["\x18", "\x1a"] {
+        let mut h = Harness::new(Terminal::new().rows(2));
+        h.feed(format!("\x1b]2;title{cancel}shown").as_bytes());
+        assert_eq!(h.line(0), "shown", "{cancel:?}");
+        assert_eq!(h.term().title(), "", "{cancel:?}");
+    }
+}
+
+#[test]
+fn shrinking_on_the_alternate_screen_keeps_the_main_screens_last_lines() {
+    let mut h = Harness::new(Terminal::new());
+    let rows = h.term().grid_size().1;
+    for i in 1..rows {
+        h.feed(format!("line {i}\r\n").as_bytes());
+    }
+    h.feed(b"$ vim\x1b[?1049h\x1b[2J\x1b[Hediting");
+    h.viewport = Size::new(640.0, 200.0);
+    h.prepare();
+    let shorter = h.term().grid_size().1;
+    assert!(shorter < rows);
+    h.feed(b"\x1b[?1049l");
+    assert_eq!(h.line(shorter - 1), "$ vim");
+    assert_eq!(h.line(shorter - 2), format!("line {}", rows - 1));
+    assert_eq!(h.term().cursor(), (5, shorter - 1));
+    assert_eq!(h.term().scrollback_len(), rows - shorter);
+}
+
+#[test]
+fn a_saved_cursor_stays_on_its_line_when_the_screen_gets_shorter() {
+    let mut h = Harness::new(Terminal::new());
+    let rows = h.term().grid_size().1;
+    h.feed(format!("\x1b[{};1Hsaved\x1b7\x1b[{rows};1Hlast", rows - 1).as_bytes());
+    h.viewport = Size::new(640.0, 200.0);
+    h.prepare();
+    let shorter = h.term().grid_size().1;
+    assert_eq!(h.line(shorter - 2), "saved");
+    h.feed(b"\x1b8!");
+    assert_eq!(h.line(shorter - 2), "saved!");
+}
+
+fn scrolled_back(h: &mut Harness) {
+    h.feed(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    let pos = h.cell_center(0, 0);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos,
+            delta: Point::new(0.0, 200.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    assert!(h.term().scroll_offset() > 0);
+}
+
+#[test]
+fn clearing_the_scrollback_shows_the_screen_again() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    scrolled_back(&mut h);
+    h.feed(b"\x1b[3J");
+    assert_eq!(h.term().scroll_offset(), 0);
+    h.feed(b"\r\n7\r\n8");
+    assert_eq!(h.term().scroll_offset(), 0);
+}
+
+#[test]
+fn a_full_screen_program_shows_its_screen_however_far_the_view_was_scrolled_back() {
+    let mut h = Harness::new(Terminal::new().rows(3));
+    scrolled_back(&mut h);
+    h.feed(b"\x1b[?1049hediting");
+    assert_eq!(h.term().scroll_offset(), 0);
+}
+
+#[test]
+fn combining_marks_take_no_column() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    for (text, columns) in [
+        ("\u{304b}\u{3099}", 2),
+        ("\u{306f}\u{309a}", 2),
+        ("\u{1112}\u{1161}\u{11ab}", 2),
+        ("\u{845b}\u{e0100}", 2),
+        ("a\u{20dd}", 1),
+        ("\u{e01}\u{e31}", 1),
+        ("\u{5d0}\u{5b8}", 1),
+        ("\u{feff}a", 1),
+    ] {
+        h.feed(format!("\r{text}").as_bytes());
+        assert_eq!(h.term().cursor(), (columns, 0), "{}", text.escape_unicode());
+    }
+}
+
+#[test]
+fn text_after_wide_characters_is_drawn_in_its_cells() {
+    let mut h = Harness::new(Terminal::new().rows(2));
+    h.feed("日本語 \x1b[1m語x".as_bytes());
+    let family = h.text.font_family("monospace");
+    let probe = h
+        .text
+        .create("M", TextStyle::new(13.0).family(family), None);
+    let cell = h.text.caret_x(probe, 1);
+    let origin = h.tree.window_rect(h.term).unwrap().x + 6.0;
+    let columns: Vec<f32> = h
+        .tree
+        .display_list()
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            DrawCommand::Text { rect, .. } => Some(((rect.x - origin) / cell).round()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(columns, [0.0, 2.0, 4.0, 7.0, 9.0]);
+}
+
+#[test]
+fn new_output_leaves_the_lines_scrolled_back_to_in_place() {
+    let mut h = Harness::new(Terminal::new().rows(4).scrollback(20));
+    for line in 0..12 {
+        h.feed(format!("line {line}\r\n").as_bytes());
+    }
+    scrolled_back(&mut h);
+    let shown = |h: &mut Harness| {
+        h.drag((0, 0), (30, 0));
+        h.term().selected_text().unwrap()
+    };
+    let first = shown(&mut h);
+    for line in 12..15 {
+        h.feed(format!("line {line}\r\n").as_bytes());
+        assert_eq!(shown(&mut h), first);
+    }
+    // Also while the full scrollback drops lines from its other end.
+    h.feed(&b"\r\n".repeat(5));
+    assert_eq!(h.term().scrollback_len(), 20);
+    assert_eq!(shown(&mut h), first);
+
+    // Once the line itself is dropped, the oldest one kept is shown.
+    h.feed(&b"\r\n".repeat(20));
+    assert_eq!(h.term().scroll_offset(), 20);
+    // At the end the view goes with the output.
+    h.tree.dispatch(Event::Text("x".into()), &mut h.text);
+    h.feed(b"\r\nlast");
+    assert_eq!(h.term().scroll_offset(), 0);
 }

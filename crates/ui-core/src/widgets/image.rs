@@ -83,6 +83,8 @@ pub fn image_rect(scaling: ImageScaling, natural: Size, area: Rect) -> Rect {
 pub struct Image {
     image: ImageId,
     size: Size,
+    /// The box it was last painted in, which a style may make other than `size`.
+    painted: Size,
     natural: Size,
     scaling: ImageScaling,
     frame: ImageFrame,
@@ -93,6 +95,7 @@ impl Image {
         Self {
             image,
             size,
+            painted: size,
             natural: size,
             scaling: ImageScaling::Stretch,
             frame: ImageFrame::None,
@@ -131,8 +134,8 @@ impl Image {
         Rect::new(
             i,
             i,
-            (self.size.width - 2.0 * i - shadow).max(0.0),
-            (self.size.height - 2.0 * i - shadow).max(0.0),
+            (self.painted.width - 2.0 * i - shadow).max(0.0),
+            (self.painted.height - 2.0 * i - shadow).max(0.0),
         )
     }
 
@@ -206,6 +209,8 @@ impl Widget for Image {
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
+        let bounds = cx.bounds();
+        self.painted = Size::new(bounds.width, bounds.height);
         self.paint_frame(cx);
         let area = self.content_area();
         let picture = self.picture_rect();

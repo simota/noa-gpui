@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id, accesskit,
 };
-use noa_gpui_scene::{ImageId, Point, Rect, Size};
+use noa_gpui_scene::{DrawCommand, ImageId, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
 
 const VIEWPORT: Size = Size::new(400.0, 300.0);
@@ -379,6 +379,27 @@ fn images_fit_fill_or_keep_their_size() {
 }
 
 #[test]
+fn a_picture_fills_the_box_a_style_gives_it() {
+    let mut h = Harness::new();
+    let image = h.add(
+        Image::new(ImageId(0), Size::new(100.0, 100.0))
+            .natural_size(Size::new(50.0, 25.0))
+            .scaling(ImageScaling::Fit)
+            .frame(ImageFrame::Bezel),
+    );
+    let style = noa_gpui_core::styling::StylePatch::parse("width: 208px; height: 208px;").unwrap();
+    h.tree.set_inline_style(image, style);
+    h.prepare();
+    let wanted = Rect::new(4.0, 54.0, 200.0, 100.0);
+    assert_eq!(h.tree.get::<Image>(image).unwrap().picture_rect(), wanted);
+    let drawn = (h.tree.display_list().commands().iter()).find_map(|command| match command {
+        noa_gpui_scene::DrawCommand::Image { rect, .. } => Some(*rect),
+        _ => None,
+    });
+    assert_eq!(drawn, Some(wanted));
+}
+
+#[test]
 fn a_rating_disabled_mid_drag_does_not_follow_a_later_hover() {
     let mut h = Harness::new();
     let rating = h.add(LevelIndicator::new(LevelStyle::Rating, 0.0, 5.0, 2.0).editable(true));
@@ -416,4 +437,92 @@ fn a_level_with_bounds_the_wrong_way_around_or_not_a_number_does_not_panic() {
                 .is_finite()
         );
     }
+}
+
+#[test]
+fn a_level_set_to_no_number_is_at_its_minimum() {
+    let mut h = Harness::new();
+    let level = h.add(LevelIndicator::new(
+        LevelStyle::ContinuousCapacity,
+        10.0,
+        20.0,
+        15.0,
+    ));
+    h.tree
+        .update::<LevelIndicator, _>(level, |l, cx| l.set_value(cx, f64::NAN));
+    assert_eq!(h.tree.get::<LevelIndicator>(level).unwrap().value(), 10.0);
+}
+
+#[test]
+fn whole_units_are_counted_from_the_minimum() {
+    let mut h = Harness::new();
+    let level = LevelIndicator::new(LevelStyle::DiscreteCapacity, 0.5, 5.5, 0.5).editable(true);
+    let level = h.add(level.width(100.0));
+    // The second of five units.
+    h.click(h.at(level, 30.0, 9.0));
+    assert_eq!(values(&h.messages()), [2.5]);
+    h.key(Key::End);
+    h.key(Key::ArrowRight);
+    assert_eq!(values(&h.messages()), [5.5]);
+}
+
+#[test]
+fn a_discrete_level_of_many_units_draws_segments_that_fit_and_fills_its_share() {
+    let segments = |max: f64, value: f64| -> Vec<(f32, bool)> {
+        let mut h = Harness::new();
+        h.add(LevelIndicator::new(
+            LevelStyle::DiscreteCapacity,
+            0.0,
+            max,
+            value,
+        ));
+        let quads: Vec<_> = (h.tree.display_list().commands().iter())
+            .filter_map(|c| match c {
+                DrawCommand::Quad { rect, color, .. } if rect.height == 18.0 => {
+                    Some((rect.width, *color))
+                }
+                _ => None,
+            })
+            .collect();
+        (quads.iter())
+            .map(|&(width, color)| (width, color == LEVEL_NORMAL))
+            .collect()
+    };
+    for max in [10.0, 100.0, 1000.0] {
+        let drawn = segments(max, max / 2.0);
+        assert!(drawn.len() >= 10);
+        assert!(drawn.iter().all(|&(w, _)| w >= 1.0), "{max}: {drawn:?}");
+        let filled = drawn.iter().filter(|&&(_, on)| on).count();
+        assert_eq!(filled, drawn.len().div_ceil(2), "{max}");
+    }
+    assert_eq!(segments(10.0, 3.0).iter().filter(|s| s.1).count(), 3);
+    // A level that is not empty shows, and one that is not full is not shown full.
+    assert!(segments(1000.0, 1.0)[0].1);
+    assert!(!segments(1000.0, 999.0).last().unwrap().1);
+}
+
+#[test]
+fn an_indicator_that_learns_its_total_stops_drawing_frames() {
+    let mut h = Harness::new();
+    let bar = h.add(ProgressBar::new(200.0).indeterminate());
+    let spinner = h.add(Spinner::new());
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.start_animation(cx));
+    h.tree
+        .update::<Spinner, _>(spinner, |s, cx| s.start_animation(cx));
+    h.frame(0.1);
+    assert!(h.tree.wants_animation_frame());
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.set_value(cx, 1.0, 4.0));
+    h.tree
+        .update::<Spinner, _>(spinner, |s, cx| s.set_value(cx, 1.0, 4.0));
+    h.prepare();
+    h.frame(0.2);
+    assert!(!h.tree.wants_animation_frame());
+    // Back to unknown: it goes on, having never been stopped.
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.set_indeterminate(cx));
+    h.prepare();
+    h.frame(0.3);
+    assert!(h.tree.wants_animation_frame());
 }

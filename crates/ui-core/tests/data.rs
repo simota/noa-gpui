@@ -5515,6 +5515,17 @@ fn remote_rows_keep_a_bounded_number_of_pages() {
 }
 
 #[test]
+fn a_remote_page_loaded_again_is_not_the_oldest_one() {
+    let rows = RemoteRows::new(1_000, 10).cached_pages(2);
+    rows.fulfill(0, remote_page(0..10));
+    rows.fulfill(1, remote_page(10..20));
+    rows.fulfill(0, remote_page(0..10));
+    rows.fulfill(2, remote_page(20..30));
+    assert!(rows.is_loaded(0) && rows.is_loaded(20));
+    assert!(!rows.is_loaded(10));
+}
+
+#[test]
 fn an_outline_or_collection_disabled_mid_drag_moves_nothing_on_a_later_release() {
     // Outline: Cat dragged towards Birds.
     let mut h = Harness::new();
@@ -6508,4 +6519,921 @@ mod value_filters {
         // Names not listed stay shown: only the unchecked ones are hidden.
         assert_eq!(get(&h, t).hidden_values(0).unwrap().len(), 10);
     }
+}
+
+#[test]
+fn views_do_not_stay_past_the_end_when_their_rows_get_fewer() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 100);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.scroll_to_row(cx, 99));
+    h.prepare();
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, Generated::new(5)));
+    h.prepare();
+    assert_eq!(get(&h, t).visible_rows(), 0..5);
+    assert_eq!(get(&h, t).scroll_offset(), 0.0);
+    h.tree.remove(t, &mut h.text);
+
+    let folder = OutlineItem::new("Folder")
+        .expanded(true)
+        .children((0..100).map(|i| OutlineItem::new(format!("File {i}"))));
+    let o = h.add(OutlineView::new(vec![folder]).width(300.0));
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.select_item(cx, Some(100)));
+    h.prepare();
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.set_expanded(cx, 0, false));
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_rows(), 0..1);
+    assert_eq!(outline(&h, o).scroll_offset(), 0.0);
+    h.tree.remove(o, &mut h.text);
+
+    let c = collection(&mut h, 100);
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [99]));
+    h.prepare();
+    let few = (0..3).map(|i| CollectionItem::new(format!("Item {i}")));
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.set_items(cx, few.collect()));
+    h.prepare();
+    assert_eq!(coll(&h, c).visible_items(), 0..3);
+}
+
+#[test]
+fn an_item_selected_before_the_next_layout_is_scrolled_into_view() {
+    let items = |n: usize| (0..n).map(|i| OutlineItem::new(format!("Item {i}")));
+    let mut h = Harness::new();
+    let o = h.tree.insert(
+        Some(h.root),
+        OutlineView::new(items(100).collect()).width(300.0),
+    );
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.select_item(cx, Some(90)));
+    h.prepare();
+    assert!(outline(&h, o).visible_rows().contains(&90));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        let folder = OutlineItem::new("Folder").children(items(50));
+        let folder = view.insert_item(cx, None, usize::MAX, folder);
+        view.select_item(cx, Some(folder + 50));
+    });
+    h.prepare();
+    // 151 rows of 22 in a 280 high view with a 1 px frame.
+    assert_eq!(outline(&h, o).scroll_offset(), 151.0 * 22.0 - 278.0);
+    h.tree.remove(o, &mut h.text);
+
+    let items = |n: usize| (0..n).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.tree.insert(
+        Some(h.root),
+        CollectionView::new(items(100).collect())
+            .width(450.0)
+            .height(300.0),
+    );
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [90]));
+    h.prepare();
+    assert!(coll(&h, c).visible_items().contains(&90));
+    h.tree.update::<CollectionView, _>(c, |view, cx| {
+        view.set_items(cx, items(200).collect());
+        view.select_items(cx, [199]);
+    });
+    h.prepare();
+    assert_eq!(coll(&h, c).visible_items().end, 200);
+}
+
+fn named(names: &[&str]) -> Vec<Vec<String>> {
+    names.iter().map(|n| vec![(*n).to_owned()]).collect()
+}
+
+fn by_name(data: &dyn TableData, row: usize) -> String {
+    data.cell(row, 0).into_owned()
+}
+
+#[test]
+fn rows_dropped_after_the_table_got_shorter_go_to_its_end() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c", "d", "e", "f"]))
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let (from, to) = (row(&h, t, 0), row(&h, t, 7));
+    h.down(from);
+    h.move_to(to);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["a", "b", "c"]), by_name)
+    });
+    h.prepare();
+    h.up(to);
+    assert_eq!(get(&h, t).displayed_rows(), [1, 2, 0]);
+}
+
+/// Five rows of one button without a picture, so only its tint is drawn.
+struct Bare;
+
+impl TableData for Bare {
+    fn row_count(&self) -> usize {
+        5
+    }
+
+    fn cell(&self, _row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Borrowed("")
+    }
+
+    fn cell_look(&self, _row: usize, _column: usize) -> CellLook {
+        CellLook::Buttons
+    }
+
+    fn cell_buttons(&self, _row: usize, _column: usize) -> Vec<CellButton> {
+        vec![CellButton::new("stop").tooltip("Stop")]
+    }
+}
+
+#[test]
+fn the_tint_of_a_cell_button_follows_the_pointer_to_the_same_button_of_another_row() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(vec![TableColumn::new("Actions", 160.0)], Bare)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let button = |h: &Harness, pos: usize| {
+        h.at(
+            t,
+            1.0 + TABLE_CELL_PADDING + 10.0,
+            TABLE_HEADER + (pos as f32 + 0.5) * TABLE_ROW,
+        )
+    };
+    let tinted = |h: &Harness, p: Point| {
+        quads(h)
+            .iter()
+            .any(|(r, ..)| r.contains(p) && r.width < TABLE_ROW)
+    };
+    let (first, second) = (button(&h, 0), button(&h, 1));
+    h.move_to(first);
+    assert!(tinted(&h, first) && !tinted(&h, second));
+    h.move_to(second);
+    assert!(!tinted(&h, first) && tinted(&h, second));
+}
+
+type SharedRows = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
+
+/// Rows the app keeps and changes itself.
+struct Shared(SharedRows);
+
+impl TableData for Shared {
+    fn row_count(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Owned(self.0.borrow()[row].clone())
+    }
+}
+
+#[test]
+fn updated_data_that_shares_its_rows_with_the_old_shows_the_rows_added() {
+    let mut h = Harness::new();
+    let rows = SharedRows::default();
+    rows.borrow_mut().extend(["a".to_owned(), "b".to_owned()]);
+    let t = h.add(TableView::new(columns(), Shared(rows.clone())).height(TEN_ROWS));
+    rows.borrow_mut().push("c".to_owned());
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.update_data(cx, Shared(rows.clone())));
+    h.prepare();
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+}
+
+#[test]
+fn a_click_released_a_little_off_a_selected_row_selects_the_row_pressed() {
+    let mut h = Harness::new();
+    // The lower edge of row 1 of each: pressed 1 px above it, released 1 px below.
+    let press = |h: &mut Harness, id: WidgetId, edge: f32| {
+        let (from, to) = (h.at(id, 60.0, edge - 1.0), h.at(id, 60.0, edge + 1.0));
+        h.down(from);
+        h.up(to);
+    };
+    let t = h.add(
+        TableView::new(file_columns(), listing())
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.select_rows(cx, [2, 3]));
+    h.prepare();
+    // Row 3 is the last of its group: the heading of the next one is below it.
+    press(&mut h, t, TABLE_HEADER + 4.0 * TABLE_ROW);
+    assert_eq!(get(&h, t).selected_rows(), [3]);
+    h.tree.remove(t, &mut h.text);
+
+    let items = ["a", "b", "c"].map(OutlineItem::new).to_vec();
+    let o = h.add(OutlineView::new(items).reorderable(true).width(300.0));
+    h.click(outline_row(&h, o, 0, 120.0));
+    h.click_with(outline_row(&h, o, 1, 120.0), CMD);
+    press(&mut h, o, 1.0 + 2.0 * 22.0);
+    assert_eq!(outline(&h, o).selected_items(), [1]);
+    h.tree.remove(o, &mut h.text);
+
+    let items = (0..12).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.add(
+        CollectionView::new(items.collect())
+            .reorderable(true)
+            .spacing(0.0)
+            .width(4.0 * 88.0 + 2.0)
+            .height(400.0),
+    );
+    h.tree
+        .update::<CollectionView, _>(c, |view, cx| view.select_items(cx, [0, 1]));
+    h.prepare();
+    press(&mut h, c, 1.0 + 110.0);
+    assert_eq!(coll(&h, c).selected_items(), [0]);
+}
+
+#[test]
+fn a_menu_open_for_an_outline_item_stays_that_items_when_items_come_and_go() {
+    let mut h = Harness::new();
+    let o = h.add(
+        OutlineView::new(["a", "b", "c"].map(OutlineItem::new).to_vec())
+            .width(300.0)
+            .item_menu(|_| vec![MenuItem::new("Open"), MenuItem::new("Delete")]),
+    );
+    let at = outline_row(&h, o, 1, 120.0);
+    right_click(&mut h, at);
+    assert_eq!(outline(&h, o).menu_item(), Some(1));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.insert_item(cx, None, 0, OutlineItem::new("new"));
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).menu_item(), Some(2));
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<ItemMenuChosen>(&h.messages()),
+        [ItemMenuChosen { item: 2, index: 1 }]
+    );
+
+    right_click(&mut h, at);
+    h.tree
+        .update::<OutlineView, _>(o, |view, cx| view.remove_items(cx, &[1]));
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(values::<ItemMenuChosen>(&h.messages()), [], "it is gone");
+}
+
+#[test]
+fn a_browser_shows_the_children_of_another_item_from_the_first() {
+    let mut h = Harness::new();
+    let folder = |name: &str, n: usize| {
+        OutlineItem::new(name).children((0..n).map(|i| OutlineItem::new(format!("{name} {i}"))))
+    };
+    let b = h.add(
+        BrowserView::new(vec![folder("a", 100), folder("b", 50)])
+            .width(400.0)
+            .column_width(150.0),
+    );
+    // Ids: 0 a, 1..=100 its files, 101 b, 102..=151 its files.
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![0, 100]));
+    h.prepare();
+    let (other, first) = (h.at(b, 40.0, 1.0 + 33.0), h.at(b, 200.0, 1.0 + 11.0));
+    h.click(other);
+    assert_eq!(browser(&h, b).path(), [101]);
+    h.click(first);
+    assert_eq!(browser(&h, b).path(), [101, 102]);
+
+    // Back to the folder of the file chosen: its files stay where they are.
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![101, 151]));
+    h.prepare();
+    h.click(other);
+    let last = h.at(b, 200.0, h.rect(b).height - 1.0 - 11.0);
+    h.click(last);
+    assert_eq!(browser(&h, b).path(), [101, 151]);
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![0]));
+    h.prepare();
+    h.click(first);
+    assert_eq!(browser(&h, b).path(), [0, 1]);
+}
+
+#[test]
+fn a_browser_path_set_before_the_first_layout_is_scrolled_into_view() {
+    let mut h = Harness::new();
+    let items = (0..100).map(|i| OutlineItem::new(format!("Item {i}")));
+    let b = h.tree.insert(
+        Some(h.root),
+        BrowserView::new(items.collect()).width(400.0).height(222.0),
+    );
+    h.tree
+        .update::<BrowserView, _>(b, |view, cx| view.set_path(cx, vec![99]));
+    h.prepare();
+    h.click(h.at(b, 40.0, 1.0 + 11.0));
+    assert_eq!(browser(&h, b).path(), [90], "ten rows end at the last");
+}
+
+#[test]
+fn arrow_keys_go_on_past_the_only_row_left_selected() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 10);
+    h.click(row(&h, t, 2));
+    h.click_with(row(&h, t, 3), CMD);
+    h.click_with(row(&h, t, 3), CMD);
+    assert_eq!(get(&h, t).selected_rows(), [2]);
+    h.key(Key::ArrowUp);
+    assert_eq!(get(&h, t).lead_row(), Some(2));
+    h.key(Key::ArrowUp);
+    assert_eq!(get(&h, t).selected_rows(), [1]);
+    h.tree.remove(t, &mut h.text);
+
+    let c = collection(&mut h, 10);
+    h.click(coll_item(&h, c, 1));
+    h.click_with(coll_item(&h, c, 2), CMD);
+    h.click_with(coll_item(&h, c, 2), CMD);
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowLeft);
+    assert_eq!(coll(&h, c).selected_items(), [0]);
+}
+
+#[test]
+fn a_range_goes_on_from_its_anchor_after_the_data_was_replaced_by_key() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c", "d", "e", "f"]))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.click(row(&h, t, 3));
+    h.click_with(row(&h, t, 1), SHIFT);
+    assert_eq!(get(&h, t).selected_rows(), [1, 2, 3]);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        let rows = named(&["new", "a", "b", "c", "d", "e", "f"]);
+        table.set_data_keeping_selection(cx, rows, by_name)
+    });
+    h.prepare();
+    assert_eq!(get(&h, t).selected_rows(), [2, 3, 4]);
+    h.key_with(Key::ArrowDown, SHIFT);
+    assert_eq!(get(&h, t).selected_rows(), [3, 4], "from \"d\", its anchor");
+}
+
+#[test]
+fn a_sidebar_heading_that_became_a_row_is_drawn_as_one() {
+    let x = || OutlineItem::new("Pictures").child(OutlineItem::new("Beach"));
+    let nested = || vec![OutlineItem::new("Home").expanded(true).child(x())];
+    let mut h = Harness::new();
+    let s = h.add(
+        OutlineView::new(vec![OutlineItem::new("Home"), x()])
+            .sidebar()
+            .width(220.0),
+    );
+    h.tree
+        .update::<OutlineView, _>(s, |view, cx| view.set_items(cx, nested()));
+    h.prepare();
+    let mut fresh = Harness::new();
+    fresh.add(OutlineView::new(nested()).sidebar().width(220.0));
+    assert_eq!(drawn_text_sizes(&h), drawn_text_sizes(&fresh));
+}
+
+#[test]
+fn paging_onto_a_sidebar_heading_at_either_end_stops_at_the_item_next_to_it() {
+    let mut h = Harness::new();
+    let files = ["a", "b", "c", "d"].map(OutlineItem::new);
+    let items = vec![
+        OutlineItem::new("Files").children(files),
+        OutlineItem::new("Tags").child(OutlineItem::new("Red")),
+    ];
+    // Ids: 0 Files, 1..=4 its items, 5 Tags, 6 Red.
+    let s = h.add(OutlineView::new(items).sidebar().width(220.0));
+    h.tree.update::<OutlineView, _>(s, |view, cx| {
+        view.set_expanded(cx, 5, false);
+        view.select_item(cx, Some(3));
+    });
+    h.prepare();
+    h.tree.set_focus(Some(s));
+    h.key(Key::PageUp);
+    assert_eq!(outline(&h, s).selected_items(), [1]);
+    h.key(Key::PageDown);
+    assert_eq!(outline(&h, s).selected_items(), [4]);
+}
+
+#[test]
+fn ranges_and_select_all_leave_the_headings_of_a_sidebar_out() {
+    let mut h = Harness::new();
+    let items = vec![
+        OutlineItem::new("Files").children(["a", "b"].map(OutlineItem::new)),
+        OutlineItem::new("Tags").child(OutlineItem::new("Red")),
+    ];
+    // Ids: 0 Files, 1 a, 2 b, 3 Tags, 4 Red.
+    let s = h.add(
+        OutlineView::new(items)
+            .sidebar()
+            .selection_mode(SelectionMode::Multiple)
+            .width(220.0),
+    );
+    let at = |h: &Harness, pos: usize| h.at(s, 60.0, (pos as f32 + 0.5) * 28.0);
+    h.click(at(&h, 2));
+    h.messages();
+    h.key_with(Key::ArrowDown, SHIFT);
+    assert_eq!(outline(&h, s).selected_items(), [2, 4]);
+    assert_eq!(
+        values::<RowSelectionChanged>(&h.messages()),
+        [RowSelectionChanged {
+            lead: Some(4),
+            count: 2
+        }]
+    );
+    h.click(at(&h, 1));
+    h.click_with(at(&h, 4), SHIFT);
+    assert_eq!(outline(&h, s).selected_items(), [1, 2, 4]);
+    h.messages();
+    h.click(at(&h, 1));
+    h.key_with(Key::Char('a'), CMD);
+    assert_eq!(outline(&h, s).selected_items(), [1, 2, 4]);
+}
+
+#[test]
+fn a_group_sums_up_its_finite_numbers_only() {
+    let rows: Vec<Vec<String>> = ["10", "NaN", "inf", "4"]
+        .map(|n| vec!["East".to_owned(), "Tokyo".to_owned(), n.to_owned()])
+        .to_vec();
+    for (aggregate, shown) in [
+        (Aggregate::Sum, "14"),
+        (Aggregate::Average, "7"),
+        (Aggregate::Min, "4"),
+        (Aggregate::Max, "10"),
+        (Aggregate::Count, "4"),
+    ] {
+        let data = Grouping::by(0).aggregate(2, aggregate).apply(rows.clone());
+        assert_eq!(data.cell(0, 2), shown, "{aggregate:?}");
+    }
+}
+
+#[test]
+fn assistive_technology_clicks_headings_as_the_pointer_does() {
+    use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
+    fn click(h: &mut Harness, label: &str) {
+        let update = h.tree.accessibility_update(1.0);
+        let (id, _) = (update.nodes.iter())
+            .find(|(_, n)| n.label() == Some(label) && n.supports_action(Action::Click))
+            .unwrap();
+        h.tree.accessibility_action(
+            &ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: *id,
+                data: None,
+            },
+            &mut h.text,
+        );
+        h.prepare();
+    }
+    let mut h = Harness::new();
+    let t = h.add(TableView::new(file_columns(), listing()).height(TEN_ROWS));
+    click(&mut h, "Pictures");
+    assert_eq!(
+        values::<GroupRowClicked>(&h.messages()),
+        [GroupRowClicked(4)]
+    );
+    h.tree.remove(t, &mut h.text);
+
+    let items = vec![OutlineItem::new("Files").child(OutlineItem::new("a"))];
+    let s = h.add(OutlineView::new(items).sidebar().width(220.0));
+    click(&mut h, "Files");
+    assert_eq!(outline(&h, s).visible_items(), [0]);
+    assert_eq!(
+        values::<ItemExpanded>(&h.messages()),
+        [ItemExpanded {
+            item: 0,
+            expanded: false
+        }]
+    );
+}
+
+#[test]
+fn collapsing_the_items_over_a_rename_ends_it() {
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(tree_items()).renamable(true).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.select_item(cx, Some(2));
+        view.rename_item(cx, 2);
+        view.set_expanded(cx, 0, false);
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).renaming(), None);
+}
+
+#[test]
+fn a_table_squeezed_to_nothing_while_a_column_is_dragged_still_draws() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(5))
+            .reorderable_columns(true)
+            .height(TEN_ROWS),
+    );
+    let (from, to) = (header(&h, t, 30.0), header(&h, t, 250.0));
+    h.down(from);
+    h.move_to(to);
+    for width in [2.5, 0.5] {
+        h.tree.prepare(Size::new(width, 600.0), &mut h.text);
+    }
+    h.prepare();
+    h.up(to);
+    assert_eq!(get(&h, t).column_order(), [1, 0, 2]);
+}
+
+#[test]
+fn hiding_the_focused_cells_column_reports_the_cell_focused_instead() {
+    let mut h = Harness::new();
+    let (t, _) = cell_menu_table(&mut h, true);
+    h.click(cell(&h, t, 2, 1));
+    h.messages();
+    let p = h.at(t, 200.0, TABLE_HEADER / 2.0);
+    right_click(&mut h, p);
+    assert_eq!(menu_items(&h)[1].0, "Size");
+    choose(&mut h, 1);
+    assert_eq!(get(&h, t).focused_cell(), Some((2, 2)));
+    let changes = values::<CellSelectionChanged>(&h.messages());
+    assert_eq!(
+        changes.iter().map(|c| c.focus).collect::<Vec<_>>(),
+        [(2, 2)]
+    );
+}
+
+#[test]
+fn rows_a_shown_column_brings_back_do_not_join_the_selected_cells() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![
+                TableColumn::new("Name", 160.0),
+                TableColumn::new("Kind", 120.0).hidden(true),
+            ],
+            vec![
+                vec!["red 1".to_owned(), String::new()],
+                vec!["blue".to_owned(), "red".to_owned()],
+                vec!["red 2".to_owned(), String::new()],
+            ],
+        )
+        .cell_selection(true)
+        .width(400.0)
+        .height(TEN_ROWS),
+    );
+    filter(&mut h, t, "red");
+    assert_eq!(get(&h, t).displayed_rows(), [0, 2]);
+    h.click(row(&h, t, 0));
+    h.click_with(row(&h, t, 1), SHIFT);
+    assert_eq!(get(&h, t).selected_cells().unwrap().len(), 2);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_column_visible(cx, 1, true);
+    });
+    h.prepare();
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+    assert!(!get(&h, t).is_cell_selected(1, 0), "it was not selected");
+}
+
+#[test]
+fn a_cell_menu_names_its_row_or_nothing_after_the_data_was_replaced() {
+    let menu_on = |h: &mut Harness| {
+        let t = h.add(
+            TableView::new(columns(), named(&["a", "b", "c"]))
+                .cell_menu(|_, _| vec![MenuItem::new("Open"), MenuItem::new("Delete")])
+                .width(400.0)
+                .height(TEN_ROWS),
+        );
+        let at = row(h, t, 1);
+        right_click(h, at);
+        assert_eq!(get(h, t).menu_cell(), Some((1, 0)));
+        t
+    };
+    let mut h = Harness::new();
+    let t = menu_on(&mut h);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["new", "a", "b"]), by_name)
+    });
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [CellMenuChosen {
+            row: 2,
+            column: 0,
+            index: 1
+        }]
+    );
+
+    let mut h = Harness::new();
+    let t = menu_on(&mut h);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, named(&["x"])));
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [],
+        "the row it was opened for is gone"
+    );
+}
+
+/// Named rows with a button each.
+struct Restartable(Vec<Vec<String>>);
+
+impl TableData for Restartable {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0[row][0])
+    }
+
+    fn cell_look(&self, _row: usize, column: usize) -> CellLook {
+        match column {
+            2 => CellLook::Button,
+            _ => CellLook::Text,
+        }
+    }
+}
+
+#[test]
+fn a_button_pressed_before_the_data_was_replaced_by_key_is_still_its_rows() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Restartable(named(&["a", "b", "c"])))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let pressed = cell(&h, t, 1, 2);
+    for (names, clicked) in [
+        (["new", "a", "b"], None),
+        (
+            ["new", "b", "c"],
+            Some(CellButtonClicked { row: 1, column: 2 }),
+        ),
+    ] {
+        let set = |h: &mut Harness, names| {
+            h.tree.update::<TableView, _>(t, |table, cx| {
+                table.set_data_keeping_selection(cx, Restartable(named(names)), by_name)
+            });
+            h.prepare();
+        };
+        set(&mut h, &["a", "b", "c"]);
+        h.down(pressed);
+        set(&mut h, &names);
+        h.up(pressed);
+        let clicks = values::<CellButtonClicked>(&h.messages());
+        assert_eq!(clicks.first().copied(), clicked, "{names:?}");
+    }
+}
+
+#[test]
+fn a_press_on_a_row_number_the_new_data_does_not_select_ends_quietly() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.click(row(&h, t, 2));
+    h.down(row(&h, t, 2));
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, named(&["a"])));
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["a", "b", "c"]), by_name)
+    });
+    h.prepare();
+    h.up(row(&h, t, 2));
+
+    h.click(row(&h, t, 1));
+    h.down(row(&h, t, 1));
+    let grouped = Listing(vec![("a", "x"), ("group", ""), ("b", "x")]);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, grouped));
+    h.prepare();
+    h.up(row(&h, t, 1));
+    assert_eq!(get(&h, t).selected_rows(), [] as [usize; 0], "a heading");
+}
+
+#[test]
+fn new_items_under_a_namesake_of_their_old_parent_are_not_the_old_ones() {
+    let mut h = Harness::new();
+    let file = || OutlineItem::new("Notes");
+    let folder = || OutlineItem::new("New Folder");
+    let o = h.add(OutlineView::new(vec![folder().expanded(true).child(file())]).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.select_item(cx, Some(1));
+        view.set_items(cx, vec![folder(), folder().child(file())]);
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_items(), [0, 1]);
+    assert_eq!(
+        outline(&h, o).selected_items(),
+        [] as [usize; 0],
+        "a file in a folder never opened"
+    );
+}
+
+#[test]
+fn siblings_of_one_name_each_keep_their_state_when_the_items_are_set_again() {
+    let mut h = Harness::new();
+    let items = || {
+        let folder = |file: &str| OutlineItem::new("Notes").child(OutlineItem::new(file));
+        vec![folder("a"), folder("b")]
+    };
+    let o = h.add(OutlineView::new(items()).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.set_expanded(cx, 2, true);
+        view.select_item(cx, Some(3));
+        view.set_items(cx, items());
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_items(), [0, 2, 3]);
+    assert_eq!(outline(&h, o).selected_items(), [3]);
+}
+
+#[test]
+fn releasing_another_button_during_a_press_on_a_list_is_no_click_or_drop() {
+    fn with_another_button(h: &mut Harness, from: Point, to: Point) {
+        let button = PointerButton::Secondary;
+        h.down(from);
+        h.move_to(to);
+        h.tree
+            .dispatch(Event::PointerDown { pos: to, button }, &mut h.text);
+        h.tree
+            .dispatch(Event::PointerUp { pos: to, button }, &mut h.text);
+        h.up(to);
+    }
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .reorderable(true)
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let title = h.at(t, 30.0, TABLE_HEADER / 2.0);
+    with_another_button(&mut h, title, title);
+    dismiss(&mut h);
+    assert_eq!(get(&h, t).sort_column(), None);
+    let (from, to) = (row(&h, t, 0), row(&h, t, 2));
+    with_another_button(&mut h, from, to);
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+    h.tree.remove(t, &mut h.text);
+
+    let items = ["a", "b", "c"].map(OutlineItem::new).to_vec();
+    let o = h.add(OutlineView::new(items).reorderable(true).width(300.0));
+    let (from, to) = (outline_row(&h, o, 0, 120.0), h.at(o, 120.0, 1.0 + 65.0));
+    with_another_button(&mut h, from, to);
+    assert!(values::<ItemsMoved>(&h.messages()).is_empty());
+    h.tree.remove(o, &mut h.text);
+
+    let items = (0..4).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.add(
+        CollectionView::new(items.collect())
+            .reorderable(true)
+            .width(450.0),
+    );
+    let (from, to) = (coll_item(&h, c, 0), coll_item(&h, c, 3));
+    with_another_button(&mut h, from, to);
+    assert!(values::<RowsMoved>(&h.messages()).is_empty());
+    h.tree.remove(c, &mut h.text);
+
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    // The filter button of the first column, then Cancel in its panel.
+    h.click(h.at(t, 1.0 + 160.0 - 14.0, TABLE_HEADER / 2.0));
+    let panel = h.tree.overlays().next().expect("the panel opens");
+    let r = h.rect(panel);
+    let cancel = Point::new(r.x + 142.0, r.bottom() - 23.0);
+    with_another_button(&mut h, cancel, cancel);
+    assert!(h.tree.overlays().next().is_some(), "not cancelled");
+    h.click(cancel);
+    assert!(h.tree.overlays().next().is_none());
+}
+
+#[test]
+fn names_and_cells_edited_in_place_answer_the_input_method_and_convert_again() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![TableColumn::new("Name", 160.0).editable(true)],
+            named(&["日本"]),
+        )
+        .cell_selection(true)
+        .height(TEN_ROWS),
+    );
+    let o = h.add(OutlineView::new(vec![OutlineItem::new("日本")]).renamable(true));
+    let c = h.add(CollectionView::new(vec![CollectionItem::new("日本")]).renamable(true));
+    for id in [t, o, c] {
+        h.tree.set_focus(Some(id));
+        assert_eq!(h.tree.ime_context(&h.text), None, "nothing is edited");
+        h.tree.update::<TableView, _>(id, |v, cx| {
+            v.edit_cell(cx, 0, 0);
+        });
+        h.tree
+            .update::<OutlineView, _>(id, |v, cx| v.rename_item(cx, 0));
+        h.tree
+            .update::<CollectionView, _>(id, |v, cx| v.rename_item(cx, 0));
+        h.prepare();
+        let context = h.tree.ime_context(&h.text);
+        let context = context.unwrap_or_else(|| panic!("widget {id:?} has none"));
+        assert_eq!((context.text.as_str(), context.selection), ("日本", 0..6));
+        h.tree.dispatch(Event::ImeSelect(0..3), &mut h.text);
+        h.type_text("二");
+        let context = h.tree.ime_context(&h.text).unwrap();
+        assert_eq!(context.text, "二本");
+        h.key(Key::Escape);
+    }
+}
+
+#[test]
+fn a_right_click_on_the_first_row_of_a_table_without_a_header_opens_no_header_menu() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(5))
+            .header(false)
+            .column_chooser(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let first = h.at(t, 60.0, TABLE_ROW / 2.0);
+    right_click(&mut h, first);
+    assert!(h.open_menu().is_none());
+    h.tree.set_focus(Some(t));
+    h.key(Key::ContextMenu);
+    assert_eq!(menu_items(&h).len(), 3, "the key still reaches the columns");
+}
+
+#[test]
+fn a_table_whose_columns_are_all_hidden_focuses_no_cell() {
+    let mut h = Harness::new();
+    let hidden = columns().into_iter().map(|c| c.hidden(true)).collect();
+    let t = h.add(
+        TableView::new(hidden, Generated::new(5))
+            .cell_selection(true)
+            .height(TEN_ROWS),
+    );
+    h.tree.set_focus(Some(t));
+    for key in [Key::ArrowDown, Key::ArrowRight, Key::PageDown] {
+        h.key(key);
+        assert_eq!(get(&h, t).focused_cell(), None, "{key:?}");
+    }
+    h.tree.dispatch(Event::ActivateItem(0), &mut h.text);
+    assert_eq!(get(&h, t).focused_cell(), None);
+    assert!(values::<CellSelectionChanged>(&h.messages()).is_empty());
+}
+
+#[test]
+fn a_final_sigma_is_found_as_any_other_sigma() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["ΟΔΟΣΑ", "οδος", "Οδοσα", "άλλο"]))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    for query in ["ΟΔΟΣ", "οδος", "οδοσ"] {
+        filter(&mut h, t, query);
+        assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2], "{query}");
+    }
+    filter(&mut h, t, "");
+    h.tree.set_focus(Some(t));
+    h.click(row(&h, t, 0));
+    for letter in ["Ο", "Δ", "Ο", "Σ"] {
+        h.type_text(letter);
+    }
+    assert_eq!(get(&h, t).selected_rows(), [1], "typed to select");
+
+    let rule = |operator, value: &str| Rule {
+        field: 0,
+        operator,
+        value: value.to_owned(),
+    };
+    assert!(rule(RuleOperator::Contains, "ΟΔΟΣ").test("ΟΔΟΣΑ"));
+    assert!(rule(RuleOperator::BeginsWith, "οδος").test("Οδοσα"));
+    assert!(rule(RuleOperator::Is, "οδοσ").test("ΟΔΟΣ"));
+}
+
+#[test]
+fn values_of_a_number_column_that_say_nan_come_after_the_numbers() {
+    // As "%+d" and "%+f" write them: by text "+nan" is between "+9" and "-1".
+    let texts: Vec<String> = (0..90)
+        .map(|i| match i % 3 {
+            0 => format!("+{i}"),
+            1 => format!("-{i}"),
+            _ => format!("+nan {i}"),
+        })
+        .collect();
+    let rows: Vec<Vec<String>> = texts.into_iter().map(|t| vec![t]).collect();
+    let table = TableView::new(
+        vec![TableColumn::new("Change", 100.0).sort(ColumnSort::Number)],
+        rows,
+    );
+    let values = table.column_values(0);
+    let numbers: Vec<f64> = (values.iter()).map_while(|v| v.text.parse().ok()).collect();
+    assert_eq!(numbers.len(), 60, "the numbers first");
+    assert!(numbers.is_sorted());
 }

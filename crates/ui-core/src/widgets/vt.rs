@@ -5,6 +5,9 @@
 //! and ignored.
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
+
+use unicode_segmentation::UnicodeSegmentation;
 
 /// A color a program chose for text or a cell's background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -212,22 +215,31 @@ impl VtScreen {
             return;
         }
         let alternate = self.saved_main.is_some();
-        if self.cursor.row >= rows {
-            let shift = self.cursor.row + 1 - rows;
-            for line in self.lines.drain(..shift) {
-                if !alternate {
-                    push_bounded(
-                        &mut self.scrollback,
-                        &mut self.dropped_lines,
-                        line,
-                        self.max_scrollback,
-                    );
-                }
+        for line in shorten(
+            &mut self.lines,
+            &mut self.cursor,
+            &mut self.saved_cursor,
+            rows,
+        ) {
+            if !alternate {
+                push_bounded(
+                    &mut self.scrollback,
+                    &mut self.dropped_lines,
+                    line,
+                    self.max_scrollback,
+                );
             }
-            self.cursor.row -= shift;
         }
         fit(&mut self.lines, cols, rows);
         if let Some((main, cursor, saved)) = &mut self.saved_main {
+            for line in shorten(main, cursor, saved, rows) {
+                push_bounded(
+                    &mut self.scrollback,
+                    &mut self.dropped_lines,
+                    line,
+                    self.max_scrollback,
+                );
+            }
             fit(main, cols, rows);
             clamp_cursor(cursor, cols, rows);
             clamp_cursor(saved, cols, rows);
@@ -268,6 +280,10 @@ impl VtScreen {
             State::String => match byte {
                 0x07 => self.end_string(),
                 0x1b => self.state = State::StringEscape,
+                0x18 | 0x1a => {
+                    self.string.clear();
+                    self.state = State::Ground;
+                }
                 _ if self.string.len() < MAX_STRING => self.string.push(byte),
                 _ => {}
             },
@@ -381,9 +397,15 @@ impl VtScreen {
                 let (cols, rows, max) = (self.cols, self.rows, self.max_scrollback);
                 let scrollback = std::mem::take(&mut self.scrollback);
                 let dropped_lines = self.dropped_lines;
-                *self = Self::new(cols, rows, max);
-                self.scrollback = scrollback;
-                self.dropped_lines = dropped_lines;
+                let inserted_lines = std::mem::take(&mut self.inserted_lines);
+                let responses = std::mem::take(&mut self.responses);
+                *self = Self {
+                    scrollback,
+                    dropped_lines,
+                    inserted_lines,
+                    responses,
+                    ..Self::new(cols, rows, max)
+                };
             }
             _ => {}
         }
@@ -415,8 +437,9 @@ impl VtScreen {
             b'?' | b'>' | b'=' | b'<' => self.state = State::CsiIgnore,
             0x20..=0x2f => self.intermediate = Some(byte),
             0x40..=0x7e => {
-                if let Some(p) = self.param.take() {
-                    self.params.push(p as u16);
+                let after_semicolon = !self.params.is_empty() && !self.in_sub_param;
+                if self.param.is_some() || after_semicolon {
+                    self.params.push(self.param.take().unwrap_or(0) as u16);
                     self.sub_params.push(self.in_sub_param);
                 }
                 self.state = State::Ground;
@@ -943,6 +966,20 @@ fn push_bounded(scrollback: &mut VecDeque<Line>, dropped: &mut usize, line: Line
     scrollback.push_back(line);
 }
 
+/// Take the lines off the top of a screen that leave no room for its cursor in `rows`
+/// rows; the cursors stay on their lines.
+fn shorten(
+    lines: &mut Vec<Line>,
+    cursor: &mut Cursor,
+    saved: &mut Cursor,
+    rows: usize,
+) -> Vec<Line> {
+    let shift = (cursor.row + 1).saturating_sub(rows);
+    cursor.row -= shift;
+    saved.row = saved.row.saturating_sub(shift);
+    lines.drain(..shift).collect()
+}
+
 fn fit(lines: &mut Vec<Line>, cols: usize, rows: usize) {
     lines.truncate(rows);
     for line in lines.iter_mut() {
@@ -970,7 +1007,9 @@ pub(crate) fn char_width(c: char) -> usize {
     match u {
         0 => 1,
         0x01..=0x1f | 0x7f..=0x9f => 0,
-        0x0300..=0x036f | 0x200b..=0x200f | 0xfe00..=0xfe0f => 0,
+        0x1160..=0x11ff | 0xd7b0..=0xd7fb => 0,
+        0x200b..=0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff => 0,
+        0x302a..=0x302d | 0x3099..=0x309a => 0,
         0x1100..=0x115f
         | 0x2e80..=0x303e
         | 0x3041..=0x33ff
@@ -1066,8 +1105,51 @@ pub(crate) fn char_width(c: char) -> usize {
         | 0x1face..=0x1fadc
         | 0x1fadf..=0x1fae9
         | 0x1faf0..=0x1faf8 => 2,
+        0x0300.. if is_nonspacing_mark(c) => 0,
         _ => 1,
     }
+}
+
+const MARK_BLOCK: usize = 256;
+/// The nonspacing marks of the first planes, a bit each, a block found when a character
+/// of it is first asked for: a grapheme segmentation per character printed and per cell
+/// painted costs several times the rest of the work.
+static MARK_BLOCKS: [OnceLock<[u64; MARK_BLOCK / 64]>; 0x20000 / MARK_BLOCK] =
+    [const { OnceLock::new() }; 0x20000 / MARK_BLOCK];
+
+fn is_nonspacing_mark(c: char) -> bool {
+    let at = c as usize;
+    let Some(block) = MARK_BLOCKS.get(at / MARK_BLOCK) else {
+        return joins_the_character_before(c);
+    };
+    let marks = block.get_or_init(|| {
+        let first = at / MARK_BLOCK * MARK_BLOCK;
+        let mut marks = [0; MARK_BLOCK / 64];
+        for i in 0..MARK_BLOCK {
+            let mark = char::from_u32((first + i) as u32).is_some_and(joins_the_character_before);
+            marks[i / 64] |= u64::from(mark) << (i % 64);
+        }
+        marks
+    });
+    marks[at % MARK_BLOCK / 64] >> (at % 64) & 1 == 1
+}
+
+fn joins_the_character_before(c: char) -> bool {
+    let spacing_but_extends_its_cluster = matches!(
+        u32::from(c),
+        0x09be | 0x09d7 | 0x0b3e | 0x0b57 | 0x0bbe | 0x0bd7
+        | 0x0cc0 | 0x0cc2 | 0x0cc7..=0x0ccb | 0x0cd5..=0x0cd6 | 0x0d3e | 0x0d57 | 0x0dcf | 0x0ddf
+        | 0x1b35 | 0x1b3b | 0x1b3d | 0x1b43..=0x1b44 | 0x1baa | 0x1bf2..=0x1bf3 | 0xa953 | 0xa9c0
+        | 0xff9e..=0xff9f
+        | 0x1133e | 0x1134d | 0x11357 | 0x114b0 | 0x114bd | 0x115af | 0x116b6
+        | 0x11930 | 0x1193d | 0x1d165..=0x1d166 | 0x1d16d..=0x1d172
+    );
+    !spacing_but_extends_its_cluster
+        && ["a", c.encode_utf8(&mut [0; 4])]
+            .concat()
+            .graphemes(false)
+            .count()
+            == 1
 }
 
 #[cfg(test)]
@@ -1165,6 +1247,22 @@ mod tests {
         screen.feed("🚀x".as_bytes());
         assert_eq!(screen.line(0)[1].ch, WIDE_TAIL);
         assert_eq!(screen.line(0)[2].ch, 'x');
+    }
+
+    #[test]
+    fn spacing_vowel_signs_and_halfwidth_sound_marks_take_a_column() {
+        for c in ['\u{9be}', '\u{bbe}', 'ﾞ', 'ﾟ'] {
+            assert_eq!(char_width(c), 1, "{}", c.escape_unicode());
+        }
+    }
+
+    #[test]
+    fn remembered_marks_are_those_segmentation_finds() {
+        let codes = (0..0x20100_u32).chain(0xe0000..0xe0200);
+        for c in codes.filter_map(char::from_u32) {
+            let found = joins_the_character_before(c);
+            assert_eq!(is_nonspacing_mark(c), found, "{}", c.escape_unicode());
+        }
     }
 
     #[test]

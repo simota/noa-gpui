@@ -4,13 +4,14 @@
 
 pub use cosmic_text;
 
+use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cosmic_text::{
-    Align, Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LineEnding, LineIter,
-    Metrics, Shaping, Style, TextDecoration, UnderlineStyle, Weight, fontdb,
+    Align, Attrs, AttrsList, Buffer, BufferLine, Cursor, Family, FontSystem, LayoutRun, LineEnding,
+    LineIter, Metrics, Shaping, Style, TextDecoration, UnderlineStyle, Weight, fontdb,
 };
 use noa_gpui_scene::{Color, Rect, Size, TextLayoutId};
 
@@ -305,6 +306,16 @@ impl TextLayouts {
     /// Caret geometry before byte `index` of the text (all lines; positions past the end
     /// map to the end). At a soft wrap the caret goes to the start of the next line.
     pub fn caret(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.caret_around_wrap(id, index, false)
+    }
+
+    /// Like [`TextLayouts::caret`], but at a soft wrap the caret stays at the end of the
+    /// line above it, where the End key or a click past that line's text puts it.
+    pub fn caret_above_wrap(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.caret_around_wrap(id, index, true)
+    }
+
+    fn caret_around_wrap(&self, id: TextLayoutId, index: usize, above: bool) -> CaretPosition {
         let layout = self.get(id);
         let cursor = layout.cursor(index);
         let line_height = layout.buffer.metrics().line_height;
@@ -317,16 +328,16 @@ impl TextLayouts {
             if run.line_i != cursor.line {
                 continue;
             }
-            // A cursor at the end of a wrapped run also matches the next run's start;
-            // prefer the later run, except at the very end of the paragraph.
-            let ends_here = run.glyphs.last().is_some_and(|g| g.end == cursor.index);
+            // A cursor at the end of a wrapped run also matches the next run's start,
+            // which `above` does not go on to.
+            let ends_here = text_end(&run) == Some(cursor.index);
             if let Some(x) = run.cursor_position(&cursor) {
                 found = Some(CaretPosition {
                     x,
                     top: run.line_top,
                     height: run.line_height,
                 });
-                if !ends_here {
+                if above || !ends_here {
                     break;
                 }
             }
@@ -448,9 +459,9 @@ impl TextLayouts {
                 rects.push(Rect::new(x, run.line_top, width, run.line_height));
             }
             // A selected line break shows as a sliver past the end of the line.
-            let ends_paragraph = run.glyphs.last().is_none_or(|g| g.end == run.text.len());
+            let ends_paragraph = text_end(&run).is_none_or(|end| end == run.text.len());
             if ends_paragraph && run.line_i >= from.line && run.line_i < to.line {
-                rects.push(Rect::new(run.line_w, run.line_top, 6.0, run.line_height));
+                rects.push(line_break_rect(&run));
             }
         }
         rects
@@ -676,6 +687,7 @@ impl TextStore {
 
     /// Lines wrap at `max_width` logical pixels if given.
     pub fn create(&mut self, text: &str, style: TextStyle, max_width: Option<f32>) -> TextLayoutId {
+        let text = &*in_one_bidi_paragraph(text);
         let place = self.recent_place(text, style, max_width);
         let attrs = attrs_of(&self.family_names, style);
         // The same text in the same style and width is laid out the same way: copy a
@@ -725,6 +737,7 @@ impl TextStore {
         style: TextStyle,
         max_width: Option<f32>,
     ) -> TextLayoutId {
+        let text = &*in_one_bidi_paragraph(text);
         let attrs = attrs_of(&self.family_names, style);
         let at_char = |i: usize| {
             let mut i = i.min(text.len());
@@ -748,19 +761,25 @@ impl TextStore {
             .collect();
         cuts.sort_unstable();
         cuts.dedup();
-        let pieces = cuts.windows(2).map(|w| {
-            let piece = w[0]..w[1];
-            let mut piece_attrs = attrs.clone();
-            for span in spans
-                .iter()
-                .filter(|s| s.range.start <= piece.start && piece.end <= s.range.end)
-            {
-                piece_attrs = styled(piece_attrs, span);
-            }
-            (&text[piece], piece_attrs)
-        });
+        let pieces: Vec<(Range<usize>, Attrs)> = cuts
+            .windows(2)
+            .map(|w| {
+                let piece = w[0]..w[1];
+                let mut piece_attrs = attrs.clone();
+                for span in spans
+                    .iter()
+                    .filter(|s| s.range.start <= piece.start && piece.end <= s.range.end)
+                {
+                    piece_attrs = styled(piece_attrs, span);
+                }
+                (piece, piece_attrs)
+            })
+            .collect();
         let mut buffer = Buffer::new_empty(Metrics::new(style.font_size, style.line_height));
-        buffer.set_rich_text(pieces, &attrs, Shaping::Advanced, None);
+        // `Buffer::set_rich_text` leaves out an empty last line and takes every line
+        // ending for one byte.
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        style_lines(&mut buffer.lines, &attrs, &pieces);
         let size = lay_out(&mut buffer, &mut self.font_system, style.align, max_width);
         // Each piece takes the background of the last span over it that has one;
         // neighbours of one color are one range, and transparent ones none.
@@ -874,6 +893,7 @@ impl TextStore {
         style: TextStyle,
         max_width: Option<f32>,
     ) -> bool {
+        let text = &*in_one_bidi_paragraph(text);
         let attrs = attrs_of(&self.family_names, style);
         let layout = self.layouts.slots[id.0 as usize]
             .as_mut()
@@ -984,6 +1004,10 @@ impl TextStore {
         self.layouts.caret(id, index)
     }
 
+    pub fn caret_above_wrap(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.layouts.caret_above_wrap(id, index)
+    }
+
     pub fn hit(&self, id: TextLayoutId, x: f32, y: f32) -> usize {
         self.layouts.hit(id, x, y)
     }
@@ -1007,6 +1031,23 @@ impl TextStore {
     /// The renderer needs both at once.
     pub fn split_mut(&mut self) -> (&mut FontSystem, &TextLayouts) {
         (&mut self.font_system, &self.layouts)
+    }
+}
+
+/// `text` with characters as long, but that separate no paragraphs, for those that do in
+/// the Unicode bidirectional algorithm and not in cosmic-text: it splits only at `\r`
+/// and `\n`, and panics on a line of paragraphs in both directions.
+fn in_one_bidi_paragraph(text: &str) -> Cow<'_, str> {
+    let alike = |c: char| match c {
+        '\u{1c}'..='\u{1e}' => Some('\u{1f}'),
+        '\u{85}' => Some('\u{a0}'),
+        '\u{2029}' => Some('\u{2028}'),
+        _ => None,
+    };
+    if text.contains(|c| alike(c).is_some()) {
+        Cow::Owned(text.chars().map(|c| alike(c).unwrap_or(c)).collect())
+    } else {
+        Cow::Borrowed(text)
     }
 }
 
@@ -1245,6 +1286,50 @@ fn line_align(align: TextAlign) -> Option<Align> {
         TextAlign::Start => None,
         TextAlign::Center => Some(Align::Center),
         TextAlign::End => Some(Align::End),
+    }
+}
+
+/// The byte of its paragraph where the text of `run` ends; `None` without glyphs. In
+/// mixed directions the last glyph drawn need not be the last of the text.
+fn text_end(run: &LayoutRun) -> Option<usize> {
+    run.glyphs.iter().map(|g| g.end).max()
+}
+
+/// The sliver a selected line break shows as: after the glyphs, in the direction the
+/// paragraph reads.
+fn line_break_rect(run: &LayoutRun) -> Rect {
+    const WIDTH: f32 = 6.0;
+    let x = if run.glyphs.is_empty() {
+        run.line_w
+    } else if run.rtl {
+        run.glyphs.iter().map(|g| g.x).fold(f32::INFINITY, f32::min) - WIDTH
+    } else {
+        run.glyphs.iter().map(|g| g.x + g.w).fold(0.0, f32::max)
+    };
+    Rect::new(x, run.line_top, WIDTH, run.line_height)
+}
+
+/// Give each part of the text in `pieces`, which are in order, its attributes.
+fn style_lines(lines: &mut [BufferLine], attrs: &Attrs, pieces: &[(Range<usize>, Attrs)]) {
+    let mut start = 0;
+    let mut first = 0;
+    for line in lines {
+        let end = start + line.text().len();
+        let mut list = AttrsList::new(attrs);
+        while first < pieces.len() && pieces[first].0.end <= start {
+            first += 1;
+        }
+        for (range, piece_attrs) in &pieces[first..] {
+            if range.start >= end {
+                break;
+            }
+            if *piece_attrs != *attrs {
+                let shown = range.start.max(start) - start..range.end.min(end) - start;
+                list.add_span(shown, piece_attrs);
+            }
+        }
+        line.set_attrs_list(list);
+        start = end + line.ending().as_str().len();
     }
 }
 
@@ -1605,6 +1690,70 @@ mod tests {
         let last = store.caret(id, text.len());
         assert!(last.top >= style.line_height, "{last:?}");
         assert!(store.hit(id, 0.0, last.top + 1.0) > 0);
+    }
+
+    #[test]
+    fn soft_wraps_inside_a_right_to_left_word_put_the_caret_on_the_next_line() {
+        let mut text = store();
+        let shown = format!("a{}", "ש".repeat(40));
+        let id = text.create(&shown, TextStyle::new(14.0), Some(100.0));
+        let starts: Vec<(usize, f32)> = text
+            .layouts()
+            .buffer(id)
+            .layout_runs()
+            .map(|run| {
+                let start = run.glyphs.iter().map(|g| g.start).min().unwrap();
+                (start, run.line_top)
+            })
+            .collect();
+        assert!(starts.len() > 2, "{starts:?}");
+        for (start, top) in starts {
+            assert_eq!(text.caret(id, start).top, top, "byte {start}");
+        }
+    }
+
+    #[test]
+    fn a_selected_line_break_shows_where_a_right_to_left_line_ends() {
+        let mut text = store();
+        let style = TextStyle::new(14.0);
+        for (shown, right_to_left) in [("ab שלום\nc", false), ("שלום\nc", true)] {
+            let line = shown.find('\n').unwrap();
+            let id = text.create(shown, style, Some(200.0));
+            let words = text.selection_rects(id, 0, line);
+            let with_break = text.selection_rects(id, 0, line + 1);
+            assert_eq!(with_break.len(), words.len() + 1, "{shown:?}");
+            let sliver = with_break[words.len()];
+            if right_to_left {
+                assert_eq!(sliver.right(), words[0].x, "{shown:?}");
+            } else {
+                assert_eq!(sliver.x, words[0].right(), "{shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn paragraph_separators_between_directions_are_laid_out() {
+        let style = TextStyle::new(14.0);
+        for separator in ['\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2029}'] {
+            for (before, after) in [("abc", "שלום"), ("שלום", "abc")] {
+                let shown = format!("{before}{separator}{after}");
+                let mut text = store();
+                let plain = text.create(&shown, style, None);
+                let spans = [TextSpan::new(0..1).weight(700)];
+                let rich = text.create_rich(&shown, &spans, style, None);
+                let edited = text.create("first\nsecond", style, None);
+                assert!(text.retext(edited, &shown, style, None));
+                for id in [plain, rich, edited] {
+                    let bytes: usize = text
+                        .clusters(id, 0..shown.len())
+                        .iter()
+                        .map(|c| c.bytes.len())
+                        .sum();
+                    assert_eq!(bytes, shown.len(), "{shown:?}");
+                    assert_eq!(text.hit(id, 0.0, 1000.0), shown.len(), "{shown:?}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -2166,6 +2315,42 @@ mod rich_tests {
         let colors: Vec<_> = glyphs(&store, id).iter().map(|g| (g.0, g.1)).collect();
         let (red, blue) = (Some([255, 0, 0, 255]), Some([0, 0, 255, 255]));
         assert_eq!(colors, [(0, red), (1, None), (3, blue)]);
+    }
+
+    #[test]
+    fn rich_text_has_the_lines_of_the_same_plain_text() {
+        let mut store = store();
+        let style = TextStyle::new(14.0);
+        for text in [
+            "",
+            "a",
+            "a\n",
+            "\n",
+            "\n\n",
+            "a\n\nb",
+            "a\r\nb\r\n",
+            "a\rb",
+            "a\n\rb",
+        ] {
+            let spans = [TextSpan::new(1..text.len()).color(RED)];
+            let rich = store.create_rich(text, &spans, style, None);
+            let plain = store.create(text, style, None);
+            assert_eq!(store.size(rich), store.size(plain), "{text:?}");
+            for i in 0..=text.len() {
+                assert_eq!(
+                    store.caret(rich, i),
+                    store.caret(plain, i),
+                    "{text:?} at {i}"
+                );
+            }
+            for y in [5.0, 25.0, 45.0] {
+                let (rich, plain) = (store.hit(rich, 50.0, y), store.hit(plain, 50.0, y));
+                assert_eq!(rich, plain, "{text:?} at {y}");
+            }
+        }
+        let id = store.create_rich("a\r\nbc", &[TextSpan::new(4..5).color(RED)], style, None);
+        let red = glyphs(&store, id).iter().filter(|g| g.1.is_some()).count();
+        assert_eq!(red, 1);
     }
 
     #[test]

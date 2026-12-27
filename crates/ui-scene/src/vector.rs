@@ -775,12 +775,12 @@ mod svg {
             for &(name, value) in presentation.into_iter().chain(styles) {
                 match name {
                     "fill" => {
-                        self.fill = value != "none";
                         self.fill_color = color(value);
+                        self.fill = value != "none" && !is_clear(self.fill_color);
                     }
                     "stroke" => {
-                        self.stroke = value != "none";
                         self.stroke_color = color(value);
+                        self.stroke = value != "none" && !is_clear(self.stroke_color);
                     }
                     "stroke-width" => {
                         if let Ok(width) = Lexer::new(value).number() {
@@ -813,9 +813,10 @@ mod svg {
         }
     }
 
-    const SKIPPED: [&str; 8] = [
+    const SKIPPED: [&str; 9] = [
         "defs",
         "clipPath",
+        "marker",
         "mask",
         "symbol",
         "linearGradient",
@@ -837,9 +838,11 @@ mod svg {
                 rest = after.find("-->").map_or("", |end| &after[end + 3..]);
                 continue;
             }
-            let close = rest
-                .find('>')
-                .ok_or_else(|| IconError("unclosed tag".into()))?;
+            if let Some(after) = rest.strip_prefix("![CDATA[") {
+                rest = after.find("]]>").map_or("", |end| &after[end + 3..]);
+                continue;
+            }
+            let close = tag_end(rest).ok_or_else(|| IconError("unclosed tag".into()))?;
             let tag = &rest[..close];
             rest = &rest[close + 1..];
             if tag.starts_with('?') || tag.starts_with('!') {
@@ -957,8 +960,7 @@ mod svg {
             if paths.is_empty() {
                 continue;
             }
-            // Lines and polylines have no inside.
-            if style.fill && !matches!(name, "line" | "polyline") {
+            if style.fill && name != "line" {
                 layers.push(Layer {
                     paths: paths.clone(),
                     paint: IconPaint::Fill(style.fill_rule),
@@ -983,6 +985,10 @@ mod svg {
             view_box,
             layers,
         })))
+    }
+
+    fn is_clear(color: Option<Color>) -> bool {
+        color.is_some_and(|c| c.a <= 0.0)
     }
 
     /// An SVG paint's color, or `None` for `currentColor` and what is not read here
@@ -1048,6 +1054,20 @@ mod svg {
             _ => return None,
         };
         Some(Color::hex(rgb))
+    }
+
+    /// Where the `>` that ends the tag is: one inside a quoted attribute value does not.
+    fn tag_end(tag: &str) -> Option<usize> {
+        let mut quote = None;
+        tag.char_indices().find_map(|(i, c)| {
+            match (quote, c) {
+                (None, '>') => return Some(i),
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), c) if c == open => quote = None,
+                _ => {}
+            }
+            None
+        })
     }
 
     fn split_tag(tag: &str) -> (&str, Vec<(&str, &str)>) {
@@ -1379,5 +1399,58 @@ mod layer_tests {
         let svg =
             r#"<svg viewBox="0 0 4 4"><path fill="none" style="fill:red" d="M0 0h4v4H0z"/></svg>"#;
         assert_eq!(VectorIcon::from_svg(svg).unwrap().layers().len(), 1);
+    }
+
+    #[test]
+    fn a_bracket_inside_an_attribute_does_not_end_the_tag() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4" aria-label="a > b"><g id='x">y'><path id="c>d" d="M0 0h4v4H0z"/></g></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
+    }
+
+    #[test]
+    fn a_quote_in_a_cdata_section_does_not_open_an_attribute_value() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><style><![CDATA[ /* don't */ g > path {} ]]></style><path d="M0 0h4v4H0z"/></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
+    }
+
+    fn paints(svg: &str) -> Vec<IconPaint> {
+        let icon = VectorIcon::from_svg(svg).unwrap();
+        icon.layers().iter().map(|l| l.paint).collect()
+    }
+
+    #[test]
+    fn a_filled_polyline_is_filled_as_if_closed() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><polyline points="0 0 4 0 4 4 0 4"/></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
+        assert!(paints(r#"<svg viewBox="0 0 4 4"><line x2="4" y2="4"/></svg>"#).is_empty());
+    }
+
+    #[test]
+    fn transparent_paint_draws_nothing() {
+        let svg = r##"<svg viewBox="0 0 4 4">
+            <rect width="4" height="4" fill="transparent"/>
+            <rect width="4" height="4" fill="#fff0" stroke="rgba(0, 0, 0, 0)"/>
+            <path d="M0 0H4" fill="transparent" stroke="black"/>
+        </svg>"##;
+        assert_eq!(paints(svg), [IconPaint::Stroke(1.0)]);
+    }
+
+    #[test]
+    fn what_is_drawn_only_by_reference_is_not_drawn_where_it_is_defined() {
+        for name in ["marker", "symbol", "clipPath", "mask", "pattern"] {
+            let svg = format!(
+                r#"<svg viewBox="0 0 4 4"><{name} id="a"><path d="M0 0h4v4H0z"/></{name}><path d="M0 0H4" fill="none" stroke="black"/></svg>"#
+            );
+            assert_eq!(paints(&svg), [IconPaint::Stroke(1.0)], "{name}");
+        }
     }
 }

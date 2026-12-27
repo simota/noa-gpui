@@ -148,12 +148,12 @@ impl Echo {
         self.items.push((source, label));
     }
 
-    fn describe(message: &Message) -> Option<String> {
+    fn describe(message: &Message, glyphs: bool) -> Option<String> {
         if let Some(ValueChanged(v)) = message.downcast_ref() {
             Some(format!("ValueChanged({v})"))
         } else if let Some(ShortcutChanged(s)) = message.downcast_ref() {
             Some(match s {
-                Some(s) => format!("ShortcutChanged({})", s.label(true)),
+                Some(s) => format!("ShortcutChanged({})", s.label(glyphs)),
                 None => "ShortcutChanged(None)".into(),
             })
         } else if let Some(LabelEdited(t)) = message.downcast_ref() {
@@ -182,7 +182,7 @@ impl Demo for Echo {
         let Some(&(_, label)) = self.items.iter().find(|(s, _)| *s == message.source) else {
             return false;
         };
-        let Some(text) = Self::describe(message) else {
+        let Some(text) = Self::describe(message, cx.tree.shortcut_glyphs()) else {
             return false;
         };
         set_result(cx.tree, label, "Last event", text);
@@ -291,7 +291,7 @@ impl Demo for FormDemo {
         let password = cx
             .tree
             .get::<SecureTextField>(self.password)
-            .map(|f| f.text().len())
+            .map(|f| f.text().chars().count())
             .unwrap_or_default();
         let email_error = if email.is_empty() {
             Some("Enter an email address.".to_owned())
@@ -503,9 +503,8 @@ fn find(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(view, "Document");
     kit.tree
         .update::<TextView, _>(view, |v, cx| v.set_text(cx, FIND_TEXT));
-    let show = kit
-        .tree
-        .insert(Some(scope), Button::new("Show Find Bar (⌘F)"));
+    let show = format!("Show Find Bar ({})", kit.written(Shortcut::command('f')));
+    let show = kit.tree.insert(Some(scope), Button::new(show));
     Box::new(FindDemo {
         scope,
         bar,
@@ -700,8 +699,12 @@ impl Demo for FuriganaDemo {
         {
             let normalized = kana::normalize_width(text);
             if &normalized != text {
-                cx.tree
-                    .update::<TextField, _>(self.code, |f, cx| f.set_text(cx, normalized));
+                cx.tree.update::<TextField, _>(self.code, |f, cx| {
+                    let before_the_caret = &f.text()[..f.caret()];
+                    let caret = kana::normalize_width(before_the_caret).len();
+                    f.set_text(cx, normalized);
+                    f.select(cx, caret..caret);
+                });
             }
             return true;
         }
@@ -828,7 +831,7 @@ mod tests {
                 catalog
                     .tree
                     .get::<Button>(id)
-                    .is_some_and(|b| b.label() == "Show Find Bar (⌘F)")
+                    .is_some_and(|b| b.label().starts_with("Show Find Bar ("))
             })
             .expect("show find bar button");
 

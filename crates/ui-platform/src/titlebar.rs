@@ -85,6 +85,9 @@ fn traffic_light_origins(
 }
 
 #[cfg(all(feature = "native", target_os = "macos"))]
+pub(crate) use macos::is_occluded;
+
+#[cfg(all(feature = "native", target_os = "macos"))]
 mod macos {
     use objc2::encode::{Encode, Encoding};
     use objc2::msg_send;
@@ -128,14 +131,36 @@ mod macos {
     /// NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton.
     const BUTTONS: [usize; 3] = [0, 1, 2];
 
+    /// NSWindowOcclusionStateVisible.
+    const VISIBLE: usize = 1 << 1;
+
+    fn view_of(window: &Window) -> Option<*mut AnyObject> {
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr().cast()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_occluded(window: &Window) -> bool {
+        let Some(view) = view_of(window) else {
+            return false;
+        };
+        // SAFETY: as in `place_traffic_lights`; NSWindow's `occlusionState` takes no
+        // arguments and returns an NSUInteger.
+        unsafe {
+            let ns_window: *mut AnyObject = msg_send![view, window];
+            if ns_window.is_null() {
+                return false;
+            }
+            let state: usize = msg_send![ns_window, occlusionState];
+            state & VISIBLE == 0
+        }
+    }
+
     pub(super) fn place_traffic_lights(window: &Window, at: (f64, f64)) {
-        let Ok(handle) = window.window_handle() else {
+        let Some(view) = view_of(window) else {
             return;
         };
-        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-            return;
-        };
-        let view = handle.ns_view.as_ptr().cast::<AnyObject>();
         // SAFETY: winit's view is alive while its window is, and this runs on the main
         // thread (window events do). The messages are NSView's `window` and NSWindow's
         // `frame`, `contentLayoutRect` and `standardWindowButton:`, and NSView's `frame`

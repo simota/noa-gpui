@@ -9,6 +9,7 @@ use noa_gpui_scene::VectorIcon;
 const ATLAS_SIZE: u32 = 1024;
 /// Empty texels around each mask, so filtering never reads a neighbor.
 const PADDING: u32 = 1;
+const ROUNDING_ERROR: f32 = 0.01;
 
 /// Texture coordinates (u0, v0, u1, v1).
 pub(crate) type Uv = [f32; 4];
@@ -83,17 +84,42 @@ impl IconAtlas {
         self.cursor_x = 0;
     }
 
-    /// Rasterizes and uploads the mask on first use. `None` when the atlas is full.
-    pub fn mask(
+    /// Where to draw the icon for the pixel rectangle `[x, y, width, height]`, and what
+    /// of the atlas. Rasterizes and uploads the mask on first use. `None` when the
+    /// atlas is full.
+    pub fn place(
+        &mut self,
+        queue: &wgpu::Queue,
+        icon: &VectorIcon,
+        [x, y, width, height]: [f32; 4],
+    ) -> Option<([f32; 4], Uv)> {
+        // Four of the largest masks fit the atlas.
+        let max = (self.size / 2 - 2 * PADDING) as f32;
+        let vb = icon.view_box();
+        let scale = (width / vb.width).min(height / vb.height);
+        // An icon larger than `max` is drawn from a smaller mask, scaled up.
+        let shrink = (max / (vb.width.max(vb.height) * scale)).min(1.0);
+        // What is wider than the mask can hold is only space beside the icon, taken off
+        // both sides in whole pixels.
+        let cut = |length: f32| {
+            ((length - max / shrink) / 2.0 - ROUNDING_ERROR)
+                .ceil()
+                .max(0.0)
+        };
+        let (dx, dy) = (cut(width), cut(height));
+        let (width, height) = (width - 2.0 * dx, height - 2.0 * dy);
+        let texels = |length: f32| (length * shrink).round().clamp(1.0, max) as u32;
+        let uv = self.mask(queue, icon, texels(width), texels(height))?;
+        Some(([x + dx, y + dy, width, height], uv))
+    }
+
+    fn mask(
         &mut self,
         queue: &wgpu::Queue,
         icon: &VectorIcon,
         width: u32,
         height: u32,
     ) -> Option<Uv> {
-        // Larger icons are drawn from a mask half the atlas wide, scaled up.
-        let max = self.size / 2;
-        let (width, height) = (width.clamp(1, max), height.clamp(1, max));
         let key = (icon.id(), width, height);
         if let Some(uv) = self.masks.get(&key) {
             return Some(*uv);

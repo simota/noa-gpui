@@ -53,6 +53,7 @@ pub struct Button {
     hover: Transition,
     hover_amount: f32,
     shaped: CachedText,
+    shaped_style: Option<TextStyle>,
     detail: String,
     detail_family: Option<String>,
     detail_shaped: CachedText,
@@ -74,6 +75,7 @@ impl Button {
             hover_amount: 0.0,
             tooltip: None,
             shaped: CachedText::default(),
+            shaped_style: None,
             detail: String::new(),
             detail_family: None,
             detail_shaped: CachedText::default(),
@@ -121,13 +123,21 @@ impl Button {
     /// Accent-filled and activated by Return.
     pub fn default_button(mut self, is_default: bool) -> Self {
         self.is_default = is_default;
-        self.key = is_default.then_some(Shortcut::key(Key::Enter));
-        self
+        self.answer_to(Key::Enter, is_default)
     }
 
     /// Activated by Escape.
-    pub fn cancel_button(mut self, is_cancel: bool) -> Self {
-        self.key = is_cancel.then_some(Shortcut::key(Key::Escape));
+    pub fn cancel_button(self, is_cancel: bool) -> Self {
+        self.answer_to(Key::Escape, is_cancel)
+    }
+
+    fn answer_to(mut self, key: Key, answers: bool) -> Self {
+        let key = Some(Shortcut::key(key));
+        if answers {
+            self.key = key;
+        } else if self.key == key {
+            self.key = None;
+        }
         self
     }
 
@@ -325,6 +335,10 @@ impl Widget for Button {
         }
         if let Some(weight) = cx.styling().font_weight {
             text_style = text_style.weight(weight);
+        }
+        if self.shaped_style != Some(text_style) {
+            self.shaped.release(cx.text);
+            self.shaped_style = Some(text_style);
         }
         let text = if self.label.is_empty() {
             self.shaped.release(cx.text);

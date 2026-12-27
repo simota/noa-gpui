@@ -36,6 +36,10 @@ pub struct Kit<'a> {
 }
 
 impl Kit<'_> {
+    pub fn written(&self, shortcut: Shortcut) -> String {
+        shortcut.label(self.tree.shortcut_glyphs())
+    }
+
     /// Returns the content box.
     pub fn card(&mut self, caption: &str) -> WidgetId {
         self.wide_card(caption, CARD_WIDTH)
@@ -1084,10 +1088,11 @@ impl Widget for NavItem {
             Event::KeyDown {
                 key: Key::Space | Key::Enter,
                 ..
+            } if self.link => {
+                cx.emit(NavSelected);
+                cx.set_handled();
             }
-            | Event::Activate
-                if self.link =>
-            {
+            Event::Activate => {
                 cx.emit(NavSelected);
                 cx.set_handled();
             }

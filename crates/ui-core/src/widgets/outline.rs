@@ -7,7 +7,8 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::inline_label::{ItemRenamed, RenameStep, Renamer};
 use super::rows::{
-    EdgeScroll, Selection, SelectionMode, TextCache, TextQuery, pinned_group, reveal_rect, step,
+    EdgeScroll, Selection, SelectionMode, TextCache, TextQuery, lay_out, pinned_group, reveal_rect,
+    step,
 };
 use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill_over, stripe_over, table_surface};
@@ -290,6 +291,8 @@ enum DropAt {
 
 #[derive(Debug, Clone, Copy)]
 struct RowDrag {
+    /// The item pressed.
+    item: usize,
     at: Point,
     /// The press kept a selection of several rows: if it is released without
     /// dragging, it selects only the pressed row.
@@ -339,6 +342,8 @@ pub struct OutlineView {
     item_menu: Option<Box<dyn Fn(usize) -> Vec<MenuItem>>>,
     /// The item whose [`OutlineView::item_menu`] is open (set when it is asked for).
     menu_item: std::cell::Cell<Option<usize>>,
+    /// An item to scroll to once the view has a size.
+    pending_reveal: Option<usize>,
 }
 
 impl std::fmt::Debug for OutlineView {
@@ -381,6 +386,7 @@ impl OutlineView {
             boxed: true,
             item_menu: None,
             menu_item: std::cell::Cell::new(None),
+            pending_reveal: None,
         };
         view.rebuild();
         view
@@ -755,19 +761,25 @@ impl OutlineView {
     /// the same path of titles as before keeps whether it was expanded and selected;
     /// the others are as given (new sidebar sections start open). Nothing is emitted.
     pub fn set_items(&mut self, cx: &mut UpdateCx, items: Vec<OutlineItem>) {
-        let mut before: std::collections::HashMap<String, usize> = (0..self.nodes.len())
-            .rev()
-            .map(|id| (self.path(id), id))
-            .collect();
+        let mut before: std::collections::HashMap<String, Vec<usize>> = Default::default();
+        for id in 0..self.nodes.len() {
+            before.entry(self.path(id)).or_default().push(id);
+        }
         fn walk(
             d: &mut Draft,
             mut titles: Vec<String>,
             view: &OutlineView,
-            before: &mut std::collections::HashMap<String, usize>,
+            before: &mut std::collections::HashMap<String, Vec<usize>>,
+            parent: Option<usize>,
         ) {
             titles.push(d.node.title.clone());
             let path = view_state::join_path(titles.iter().map(String::as_str));
-            if let Some(old) = before.remove(&path) {
+            // Of siblings with the same title the first is the first one before.
+            let old = before.get_mut(&path).and_then(|olds| {
+                let is_here = |&old: &usize| titles.len() == 1 || parent == view.nodes[old].parent;
+                Some(olds.remove(olds.iter().position(is_here)?))
+            });
+            if let Some(old) = old {
                 d.old = Some(old);
                 if !view.nodes[old].children.is_empty() {
                     d.node.expanded = view.nodes[old].expanded;
@@ -776,12 +788,12 @@ impl OutlineView {
                 d.node.expanded = true;
             }
             for c in &mut d.children {
-                walk(c, titles.clone(), view, before);
+                walk(c, titles.clone(), view, before, d.old);
             }
         }
         let mut drafts: Vec<Draft> = items.into_iter().map(Draft::new).collect();
         for d in &mut drafts {
-            walk(d, Vec::new(), self, &mut before);
+            walk(d, Vec::new(), self, &mut before, None);
         }
         self.adopt(drafts);
         cx.request_paint();
@@ -968,6 +980,9 @@ impl OutlineView {
         self.nodes = nodes;
         self.selection.remap(self.nodes.len(), &map);
         self.renamer.remap(|id| map.get(id).copied().flatten());
+        self.pending_reveal = self.pending_reveal.and_then(|id| map[id]);
+        self.menu_item
+            .set(self.menu_item.get().and_then(|id| map[id]));
         self.drag = None;
         self.autoscroll.stop();
         self.refresh();
@@ -1090,6 +1105,9 @@ impl OutlineView {
         for &id in &self.visible {
             shown[id] = true;
         }
+        if self.renamer.item().is_some_and(|id| !shown[id]) {
+            self.renamer.cancel();
+        }
         let selected = self.selection.ids();
         if selected.iter().all(|&id| shown[id]) {
             return;
@@ -1148,7 +1166,13 @@ impl OutlineView {
             self.viewport().width,
             self.visible.len() as f32 * self.row_height,
         );
-        self.scroller.set_geometry(self.viewport(), content);
+        let viewport = self.viewport();
+        lay_out(&mut self.scroller, viewport, content);
+        if let Some(item) = self.pending_reveal.take()
+            && let Some(pos) = self.visible.iter().position(|&v| v == item)
+        {
+            self.reveal(pos);
+        }
     }
 
     fn position_at(&self, p: Point) -> Option<usize> {
@@ -1184,7 +1208,14 @@ impl OutlineView {
         self.viewport().x + base + depth as f32 * OUTLINE_INDENT
     }
 
+    /// Scroll the row at `pos` into view, as the rows are now: they may have changed
+    /// since the last paint.
     fn reveal(&mut self, pos: usize) -> bool {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_reveal = self.visible.get(pos).copied();
+            return false;
+        }
+        self.sync(self.size);
         let rect = reveal_rect(
             &self.heading_at,
             self.floats_group_rows,
@@ -1362,15 +1393,31 @@ impl OutlineView {
         }
     }
 
-    fn move_to(&mut self, cx: &mut EventCx, mut pos: usize, down: bool, extend: bool) {
-        while self.is_heading(self.visible[pos]) {
-            match (down, pos) {
-                (true, p) if p + 1 < self.visible.len() => pos += 1,
-                (false, p) if p > 0 => pos -= 1,
-                _ => return,
-            }
+    /// The row at `pos`, or the nearest one after it (`down`) or before it that is not a
+    /// heading.
+    fn skip_headings(&self, pos: usize, down: bool) -> Option<usize> {
+        let item = |&p: &usize| !self.is_heading(self.visible[p]);
+        if down {
+            (pos..self.visible.len()).find(item)
+        } else {
+            (0..pos + 1).rev().find(item)
         }
-        if self.selection.move_to(&self.visible, pos, extend) {
+    }
+
+    /// Headings within a range of rows are not selected with them.
+    fn unselect_headings(&mut self) {
+        for &pos in &self.heading_at {
+            self.selection.unselect(self.visible[pos]);
+        }
+    }
+
+    fn move_to(&mut self, cx: &mut EventCx, pos: usize, down: bool, extend: bool) {
+        let Some(pos) = (self.skip_headings(pos, down)).or_else(|| self.skip_headings(pos, !down))
+        else {
+            return;
+        };
+        if self.selection.step_to(&self.visible, pos, extend) {
+            self.unselect_headings();
             self.changed(cx);
         }
         if self.reveal(pos) {
@@ -1437,7 +1484,10 @@ impl OutlineView {
                 self.key_move(cx, key == Key::ArrowDown);
             }
             Key::Char('a') if modifiers.command => {
-                if self.selection.select_all(&self.visible) {
+                let items: Vec<usize> = (self.visible.iter().copied())
+                    .filter(|&id| !self.is_heading(id))
+                    .collect();
+                if self.selection.select_all(&items) {
                     self.changed(cx);
                 }
             }
@@ -1807,8 +1857,9 @@ impl Widget for OutlineView {
     }
 
     fn restore_state(&mut self, cx: &mut UpdateCx, state: &str) {
-        let paths: std::collections::HashMap<String, usize> = (0..self.nodes.len())
+        let mut paths: std::collections::HashMap<String, usize> = (0..self.nodes.len())
             .rev()
+            .filter(|&id| !self.nodes[id].children.is_empty())
             .map(|id| (self.path(id), id))
             .collect();
         let mut collapsed = Vec::new();
@@ -1818,8 +1869,11 @@ impl Widget for OutlineView {
                 Some(("-", path)) => (false, path),
                 _ => continue,
             };
-            let Some(&id) = paths.get(path) else { continue };
-            if self.nodes[id].children.is_empty() || self.nodes[id].expanded == expanded {
+            // Of items with the same path the first line is the first item's.
+            let Some(id) = paths.remove(path) else {
+                continue;
+            };
+            if self.nodes[id].expanded == expanded {
                 continue;
             }
             self.nodes[id].expanded = expanded;
@@ -2016,6 +2070,7 @@ impl Widget for OutlineView {
                     && !modifiers.command
                     && !modifiers.shift;
                 if !keep && self.selection.click(&self.visible, pos, modifiers) {
+                    self.unselect_headings();
                     self.changed(cx);
                 }
                 if cx.click_count() == 2 && !modifiers.command && !modifiers.shift {
@@ -2023,6 +2078,7 @@ impl Widget for OutlineView {
                 }
                 if self.reorderable && self.selection.is_selected(id) {
                     self.drag = Some(RowDrag {
+                        item: id,
                         at: p,
                         click: keep,
                         dragging: false,
@@ -2056,7 +2112,10 @@ impl Widget for OutlineView {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let p = cx.local(*pos);
                 self.autoscroll.stop();
                 let Some(drag) = self.drag.take() else { return };
@@ -2069,7 +2128,7 @@ impl Widget for OutlineView {
                     }
                     cx.request_paint();
                 } else if drag.click
-                    && let Some(pos) = self.position_at(p)
+                    && let Some(pos) = self.visible.iter().position(|&v| v == drag.item)
                     && self.selection.click(&self.visible, pos, cx.modifiers())
                 {
                     self.changed(cx);
@@ -2090,9 +2149,13 @@ impl Widget for OutlineView {
             }
             Event::ActivateItem(i) => {
                 let pos = self.visible_rows().start + i;
-                if let Some(&id) = self.visible.get(pos)
-                    && !self.is_heading(id)
-                {
+                let Some(&id) = self.visible.get(pos) else {
+                    return;
+                };
+                if self.is_heading(id) {
+                    let expanded = !self.is_open(id);
+                    self.toggle(cx, id, expanded, false);
+                } else {
                     self.selection.set(Some(id));
                     self.changed(cx);
                 }
@@ -2116,6 +2179,10 @@ impl Widget for OutlineView {
 
     fn text_input_area(&self) -> Option<Rect> {
         self.renamer.input_area()
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.renamer.ime_context(text)
     }
 
     /// The [`OutlineView::item_menu`] of the row under `local`, remembered as the

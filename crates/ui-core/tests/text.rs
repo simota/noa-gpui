@@ -1,8 +1,9 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    ComboBox, Container, FindAction, FindOptions, Label, LogLine, LogView, Menu, ReadingChanged,
-    SearchField, SearchSubmitted, SecureTextField, SelectionChanged, TextArea, TextChanged,
-    TextField, TextSubmitted, TextView, TokenField, TokensChanged, Truncation,
+    ComboBox, Container, FindAction, FindBar, FindOptions, InlineEditableLabel, Label, LogLine,
+    LogView, Menu, ReadingChanged, SearchField, SearchSubmitted, SecureTextField, SelectionChanged,
+    TextArea, TextChanged, TextField, TextSubmitted, TextView, TokenField, TokensChanged, Toolbar,
+    ToolbarItem, Truncation,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id, accesskit,
@@ -706,6 +707,33 @@ fn token_fields_wrap_and_select_tokens_by_click() {
 }
 
 #[test]
+fn input_wider_than_a_token_field_scrolls_to_the_caret() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 200.0).with_tokens(["alpha"]));
+    h.focus(field);
+    let long = "a tag much longer than the field it is typed into and then some";
+    h.type_text(long);
+    let caret = |h: &Harness| h.tree.text_input_area().unwrap();
+    let r = h.tree.window_rect(field).unwrap();
+    let inside = |h: &Harness| caret(h).x >= r.x && caret(h).right() <= r.right();
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+
+    // A click goes by the text as scrolled.
+    let middle = Point::new(r.x + 100.0, caret(&h).y + 8.0);
+    h.press(middle);
+    assert!((caret(&h).x - middle.x).abs() < 12.0, "{:?}", caret(&h));
+
+    h.key(Key::Home);
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+    assert!(caret(&h).x < r.x + 20.0);
+    h.key(Key::End);
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+    h.key(Key::Enter);
+    h.type_text("x");
+    assert!(inside(&h) && caret(&h).x < r.x + 40.0, "{:?}", caret(&h));
+}
+
+#[test]
 fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
     let mut h = Harness::new();
     // "İ" lowercases to two characters: "İstanbul" does not start with "I", "Izmir" does.
@@ -719,6 +747,11 @@ fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
     h.type_text("İs");
     let c = h.tree.get::<ComboBox>(combo).unwrap();
     assert_eq!((c.text(), c.selection()), ("İstanbul", 3..9));
+    let combo = h.add(ComboBox::new(["ΟΔΟΣΑ"], 200.0));
+    h.focus(combo);
+    h.type_text("οδοσ");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("οδοσΑ", 8..10));
 }
 
 #[test]
@@ -1486,6 +1519,45 @@ fn text_fields_capture_the_reading_of_converted_text() {
 }
 
 #[test]
+fn the_reading_of_a_text_replaced_as_a_whole_is_that_of_the_new_one() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0).capture_reading(true));
+    h.focus(field);
+    let commit = |h: &mut Harness, kana: &str, text: &str| {
+        for composition in [kana, text, ""] {
+            h.compose(composition);
+        }
+        h.type_text(text);
+    };
+    let reading = |h: &Harness| {
+        let field = h.tree.get::<TextField>(field).unwrap();
+        (field.text().to_owned(), field.reading().to_owned())
+    };
+    commit(&mut h, "やまだ", "山田");
+    h.command('a');
+    commit(&mut h, "すずき", "鈴木");
+    assert_eq!(reading(&h), ("鈴木".into(), "すずき".into()));
+    assert_eq!(
+        values::<ReadingChanged>(&h.messages()),
+        [
+            ReadingChanged("やまだ".into()),
+            ReadingChanged("すずき".into()),
+        ]
+    );
+
+    h.command('a');
+    h.type_text("Smith");
+    assert_eq!(reading(&h), ("Smith".into(), String::new()));
+
+    h.command('a');
+    commit(&mut h, "さとう", "佐藤");
+    h.command('a');
+    h.set_clipboard("高橋");
+    h.command('v');
+    assert_eq!(reading(&h), ("高橋".into(), String::new()));
+}
+
+#[test]
 fn text_fields_capture_no_reading_unless_asked() {
     let mut h = Harness::new();
     let field = h.add(TextField::new("", 200.0));
@@ -1596,7 +1668,17 @@ type Insert = fn(&mut UiTree, WidgetId) -> WidgetId;
 #[test]
 fn every_field_the_input_method_reads_takes_a_reconversion() {
     use noa_gpui_core::widgets::NumberInput;
-    let cases: [(&str, Insert, &str, &str, &str); 4] = [
+    let cases: [(&str, Insert, &str, &str, &str); 5] = [
+        (
+            "toolbar",
+            |t, p| {
+                let search = ToolbarItem::search("", 240.0, 100.0);
+                t.insert(Some(p), Toolbar::new(vec![search]))
+            },
+            "にほんご です",
+            "にほんご",
+            "日本語",
+        ),
         (
             "search",
             |t, p| t.insert(Some(p), SearchField::new("", 240.0)),
@@ -2113,4 +2195,346 @@ fn a_click_where_a_removed_token_was_selects_no_token() {
         (field.tokens(), field.selected()),
         (&["alpha".to_owned()][..], Some(0))
     );
+}
+
+#[test]
+fn a_selectable_label_is_laid_out_again_in_a_new_font() {
+    let mut h = Harness::new();
+    let set = |h: &mut Harness, id, size| {
+        h.tree
+            .update::<Label, _>(id, |l, cx| l.set_font(cx, None, size, 400, false));
+        h.prepare();
+        let r = h.tree.window_rect(id).unwrap();
+        (r.width, r.height)
+    };
+    let plain = h.add(Label::new("Some text"));
+    let selectable = h.add(Label::new("Some text").selectable(true));
+    for size in [14.0, 40.0, 11.0] {
+        let expected = set(&mut h, plain, size);
+        assert_eq!(set(&mut h, selectable, size), expected, "{size}");
+    }
+}
+
+#[test]
+fn a_field_made_read_only_while_composing_drops_the_composition() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0));
+    h.focus(field);
+    h.type_text("text");
+    h.compose("か");
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_read_only(cx, true));
+    h.prepare();
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().composition(), "");
+    h.command('a');
+    h.command('c');
+    assert_eq!(h.clipboard().as_deref(), Some("text"));
+}
+
+#[test]
+fn dragging_during_a_composition_leaves_the_text_it_replaces_alone() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 300.0));
+    h.focus(field);
+    h.type_text("some words");
+    let button = PointerButton::Primary;
+    let pos = h.at(field, 290.0, 14.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    h.compose("か");
+    let pos = h.at(field, 12.0, 14.0);
+    h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+    h.tree
+        .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    h.type_text("か");
+    assert_eq!(
+        h.tree.get::<TextField>(field).unwrap().text(),
+        "some wordsか"
+    );
+}
+
+#[test]
+fn text_pasted_while_a_token_is_selected_is_what_backspace_edits_next() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 300.0).with_tokens(["one", "two"]));
+    h.focus(field);
+    h.key(Key::Backspace);
+    assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), Some(1));
+    h.set_clipboard("abc");
+    h.command('v');
+    h.key(Key::Backspace);
+    let field = h.tree.get::<TokenField>(field).unwrap();
+    assert_eq!((field.input(), field.tokens().len()), ("ab", 2));
+}
+
+#[test]
+fn text_pasted_over_as_much_beside_a_selected_token_is_edited_next() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 300.0).with_tokens(["one", "two"]));
+    h.focus(field);
+    h.type_text("abc");
+    h.command('a');
+    h.press(h.at(field, 15.0, 12.0));
+    assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), Some(0));
+    h.set_clipboard("xyz");
+    h.command('v');
+    h.key(Key::Backspace);
+    let field = h.tree.get::<TokenField>(field).unwrap();
+    assert_eq!((field.input(), field.tokens().len()), ("xy", 2));
+}
+
+#[test]
+fn a_recent_search_chosen_is_the_one_its_menu_showed() {
+    let mut h = Harness::new();
+    let search = h.add(SearchField::new("", 240.0).with_recents(["one", "two"]));
+    h.press(h.at(search, 14.0, 14.0));
+    h.tree.update::<SearchField, _>(search, |s, cx| {
+        s.set_recents(cx, ["zero", "one", "two"]);
+    });
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(
+        values::<SearchSubmitted>(&h.messages()),
+        [SearchSubmitted("one".into())]
+    );
+}
+
+#[test]
+fn a_click_or_drag_after_typing_before_a_layout_goes_by_the_text_as_it_is() {
+    let button = PointerButton::Primary;
+    for (name, insert, set, selected) in clickable_fields() {
+        for typed_in in ["abcdefghij", ""] {
+            let mut h = Harness::new();
+            let id = insert(&mut h.tree, h.root);
+            set(&mut h.tree, id, typed_in);
+            h.focus(id);
+            h.prepare();
+            let end = typed_in.len() + 2;
+            h.tree.dispatch(Event::Text("xy".into()), &mut h.text);
+            let past_end = h.at(id, 300.0, 14.0);
+            let down = Event::PointerDown {
+                pos: past_end,
+                button,
+            };
+            h.tree.dispatch(down, &mut h.text);
+            assert_eq!(selected(&h, id), end..end, "{name}: click");
+            h.tree.dispatch(
+                Event::PointerUp {
+                    pos: past_end,
+                    button,
+                },
+                &mut h.text,
+            );
+            h.prepare();
+
+            h.tree.set_now(10.0);
+            let pos = h.at(id, 1.0, 14.0);
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            h.tree.dispatch(Event::Text("z".into()), &mut h.text);
+            h.tree
+                .dispatch(Event::PointerMove { pos: past_end }, &mut h.text);
+            assert_eq!(selected(&h, id).end, end + 1, "{name}: drag");
+        }
+    }
+}
+
+#[test]
+fn an_arrow_key_after_typing_before_a_layout_moves_from_the_new_line() {
+    let mut h = Harness::new();
+    let area = area_with(&mut h, 300.0, "hello");
+    let modifiers = Modifiers::default();
+    for event in [
+        Event::KeyDown {
+            key: Key::Enter,
+            modifiers,
+        },
+        Event::Text("wor".into()),
+        Event::KeyDown {
+            key: Key::ArrowUp,
+            modifiers,
+        },
+    ] {
+        h.tree.dispatch(event, &mut h.text);
+    }
+    let caret = h.tree.get::<TextArea>(area).unwrap().caret();
+    assert!((2..=4).contains(&caret), "{caret}");
+}
+
+#[test]
+fn the_end_of_a_wrapped_line_is_on_that_line() {
+    let mut h = Harness::new();
+    let text = "あいうえお".repeat(8);
+    let area = area_with(&mut h, 116.0, &text);
+    let top = h.tree.window_rect(area).unwrap().y;
+    // The line the caret is drawn on, and whether it is in its right half.
+    let drawn = |h: &Harness| {
+        let caret = h.tree.text_input_area().unwrap();
+        (((caret.y - top) / 19.0) as usize, caret.x > 60.0)
+    };
+    let select = |h: &mut Harness, at: usize| {
+        h.tree
+            .update::<TextArea, _>(area, |a, cx| a.select(cx, at..at));
+        h.prepare();
+    };
+    let caret = |h: &Harness| h.tree.get::<TextArea>(area).unwrap().caret();
+
+    select(&mut h, 0);
+    h.key(Key::End);
+    let end = caret(&h);
+    assert_eq!(drawn(&h), (0, true));
+    h.key(Key::End);
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::ArrowDown);
+    assert_eq!(drawn(&h), (1, true));
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowUp);
+    h.key(Key::ArrowUp);
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::Home);
+    assert_eq!(caret(&h), 0);
+
+    // The same byte reached from before it is the start of the next line.
+    select(&mut h, end);
+    assert_eq!(drawn(&h), (1, false));
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowRight);
+    assert_eq!((caret(&h), drawn(&h)), (end, (1, false)));
+
+    h.press(h.at(area, 110.0, 12.0));
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowRight);
+    assert_eq!((caret(&h), drawn(&h)), (end, (1, false)));
+}
+
+#[test]
+fn every_input_that_composes_answers_the_input_method_about_its_text() {
+    let mut h = Harness::new();
+    let ids = [
+        h.add(TextField::new("", 300.0)),
+        h.add(TextArea::new("").width(300.0)),
+        h.add(TextView::new(80.0).width(300.0)),
+        h.add(SearchField::new("", 300.0)),
+        h.add(FindBar::new()),
+        h.add(InlineEditableLabel::new("名前")),
+        h.add(Toolbar::new(vec![ToolbarItem::search("", 200.0, 100.0)])),
+    ];
+    for id in ids {
+        h.focus(id);
+        h.key(Key::Enter);
+        h.key(Key::Backspace);
+        h.type_text("日本");
+        let context = h.tree.ime_context(&h.text);
+        let context = context.unwrap_or_else(|| panic!("widget {id:?} has none"));
+        assert_eq!(context.text, "日本");
+        let area = h.tree.text_input_area().unwrap();
+        assert_eq!((context.caret.x, context.caret.y), (area.x, area.y));
+    }
+}
+
+#[test]
+fn a_log_that_got_taller_does_not_stay_past_its_end() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().fill_height().lines(log_lines(100)));
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.scroll_to_line(cx, 99));
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    h.tree.prepare(Size::new(400.0, 500.0), &mut h.text);
+    let content = 100.0 * log(&h, id).line_height();
+    assert_eq!(
+        log(&h, id).scroll_y(),
+        content - (h.tree.window_rect(id).unwrap().height - 2.0)
+    );
+}
+
+#[test]
+fn a_log_scrolls_to_a_line_added_since_its_last_layout() {
+    let mut h = Harness::new();
+    let id = h.tree.insert(
+        Some(h.root),
+        LogView::new()
+            .height(242.0)
+            .follows_tail(false)
+            .lines(log_lines(100)),
+    );
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.scroll_to_line(cx, 60));
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&60));
+    h.tree.update::<LogView, _>(id, |l, cx| {
+        l.extend(cx, log_lines(100));
+        l.select_lines(cx, 180..181);
+    });
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&180));
+}
+
+#[test]
+fn lines_selected_in_a_log_at_its_end_stay_in_view_as_lines_arrive() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().height(242.0).lines(log_lines(100)));
+    h.tree.update::<LogView, _>(id, |l, cx| {
+        l.push(cx, "the newest");
+        l.select_lines(cx, 0..2);
+    });
+    h.prepare();
+    assert!(log(&h, id).visible_lines().contains(&1));
+}
+
+#[test]
+fn a_log_at_its_end_keeps_following_when_it_gets_lower() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().fill_height().lines(log_lines(100)));
+    let end = |h: &Harness| {
+        100.0 * log(h, id).line_height() - (h.tree.window_rect(id).unwrap().height - 2.0)
+    };
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    assert_eq!(log(&h, id).scroll_y(), end(&h));
+    let middle = h.at(id, 50.0, 50.0);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos: middle,
+            delta: Point::new(0.0, 100.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    let y = log(&h, id).scroll_y();
+    h.tree.prepare(Size::new(400.0, 100.0), &mut h.text);
+    assert_eq!(log(&h, id).scroll_y(), y, "scrolled up, it stays");
+}
+
+#[test]
+fn a_drag_over_a_log_goes_on_when_the_line_pressed_is_dropped() {
+    let mut h = Harness::new();
+    let id = h.add(
+        LogView::new()
+            .max_lines(5)
+            .follows_tail(false)
+            .height(242.0)
+            .lines(log_lines(5)),
+    );
+    let lh = log(&h, id).line_height();
+    let line = |h: &Harness, i: usize| h.at(id, 50.0, 1.0 + (i as f32 + 0.5) * lh);
+    let button = PointerButton::Primary;
+    let (from, to) = (line(&h, 1), line(&h, 3));
+    let down = Event::PointerDown { pos: from, button };
+    h.tree.dispatch(down, &mut h.text);
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.extend(cx, ["a", "b", "c"]));
+    h.prepare();
+    h.tree.dispatch(Event::PointerMove { pos: to }, &mut h.text);
+    assert_eq!(
+        log(&h, id).selected_lines(),
+        Some(0..4),
+        "from the first line left"
+    );
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.set_lines(cx, log_lines(5)));
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerMove { pos: from }, &mut h.text);
+    assert_eq!(log(&h, id).selected_lines(), None, "other lines");
 }

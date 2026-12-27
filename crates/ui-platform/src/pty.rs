@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::wake::Waker;
@@ -52,6 +53,8 @@ const READ_CHUNK_SIZE: usize = 16 * 1024;
 // Keep one wake's work bounded so continuous output cannot monopolize the UI.
 const READ_BATCH_CHUNKS: usize = 4;
 
+static UNMARKED_TERMINAL: Mutex<()> = Mutex::new(());
+
 fn winsize(cols: usize, rows: usize) -> Winsize {
     Winsize {
         ws_row: rows.min(u16::MAX as usize) as u16,
@@ -99,6 +102,7 @@ impl Pty {
     pub fn spawn(mut command: Command, cols: usize, rows: usize, waker: Waker) -> io::Result<Self> {
         let (mut master, mut slave) = (-1, -1);
         let size = winsize(cols, rows);
+        let unmarked = UNMARKED_TERMINAL.lock().unwrap_or_else(|e| e.into_inner());
         // SAFETY: the out-pointers are valid; no name buffer or termios is passed.
         check(unsafe {
             openpty(
@@ -112,9 +116,13 @@ impl Pty {
         // SAFETY: `openpty` returned two open descriptors that nothing else owns.
         let (master, slave) =
             unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-        // The program must not inherit the master side, or it never sees end of file.
-        // SAFETY: F_SETFD takes an int argument.
-        check(unsafe { fcntl(master.as_raw_fd(), F_SETFD, FD_CLOEXEC) })?;
+        // The program must not inherit the master side, or it never sees end of file, nor
+        // the slave side but as its standard streams, or closing those keeps it open.
+        for side in [&master, &slave] {
+            // SAFETY: F_SETFD takes an int argument.
+            check(unsafe { fcntl(side.as_raw_fd(), F_SETFD, FD_CLOEXEC) })?;
+        }
+        drop(unmarked);
 
         if !command.get_envs().any(|(k, _)| k == "TERM") {
             command.env("TERM", "xterm-256color");
@@ -138,7 +146,9 @@ impl Pty {
         // Before the program starts: past that point an error must reap it.
         let mut writer = master.try_clone()?;
         let (send, output) = mpsc::channel();
+        let unmarked = UNMARKED_TERMINAL.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = command.spawn()?;
+        drop(unmarked);
         drop(command);
         let reader_waker = waker.clone();
         let spawned = std::thread::Builder::new()
@@ -394,6 +404,18 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn the_program_gets_the_terminal_only_as_its_standard_streams() {
+        let mut command = Command::new("/bin/sh");
+        let script = "fd=3; while [ $fd -lt 100 ]; do test -t $fd && echo leaked $fd; \
+                     fd=$((fd+1)); done; echo done";
+        command.args(["-c", script]);
+        let mut pty = Pty::spawn(command, 80, 24, Waker::default()).expect("spawn");
+        let out = read_all(&mut pty);
+        assert!(out.contains("done"), "{out:?}");
+        assert!(!out.contains("leaked"), "{out:?}");
     }
 
     fn which(program: &str) -> Result<std::path::PathBuf, ()> {

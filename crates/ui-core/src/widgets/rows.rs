@@ -242,6 +242,17 @@ impl Selection {
         self.lead = id;
     }
 
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Where the next Shift range starts, if `id` is one of the ids.
+    pub fn set_anchor(&mut self, id: usize) {
+        if id < self.marks.len() {
+            self.anchor = Some(id);
+        }
+    }
+
     /// Select `ids` (in Multiple mode; only the last one otherwise).
     pub fn set_many(&mut self, ids: impl IntoIterator<Item = usize>) {
         let ids: Vec<usize> = ids
@@ -327,8 +338,23 @@ impl Selection {
         }
     }
 
-    /// Move the lead to `pos`; `extend` (Shift) grows the range from the anchor.
-    pub fn move_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
+    /// Move the lead to `pos`, as an arrow key does; `extend` (Shift) grows the range from
+    /// the anchor. Returns whether the selection changed: on the only selected row it
+    /// stays, and just the lead and anchor move there.
+    pub fn step_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
+        let changed = self.move_to(order, pos, extend);
+        if !changed
+            && let Some(&id) = order.get(pos)
+            && self.is_selected(id)
+        {
+            self.anchor = Some(id);
+            self.lead = Some(id);
+            self.shown_at(pos);
+        }
+        changed
+    }
+
+    fn move_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
         let Some(&id) = order.get(pos) else {
             return false;
         };
@@ -453,6 +479,22 @@ impl EdgeScroll {
     }
 }
 
+/// Lay `content` out in `viewport`. Where the content got shorter or the viewport larger,
+/// what was past the new end is gone; an overscroll past an end that stays settles there
+/// by itself.
+pub(crate) fn lay_out(scroller: &mut Scroller, viewport: Rect, content: Size) {
+    let before = scroller.max();
+    scroller.set_geometry(viewport, content);
+    let max = scroller.max();
+    let offset = &mut scroller.offset;
+    if max.x < before.x {
+        offset.x = offset.x.min(max.x);
+    }
+    if max.y < before.y {
+        offset.y = offset.y.min(max.y);
+    }
+}
+
 /// The group row pinned to the top of a scrolled list and where it is drawn: the last
 /// of the group rows at displayed positions `groups` (ascending) that has scrolled
 /// above the top, pushed up by the next one as it arrives. Rows are `row_height` tall,
@@ -569,6 +611,7 @@ impl Hasher for CellHasher {
 #[derive(Debug, Default)]
 struct Entry {
     text: CachedText,
+    style: Option<TextStyle>,
     fit: Option<Fit>,
 }
 
@@ -633,6 +676,11 @@ impl<K: Hash + Eq + Copy> TextCache<K> {
         let entry = live
             .entry(key)
             .or_insert_with(|| previous.remove(&key).unwrap_or_default());
+        if entry.style != Some(style) {
+            entry.text.release(store);
+            entry.fit = None;
+            entry.style = Some(style);
+        }
         let fit = fit.filter(|(_, truncation)| *truncation != Truncation::None);
         match fit {
             Some((room, truncation)) => {
@@ -887,7 +935,7 @@ impl TextQuery {
             return false;
         }
         text.clone_into(&mut self.text);
-        self.words = text.split_whitespace().map(str::to_lowercase).collect();
+        self.words = text.split_whitespace().map(fold_case).collect();
         true
     }
 
@@ -928,8 +976,25 @@ impl TextQuery {
     }
 }
 
-/// Whether `text` holds `word` (lowercase) in any letter case. ASCII text is compared
-/// in place; other text is lowercased first.
+/// The letters `c` is compared as in any letter case: its lowercase, with one form for a
+/// sigma at the end of a word and elsewhere.
+pub(crate) fn fold_char(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c })
+}
+
+/// `text` for comparing in any letter case. Letter by letter, so that a part of a text
+/// folds to a part of the folded text ([`str::to_lowercase`] looks at the letters around a
+/// sigma).
+pub(crate) fn fold_case(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().flat_map(fold_char).collect()
+    }
+}
+
+/// Whether `text` holds `word` (from [`fold_case`]) in any letter case. ASCII text is
+/// compared in place; other text is folded first.
 pub(crate) fn contains_ignoring_case(text: &str, word: &str) -> bool {
     if text.is_ascii() {
         let (text, word) = (text.as_bytes(), word.as_bytes());
@@ -951,12 +1016,13 @@ pub(crate) fn contains_ignoring_case(text: &str, word: &str) -> bool {
                     .all(|(&t, &w)| t.to_ascii_lowercase() == w)
         })
     } else {
-        text.to_lowercase().contains(word)
+        fold_case(text).contains(word)
     }
 }
 
-/// Byte ranges of `text` where `word` (lowercase) is, compared letter by letter in
-/// lowercase, so the ranges are of `text` even where lowercasing changes the length.
+/// Byte ranges of `text` where `word` (from [`fold_case`]) is, compared letter by letter,
+/// so the ranges are of `text` even where folding changes the length. A letter that folds
+/// to several is in the range when the word ends within it.
 pub(crate) fn find_ignoring_case(text: &str, word: &str) -> Vec<Range<usize>> {
     let needle: Vec<char> = word.chars().collect();
     let mut out = Vec::new();
@@ -970,10 +1036,10 @@ pub(crate) fn find_ignoring_case(text: &str, word: &str) -> Vec<Range<usize>> {
         }
         let mut want = needle.iter().peekable();
         for (i, c) in text[start..].char_indices() {
-            for lower in c.to_lowercase() {
+            for folded in fold_char(c) {
                 match want.next() {
-                    Some(&w) if w == lower => {}
-                    _ => continue 'starts,
+                    Some(&w) if w != folded => continue 'starts,
+                    _ => {}
                 }
             }
             if want.peek().is_none() {
@@ -1063,6 +1129,30 @@ mod query_tests {
             Some(&(3..9))
         );
         assert!(find_ignoring_case("abc", "x").is_empty());
+    }
+
+    #[test]
+    fn letters_fold_the_same_wherever_they_are_and_ranges_are_of_the_text_given() {
+        let mut query = TextQuery::default();
+        for typed in ["ΟΔΟΣ", "οδος", "οδοσ"] {
+            query.set(typed);
+            for text in ["ΟΔΟΣΑ", "οδος", "Οδοσα"] {
+                assert!(query.matches(text), "{typed} in {text}");
+                let ranges = query.ranges(text);
+                let marked: Vec<&str> = ranges.into_iter().map(|r| &text[r]).collect();
+                assert_eq!(marked, [&text[..8]], "{typed} in {text}");
+            }
+        }
+        // "İ" folds to two letters, "ẞ" (3 bytes) to "ß" (2 bytes).
+        for (typed, text, range) in [
+            ("i", "aİb", 1..3),
+            ("İB", "aİb", 1..4),
+            ("GROß", "der GROẞE", 4..10),
+        ] {
+            query.set(typed);
+            assert!(query.matches(text), "{typed} in {text}");
+            assert_eq!(query.ranges(text), [range], "{typed} in {text}");
+        }
     }
 
     #[test]

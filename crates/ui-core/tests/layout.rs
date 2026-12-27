@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
     TabView, TextField, Toggled, VisualEffectView,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id,
+    Event, Key, Message, Modifiers, PointerButton, Style, StylePatch, UiTree, WidgetId, access_id,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -286,6 +286,15 @@ fn split_views_give_the_flexible_pane_what_resizing_the_window_changes() {
 }
 
 #[test]
+fn a_pane_with_more_content_than_fits_keeps_the_split_views_height() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (_, panes) = split(&mut h);
+    h.block(panes[0], 50.0, 900.0);
+    assert_eq!(h.rect(panes[0]).height, 400.0);
+    assert_eq!(h.rect(panes[1]).height, 400.0);
+}
+
+#[test]
 fn dragging_a_divider_resizes_panes_within_their_minimums() {
     let mut h = Harness::new(600.0, 400.0);
     let (split, [left, middle, _]) = split(&mut h);
@@ -302,6 +311,36 @@ fn dragging_a_divider_resizes_panes_within_their_minimums() {
     let changes = values::<PanesChanged>(&h.messages());
     assert_eq!(changes.len(), 1);
     assert_eq!(changes[0].0[1], 120.0);
+}
+
+#[test]
+fn a_divider_drag_cut_short_reports_the_panes_as_it_left_them() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (split, [left, ..]) = split(&mut h);
+    let divider = Point::new(150.0 + DIVIDER / 2.0, 200.0);
+    h.down(divider);
+    h.move_to(Point::new(200.0 + DIVIDER / 2.0, 200.0));
+    h.tree.set_enabled(split, false);
+    h.prepare();
+    assert_eq!(h.rect(left).width, 200.0);
+    let changes = values::<PanesChanged>(&h.messages());
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0[0], 200.0);
+}
+
+#[test]
+fn a_split_view_moved_mid_drag_reports_no_panes_before_it_has_a_size() {
+    let mut h = Harness::new(600.0, 400.0);
+    let (split, _) = split(&mut h);
+    let divider = Point::new(150.0 + DIVIDER / 2.0, 200.0);
+    h.down(divider);
+    h.move_to(Point::new(200.0 + DIVIDER / 2.0, 200.0));
+    let subtree = h.tree.take_subtree(split).unwrap();
+    let mut next = Harness::new(600.0, 400.0);
+    let root = next.tree.root();
+    next.tree.insert_subtree(root, subtree);
+    next.prepare();
+    assert_eq!(values::<PanesChanged>(&next.messages()), []);
 }
 
 #[test]
@@ -419,6 +458,44 @@ fn closing_the_pressed_tab_of_a_segmented_tab_view_cancels_the_press() {
     h.up(last);
     let view = h.tree.get::<TabView>(tabs).unwrap();
     assert!(view.selected() < 2, "{}", view.selected());
+}
+
+#[test]
+fn a_segmented_tab_pressed_before_a_closed_one_leaves_the_screen_is_the_one_drawn_there() {
+    let mut h = Harness::new(500.0, 400.0);
+    let tabs = h.add(TabView::new(["One", "Two", "Six"]).width(400.0));
+    for i in 0..3 {
+        h.add_to(tabs, Label::new(format!("Page {i}")));
+    }
+    let last = {
+        let (r, tab) = (h.rect(tabs), tab_view(&h, tabs).tab_rect(2).unwrap());
+        Point::new(r.x + tab.x + 4.0, r.y + 13.0)
+    };
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    h.click(last);
+    assert_eq!(
+        tab_view(&h, tabs).titles()[tab_view(&h, tabs).selected()],
+        "Six"
+    );
+}
+
+#[test]
+fn a_press_on_a_segmented_tab_ends_when_it_is_released_elsewhere() {
+    let mut h = Harness::new(500.0, 400.0);
+    let tabs = h.add(TabView::new(["One", "Two"]).width(400.0));
+    for i in 0..2 {
+        h.add_to(tabs, Label::new(format!("Page {i}")));
+    }
+    let (r, tab) = (h.rect(tabs), tab_view(&h, tabs).tab_rect(1).unwrap());
+    let second = Point::new(r.x + tab.x + tab.width / 2.0, r.y + 13.0);
+    let below = Point::new(r.x + 10.0, r.bottom() + 50.0);
+    h.down(second);
+    h.up(below);
+    // Another press, dragged over the tab and released there.
+    h.down(below);
+    h.move_to(second);
+    h.up(second);
+    assert_eq!(tab_view(&h, tabs).selected(), 0);
 }
 
 /// A 600-pixel-wide document tab view with a "+" button and three pages: each tab is
@@ -590,6 +667,44 @@ fn a_tab_menu_opens_for_the_tab_clicked_and_says_which_tab() {
 }
 
 #[test]
+fn an_open_tab_menu_follows_its_tab_when_others_close_or_move() {
+    let mut h = Harness::new(700.0, 400.0);
+    let tabs = h.add(
+        TabView::new(Vec::<String>::new())
+            .documents()
+            .new_tab_button(true)
+            .width(600.0)
+            .tab_menu(|_| vec![MenuItem::new("Close")]),
+    );
+    for t in ["Notes.txt", "Todo.md", "Plan.md"] {
+        TabView::add_tab(&mut h.tree, tabs, t, Label::new(t)).unwrap();
+    }
+    h.prepare();
+    h.tree.set_focus(Some(tabs));
+    h.key(Key::ContextMenu);
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(2));
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(1));
+    h.tree
+        .update::<TabView, _>(tabs, |t, cx| t.move_tab(cx, 0, 1));
+    h.prepare();
+    messages(&mut h);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(
+        values::<TabMenuChosen>(&messages(&mut h)),
+        [TabMenuChosen { tab: 0, index: 0 }]
+    );
+
+    h.key(Key::ContextMenu);
+    assert_eq!(tab_view(&h, tabs).menu_tab(), Some(0));
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert!(values::<TabMenuChosen>(&messages(&mut h)).is_empty());
+}
+
+#[test]
 fn document_tabs_open_select_and_fill_the_view_with_their_page() {
     let mut h = Harness::new(700.0, 400.0);
     let (tabs, pages) = document_tabs(&mut h);
@@ -728,6 +843,49 @@ fn dragging_a_document_tab_moves_it_with_its_page() {
     assert!(!h.tree.contains(pages[1]), "Todo.md's page");
     assert_eq!(TabView::page(&h.tree, tabs, 0), Some(pages[0]));
     assert_eq!(TabView::page(&h.tree, tabs, 1), Some(pages[2]));
+}
+
+#[test]
+fn a_tab_drag_cut_short_still_says_where_the_tab_went() {
+    let mut h = Harness::new(700.0, 400.0);
+    let (tabs, _) = document_tabs(&mut h);
+    h.down(doc_tab(&h, tabs, 0));
+    h.move_to(doc_tab(&h, tabs, 1));
+    assert_eq!(tab_view(&h, tabs).titles()[1], "Notes.txt");
+    messages(&mut h);
+    h.tree.set_enabled(tabs, false);
+    h.prepare();
+    assert_eq!(
+        values::<TabMoved>(&messages(&mut h)),
+        [TabMoved { from: 0, to: 1 }]
+    );
+}
+
+#[test]
+fn releasing_another_button_does_not_finish_a_click_on_a_tab() {
+    let mut h = Harness::new(700.0, 400.0);
+    let (tabs, _) = document_tabs(&mut h);
+    let segments = h.add(TabView::new(["One", "Two"]).width(400.0));
+    h.add_to(segments, Label::new("First"));
+    h.add_to(segments, Label::new("Second"));
+    let second = {
+        let (r, tab) = (
+            h.rect(segments),
+            tab_view(&h, segments).tab_rect(1).unwrap(),
+        );
+        Point::new(r.x + tab.x + tab.width / 2.0, r.y + 13.0)
+    };
+    for pos in [doc_close(&h, tabs, 0), second] {
+        messages(&mut h);
+        h.down(pos);
+        let button = PointerButton::Middle;
+        h.tree
+            .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+        h.up(pos);
+        let got = messages(&mut h);
+        assert!(values::<TabCloseRequested>(&got).is_empty());
+        assert!(values::<SelectionChanged>(&got).is_empty());
+    }
 }
 
 #[test]
@@ -1356,4 +1514,48 @@ fn a_scroll_view_disabled_mid_thumb_drag_does_not_scroll_on_a_later_hover() {
     h.move_to(Point::new(thumb.x, thumb.y + 50.0));
     h.up(Point::new(thumb.x, thumb.y + 50.0));
     assert!(h.tree.get::<ScrollView>(scroll).unwrap().offset() > 0.0);
+}
+
+#[test]
+fn a_box_deep_inside_a_restyled_one_moves_though_nothing_around_it_changes_size() {
+    let mut text = TextStore::new(FontOptions {
+        locale: "en-US".into(),
+        load_system_fonts: false,
+    });
+    let build = |tree: &mut UiTree| {
+        let mut parent = None;
+        let mut boxes = Vec::new();
+        for _ in 0..4 {
+            parent = Some(tree.insert(parent, Container::new(Style::default())));
+            boxes.extend(parent);
+        }
+        let half = Container::new(Style {
+            size: LayoutSize {
+                width: length(60.0),
+                height: length(10.0),
+            },
+            max_size: LayoutSize {
+                width: percent(0.5),
+                height: noa_gpui_core::style::auto(),
+            },
+            ..Default::default()
+        });
+        boxes.push(tree.insert(parent, half));
+        boxes
+    };
+    let mut grid = StylePatch::default();
+    grid.display = Some(noa_gpui_core::style::Display::Grid);
+    let viewport = Size::new(200.0, 200.0);
+    let (mut tree, mut fresh) = (UiTree::new(), UiTree::new());
+    let boxes = build(&mut tree);
+    tree.prepare(viewport, &mut text);
+    tree.set_inline_style(boxes[1], grid.clone());
+    tree.prepare(viewport, &mut text);
+
+    let fresh_boxes = build(&mut fresh);
+    fresh.set_inline_style(fresh_boxes[1], grid);
+    fresh.prepare(viewport, &mut text);
+    for (i, (&a, &b)) in boxes.iter().zip(&fresh_boxes).enumerate() {
+        assert_eq!(tree.window_rect(a), fresh.window_rect(b), "box {i}");
+    }
 }

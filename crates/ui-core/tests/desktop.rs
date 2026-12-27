@@ -1,4 +1,4 @@
-use noa_gpui_core::style::{Size as LayoutSize, length};
+use noa_gpui_core::style::{Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
     Alert, AlertResponse, Button, ButtonClicked, Container, DESKTOP_DOCK, Desktop, InnerWindow,
     Sheet, SheetClosed, TextField, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR, WindowEvent, WindowManager,
@@ -545,6 +545,26 @@ fn tab_and_the_default_button_stay_inside_the_focused_window() {
 }
 
 #[test]
+fn going_back_to_a_window_whose_sheet_takes_no_focus_does_not_go_behind_it() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(40.0, 40.0, 320.0, 260.0));
+    h.add(a, Button::new("Behind"));
+    let b = h.open("B", Rect::new(420.0, 40.0, 300.0, 200.0));
+    let b_button = h.add(b, Button::new("In B"));
+    let sheet = h.manager.present_sheet(&mut h.tree, a, Sheet::new(220.0));
+    h.add(sheet, Container::new(desk_style()));
+    h.run(0.5);
+    h.tree.set_focus(Some(b_button));
+    let backwards = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    };
+    h.key_with(Key::Tab, backwards);
+    assert_eq!(h.tree.focused(), Some(a));
+}
+
+#[test]
 fn a_sheet_blocks_its_own_window_only() {
     let mut h = Harness::new();
     let a = h.open("A", Rect::new(40.0, 40.0, 320.0, 260.0));
@@ -1036,4 +1056,239 @@ fn place_window_and_open_handle_degenerate_areas_and_cascade_without_panicking()
     };
     assert_eq!((r1.x, r1.y), (32.0, 24.0));
     assert_eq!((r2.x, r2.y), (58.0, 50.0));
+}
+
+#[test]
+fn a_drag_ended_by_disabling_the_window_leaves_no_preview_and_no_frame_behind() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(100.0, 40.0, 300.0, 200.0));
+    h.run(1.0);
+    let from = h.title(a);
+    h.down(from);
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(0.0, 200.0),
+    });
+    let desktop = h.manager.desktop();
+    let preview = |h: &Harness| h.tree.get::<Desktop>(desktop).unwrap().snap_preview();
+    assert!(preview(&h).is_some());
+    h.tree.set_enabled(a, false);
+    h.up(Point::new(0.0, 200.0));
+    assert_eq!(preview(&h), None);
+    h.tree.set_enabled(a, true);
+    h.prepare();
+    h.run(1.0);
+    let before = h.rect(a);
+    let from = h.title(a);
+    h.drag(
+        Point::new(from.x + 60.0, from.y),
+        Point::new(from.x + 90.0, from.y + 40.0),
+    );
+    let after = h.rect(a);
+    assert_eq!((after.x, after.y), (before.x + 30.0, before.y + 40.0));
+    assert_eq!((after.width, after.height), (before.width, before.height));
+
+    // The same for a resize.
+    let start = h.rect(a);
+    let corner = |r: Rect| Point::new(r.right() - 1.0, r.bottom() - 1.0);
+    h.down(corner(start));
+    h.dispatch(Event::PointerMove {
+        pos: Point::new(start.right() + 49.0, start.bottom() - 1.0),
+    });
+    h.tree.set_enabled(a, false);
+    h.up(corner(start));
+    h.tree.set_enabled(a, true);
+    h.prepare();
+    let wider = h.rect(a);
+    assert_eq!(wider.width, start.width + 50.0);
+    let grab = corner(wider);
+    h.drag(grab, Point::new(grab.x + 10.0, grab.y));
+    assert_eq!(h.rect(a).width, wider.width + 10.0);
+}
+
+#[test]
+fn a_dock_item_replaced_by_another_while_pressed_is_not_the_one_clicked() {
+    let mut h = Harness::new();
+    let a = h.open("Same", Rect::new(40.0, 40.0, 300.0, 200.0));
+    let b = h.open("Late", Rect::new(200.0, 120.0, 300.0, 200.0));
+    h.manager.minimize(&mut h.tree, a);
+    h.prepare();
+    let desktop = h.manager.desktop();
+    let item = (h.tree.get::<Desktop>(desktop).unwrap())
+        .dock_item_rect(0)
+        .unwrap();
+    let pos = Point::new(item.x + 6.0, item.y + 6.0);
+    h.down(pos);
+    h.manager.minimize(&mut h.tree, b);
+    h.prepare();
+    h.up(pos);
+    assert!(h.manager.is_minimized(a) && h.manager.is_minimized(b));
+}
+
+#[test]
+fn the_dock_keeps_no_text_of_windows_that_left_it() {
+    let mut h = Harness::new();
+    let windows: Vec<WidgetId> = ["One", "Two", "Three"]
+        .into_iter()
+        .map(|t| h.open(t, Rect::new(40.0, 40.0, 300.0, 200.0)))
+        .collect();
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        for &w in &windows {
+            h.manager.minimize(&mut h.tree, w);
+        }
+        h.prepare();
+        for &w in &windows {
+            h.manager.activate(&mut h.tree, w);
+            h.prepare();
+        }
+        kept.push(h.text.layouts().len());
+    }
+    assert_eq!(kept[0], kept[1]);
+    assert_eq!(kept[1], kept[2]);
+    h.manager.minimize(&mut h.tree, windows[0]);
+    h.prepare();
+    let root = h.tree.root().unwrap();
+    h.tree.remove(root, &mut h.text);
+    assert_eq!(h.text.layouts().len(), 0);
+}
+
+#[test]
+fn a_window_narrower_than_what_stays_reachable_can_be_dragged_in_a_tiny_desktop() {
+    let mut tree = UiTree::new();
+    let mut text = store();
+    let root = tree.insert(None, Container::new(Style::default()));
+    let tiny = Style {
+        size: LayoutSize {
+            width: length(40.0),
+            height: length(120.0),
+        },
+        ..Default::default()
+    };
+    let mut manager = WindowManager::new(&mut tree, root, tiny);
+    let window = manager.open(&mut tree, "", Some(Rect::new(0.0, 0.0, 30.0, 60.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    let button = PointerButton::Primary;
+    let from = Point::new(8.0, 23.0);
+    for event in [
+        Event::PointerDown { pos: from, button },
+        Event::PointerMove {
+            pos: Point::new(12.0, 33.0),
+        },
+    ] {
+        tree.dispatch(event, &mut text);
+        for message in tree.take_messages() {
+            manager.handle(&mut tree, &mut text, &message);
+        }
+        tree.prepare(VIEWPORT, &mut text);
+    }
+    let rect = tree.window_rect(window).unwrap();
+    assert!(rect.x >= 0.0 && rect.x < 40.0, "{rect:?}");
+}
+
+#[test]
+fn a_window_dragged_to_a_side_of_the_desktop_shows_more_than_its_buttons() {
+    // The macOS buttons are at the left of the title bar, the Windows ones at the right.
+    for (design, to, hold) in [
+        (Design::BigSur, 1100.0, DESK.width - 5.0),
+        (Design::Fluent2, -400.0, 5.0),
+    ] {
+        let mut h = Harness::new();
+        h.tree.set_theme(Theme::light().with_design(design));
+        let a = h.open("A", Rect::new(200.0, 100.0, 400.0, 200.0));
+        h.drag(Point::new(350.0, 113.0), Point::new(to, 113.0));
+        h.run(1.0);
+        let aside = h.rect(a);
+        h.drag(Point::new(hold, 113.0), Point::new(400.0, 213.0));
+        assert!(!h.manager.is_minimized(a), "{design:?}");
+        let back = h.rect(a);
+        assert_eq!(
+            (back.x - aside.x, back.y - aside.y),
+            (400.0 - hold, 100.0),
+            "{design:?}"
+        );
+    }
+}
+
+#[test]
+fn a_window_stays_reachable_when_the_desktop_shrinks_and_goes_back_when_it_grows() {
+    let mut text = store();
+    let mut tree = UiTree::new();
+    let fill = Style {
+        size: LayoutSize {
+            width: percent(1.0),
+            height: percent(1.0),
+        },
+        ..Default::default()
+    };
+    let root = tree.insert(None, Container::new(fill.clone()));
+    let mut manager = WindowManager::new(&mut tree, root, fill);
+    let frame = Rect::new(700.0, 500.0, 300.0, 200.0);
+    let window = manager.open(&mut tree, "Notes", Some(frame));
+    let near = manager.open(&mut tree, "Near", Some(Rect::new(20.0, 10.0, 200.0, 100.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.window_rect(window), Some(frame));
+
+    let small = Size::new(400.0, 300.0);
+    tree.prepare(small, &mut text);
+    let shown = tree.window_rect(window).unwrap();
+    assert_eq!((shown.width, shown.height), (300.0, 200.0));
+    assert!(shown.x + 100.0 <= small.width, "{shown:?}");
+    let floor = small.height - DESKTOP_DOCK;
+    assert!(shown.y + WINDOW_TITLE_BAR <= floor, "{shown:?}");
+    assert_eq!(tree.window_origin(near), Some(Point::new(20.0, 10.0)));
+
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.window_rect(window), Some(frame), "there is room again");
+
+    // It is dragged from where it is shown.
+    tree.prepare(small, &mut text);
+    let press = Point::new(shown.x + 90.0, shown.y + WINDOW_TITLE_BAR / 2.0);
+    let button = PointerButton::Primary;
+    let to = Point::new(press.x - 80.0, press.y - 60.0);
+    for event in [
+        Event::PointerDown { pos: press, button },
+        Event::PointerMove { pos: to },
+        Event::PointerUp { pos: to, button },
+    ] {
+        tree.dispatch(event, &mut text);
+        for message in tree.take_messages() {
+            manager.handle(&mut tree, &mut text, &message);
+        }
+        tree.prepare(small, &mut text);
+    }
+    assert_eq!(
+        tree.window_origin(window),
+        Some(Point::new(shown.x - 80.0, shown.y - 60.0))
+    );
+}
+
+#[test]
+fn an_alert_taller_than_its_window_scrolls_to_its_buttons() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(100.0, 100.0, 400.0, 240.0));
+    let alert = Alert::new("Delete?")
+        .informative_text("The changes are not on the disk. ".repeat(20))
+        .button("Delete")
+        .button("Cancel");
+    let alert = h.manager.present_alert(&mut h.tree, a, alert);
+    h.prepare();
+    h.run(1.0);
+    let (window, panel) = (h.rect(a), h.rect(alert));
+    assert!(panel.bottom() <= window.bottom(), "{panel:?} in {window:?}");
+    let pos = Point::new(panel.x + 60.0, panel.bottom() - 30.0);
+    h.dispatch(Event::Wheel {
+        pos,
+        delta: Point::new(0.0, -5000.0),
+        glide: false,
+    });
+    h.messages.clear();
+    h.click(pos);
+    let answered = h.messages.iter().find_map(|m| m.downcast_ref());
+    assert_eq!(
+        answered,
+        Some(&AlertResponse {
+            button: 1,
+            suppressed: false
+        })
+    );
 }

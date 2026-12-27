@@ -12,7 +12,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::appear::shadow;
 use super::editable::Editable;
-use super::rows::contains_ignoring_case;
+use super::rows::{contains_ignoring_case, fold_case};
 use super::table::leading_number;
 use super::toggles::{CheckState, paint_check_box};
 use crate::event::{Event, Key, PointerButton};
@@ -59,7 +59,7 @@ pub(crate) fn count_values<'a>(
     query: &str,
     limit: usize,
 ) -> (Vec<ColumnValue>, bool) {
-    let word = query.to_lowercase();
+    let word = fold_case(query);
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut complete = true;
     for text in cells {
@@ -87,12 +87,13 @@ pub(crate) fn count_values<'a>(
 /// rest in letter order ignoring case.
 pub(crate) fn sort_values(values: &mut [ColumnValue], numeric: bool) {
     let blank = |v: &ColumnValue| v.text.trim().is_empty();
+    let number = |v: &ColumnValue| leading_number(&v.text).filter(|n| !n.is_nan());
     values.sort_by(|a, b| {
         blank(a)
             .cmp(&blank(b))
             .then_with(|| {
                 if numeric {
-                    match (leading_number(&a.text), leading_number(&b.text)) {
+                    match (number(a), number(b)) {
                         (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
                         (Some(_), None) => Ordering::Less,
                         (None, Some(_)) => Ordering::Greater,
@@ -278,7 +279,7 @@ impl ValueFilterPanel {
     /// List the values containing the search text.
     fn relist(&mut self) {
         let query = self.search.editor.text().trim().to_owned();
-        let word = query.to_lowercase();
+        let word = fold_case(&query);
         self.shown = (0..self.values.len())
             .filter(|&i| {
                 let value = &self.values[i];
@@ -456,9 +457,7 @@ impl ValueFilterPanel {
         if query == self.query {
             return;
         }
-        let narrower = query
-            .to_lowercase()
-            .contains(&self.listed_for.to_lowercase());
+        let narrower = fold_case(&query).contains(&fold_case(&self.listed_for));
         self.highlight = 0;
         self.first = 0;
         self.relist();
@@ -780,13 +779,14 @@ impl Widget for ValueFilterPanel {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressed.is_some() => {
+            Event::PointerUp { pos, button } if self.pressed.is_some() => {
                 let pressed = self.pressed.take();
                 let p = cx.local(*pos);
-                if let Some(button) = pressed
-                    && self.button_at(p) == Some(button)
+                if let Some(pressed) = pressed
+                    && *button == PointerButton::Primary
+                    && self.button_at(p) == Some(pressed)
                 {
-                    self.press(cx, button);
+                    self.press(cx, pressed);
                 }
                 cx.request_paint();
                 cx.set_handled();
@@ -1123,5 +1123,24 @@ mod tests {
         assert_eq!(decode_values("%4"), None);
         assert_eq!(decode_values("%zz"), None);
         assert_eq!(decode_values("%FF"), None, "not UTF-8");
+    }
+
+    #[test]
+    fn values_that_say_nan_among_signed_numbers_have_a_total_order() {
+        let number = |i: usize| i * 37 % 101;
+        let mut values: Vec<ColumnValue> = (0..64)
+            .map(|i| ColumnValue {
+                text: match number(i) % 3 {
+                    0 => format!("+{}", number(i)),
+                    1 => format!("-{}", number(i)),
+                    _ => format!("+nan {i}"),
+                },
+                count: 1,
+            })
+            .collect();
+        sort_values(&mut values, true);
+        let nan = values.partition_point(|v| !v.text.starts_with("+nan"));
+        assert!(values[nan..].iter().all(|v| v.text.starts_with("+nan")));
+        assert!(values[..nan].is_sorted_by_key(|v| leading_number(&v.text)));
     }
 }

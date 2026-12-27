@@ -6,6 +6,7 @@ use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::SingleLine;
+use super::rows::fold_case;
 use super::table::leading_number;
 use super::{CachedText, MenuItem, pressed_tint};
 use crate::event::{Event, Key, PointerButton};
@@ -141,7 +142,7 @@ impl Rule {
             return true;
         }
         let number = leading_number;
-        let (a, b) = (cell.to_lowercase(), self.value.trim().to_lowercase());
+        let (a, b) = (fold_case(cell), fold_case(self.value.trim()));
         match self.operator {
             RuleOperator::Contains => a.contains(&b),
             RuleOperator::BeginsWith => a.starts_with(&b),

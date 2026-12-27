@@ -1,14 +1,14 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
-    Button, Container, ContextMenuArea, Menu, MenuBar, MenuBarChosen, MenuBarMenu, MenuChosen,
-    MenuItem, TextChanged, TextSubmitted, Toolbar, ToolbarItem, ToolbarItemClicked, ToolbarSymbol,
-    menu_index, menu_item,
+    Alert, Button, Container, ContextMenuArea, Menu, MenuBar, MenuBarChosen, MenuBarMenu,
+    MenuChosen, MenuItem, TextChanged, TextField, TextSubmitted, Toolbar, ToolbarItem,
+    ToolbarItemClicked, ToolbarSymbol, menu_index, menu_item,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Shortcut, Style, UiTree, WidgetId, access_id,
-    access_item_id, accesskit,
+    Event, Key, Message, Modifiers, PointerButton, Role, Shortcut, ShortcutPressed, Style, UiTree,
+    WidgetId, access_id, access_item_id, accesskit,
 };
-use noa_gpui_scene::{Point, Rect, Size};
+use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
 
 const VIEWPORT: Size = Size::new(900.0, 600.0);
@@ -489,6 +489,43 @@ fn typing_jumps_to_items_and_repeating_a_letter_cycles() {
 }
 
 #[test]
+fn typing_jumps_to_an_item_that_ends_in_sigma() {
+    let mut h = Harness::new();
+    let items = ["ΟΔΟΝ", "ΟΔΟΣ"].map(MenuItem::new).to_vec();
+    let area = h.add(ContextMenuArea::new(Style::default(), items));
+    let button = h.add_to(area, Button::new("Inside"));
+    h.tree.set_focus(Some(button));
+    h.key(Key::ContextMenu);
+    let root = h.menus()[0];
+    for letter in ["Ο", "Δ", "Ο", "Σ"] {
+        h.type_text(letter);
+    }
+    assert_eq!(h.menu(root).highlighted(), Some(1));
+}
+
+#[test]
+fn an_item_chosen_from_a_context_menu_that_has_other_items_now_is_not_taken_for_them() {
+    for (now, chosen) in [(["Paste", "Delete"], 0), (["Rename", "Paste"], 1)] {
+        let mut h = Harness::new();
+        let items = |labels: [&str; 2]| labels.map(MenuItem::new).to_vec();
+        let area = h.add(ContextMenuArea::new(
+            Style::default(),
+            items(["Copy", "Paste"]),
+        ));
+        let button = h.add_to(area, Button::new("Inside"));
+        h.tree.set_focus(Some(button));
+        h.key(Key::ContextMenu);
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown);
+        h.tree
+            .update::<ContextMenuArea, _>(area, |a, cx| a.set_items(cx, items(now)));
+        h.key(Key::Enter);
+        assert!(h.menus().is_empty());
+        assert_eq!(values::<MenuChosen>(&h.messages()).len(), chosen, "{now:?}");
+    }
+}
+
+#[test]
 fn menu_items_are_exposed_to_assistive_technology() {
     let mut h = Harness::new();
     let (area, button) = area(&mut h);
@@ -812,4 +849,408 @@ fn a_toolbar_button_pressed_before_the_toolbar_was_hidden_is_not_clicked_by_a_la
     );
     h.release(pos, PointerButton::Primary);
     assert!(values::<ToolbarItemClicked>(&h.messages()).is_empty());
+}
+
+#[test]
+fn a_menu_bar_given_fewer_menus_takes_keys_and_presses_meant_for_the_old_ones() {
+    // While the menu at the end is open: Right goes to a menu there is.
+    let mut h = Harness::new();
+    let b = h.add(MenuBar::new(bar_menus()));
+    let last = bar_menus().len() - 1;
+    h.click(title(&h, b, last));
+    h.tree
+        .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, Vec::new()));
+    h.key(Key::ArrowRight);
+    assert_eq!(h.tree.get::<MenuBar>(b).unwrap().open_menu(), None);
+
+    // A press where a title was drawn before the bar is painted again.
+    let mut h = Harness::new();
+    let b = h.add(MenuBar::new(bar_menus()));
+    let gone = title(&h, b, last);
+    h.tree
+        .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, bar_menus()[..1].to_vec()));
+    h.press(gone, PointerButton::Primary);
+    assert!(h.menus().is_empty());
+}
+
+#[test]
+fn an_item_chosen_from_a_menu_the_bar_no_longer_has_is_not_another_item() {
+    let menus = |items: &[&str]| {
+        let items = items.iter().map(|&i| MenuItem::new(i)).collect();
+        vec![MenuBarMenu::new("Recent", items)]
+    };
+    let chosen_after = |later: Vec<MenuBarMenu>| {
+        let mut h = Harness::new();
+        let b = h.add(MenuBar::new(menus(&["Notes", "Budget"])));
+        h.click(title(&h, b, 0));
+        h.tree
+            .update::<MenuBar, _>(b, |bar, cx| bar.set_menus(cx, later));
+        h.prepare();
+        let menu = h.menus()[0];
+        h.click(h.row(menu, 1));
+        values::<MenuBarChosen>(&h.messages())
+    };
+    // "Budget" was clicked: the second item is now "Delete All".
+    assert_eq!(chosen_after(menus(&["Notes", "Delete All"])), []);
+    assert_eq!(chosen_after(menus(&["Notes"])), []);
+    let off = MenuBarMenu::new(
+        "Recent",
+        vec![
+            MenuItem::new("Notes"),
+            MenuItem::new("Budget").enabled(false),
+        ],
+    );
+    assert_eq!(chosen_after(vec![off]), []);
+    // The same item in a list given again is still chosen.
+    assert_eq!(
+        chosen_after(menus(&["Notes", "Budget", "Travel"])),
+        [MenuBarChosen { menu: 0, item: 1 }]
+    );
+}
+
+#[test]
+fn a_toolbar_item_disabled_before_the_release_or_the_choice_is_not_clicked() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let back = center(tb(&h, t).item_rect(0).unwrap());
+    let pos = Point::new(origin.x + back.x, origin.y + back.y);
+    h.press(pos, PointerButton::Primary);
+    h.tree
+        .update::<Toolbar, _>(t, |t, cx| t.set_enabled(cx, 0, false));
+    h.prepare();
+    h.release(pos, PointerButton::Primary);
+    assert_eq!(values::<ToolbarItemClicked>(&h.messages()), []);
+
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 250.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+    let menu = h.menus()[0];
+    let items = h.menu(menu).items();
+    let info = items.iter().position(|i| i.label() == "Info").unwrap();
+    h.tree
+        .update::<Toolbar, _>(t, |t, cx| t.set_enabled(cx, 6, false));
+    h.prepare();
+    h.click(h.row(menu, info));
+    assert_eq!(values::<ToolbarItemClicked>(&h.messages()), []);
+}
+
+#[test]
+fn tab_reaches_the_search_field_of_a_toolbar() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
+
+    // The focus coming with a press beside the field does not go to the field.
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.x + 2.0, origin.y + 2.0));
+    h.type_text("x");
+    let info = center(tb(&h, t).item_rect(6).unwrap());
+    h.click(Point::new(origin.x + info.x, origin.y + info.y));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+
+    // Nor does the focus an overflow menu gives back.
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 250.0);
+    let origin = h.rect(t);
+    h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+    h.key(Key::Escape);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+}
+
+#[test]
+fn the_focus_given_back_to_a_toolbar_leaves_its_search_field_as_it_was() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK").default_button(true));
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let alert = |h: &mut Harness| {
+        let alert = Alert::new("Delete?").open(&mut h.tree);
+        h.prepare();
+        assert_ne!(h.tree.focused(), Some(t));
+        h.tree.close_overlay(alert, &mut h.text);
+        h.prepare();
+        assert_eq!(h.tree.focused(), Some(t));
+        h.messages();
+    };
+    let add = center(tb(&h, t).item_rect(3).unwrap());
+    h.click(Point::new(origin.x + add.x, origin.y + add.y));
+    alert(&mut h);
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+    h.key(Key::Enter);
+    let messages = h.messages();
+    assert!(values::<TextSubmitted>(&messages).is_empty());
+    assert!(messages.iter().any(|m| m.source == ok));
+
+    let field = center(tb(&h, t).item_rect(7).unwrap());
+    h.click(Point::new(origin.x + field.x, origin.y + field.y));
+    alert(&mut h);
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
+}
+
+#[test]
+fn a_context_menu_opened_on_a_toolbar_does_not_start_a_search() {
+    let mut h = Harness::new();
+    let area = Style {
+        size: LayoutSize {
+            width: length(800.0),
+            height: length(60.0),
+        },
+        flex_direction: FlexDirection::Column,
+        ..Default::default()
+    };
+    let items = vec![MenuItem::new("Customize Toolbar…")];
+    let area = h.add(ContextMenuArea::new(area, items));
+    let t = h.add_to(area, Toolbar::new(toolbar_items()));
+    h.right_click(center(h.rect(t)));
+    assert_eq!(h.menus().len(), 1);
+    h.key(Key::Escape);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "");
+}
+
+#[test]
+fn text_being_composed_in_a_toolbar_search_goes_with_the_focus() {
+    let mut h = Harness::new();
+    let t = toolbar(&mut h, 800.0);
+    let other = h.add(Button::new("Elsewhere"));
+    let drawn = |h: &Harness| format!("{:?}", h.tree.display_list().commands());
+    let field = tb(&h, t).item_rect(7).unwrap();
+    let origin = h.rect(t);
+    let pos = Point::new(origin.x + field.x + 60.0, origin.y + field.y + 10.0);
+    h.click(pos);
+    h.click(center(h.rect(other)));
+    let idle = drawn(&h);
+    h.click(pos);
+    let composing = Event::Composition {
+        text: "nihon".into(),
+        cursor: None,
+    };
+    h.tree.dispatch(composing, &mut h.text);
+    h.prepare();
+    h.click(center(h.rect(other)));
+    assert_eq!(tb(&h, t).search_text(), "");
+    assert_eq!(drawn(&h).len(), idle.len(), "the placeholder is back");
+    h.click(pos);
+    h.type_text("x");
+    assert_eq!(tb(&h, t).search_text(), "x");
+}
+
+#[test]
+fn a_toolbar_whose_spacing_alone_does_not_fit_has_no_overflow_menu() {
+    let spacing = [
+        ToolbarItem::space,
+        ToolbarItem::flexible_space,
+        ToolbarItem::separator,
+    ];
+    let mut opened = 0;
+    for width in 60..200 {
+        let mut h = Harness::new();
+        let holder = h.add(Container::new(Style {
+            size: LayoutSize {
+                width: length(width as f32),
+                height: length(60.0),
+            },
+            flex_direction: FlexDirection::Column,
+            ..Default::default()
+        }));
+        let mut items = vec![ToolbarItem::button("A"), ToolbarItem::button("B")];
+        items.extend(spacing.map(|new| new()));
+        let t = h.add_to(holder, Toolbar::new(items));
+        let origin = h.rect(t);
+        h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+        let overflowing = !tb(&h, t).overflow_items().is_empty();
+        assert_eq!(!h.menus().is_empty(), overflowing, "{width} wide");
+        if let Some(&menu) = h.menus().first() {
+            assert!(!h.menu(menu).items().is_empty(), "{width} wide");
+            opened += 1;
+        }
+    }
+    assert!(opened > 0);
+}
+
+#[test]
+fn a_press_that_leaves_the_focus_alone_does_not_keep_a_later_tab_from_searching() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK"));
+    let t = toolbar(&mut h, 800.0);
+    let origin = h.rect(t);
+    let add = center(tb(&h, t).item_rect(3).unwrap());
+    h.key(Key::Tab);
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.click(Point::new(origin.x + add.x, origin.y + add.y));
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(ok));
+    h.key(Key::Tab);
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl", "already focused");
+}
+
+#[test]
+fn a_press_on_a_field_inside_a_toolbar_does_not_keep_a_later_tab_from_searching() {
+    let mut h = Harness::new();
+    let ok = h.add(Button::new("OK"));
+    let t = toolbar(&mut h, 800.0);
+    let field = h.add_to(t, TextField::new("Name", 100.0));
+    h.press(center(h.rect(field)), PointerButton::Secondary);
+    h.release(center(h.rect(field)), PointerButton::Secondary);
+    assert_eq!(h.tree.focused(), Some(field));
+    h.tree.set_focus(Some(ok));
+    h.prepare();
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(t));
+    h.type_text("owl");
+    assert_eq!(tb(&h, t).search_text(), "owl");
+}
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_to_its_items() {
+    let mut h = Harness::new();
+    h.viewport = Size::new(400.0, 200.0);
+    let items: Vec<MenuItem> = (0..40)
+        .map(|i| MenuItem::new(format!("Item {i:02}")))
+        .collect();
+    let popup = h.add(ContextMenuArea::new(
+        Style {
+            size: LayoutSize {
+                width: length(100.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        },
+        items,
+    ));
+    let open = |h: &mut Harness| {
+        h.right_click(center(h.rect(popup)));
+        let menu = h.menus()[0];
+        let r = h.rect(menu);
+        assert!(r.y >= 0.0 && r.bottom() <= 200.0, "{r:?} is in the window");
+        (menu, r)
+    };
+    let chosen = |h: &mut Harness| {
+        values::<MenuChosen>(&h.messages())
+            .into_iter()
+            .map(|c| c.0)
+            .collect::<Vec<_>>()
+    };
+
+    // With the wheel, to the last item, chosen where it is seen.
+    let (menu, r) = open(&mut h);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos: center(r),
+            delta: Point::new(0.0, -10_000.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    h.prepare();
+    let bounds = h.tree.accessibility_update(1.0);
+    let last = bounds
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == access_item_id(menu, 39))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap();
+    assert!(last.y1 <= f64::from(r.height), "{last:?} in {r:?}");
+    h.click(Point::new(r.x + 40.0, r.bottom() - PAD - ROW / 2.0));
+    assert_eq!(chosen(&mut h), [39]);
+
+    // With the keyboard, the highlighted item is in view.
+    let (menu, r) = open(&mut h);
+    for step in 0..40 {
+        h.key(Key::ArrowDown);
+        assert_eq!(h.menu(menu).highlighted(), Some(step));
+        let highlight = highlighted_row(&h, r);
+        assert!(
+            highlight.y >= r.y && highlight.bottom() <= r.bottom(),
+            "{highlight:?} in {r:?}"
+        );
+    }
+    h.key(Key::ArrowDown);
+    let first = highlighted_row(&h, r);
+    assert_eq!(first.y, r.y + PAD, "back at the top");
+
+    // It has its whole height again in a taller window.
+    h.viewport = Size::new(400.0, 2000.0);
+    h.prepare();
+    assert_eq!(h.rect(menu).height, 40.0 * ROW + 2.0 * PAD);
+}
+
+/// The accent-colored row drawn in the menu at `menu`.
+fn highlighted_row(h: &Harness, menu: Rect) -> Rect {
+    let accent = h.tree.theme().color(Role::Accent);
+    (h.tree.display_list().commands().iter())
+        .find_map(|command| match command {
+            DrawCommand::Quad { rect, color, .. }
+                if *color == accent && rect.width == menu.width - 2.0 * PAD =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("a highlighted row")
+}
+
+/// The platform reports a key press that types as a key and then its text.
+#[test]
+fn the_space_that_chooses_an_item_is_not_typed_into_the_field_behind_the_menu() {
+    let mut h = Harness::new();
+    let style = Style::default();
+    let area = h.add(ContextMenuArea::new(style, edit_menu()));
+    let field = h.add_to(area, TextField::new("Name", 200.0));
+    h.tree.set_focus(Some(field));
+    h.type_text("kept");
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.select(cx, 0..4));
+    h.key(Key::ContextMenu);
+    h.key(Key::ArrowDown);
+    h.key(Key::Space);
+    h.type_text(" ");
+    assert_eq!(values::<MenuChosen>(&h.messages()), [MenuChosen(0)]);
+    assert_eq!(h.tree.focused(), Some(field));
+    let text = |h: &Harness| h.tree.get::<TextField>(field).unwrap().text().to_owned();
+    assert_eq!(text(&h), "kept");
+    h.key(Key::Space);
+    h.type_text(" ");
+    assert_eq!(text(&h), " ", "the next one is typed");
+}
+
+#[test]
+fn a_key_that_is_a_shortcut_is_not_typed_into_the_field_it_brings_the_focus_to() {
+    let mut h = Harness::new();
+    let button = h.add(Button::new("List"));
+    let field = h.add(TextField::new("Search", 200.0));
+    let text = |h: &Harness| h.tree.get::<TextField>(field).unwrap().text().to_owned();
+    let find = Shortcut::key(Key::Char('/'));
+    h.tree.add_shortcut(find, button);
+    h.tree.set_focus(Some(button));
+    h.key(Key::Char('/'));
+    assert_eq!(
+        values::<ShortcutPressed>(&h.messages()),
+        [ShortcutPressed(find)]
+    );
+    h.tree.set_focus(Some(field));
+    h.type_text("/");
+    assert_eq!(text(&h), "");
+
+    // A key nothing took is typed where the app moves the focus for it.
+    h.tree.set_focus(Some(button));
+    h.key(Key::Char('a'));
+    h.tree.set_focus(Some(field));
+    h.type_text("a");
+    assert_eq!(text(&h), "a");
 }

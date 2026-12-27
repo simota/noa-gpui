@@ -104,6 +104,8 @@ pub struct PathControl {
     pressed: Option<usize>,
     menu_open: bool,
     more_menu: Option<Range<usize>>,
+    /// The components changed since the menu opened.
+    menu_outdated: bool,
 }
 
 impl PathControl {
@@ -124,6 +126,7 @@ impl PathControl {
             pressed: None,
             menu_open: false,
             more_menu: None,
+            menu_outdated: false,
         }
     }
 
@@ -165,13 +168,19 @@ impl PathControl {
     }
 
     /// Replace the components. Call [`crate::UiTree::update`]; text is reshaped on the
-    /// next layout.
+    /// next layout. A component pressed, or listed in an open menu, is no longer chosen.
     pub fn set_items<I: Into<PathItem>>(
         &mut self,
         cx: &mut UpdateCx,
         items: impl IntoIterator<Item = I>,
     ) {
-        self.items = items.into_iter().map(Into::into).collect();
+        let items: Vec<PathItem> = items.into_iter().map(Into::into).collect();
+        if items == self.items {
+            return;
+        }
+        self.items = items;
+        self.pressed = None;
+        self.menu_outdated = true;
         // Old layouts are released when reshaped; extra caches keep theirs until
         // `removed`, so reuse rather than drop them.
         while self.texts.len() < self.items.len() {
@@ -289,6 +298,7 @@ impl PathControl {
                 let anchor = Rect::new(origin.x + left, origin.y, right - left, origin.height);
                 cx.open_menu(items, Placement::Below(anchor), 0.0, None);
                 self.more_menu = Some(range);
+                self.menu_outdated = false;
                 cx.request_paint();
                 cx.set_handled();
             }
@@ -300,6 +310,7 @@ impl PathControl {
             return;
         }
         self.menu_open = true;
+        self.menu_outdated = false;
         let items = self
             .items
             .iter()
@@ -494,6 +505,17 @@ impl Widget for PathControl {
             }
             return;
         }
+        if let Event::MenuClosed { chosen } = event {
+            self.menu_open = false;
+            let first = self.more_menu.take().map_or(0, |range| range.start);
+            cx.request_paint();
+            if let Some(i) = *chosen
+                && !self.menu_outdated
+            {
+                self.choose(cx, first + i);
+            }
+            return;
+        }
         if self.items.is_empty() {
             return;
         }
@@ -507,13 +529,6 @@ impl Widget for PathControl {
                     key: Key::Space, ..
                 }
                 | Event::Activate => self.open_menu(cx),
-                Event::MenuClosed { chosen } => {
-                    self.menu_open = false;
-                    cx.request_paint();
-                    if let Some(i) = *chosen {
-                        self.choose(cx, i);
-                    }
-                }
                 _ => {}
             }
             return;
@@ -530,20 +545,16 @@ impl Widget for PathControl {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let released = self.part_at(cx.local(*pos).x);
                 let pressed = self.pressed.take();
                 cx.release_pointer();
                 cx.request_paint();
                 if let Some(i) = pressed.filter(|&p| Some(p) == released && cx.contains(*pos)) {
                     self.activate(cx, i);
-                }
-            }
-            Event::MenuClosed { chosen } => {
-                let range = self.more_menu.take();
-                cx.request_paint();
-                if let (Some(range), Some(j)) = (range, *chosen) {
-                    self.choose(cx, range.start + j);
                 }
             }
             Event::KeyDown { key, .. } => match key {

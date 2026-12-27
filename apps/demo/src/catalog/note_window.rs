@@ -12,8 +12,22 @@ pub struct NoteWindow {
     closing: bool,
 }
 
+/// The next note window; `opened` counts them.
+#[cfg(feature = "native")]
+pub fn next_note(opened: &mut u32, theme: Theme) -> noa_gpui_platform::WindowRequest {
+    *opened += 1;
+    noa_gpui_platform::WindowRequest {
+        title: format!("Note {opened}"),
+        size: (420.0, 360.0),
+        screen: Box::new(NoteWindow::new(*opened, theme)),
+        floating: false,
+        titlebar: Default::default(),
+        min_size: None,
+    }
+}
+
 impl NoteWindow {
-    pub fn new(number: u32, theme: Theme) -> Self {
+    fn new(number: u32, theme: Theme) -> Self {
         let mut tree = UiTree::new();
         tree.set_theme(theme);
         let root = tree.insert(

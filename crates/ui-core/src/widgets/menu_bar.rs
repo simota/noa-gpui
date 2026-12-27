@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+
 use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{Size as LayoutSize, length, percent};
 use noa_gpui_scene::{Border, Point, Rect};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::menu::{NEXT_MENU, PREVIOUS_MENU};
-use super::{CachedText, MenuChosen, MenuItem, focus_ring, menu_index};
+use super::{CachedText, MenuChosen, MenuItem, focus_ring, menu_index, menu_item};
 use crate::event::{Event, Key, PointerButton};
 use crate::overlay::Placement;
 use crate::shortcut::Shortcut;
@@ -17,17 +19,25 @@ use crate::widget::{EventCx, MenuRequest, PaintCx, UpdateCx, Widget};
 pub struct ContextMenuArea {
     style: Style,
     items: Vec<MenuItem>,
+    /// The items of the menu opened last, as it shows them.
+    shown: RefCell<Vec<MenuItem>>,
 }
 
 impl ContextMenuArea {
     pub fn new(style: Style, items: Vec<MenuItem>) -> Self {
-        Self { style, items }
+        Self {
+            style,
+            items,
+            shown: RefCell::default(),
+        }
     }
 
     pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
 
+    /// An open menu shows the change the next time it opens; choosing an item from it
+    /// that is no longer at its place, or no longer enabled, chooses nothing.
     pub fn set_items(&mut self, _cx: &mut UpdateCx, items: Vec<MenuItem>) {
         self.items = items;
     }
@@ -41,14 +51,23 @@ impl Widget for ContextMenuArea {
     fn paint(&mut self, _cx: &mut PaintCx) {}
 
     fn context_menu(&self, _local: Point) -> Option<Vec<MenuItem>> {
+        self.shown.borrow_mut().clone_from(&self.items);
         Some(self.items.clone())
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if let Event::MenuClosed { chosen: Some(i) } = event {
+        if let Event::MenuClosed { chosen: Some(i) } = event
+            && still_offers(&self.shown.borrow(), &self.items, *i)
+        {
             cx.emit(MenuChosen(*i));
         }
     }
+}
+
+/// Whether `item` of an open menu that shows `shown` is still there in `now`, and enabled.
+fn still_offers(shown: &[MenuItem], now: &[MenuItem], item: usize) -> bool {
+    (menu_item(shown, item).zip(menu_item(now, item)))
+        .is_some_and(|(shown, now)| shown.label() == now.label() && now.is_enabled())
 }
 
 pub const MENU_BAR: f32 = 28.0;
@@ -86,6 +105,8 @@ pub struct MenuBar {
     titles: Vec<CachedText>,
     rects: Vec<Rect>,
     open: Option<usize>,
+    /// The items of the menu opened last, as it shows them.
+    shown: Vec<MenuItem>,
     /// A menu is being closed to open another: keep `open`.
     switching: bool,
     current: usize,
@@ -101,6 +122,7 @@ impl MenuBar {
             rects: Vec::new(),
             menus: Vec::new(),
             open: None,
+            shown: Vec::new(),
             switching: false,
             current: 0,
             keys: Vec::new(),
@@ -123,7 +145,8 @@ impl MenuBar {
         self.rects.get(i).copied()
     }
 
-    /// An open menu shows the change the next time it opens.
+    /// An open menu shows the change the next time it opens; choosing an item from it
+    /// that is no longer at its place, or no longer enabled, chooses nothing.
     pub fn set_menus(&mut self, cx: &mut UpdateCx, menus: Vec<MenuBarMenu>) {
         self.replace(menus);
         cx.request_paint();
@@ -165,10 +188,12 @@ impl MenuBar {
     }
 
     fn open(&mut self, cx: &mut EventCx, index: usize, keyboard: bool) {
-        let Some(rect) = self.rects.get(index).copied() else {
+        let (Some(rect), Some(menu)) = (self.rects.get(index).copied(), self.menus.get(index))
+        else {
             return;
         };
-        let items = self.menus[index].items.clone();
+        let items = menu.items.clone();
+        self.shown.clone_from(&items);
         let highlight = keyboard
             .then(|| {
                 items
@@ -198,7 +223,7 @@ impl MenuBar {
     }
 
     fn switch_to(&mut self, cx: &mut EventCx, index: usize) {
-        if self.open == Some(index) {
+        if self.open == Some(index) || index >= self.rects.len() {
             return;
         }
         if self.open.is_some() {
@@ -209,7 +234,9 @@ impl MenuBar {
     }
 
     fn title_at(&self, p: Point) -> Option<usize> {
-        self.rects.iter().position(|r| r.contains(p))
+        (self.rects.iter())
+            .take(self.menus.len())
+            .position(|r| r.contains(p))
     }
 }
 
@@ -316,9 +343,15 @@ impl Widget for MenuBar {
                         self.switching = false;
                         self.open = from;
                     }
+                    (Some(PREVIOUS_MENU | NEXT_MENU), _) if n == 0 => {}
                     (Some(PREVIOUS_MENU), Some(i)) => self.open(cx, (i + n - 1) % n, true),
                     (Some(NEXT_MENU), Some(i)) => self.open(cx, (i + 1) % n, true),
-                    (Some(item), Some(menu)) => cx.emit(MenuBarChosen { menu, item }),
+                    (Some(item), Some(menu))
+                        if (self.menus.get(menu))
+                            .is_some_and(|m| still_offers(&self.shown, &m.items, item)) =>
+                    {
+                        cx.emit(MenuBarChosen { menu, item });
+                    }
                     _ => {}
                 }
                 cx.request_paint();

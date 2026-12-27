@@ -8,7 +8,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use regex::Regex;
 
 use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, FindStatus, compile};
-use super::rows::TextCache;
+use super::rows::{TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::selection_fill;
 use super::{focus_ring, view_height};
@@ -110,6 +110,8 @@ pub struct LogView {
     found: Vec<LogMatch>,
     current: Option<usize>,
     reveal: Option<usize>,
+    /// A line to scroll to once the view has a size.
+    pending_line: Option<usize>,
 }
 
 impl std::fmt::Debug for LogView {
@@ -157,6 +159,7 @@ impl LogView {
             found: Vec::new(),
             current: None,
             reveal: None,
+            pending_line: None,
         }
     }
 
@@ -260,6 +263,7 @@ impl LogView {
         lines: impl IntoIterator<Item = L>,
     ) {
         self.drop_front(self.lines.len());
+        self.dragging = false;
         self.widest = 0.0;
         self.longest = 0;
         self.scroller.set_offset(Point::default());
@@ -285,6 +289,7 @@ impl LogView {
         } else {
             self.anchor = Some(lines.start);
             self.lead = Some(end - 1);
+            self.to_bottom = false;
             self.reveal_line(end - 1);
         }
         cx.request_paint();
@@ -394,7 +399,15 @@ impl LogView {
         }
     }
 
+    /// Scroll line `index` into view, as the lines are now: some may have arrived since
+    /// the last paint.
     fn reveal_line(&mut self, index: usize) {
+        if self.size.width <= 0.0 || self.size.height <= 0.0 {
+            self.pending_line = Some(index);
+            return;
+        }
+        let (viewport, content) = (self.viewport(), self.content());
+        lay_out(&mut self.scroller, viewport, content);
         let lh = self.line_height();
         let x = self.scroller.offset.x;
         self.scroller
@@ -458,6 +471,7 @@ impl LogView {
         }
         self.current = self.current.and_then(|c| c.checked_sub(gone));
         self.reveal = self.reveal.and_then(|c| c.checked_sub(gone));
+        self.pending_line = self.pending_line.and_then(|l| l.checked_sub(n));
         let shift = |i: Option<usize>| i.map(|i| i.saturating_sub(n));
         if self.lead.is_some_and(|l| l < n) && self.anchor.is_some_and(|a| a < n) {
             self.anchor = None;
@@ -500,11 +514,22 @@ impl LogView {
     }
 
     fn sync(&mut self, size: Size) {
+        let lowered = size.height < self.size.height;
+        let follows = lowered && self.follows_tail && self.at_bottom();
         self.size = size;
-        self.scroller.set_geometry(self.viewport(), self.content());
+        let (viewport, content) = (self.viewport(), self.content());
+        lay_out(&mut self.scroller, viewport, content);
+        if follows {
+            let max = self.scroller.max();
+            self.scroller
+                .set_offset(Point::new(self.scroller.offset.x, max.y));
+        }
         if std::mem::take(&mut self.to_bottom) {
             let max = self.scroller.max();
             self.scroller.set_offset(Point::new(0.0, max.y));
+        }
+        if let Some(line) = self.pending_line.take() {
+            self.reveal_line(line);
         }
         if let Some(c) = self.reveal.take()
             && let Some(m) = self.found.get(c)
@@ -725,6 +750,8 @@ impl Widget for LogView {
                 if let Some(line) = self.line_at(Point::new(p.x, y))
                     && self.lead != Some(line)
                 {
+                    // The line pressed was dropped: the first one left comes after it.
+                    self.anchor.get_or_insert(0);
                     self.lead = Some(line);
                     self.reveal_line(line);
                     cx.request_paint();

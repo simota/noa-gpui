@@ -21,10 +21,8 @@ use super::kit::{
     set_result, swatch, window_rect,
 };
 #[cfg(feature = "native")]
-use super::note_window::NoteWindow;
+use super::note_window::next_note;
 use super::{Demo, DemoCx, SectionSpec};
-#[cfg(feature = "native")]
-use noa_gpui_platform::WindowRequest;
 
 pub const SECTIONS: [SectionSpec; 9] = [
     SectionSpec {
@@ -649,7 +647,7 @@ impl Meter {
 
     fn set_target(&mut self, cx: &mut UpdateCx, target: f32) {
         self.value
-            .animate_to(target, cx.now(), 0.6, Easing::EaseInOut);
+            .animate_to(target, cx.now(), cx.motion(0.6), Easing::EaseInOut);
         cx.request_animation_frame();
     }
 
@@ -1215,8 +1213,6 @@ struct WindowsDemo {
     #[cfg(feature = "native")]
     open: WidgetId,
     #[cfg(feature = "native")]
-    opened: u32,
-    #[cfg(feature = "native")]
     ask: WidgetId,
     #[cfg(feature = "native")]
     answer: WidgetId,
@@ -1245,15 +1241,8 @@ impl Demo for WindowsDemo {
         if message.source != self.open {
             return false;
         }
-        self.opened += 1;
-        cx.windows.push(WindowRequest {
-            title: format!("Note {}", self.opened),
-            size: (420.0, 360.0),
-            screen: Box::new(NoteWindow::new(self.opened, cx.tree.theme().clone())),
-            floating: false,
-            titlebar: Default::default(),
-            min_size: None,
-        });
+        let theme = cx.tree.theme().clone();
+        cx.windows.push(next_note(cx.notes_opened, theme));
         true
     }
 
@@ -1292,7 +1281,6 @@ fn windows(kit: &mut Kit) -> Box<dyn Demo> {
         let answer = result_label(kit.tree, alert, "Answered", "—");
         Box::new(WindowsDemo {
             open,
-            opened: 0,
             ask,
             answer,
             asking: false,
@@ -1945,13 +1933,31 @@ mod tests {
             }
             stack.extend_from_slice(catalog.tree.children(id));
         }
-        assert!(
+        assert_eq!(
             labels.iter().any(|t| t == "Answered: —"),
-            "Windows OS alert card should use Answered: —"
+            cfg!(feature = "native"),
+            "the OS alert card, in desktop builds only, should use Answered: —"
         );
         assert!(
             labels.iter().any(|t| t == "Target: 20%"),
             "Animation card should report its target"
         );
+    }
+
+    #[test]
+    fn reduced_motion_takes_the_meter_to_its_end_in_one_frame() {
+        use crate::a11y_audit::press_as_assistive_technology;
+        for (reduced, shown_after_a_frame) in [(false, 0.2..0.5), (true, 1.0..1.1)] {
+            let (mut catalog, mut text, viewport) = make_catalog();
+            catalog.tree.set_reduce_motion(reduced);
+            press_as_assistive_technology(&mut catalog, &mut text, viewport, "100 %");
+            catalog.animate(catalog.tree.now() + 1.0 / 60.0, &mut text);
+            let mut meters = all_ids(&catalog.tree).into_iter();
+            let shown = meters
+                .find_map(|id| catalog.tree.get::<Meter>(id))
+                .unwrap()
+                .shown;
+            assert!(shown_after_a_frame.contains(&shown), "{reduced}: {shown}");
+        }
     }
 }

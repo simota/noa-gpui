@@ -19,6 +19,8 @@ const TOUCHPAD_WITHOUT_MOMENTUM: bool = cfg!(all(
 #[derive(Default)]
 pub struct InputState {
     cursor: Option<Point>,
+    last_known_cursor: Point,
+    pressed_inside: Vec<PointerButton>,
     modifiers: Modifiers,
     hovered_files: Vec<std::path::PathBuf>,
     /// Files dropped on the window, until [`InputState::take_drop`] hands them on.
@@ -45,6 +47,7 @@ impl InputState {
                 let p = position.to_logical::<f32>(scale);
                 let pos = Point::new(p.x, p.y);
                 self.cursor = Some(pos);
+                self.last_known_cursor = pos;
                 vec![Event::PointerMove { pos }]
             }
             WindowEvent::CursorLeft { .. } => {
@@ -52,13 +55,24 @@ impl InputState {
                 vec![Event::PointerLeave]
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let (Some(pos), Some(button)) = (self.cursor, pointer_button(*button)) else {
+                let Some(button) = pointer_button(*button) else {
                     return vec![];
                 };
-                vec![match state {
-                    ElementState::Pressed => Event::PointerDown { pos, button },
-                    ElementState::Released => Event::PointerUp { pos, button },
-                }]
+                let was_pressed = self.pressed_inside.contains(&button);
+                self.pressed_inside.retain(|b| *b != button);
+                match (state, self.cursor) {
+                    (ElementState::Pressed, Some(pos)) => {
+                        self.pressed_inside.push(button);
+                        vec![Event::PointerDown { pos, button }]
+                    }
+                    (ElementState::Pressed, None) => vec![],
+                    (ElementState::Released, Some(pos)) => vec![Event::PointerUp { pos, button }],
+                    (ElementState::Released, None) if was_pressed => vec![Event::PointerUp {
+                        pos: self.last_known_cursor,
+                        button,
+                    }],
+                    (ElementState::Released, None) => vec![],
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let Some(pos) = self.cursor else {
@@ -298,6 +312,41 @@ mod tests {
         assert_eq!(magnify(Some(pos), f64::INFINITY), None);
         assert_eq!(magnify(Some(pos), 1e300), None, "too large for an f32");
         assert_eq!(magnify(None, 0.25), None);
+    }
+
+    fn mouse(state: ElementState, button: MouseButton) -> WindowEvent {
+        WindowEvent::MouseInput {
+            device_id: winit::event::DeviceId::dummy(),
+            state,
+            button,
+        }
+    }
+
+    #[test]
+    fn a_button_released_after_the_pointer_left_is_released_where_it_was_last() {
+        let mut input = InputState::default();
+        let device_id = winit::event::DeviceId::dummy();
+        let moved = |x: f64| WindowEvent::CursorMoved {
+            device_id,
+            position: winit::dpi::PhysicalPosition::new(x, 10.0),
+        };
+        let left = WindowEvent::CursorLeft { device_id };
+        input.translate(&moved(10.0), 1.0);
+        input.translate(&mouse(ElementState::Pressed, MouseButton::Left), 1.0);
+        input.translate(&moved(-5.0), 1.0);
+        input.translate(&left, 1.0);
+        let released = mouse(ElementState::Released, MouseButton::Left);
+        assert_eq!(
+            input.translate(&released, 1.0),
+            [Event::PointerUp {
+                pos: Point::new(-5.0, 10.0),
+                button: PointerButton::Primary,
+            }]
+        );
+        assert_eq!(input.translate(&released, 1.0), [], "it is released once");
+        let pressed_outside = mouse(ElementState::Pressed, MouseButton::Left);
+        assert_eq!(input.translate(&pressed_outside, 1.0), []);
+        assert_eq!(input.translate(&released, 1.0), []);
     }
 
     #[test]

@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use noa_gpui_scene::{
-    Border, Color, CornerRadii, Direction, DisplayList, DrawCommand, ImageId, Point, Rect, Shape,
-    VectorIcon,
+    Border, Clip, ClipStack, Color, CornerRadii, Direction, DisplayList, DrawCommand, ImageId,
+    Point, Rect, Shape, VectorIcon,
 };
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{SwashCache, SwashContent};
@@ -78,19 +78,25 @@ impl SoftwareRenderer {
         background: Color,
     ) -> RgbaImage {
         let (width, height) = (viewport.width.max(1), viewport.height.max(1));
+        let [r, g, b, a] = linear(background);
+        let a = a.clamp(0.0, 1.0);
         let mut canvas = Canvas {
             width,
             height,
             scale: viewport.scale_factor,
-            pixels: vec![linear(background); (width * height) as usize],
+            pixels: vec![[r * a, g * a, b * a, a]; (width * height) as usize],
             clip: vec![PixelRect {
                 x0: 0,
                 y0: 0,
                 x1: width,
                 y1: height,
             }],
+            logical_clips: ClipStack::default(),
         };
         for command in list.commands() {
+            if command.bounds().is_some_and(|bounds| bounds.is_empty()) {
+                continue;
+            }
             match command {
                 DrawCommand::Quad {
                     rect,
@@ -119,11 +125,7 @@ impl SoftwareRenderer {
                     color,
                 } => self.text(&mut canvas, text, *rect, *layout, *color),
                 DrawCommand::PushClip { rect } => canvas.push_clip(*rect),
-                DrawCommand::PopClip => {
-                    if canvas.clip.len() > 1 {
-                        canvas.clip.pop();
-                    }
-                }
+                DrawCommand::PopClip => canvas.pop_clip(),
             }
         }
         let mut pixels = Vec::with_capacity(canvas.pixels.len() * 4);
@@ -255,6 +257,13 @@ struct PixelRect {
 }
 
 impl PixelRect {
+    const EMPTY: Self = Self {
+        x0: 0,
+        y0: 0,
+        x1: 0,
+        y1: 0,
+    };
+
     fn contains(&self, x: i64, y: i64) -> bool {
         x >= i64::from(self.x0)
             && x < i64::from(self.x1)
@@ -268,7 +277,9 @@ struct Canvas {
     height: u32,
     scale: f32,
     pixels: Vec<Linear>,
+    /// The whole target, then the pixels of each clip in `logical_clips`.
     clip: Vec<PixelRect>,
+    logical_clips: ClipStack,
 }
 
 impl Canvas {
@@ -276,20 +287,32 @@ impl Canvas {
         *self.clip.last().expect("the whole canvas")
     }
 
-    /// Like the GPU's scissor: rounded outward to whole pixels inside the target.
+    /// Like the GPU's scissor: the clips' intersection rounded outward to whole pixels
+    /// inside the target, or nothing where they do not meet.
     fn push_clip(&mut self, rect: Rect) {
+        self.logical_clips.push(rect);
+        let Clip::Rect(rect) = self.logical_clips.current() else {
+            self.clip.push(PixelRect::EMPTY);
+            return;
+        };
         let s = self.scale;
-        let c = self.clip();
-        let x0 = ((rect.x * s).floor().max(0.0) as u32).max(c.x0);
-        let y0 = ((rect.y * s).floor().max(0.0) as u32).max(c.y0);
-        let x1 = ((rect.right() * s).ceil().max(0.0) as u32).min(c.x1);
-        let y1 = ((rect.bottom() * s).ceil().max(0.0) as u32).min(c.y1);
+        let x0 = (rect.x * s).floor().max(0.0) as u32;
+        let y0 = (rect.y * s).floor().max(0.0) as u32;
+        let x1 = ((rect.right() * s).ceil().max(0.0) as u32).min(self.width);
+        let y1 = ((rect.bottom() * s).ceil().max(0.0) as u32).min(self.height);
         self.clip.push(PixelRect {
             x0,
             y0,
             x1: x1.max(x0),
             y1: y1.max(y0),
         });
+    }
+
+    fn pop_clip(&mut self) {
+        if self.clip.len() > 1 {
+            self.clip.pop();
+            self.logical_clips.pop();
+        }
     }
 
     /// The physical pixels a logical rectangle (padded by one pixel for its
@@ -477,7 +500,7 @@ impl Canvas {
                 self.fill(bounds, None, |p, h| {
                     let alpha = shadow_coverage(p, h, radius, blur, s);
                     // Coverage comes with the color: the distance says "inside".
-                    ([ink[0], ink[1], ink[2], ink[3] * alpha], -1.0)
+                    ([ink[0], ink[1], ink[2], ink[3] * alpha], f32::NEG_INFINITY)
                 });
             }
         }
@@ -916,6 +939,7 @@ mod tests {
                 x1: width,
                 y1: height,
             }],
+            logical_clips: ClipStack::default(),
         }
     }
 
@@ -1110,5 +1134,101 @@ mod tests {
         assert_eq!(out.pixel(5, 5), [255, 0, 0, 255]);
         assert_eq!(out.pixel(25, 5), [0, 0, 255, 255]);
         assert_eq!(out.pixel(15, 5), [255, 255, 255, 255]);
+    }
+
+    /// Black on white, the whole of `list` drawn at 1x.
+    fn drawn(list: &DisplayList, text: &mut TextStore) -> Vec<[u8; 4]> {
+        let image = SoftwareRenderer::new().render(list, text, viewport(40, 40, 1.0), Color::WHITE);
+        image.pixels.as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn commands_of_no_size_draw_nothing() {
+        let mut text = TextStore::new(FontOptions::default());
+        let layout = text.create("Hello", TextStyle::new(20.0), None);
+        let icon = VectorIcon::builder(1.0, 1.0)
+            .fill("M0 0H1V1H0Z")
+            .unwrap()
+            .build();
+        for rect in [
+            Rect::new(10.5, 4.0, 0.0, 20.0),
+            Rect::new(4.0, 10.5, 20.0, 0.0),
+            Rect::new(10.6, 4.0, -0.2, 20.0),
+        ] {
+            let mut list = DisplayList::new();
+            list.fill_rect(rect, Color::BLACK);
+            list.text(rect, layout, Color::BLACK);
+            list.push(DrawCommand::Icon {
+                rect,
+                icon: icon.clone(),
+                color: Color::BLACK,
+            });
+            let pixels = drawn(&list, &mut text);
+            assert!(pixels.iter().all(|&p| p == [255; 4]), "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn a_clip_of_no_size_hides_everything_wherever_it_falls() {
+        let mut text = TextStore::new(FontOptions::default());
+        let everything = Rect::new(0.0, 0.0, 40.0, 40.0);
+        let clips: [&[Rect]; 4] = [
+            &[Rect::new(10.5, 0.0, 0.0, 40.0)],
+            &[Rect::new(0.0, 10.5, 40.0, -0.2)],
+            &[
+                Rect::new(0.0, 0.0, 10.2, 40.0),
+                Rect::new(10.6, 0.0, 20.0, 40.0),
+            ],
+            &[Rect::new(10.5, 0.0, 0.0, 40.0), everything],
+        ];
+        for clips in clips {
+            let mut list = DisplayList::new();
+            for clip in clips {
+                list.push_clip(*clip);
+            }
+            list.fill_rect(everything, Color::BLACK);
+            for _ in clips {
+                list.pop_clip();
+            }
+            let hidden = drawn(&list, &mut text);
+            assert!(hidden.iter().all(|&p| p == [255; 4]), "{clips:?}");
+            list.fill_rect(everything, Color::BLACK);
+            let shown = drawn(&list, &mut text);
+            assert!(shown.iter().all(|&p| p == [0, 0, 0, 255]), "{clips:?}");
+        }
+    }
+
+    #[test]
+    fn a_translucent_background_is_premultiplied() {
+        let mut text = TextStore::new(FontOptions::default());
+        let mut render = |list: &DisplayList, background| {
+            let image =
+                SoftwareRenderer::new().render(list, &mut text, viewport(8, 8, 1.0), background);
+            image.pixel(4, 4)
+        };
+        let mut list = DisplayList::new();
+        // Half of white in linear light is 188.
+        assert_eq!(
+            render(&list, Color::WHITE.with_alpha(0.5)),
+            [188, 188, 188, 128]
+        );
+        assert_eq!(render(&list, Color::WHITE.with_alpha(0.0)), [0; 4]);
+        list.fill_rect(Rect::new(0.0, 0.0, 8.0, 8.0), Color::BLACK.with_alpha(0.5));
+        assert_eq!(
+            render(&list, Color::WHITE.with_alpha(0.0)),
+            [0, 0, 0, 128],
+            "nothing of the background's color shows"
+        );
+    }
+
+    #[test]
+    fn a_shadow_is_as_dark_at_a_scale_below_a_half() {
+        let shadow = BoxShadow {
+            color: Color::BLACK,
+            blur: 12.0,
+            ..BoxShadow::default()
+        };
+        let row = shadow_row(&shadow, 0.25);
+        assert!(row[10] > 0.95, "inside: {}", row[10]);
     }
 }

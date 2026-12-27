@@ -4,6 +4,7 @@ use noa_gpui_text::TextStore;
 
 use super::completion::{Completed, Completer};
 use super::editable::SingleLine;
+use super::rows::fold_case;
 use super::text_field::{measure_field, paint_field_box};
 use super::{MenuItem, SelectionChanged, TextChanged};
 use crate::event::{Cursor, Event, Key, PointerButton};
@@ -105,6 +106,8 @@ const MAX_RECENTS: usize = 10;
 pub struct SearchField {
     line: SingleLine,
     recents: Vec<String>,
+    /// The recents as the menu lists them: the app may set others while it is open.
+    listed: Vec<String>,
     capsule: bool,
 }
 
@@ -116,6 +119,7 @@ impl SearchField {
         Self {
             line,
             recents: Vec::new(),
+            listed: Vec::new(),
             capsule: true,
         }
     }
@@ -200,11 +204,12 @@ impl SearchField {
     }
 
     fn open_recents(&mut self, cx: &mut EventCx) {
-        let items = if self.recents.is_empty() {
+        self.listed.clone_from(&self.recents);
+        let items = if self.listed.is_empty() {
             vec![MenuItem::new("No Recent Searches").enabled(false)]
         } else {
             let mut items = vec![MenuItem::new("Recent Searches").enabled(false)];
-            items.extend(self.recents.iter().map(MenuItem::new));
+            items.extend(self.listed.iter().map(MenuItem::new));
             items.push(MenuItem::separator());
             items.push(MenuItem::new("Clear Recent Searches"));
             items
@@ -328,9 +333,9 @@ impl Widget for SearchField {
                 return;
             }
             Event::MenuClosed { chosen: Some(i) } => {
-                let n = self.recents.len();
+                let n = self.listed.len();
                 if (1..=n).contains(i) {
-                    let search = self.recents[i - 1].clone();
+                    let search = self.listed[i - 1].clone();
                     self.line.edit.editor.set_text(&search);
                     self.remember(&search);
                     cx.emit(TextChanged(search.clone()));
@@ -468,6 +473,13 @@ impl ComboBox {
         self.completer.update(cx, &query, &exclude, anchor);
     }
 
+    /// The list stays closed until the text changes: a key that leaves it as it is
+    /// (Return to submit, an arrow) must not match a text that was not typed.
+    fn settle_completions(&mut self) {
+        let query = self.completion_query();
+        self.completer.settle(&query);
+    }
+
     fn accept(&mut self, cx: &mut EventCx, items: Vec<String>) {
         self.completer.reset(cx);
         let Some(first) = items.first().cloned() else {
@@ -487,10 +499,7 @@ impl ComboBox {
         };
         self.line.edit.editor.select_all();
         self.line.edit.editor.replace_selection(&text);
-        // The list stays closed until the text changes: a key that leaves it as it is
-        // (Return to submit, an arrow) must not match the accepted text again.
-        let query = self.completion_query();
-        self.completer.settle(&query);
+        self.settle_completions();
         cx.emit(TextChanged(text));
         if !self.multiple
             && let Some(index) = self.items.iter().position(|i| *i == first)
@@ -525,6 +534,7 @@ impl ComboBox {
 
     pub fn set_text(&mut self, cx: &mut UpdateCx, text: impl Into<String>) {
         self.line.edit.editor.set_text(&text.into());
+        self.settle_completions();
         cx.request_layout();
     }
 
@@ -555,12 +565,12 @@ impl ComboBox {
         if typed.is_empty() || editor.caret() != typed.len() || editor.has_selection() {
             return;
         }
-        let lower = typed.to_lowercase();
+        let folded = fold_case(&typed);
         // Compare the item's own first bytes: lowercasing can change the length ("İ"
         // is two characters lowercased), which would cut the rest in the wrong place.
         let Some(rest) = self.items.iter().find_map(|i| {
             let rest = i.get(typed.len()..).filter(|rest| !rest.is_empty())?;
-            (i[..typed.len()].to_lowercase() == lower).then_some(rest)
+            (fold_case(&i[..typed.len()]) == folded).then_some(rest)
         }) else {
             return;
         };
@@ -680,6 +690,7 @@ impl Widget for ComboBox {
                 if let Some(item) = chosen.and_then(|i| self.items.get(i)) {
                     let item = item.clone();
                     self.line.edit.editor.set_text(&item);
+                    self.settle_completions();
                     cx.emit(TextChanged(item));
                     cx.emit(SelectionChanged(chosen.unwrap_or_default()));
                 }

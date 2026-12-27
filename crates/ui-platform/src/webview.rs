@@ -122,6 +122,11 @@ mod views {
         /// Move `view` to `frame`, or hide it when `frame.visible` is `None`.
         fn place(&mut self, view: &mut Self::View, frame: &WebViewFrame, scale: f64);
 
+        /// Whether what the views are placed against has moved since the last call.
+        fn moved(&mut self) -> bool {
+            false
+        }
+
         fn request(
             &mut self,
             view: &mut Self::View,
@@ -185,7 +190,8 @@ mod views {
         /// changed anything (only then can a widget have moved, shown, hidden, gone
         /// or asked for something).
         pub fn sync(&mut self, tree: &mut UiTree, scale: f64, changed: bool) {
-            if !changed && self.scale == Some(scale) {
+            let moved = self.backend.moved();
+            if !changed && !moved && self.scale == Some(scale) {
                 return;
             }
             self.scale = Some(scale);
@@ -203,7 +209,7 @@ mod views {
                         self.backend
                             .request(&mut native.view, frame.id, request, &self.reports);
                     }
-                    if native.placed != (frame, scale) {
+                    if moved || native.placed != (frame, scale) {
                         self.backend.place(&mut native.view, &frame, scale);
                         native.placed = (frame, scale);
                     }
@@ -238,6 +244,11 @@ mod views {
         #[cfg(test)]
         pub fn backend(&self) -> &B {
             &self.backend
+        }
+
+        #[cfg(test)]
+        pub fn backend_mut(&mut self) -> &mut B {
+            &mut self.backend
         }
     }
 }
@@ -300,6 +311,7 @@ mod tests {
         refuse: bool,
         /// Its views need the event loop to keep running, as GTK's do.
         polled: bool,
+        moved: bool,
         /// Only held, so that it drops after the views (the order under test).
         _window: Option<ParentWindow>,
     }
@@ -345,6 +357,10 @@ mod tests {
             self.calls
                 .borrow_mut()
                 .push(Call::Place(view.id, frame.visible, scale));
+        }
+
+        fn moved(&mut self) -> bool {
+            std::mem::take(&mut self.moved)
         }
 
         fn request(
@@ -502,6 +518,18 @@ mod tests {
                 2.0
             )]
         );
+    }
+
+    #[test]
+    fn a_view_follows_the_canvas_when_the_layout_stays() {
+        let mut w = Window::new(Fake::default());
+        w.take_calls();
+        w.views.backend_mut().moved = true;
+        w.frame(1.0);
+        let shown = Some(Rect::new(0.0, 100.0, 300.0, 100.0));
+        assert_eq!(w.take_calls(), [Call::Place(w.web, shown, 1.0)]);
+        w.frame(1.0);
+        assert_eq!(w.take_calls(), []);
     }
 
     #[test]

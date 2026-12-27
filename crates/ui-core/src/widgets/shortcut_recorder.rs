@@ -163,7 +163,6 @@ impl Widget for ShortcutRecorder {
 
     fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
         shape_keycaps(cx.text, &self.keys, &mut self.keycaps);
-        self.keycaps.truncate(self.keys.len());
         let prompt = if self.recording { PROMPT } else { EMPTY };
         self.prompt
             .shape(cx.text, prompt, TextStyle::new(13.0), None);

@@ -1,9 +1,10 @@
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
-    Container, Disclosure, Menu, MenuChosen, MenuItem, PopUpButton, PullDownButton, RadioGroup,
-    SegmentClicked, SegmentMode, SegmentedControl, SegmentsChanged, SelectionChanged, Switch,
-    TextField, Toggled,
+    Alert, Button, ButtonClicked, ButtonStyle, CheckState, Checkbox, CheckboxChanged, ComboButton,
+    Container, Disclosure, FindBar, Menu, MenuChosen, MenuItem, NotificationBanner, PathControl,
+    PopUpButton, PullDownButton, RadioGroup, SegmentClicked, SegmentMode, SegmentedControl,
+    SegmentsChanged, SelectionChanged, Switch, Tag, TextField, Toast, Toggled, Toolbar,
+    ToolbarItem,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, OverlayOptions, Placement, PointerButton, Shortcut, Style,
@@ -161,6 +162,31 @@ fn inside_a_modal_only_its_own_default_button_answers_return() {
     assert_eq!(
         only::<ButtonClicked>(&h.messages()),
         [(delete, ButtonClicked)]
+    );
+}
+
+#[test]
+fn return_in_a_popover_presses_the_popovers_default_button() {
+    let mut h = Harness::new();
+    let behind = h.add(Button::new("Behind").default_button(true));
+    let popover = h.tree.open_overlay(
+        Container::new(Style::default()),
+        Placement::At(Point::new(100.0, 100.0)),
+        OverlayOptions::POPOVER,
+    );
+    let field = h.tree.insert(Some(popover), TextField::new("Name", 100.0));
+    let add = h
+        .tree
+        .insert(Some(popover), Button::new("Add").default_button(true));
+    h.prepare();
+    h.tree.set_focus(Some(field));
+    h.key(Key::Enter);
+    assert_eq!(only::<ButtonClicked>(&h.messages()), [(add, ButtonClicked)]);
+    h.tree.set_focus(Some(behind));
+    h.key(Key::Enter);
+    assert_eq!(
+        only::<ButtonClicked>(&h.messages()),
+        [(behind, ButtonClicked)]
     );
 }
 
@@ -965,4 +991,92 @@ fn the_release_of_a_press_interrupted_by_disabling_or_hiding_is_no_click() {
             assert_eq!(h.messages().len(), 0, "{name}, hide: {hide}");
         }
     }
+}
+
+#[test]
+fn releasing_another_button_during_a_press_is_no_click() {
+    fn emitted(widget: impl noa_gpui_core::Widget, x: f32) -> usize {
+        emitted_at(widget, x, 0.5)
+    }
+    fn emitted_at(widget: impl noa_gpui_core::Widget, x: f32, down: f32) -> usize {
+        let mut h = Harness::new();
+        let id = h.add(widget);
+        h.prepare();
+        let r = h.tree.window_rect(id).unwrap();
+        let x = if x < 0.0 { r.right() + x } else { r.x + x };
+        let pos = Point::new(x, r.y + r.height * down);
+        let (primary, other) = (PointerButton::Primary, PointerButton::Secondary);
+        for event in [
+            Event::PointerDown {
+                pos,
+                button: primary,
+            },
+            Event::PointerDown { pos, button: other },
+            Event::PointerUp { pos, button: other },
+            Event::PointerUp {
+                pos,
+                button: primary,
+            },
+        ] {
+            h.tree.dispatch(event, &mut h.text);
+            h.prepare();
+        }
+        h.messages().len()
+    }
+    assert_eq!(emitted(Button::new("Save"), 5.0), 0);
+    assert_eq!(emitted(ComboButton::new("Save", Vec::new()), 5.0), 0);
+    assert_eq!(emitted(Checkbox::new("Wrap"), 5.0), 0);
+    assert_eq!(emitted(Switch::new(false), 5.0), 0);
+    assert_eq!(emitted(Disclosure::triangle("More"), 5.0), 0);
+    let segments = SegmentedControl::new(["One", "Two"], SegmentMode::Momentary);
+    assert_eq!(emitted(segments, 5.0), 0);
+    assert_eq!(emitted(PathControl::new(["Home", "Documents"]), 5.0), 0);
+    let toolbar = Toolbar::new(vec![ToolbarItem::button("Add")]);
+    assert_eq!(emitted(toolbar, 15.0), 0);
+    assert_eq!(emitted(Tag::new("draft").removable(true), -8.0), 0);
+    assert_eq!(emitted(FindBar::new(), -20.0), 0);
+    assert_eq!(emitted(NotificationBanner::new("Saved"), -20.0), 0);
+    assert_eq!(emitted(Toast::new("Saved"), -20.0), 0);
+    assert_eq!(emitted_at(Alert::new("Sure?").button("OK"), 130.0, 0.8), 0);
+}
+
+#[test]
+fn a_button_told_it_is_not_the_default_or_cancel_button_keeps_its_other_key() {
+    let key = |button: Button| noa_gpui_core::Widget::key_equivalent(&button);
+    let button = || Button::new("Save");
+    let enter = Some(Shortcut::key(Key::Enter));
+    let escape = Some(Shortcut::key(Key::Escape));
+    let save = Shortcut::command('s');
+    assert_eq!(
+        key(button().default_button(true).cancel_button(false)),
+        enter
+    );
+    assert_eq!(
+        key(button().cancel_button(true).default_button(false)),
+        escape
+    );
+    assert_eq!(
+        key(button().shortcut(save).default_button(false)),
+        Some(save)
+    );
+    assert_eq!(
+        key(button().shortcut(save).cancel_button(false)),
+        Some(save)
+    );
+    assert_eq!(
+        key(button().default_button(true).default_button(false)),
+        None
+    );
+    assert_eq!(key(button().cancel_button(true).cancel_button(false)), None);
+}
+
+#[test]
+fn a_segmented_control_that_selects_one_never_starts_with_none() {
+    let new = |mode| SegmentedControl::new(["Day", "Week", "Month"], mode);
+    let one = new(SegmentMode::SelectOne);
+    assert_eq!(one.with_selected(&[7]).selected(), [true, false, false]);
+    let one = new(SegmentMode::SelectOne).with_selected(&[7, 2]);
+    assert_eq!(one.selected(), [false, false, true]);
+    let any = new(SegmentMode::SelectAny);
+    assert_eq!(any.with_selected(&[]).selected(), [false, false, false]);
 }

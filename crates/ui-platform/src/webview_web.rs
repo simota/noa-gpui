@@ -25,6 +25,8 @@ const SRCDOC_URL: &str = "about:srcdoc";
 pub(crate) struct Frames {
     document: Document,
     canvas: HtmlCanvasElement,
+    /// [`Frames::origin`] when it was last looked at.
+    seen: (f64, f64),
 }
 
 pub(crate) struct Frame {
@@ -52,7 +54,11 @@ impl WebViews {
         let canvas = window.canvas()?;
         let document = web_sys::window()?.document()?;
         Some(NativeViews::with_backend(
-            Frames { document, canvas },
+            Frames {
+                document,
+                canvas,
+                seen: (0.0, 0.0),
+            },
             waker.clone(),
         ))
     }
@@ -205,6 +211,11 @@ impl Backend for Frames {
                 ("height", &height),
             ],
         );
+    }
+
+    fn moved(&mut self) -> bool {
+        let origin = self.origin();
+        std::mem::replace(&mut self.seen, origin) != origin
     }
 
     fn request(
