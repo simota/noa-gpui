@@ -505,6 +505,10 @@ impl UiTree {
     /// Keeps the widgets and their state. The other tree must use the same
     /// [`TextStore`]: the widgets keep their text layouts.
     pub fn take_subtree(&mut self, id: WidgetId) -> Option<Subtree> {
+        self.node(id)?;
+        if (self.hover_card.source).is_some_and(|source| self.ancestors(source).any(|a| a == id)) {
+            self.put_card_back();
+        }
         let node = self.node(id)?;
         let (parent, states) = (node.parent, self.interaction_targets());
         if let Some(parent) = node.parent {
@@ -3542,15 +3546,22 @@ impl UiTree {
     fn hide_hover_card(&mut self, text: &mut TextStore) {
         self.hover_card.due = None;
         self.hover_card.close_due = None;
+        self.put_card_back();
         if let Some(panel) = self.hover_card.panel.take() {
-            let card = self.children(panel).first().copied();
-            if let (Some(card), Some(source)) =
-                (card, self.hover_card.source.filter(|&s| self.contains(s)))
-            {
-                self.reparent(card, source);
-            }
             self.remove(panel, text);
             self.hover_card.source = None;
+        }
+    }
+
+    /// The card shown in the hover card's panel becomes a child of its widget again.
+    fn put_card_back(&mut self) {
+        let card = (self.hover_card.panel)
+            .and_then(|panel| self.children(panel).first())
+            .copied();
+        if let (Some(card), Some(source)) =
+            (card, self.hover_card.source.filter(|&s| self.contains(s)))
+        {
+            self.reparent(card, source);
         }
     }
 

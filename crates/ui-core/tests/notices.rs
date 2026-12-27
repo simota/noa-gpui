@@ -693,3 +693,23 @@ fn a_toast_that_is_leaving_takes_no_second_click() {
         .filter(|m| m.downcast_ref::<ToastAction>().is_some());
     assert_eq!(actions.count(), 1);
 }
+
+#[test]
+fn a_widget_moved_while_its_hover_card_shows_takes_the_card_along() {
+    let mut h = Harness::new();
+    let (card, name, follow) = hover_card(&mut h);
+    h.tree.set_now(1.0);
+    h.dispatch(Event::PointerMove {
+        pos: h.at(name, 5.0, 5.0),
+    });
+    h.frame(1.0 + HOVER_CARD_DELAY);
+    assert!(h.tree.hover_card_overlay().is_some());
+    let (parent, widgets) = (h.tree.parent(card).unwrap(), h.tree.len());
+    let subtree = h.tree.take_subtree(card).unwrap();
+    let moved = h.tree.insert_subtree(Some(parent), subtree);
+    h.prepare();
+    assert!(h.tree.hover_card_overlay().is_none());
+    assert!(!h.tree.contains(follow), "it has a new id with the card");
+    assert_eq!(h.tree.children(moved).len(), 2);
+    assert_eq!(h.tree.len(), widgets - 1, "all but the panel");
+}
