@@ -761,19 +761,25 @@ impl TextStore {
             .collect();
         cuts.sort_unstable();
         cuts.dedup();
-        let pieces = cuts.windows(2).map(|w| {
-            let piece = w[0]..w[1];
-            let mut piece_attrs = attrs.clone();
-            for span in spans
-                .iter()
-                .filter(|s| s.range.start <= piece.start && piece.end <= s.range.end)
-            {
-                piece_attrs = styled(piece_attrs, span);
-            }
-            (&text[piece], piece_attrs)
-        });
+        let pieces: Vec<(Range<usize>, Attrs)> = cuts
+            .windows(2)
+            .map(|w| {
+                let piece = w[0]..w[1];
+                let mut piece_attrs = attrs.clone();
+                for span in spans
+                    .iter()
+                    .filter(|s| s.range.start <= piece.start && piece.end <= s.range.end)
+                {
+                    piece_attrs = styled(piece_attrs, span);
+                }
+                (piece, piece_attrs)
+            })
+            .collect();
         let mut buffer = Buffer::new_empty(Metrics::new(style.font_size, style.line_height));
-        buffer.set_rich_text(pieces, &attrs, Shaping::Advanced, None);
+        // `Buffer::set_rich_text` leaves out an empty last line and takes every line
+        // ending for one byte.
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        style_lines(&mut buffer.lines, &attrs, &pieces);
         let size = lay_out(&mut buffer, &mut self.font_system, style.align, max_width);
         // Each piece takes the background of the last span over it that has one;
         // neighbours of one color are one range, and transparent ones none.
@@ -1301,6 +1307,30 @@ fn line_break_rect(run: &LayoutRun) -> Rect {
         run.glyphs.iter().map(|g| g.x + g.w).fold(0.0, f32::max)
     };
     Rect::new(x, run.line_top, WIDTH, run.line_height)
+}
+
+/// Give each part of the text in `pieces`, which are in order, its attributes.
+fn style_lines(lines: &mut [BufferLine], attrs: &Attrs, pieces: &[(Range<usize>, Attrs)]) {
+    let mut start = 0;
+    let mut first = 0;
+    for line in lines {
+        let end = start + line.text().len();
+        let mut list = AttrsList::new(attrs);
+        while first < pieces.len() && pieces[first].0.end <= start {
+            first += 1;
+        }
+        for (range, piece_attrs) in &pieces[first..] {
+            if range.start >= end {
+                break;
+            }
+            if *piece_attrs != *attrs {
+                let shown = range.start.max(start) - start..range.end.min(end) - start;
+                list.add_span(shown, piece_attrs);
+            }
+        }
+        line.set_attrs_list(list);
+        start = end + line.ending().as_str().len();
+    }
 }
 
 fn lay_out(
@@ -2285,6 +2315,42 @@ mod rich_tests {
         let colors: Vec<_> = glyphs(&store, id).iter().map(|g| (g.0, g.1)).collect();
         let (red, blue) = (Some([255, 0, 0, 255]), Some([0, 0, 255, 255]));
         assert_eq!(colors, [(0, red), (1, None), (3, blue)]);
+    }
+
+    #[test]
+    fn rich_text_has_the_lines_of_the_same_plain_text() {
+        let mut store = store();
+        let style = TextStyle::new(14.0);
+        for text in [
+            "",
+            "a",
+            "a\n",
+            "\n",
+            "\n\n",
+            "a\n\nb",
+            "a\r\nb\r\n",
+            "a\rb",
+            "a\n\rb",
+        ] {
+            let spans = [TextSpan::new(1..text.len()).color(RED)];
+            let rich = store.create_rich(text, &spans, style, None);
+            let plain = store.create(text, style, None);
+            assert_eq!(store.size(rich), store.size(plain), "{text:?}");
+            for i in 0..=text.len() {
+                assert_eq!(
+                    store.caret(rich, i),
+                    store.caret(plain, i),
+                    "{text:?} at {i}"
+                );
+            }
+            for y in [5.0, 25.0, 45.0] {
+                let (rich, plain) = (store.hit(rich, 50.0, y), store.hit(plain, 50.0, y));
+                assert_eq!(rich, plain, "{text:?} at {y}");
+            }
+        }
+        let id = store.create_rich("a\r\nbc", &[TextSpan::new(4..5).color(RED)], style, None);
+        let red = glyphs(&store, id).iter().filter(|g| g.1.is_some()).count();
+        assert_eq!(red, 1);
     }
 
     #[test]
