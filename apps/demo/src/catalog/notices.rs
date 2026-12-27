@@ -306,7 +306,11 @@ impl Demo for BadgeDemo {
             return false;
         }
         if message.source == self.more {
-            self.count = if self.count == 0 { 1 } else { self.count * 4 };
+            self.count = if self.count == 0 {
+                1
+            } else {
+                self.count.saturating_mul(4)
+            };
         } else if message.source == self.clear {
             self.count = 0;
         } else {

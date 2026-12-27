@@ -6553,4 +6553,14 @@ mod tests {
         press_control(&mut catalog, &mut text, "Show", viewport);
         says(&catalog, "Toast", "Last event: Message 2 sent");
     }
+
+    #[test]
+    fn a_badges_count_stops_at_the_largest_it_can_hold() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for _ in 0..20 {
+            press_control(&mut catalog, &mut text, "More", viewport);
+        }
+        let full = format!("Count: {} (shown as 99+)", u32::MAX);
+        says(&catalog, "Badge and tag", &full);
+    }
 }
