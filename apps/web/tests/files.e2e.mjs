@@ -146,6 +146,30 @@ test("Import CSV… reads the file chosen in the browser's chooser into the grid
   await eventually(() => app.evaluate(() => document.querySelectorAll("input[type=file]").length), 0);
 });
 
+test("files still being read when another chooser opens are imported all the same", async () => {
+  await app.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === "slow.csv") await new Promise(done => (window.readSlowFile = done));
+      return read.call(this);
+    };
+  });
+  const csv = value => Buffer.from(`Region,Jan,Feb,Mar,Apr,May,Jun\nNorth,${value},2,3,4,5,6\n`);
+  const first = app.waitForEvent("filechooser", { timeout: 30_000 });
+  await press("button", "Import CSV…");
+  await (await first).setFiles({ name: "slow.csv", mimeType: "text/csv", buffer: csv(1) });
+  await app.waitForFunction(() => window.readSlowFile);
+  const second = app.waitForEvent("filechooser", { timeout: 30_000 });
+  await press("button", "Import CSV…");
+  const chooser = await second;
+  await app.evaluate(() => window.readSlowFile());
+  await eventually(() => shows("imported 1 regions from slow.csv"), true);
+  await eventually(() => rows(1), ["North, 1, 2, 3, 4, 5, 6"]);
+  await chooser.setFiles({ name: "next.csv", mimeType: "text/csv", buffer: csv(9) });
+  await eventually(() => rows(1), ["North, 9, 2, 3, 4, 5, 6"]);
+  await eventually(() => app.evaluate(() => document.querySelectorAll("input[type=file]").length), 0);
+});
+
 test("a file the grid cannot show leaves it as it was", async () => {
   const before = await rows(2);
   const chooser = app.waitForEvent("filechooser", { timeout: 30_000 });
