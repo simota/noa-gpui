@@ -2234,6 +2234,46 @@ fn a_recent_search_chosen_is_the_one_its_menu_showed() {
 }
 
 #[test]
+fn a_click_or_drag_after_typing_before_a_layout_goes_by_the_text_as_it_is() {
+    let button = PointerButton::Primary;
+    for (name, insert, set, selected) in clickable_fields() {
+        for typed_in in ["abcdefghij", ""] {
+            let mut h = Harness::new();
+            let id = insert(&mut h.tree, h.root);
+            set(&mut h.tree, id, typed_in);
+            h.focus(id);
+            h.prepare();
+            let end = typed_in.len() + 2;
+            h.tree.dispatch(Event::Text("xy".into()), &mut h.text);
+            let past_end = h.at(id, 300.0, 14.0);
+            let down = Event::PointerDown {
+                pos: past_end,
+                button,
+            };
+            h.tree.dispatch(down, &mut h.text);
+            assert_eq!(selected(&h, id), end..end, "{name}: click");
+            h.tree.dispatch(
+                Event::PointerUp {
+                    pos: past_end,
+                    button,
+                },
+                &mut h.text,
+            );
+            h.prepare();
+
+            h.tree.set_now(10.0);
+            let pos = h.at(id, 1.0, 14.0);
+            h.tree
+                .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+            h.tree.dispatch(Event::Text("z".into()), &mut h.text);
+            h.tree
+                .dispatch(Event::PointerMove { pos: past_end }, &mut h.text);
+            assert_eq!(selected(&h, id).end, end + 1, "{name}: drag");
+        }
+    }
+}
+
+#[test]
 fn an_arrow_key_after_typing_before_a_layout_moves_from_the_new_line() {
     let mut h = Harness::new();
     let area = area_with(&mut h, 300.0, "hello");

@@ -286,6 +286,23 @@ impl Editable {
         }
     }
 
+    /// The layout of the committed text as it is now, which may have changed since the
+    /// last [`Editable::shape`]. `None` before the first one and for an empty text.
+    fn layout_now(&mut self, store: &mut TextStore) -> Option<TextLayoutId> {
+        self.shaped.layout()?;
+        if self.editor.text().is_empty() {
+            return None;
+        }
+        if self.secure {
+            let shown = self.display();
+            self.shaped.shape(store, &shown, self.style, self.wrap);
+        } else {
+            let text = self.editor.text();
+            self.shaped.shape(store, text, self.style, self.wrap);
+        }
+        self.shaped.layout()
+    }
+
     /// Move the caret to where `layout` has the point `(x, y)`.
     fn move_to_point(
         &mut self,
@@ -556,7 +573,7 @@ impl Editable {
     }
 
     fn move_to_pointer(&mut self, cx: &mut EventCx, pos: Point, origin: Point, extend: bool) {
-        let Some(layout) = self.shaped.layout().filter(|_| !self.showing_placeholder()) else {
+        let Some(layout) = self.layout_now(cx.text_store()) else {
             self.editor.move_to(0, extend);
             return;
         };
