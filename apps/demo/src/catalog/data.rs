@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::VecDeque;
 
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, auto, length, percent};
 use noa_gpui_core::widgets::{
@@ -1600,8 +1601,9 @@ struct GridDemo {
     /// Export CSV… and Import CSV… buttons: the OS's file panels on the desktop, a
     /// download and the browser's file chooser on the Web.
     files: (WidgetId, WidgetId),
-    /// A transfer is under way: `true` to save the CSV, `false` to open one.
-    choosing: Option<bool>,
+    /// The transfers under way, whose results come in this order: `true` to save the CSV,
+    /// `false` to open one.
+    choosing: VecDeque<bool>,
     /// The grid's data, kept in step with its edits for the chart.
     rows: Vec<Vec<String>>,
     region: usize,
@@ -1736,7 +1738,7 @@ impl Demo for GridDemo {
                 } else {
                     FileTransfer::open("Import CSV", "CSV", &["csv", "tsv", "txt"])
                 });
-                self.choosing = Some(save);
+                self.choosing.push_back(save);
             }
             return true;
         }
@@ -1813,7 +1815,7 @@ impl Demo for GridDemo {
         result: &noa_gpui_platform::FileTransferResult,
     ) {
         use noa_gpui_platform::FileTransferResult;
-        let Some(save) = self.choosing.take() else {
+        let Some(save) = self.choosing.pop_front() else {
             return;
         };
         let text = match result {
@@ -1927,7 +1929,7 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
         chart,
         status,
         files: (export, import),
-        choosing: None,
+        choosing: VecDeque::new(),
         rows,
         region: 0,
     })

@@ -2904,6 +2904,20 @@ mod tests {
             .update::<TableView, _>(grid, |t, cx| t.move_column(cx, 3, 3))
             .unwrap();
         assert_eq!(csv(&catalog), before);
+
+        // Asked twice: the first chooser gives way to the second, whose file is read.
+        click(&mut catalog, &mut text, "Import CSV…");
+        click(&mut catalog, &mut text, "Import CSV…");
+        catalog.file_transfer_finished(FileTransferResult::Cancelled, &mut text);
+        catalog.file_transfer_finished(
+            FileTransferResult::Opened(vec![OpenedFile {
+                name: "second.csv".into(),
+                path: None,
+                contents: b"North,1,2,3,4,5,6\n".to_vec(),
+            }]),
+            &mut text,
+        );
+        assert!(shows(&catalog, "imported 1 regions from second.csv"));
     }
 
     #[test]
