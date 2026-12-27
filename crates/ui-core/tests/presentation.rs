@@ -490,6 +490,40 @@ fn a_modal_alert_blocks_clicks_keys_text_shortcuts_and_context_menus_below_it() 
 }
 
 #[test]
+fn a_menu_and_a_popover_opened_over_a_sheet_take_the_keys() {
+    let mut h = Harness::new();
+    let sheet = Sheet::new(320.0).open(&mut h.tree, 0.0);
+    let sizes = h
+        .tree
+        .insert(Some(sheet), PopUpButton::new(["Small", "Medium", "Large"]));
+    h.prepare();
+    h.run(0.5);
+    h.tree.set_focus(Some(sizes));
+    h.key(Key::Space);
+    assert_eq!(h.overlays().len(), 2);
+    h.key(Key::ArrowDown);
+    h.key(Key::Enter);
+    assert_eq!(h.overlays(), [sheet]);
+    assert_eq!(h.tree.get::<PopUpButton>(sizes).unwrap().selected(), 1);
+
+    let popover = Popover::new().open_from(&mut h.tree, sizes, Edge::Bottom);
+    let name = h.tree.insert(Some(popover), TextField::new("Name", 100.0));
+    let ok = h
+        .tree
+        .insert(Some(popover), Button::new("OK").default_button(true));
+    h.prepare();
+    h.tree.set_focus(Some(name));
+    h.dispatch(Event::Text("x".into()));
+    assert_eq!(h.tree.get::<TextField>(name).unwrap().text(), "x");
+    h.key(Key::Tab);
+    assert_eq!(h.tree.focused(), Some(ok));
+    h.tree.set_focus(Some(name));
+    h.messages();
+    h.key(Key::Enter);
+    assert_eq!(find::<ButtonClicked>(&h.messages()).map(|m| m.0), Some(ok));
+}
+
+#[test]
 fn a_sheet_blocks_input_below_but_its_own_controls_work() {
     let mut h = Harness::new();
     let bg = background(&mut h);

@@ -1588,9 +1588,8 @@ impl UiTree {
         // other scopes never.
         let current = self.focus_scope_of_focus();
         let mut stack = vec![scope];
-        if self.modal_overlay().is_none() {
-            let overlay = self.focused.and_then(|f| self.overlay_of(f));
-            stack.extend(overlay.map(|i| self.overlays[i].root));
+        if let Some(focused) = self.focused.filter(|&f| !self.is_behind_modal_overlay(f)) {
+            stack.extend(self.overlay_of(focused).map(|i| self.overlays[i].root));
             stack.extend(self.focus_scope_root());
         }
         let mut target = None;
@@ -1636,13 +1635,20 @@ impl UiTree {
         }
     }
 
-    /// The topmost modal overlay, which receives all input while open.
+    /// The topmost modal overlay, which receives all input while open, but for what
+    /// overlays opened above it take.
     fn modal_overlay(&self) -> Option<WidgetId> {
-        self.overlays
-            .iter()
-            .rev()
-            .find(|o| o.options.modal)
-            .map(|o| o.root)
+        self.modal_index().map(|i| self.overlays[i].root)
+    }
+
+    fn modal_index(&self) -> Option<usize> {
+        self.overlays.iter().rposition(|o| o.options.modal)
+    }
+
+    /// Whether `id` is neither in the topmost modal overlay nor in one above it.
+    fn is_behind_modal_overlay(&self, id: WidgetId) -> bool {
+        self.modal_index()
+            .is_some_and(|modal| self.overlay_of(id).is_none_or(|own| own < modal))
     }
 
     pub fn theme(&self) -> &Theme {
@@ -2775,12 +2781,16 @@ impl UiTree {
         self.focus_events.clear();
     }
 
-    /// While a modal overlay is open, focus cycles inside it; otherwise through the main
-    /// tree and then the open overlays.
+    /// While a modal overlay is open, focus cycles inside it and what is open above it;
+    /// otherwise through the main tree and then the open overlays.
     pub fn focus_next(&mut self, reverse: bool) {
         let mut order = Vec::new();
-        match (self.modal_overlay(), self.focus_scope_root()) {
-            (Some(modal), _) => self.collect_focusable(modal, &mut order),
+        match (self.modal_index(), self.focus_scope_root()) {
+            (Some(modal), _) => {
+                for overlay in &self.overlays[modal..] {
+                    self.collect_focusable(overlay.root, &mut order);
+                }
+            }
             (None, Some(scope)) => {
                 for &child in self.children(scope) {
                     self.collect_focusable(child, &mut order);
@@ -2892,10 +2902,8 @@ impl UiTree {
     /// Whether a modal overlay, or a widget modal within a scope `id` is in, takes the
     /// input meant for `id`.
     fn is_behind_modal(&self, id: WidgetId) -> bool {
-        let behind_overlay = (self.overlays.iter().rposition(|o| o.options.modal))
-            .is_some_and(|modal| self.overlay_of(id).is_none_or(|own| own < modal));
         let path: Vec<WidgetId> = self.ancestors(id).collect();
-        behind_overlay
+        self.is_behind_modal_overlay(id)
             || path.windows(2).any(|pair| {
                 self.node(pair[1]).is_some_and(|n| n.widget.focus_scope())
                     && self.modal_child(pair[1]).is_some_and(|m| m != pair[0])
@@ -3298,14 +3306,10 @@ impl UiTree {
     }
 
     /// Where keys and text go: the focused widget, or the topmost modal overlay's root if
-    /// focus is not inside it (nothing below a modal overlay gets keys).
+    /// focus is behind it (nothing below a modal overlay gets keys).
     fn key_target(&self) -> Option<WidgetId> {
         match self.modal_overlay() {
-            Some(modal)
-                if !self
-                    .focused
-                    .is_some_and(|f| self.ancestors(f).any(|a| a == modal)) =>
-            {
+            Some(modal) if self.focused.is_none_or(|f| self.is_behind_modal_overlay(f)) => {
                 Some(modal)
             }
             Some(_) => self.focused,
