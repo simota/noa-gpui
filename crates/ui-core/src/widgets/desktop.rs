@@ -38,8 +38,9 @@ const CAPTION: f32 = 34.0;
 const CURSOR: Size = Size::new(7.0, 13.0);
 /// Two presses on the title bar this close together (seconds) zoom the window.
 const DOUBLE_CLICK: f64 = 0.4;
-/// How much of a window must stay reachable when it is dragged past an edge.
-const KEEP_VISIBLE: f32 = 48.0;
+/// How much of a window must stay reachable past a side of the desktop: more than the
+/// title bar buttons, which do not move it.
+const KEEP_VISIBLE: f32 = 128.0;
 /// How far outside the desktop a window must be dropped to be torn off.
 const TEAR_OFF: f32 = 24.0;
 const PLACE_MARGIN: f32 = 12.0;

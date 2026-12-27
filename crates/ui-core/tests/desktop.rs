@@ -1184,3 +1184,27 @@ fn a_window_narrower_than_what_stays_reachable_can_be_dragged_in_a_tiny_desktop(
     let rect = tree.window_rect(window).unwrap();
     assert!(rect.x >= 0.0 && rect.x < 40.0, "{rect:?}");
 }
+
+#[test]
+fn a_window_dragged_to_a_side_of_the_desktop_shows_more_than_its_buttons() {
+    // The macOS buttons are at the left of the title bar, the Windows ones at the right.
+    for (design, to, hold) in [
+        (Design::BigSur, 1100.0, DESK.width - 5.0),
+        (Design::Fluent2, -400.0, 5.0),
+    ] {
+        let mut h = Harness::new();
+        h.tree.set_theme(Theme::light().with_design(design));
+        let a = h.open("A", Rect::new(200.0, 100.0, 400.0, 200.0));
+        h.drag(Point::new(350.0, 113.0), Point::new(to, 113.0));
+        h.run(1.0);
+        let aside = h.rect(a);
+        h.drag(Point::new(hold, 113.0), Point::new(400.0, 213.0));
+        assert!(!h.manager.is_minimized(a), "{design:?}");
+        let back = h.rect(a);
+        assert_eq!(
+            (back.x - aside.x, back.y - aside.y),
+            (400.0 - hold, 100.0),
+            "{design:?}"
+        );
+    }
+}
