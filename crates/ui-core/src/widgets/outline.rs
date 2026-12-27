@@ -2133,9 +2133,13 @@ impl Widget for OutlineView {
             }
             Event::ActivateItem(i) => {
                 let pos = self.visible_rows().start + i;
-                if let Some(&id) = self.visible.get(pos)
-                    && !self.is_heading(id)
-                {
+                let Some(&id) = self.visible.get(pos) else {
+                    return;
+                };
+                if self.is_heading(id) {
+                    let expanded = !self.is_open(id);
+                    self.toggle(cx, id, expanded, false);
+                } else {
                     self.selection.set(Some(id));
                     self.changed(cx);
                 }

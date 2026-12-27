@@ -6956,3 +6956,44 @@ fn a_group_sums_up_its_finite_numbers_only() {
         assert_eq!(data.cell(0, 2), shown, "{aggregate:?}");
     }
 }
+
+#[test]
+fn assistive_technology_clicks_headings_as_the_pointer_does() {
+    use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
+    fn click(h: &mut Harness, label: &str) {
+        let update = h.tree.accessibility_update(1.0);
+        let (id, _) = (update.nodes.iter())
+            .find(|(_, n)| n.label() == Some(label) && n.supports_action(Action::Click))
+            .unwrap();
+        h.tree.accessibility_action(
+            &ActionRequest {
+                action: Action::Click,
+                target_tree: TreeId::ROOT,
+                target_node: *id,
+                data: None,
+            },
+            &mut h.text,
+        );
+        h.prepare();
+    }
+    let mut h = Harness::new();
+    let t = h.add(TableView::new(file_columns(), listing()).height(TEN_ROWS));
+    click(&mut h, "Pictures");
+    assert_eq!(
+        values::<GroupRowClicked>(&h.messages()),
+        [GroupRowClicked(4)]
+    );
+    h.tree.remove(t, &mut h.text);
+
+    let items = vec![OutlineItem::new("Files").child(OutlineItem::new("a"))];
+    let s = h.add(OutlineView::new(items).sidebar().width(220.0));
+    click(&mut h, "Files");
+    assert_eq!(outline(&h, s).visible_items(), [0]);
+    assert_eq!(
+        values::<ItemExpanded>(&h.messages()),
+        [ItemExpanded {
+            item: 0,
+            expanded: false
+        }]
+    );
+}

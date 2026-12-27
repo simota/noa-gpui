@@ -6404,6 +6404,9 @@ impl Widget for TableView {
                     None => {}
                 }
             }
+            Event::ActivateItem(i) if self.is_group_at(self.visible_rows().start + i) => {
+                cx.emit(GroupRowClicked(self.order[self.visible_rows().start + i]));
+            }
             Event::ActivateItem(i) if self.cell_mode => {
                 let pos = self.visible_rows().start + i;
                 if pos < self.order.len() && !self.is_group_at(pos) {
