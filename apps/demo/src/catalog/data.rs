@@ -834,7 +834,12 @@ impl Demo for TableDemo {
                     .iter()
                     .map(|&r| self.tasks[r])
                     .collect();
-                let text = format!("moved {} to {to}: {}", rows.len(), names.join(", "));
+                let text = format!(
+                    "moved {} to place {}: {}",
+                    rows.len(),
+                    to + 1,
+                    names.join(", ")
+                );
                 set_status(cx, self.list_status, text);
             }
             return true;

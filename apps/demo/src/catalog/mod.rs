@@ -6709,6 +6709,57 @@ mod tests {
     }
 
     #[test]
+    fn a_place_moved_to_is_counted_from_one() {
+        use noa_gpui_core::widgets::TabView;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let tabs = below(&catalog.tree, section_of(&catalog, "Tab view"))
+            .into_iter()
+            .rfind(|&id| catalog.tree.get::<TabView>(id).is_some())
+            .unwrap();
+        catalog.tree.set_focus(Some(tabs));
+        press(&mut catalog, &mut text, Key::Home, viewport);
+        let modifiers = noa_gpui_core::Modifiers {
+            alt: true,
+            command: true,
+            ..Default::default()
+        };
+        let key = Key::ArrowRight;
+        catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        says(&catalog, "Tab view", "Status: moved tab 1 to place 2");
+
+        let tasks = below(&catalog.tree, section_of(&catalog, "Table view"))
+            .into_iter()
+            .find(|&id| catalog.tree.accessible_label(id) == Some("Tasks"))
+            .unwrap();
+        catalog.scroll_to(section_titled("Table view").unwrap());
+        let tall = Size::new(viewport.width, 4000.0);
+        settle(&mut catalog, &mut text, tall);
+        let r = catalog.tree.window_rect(tasks).unwrap();
+        let row = |i: f32| Point::new(r.x + 80.0, r.y + 28.0 + 24.0 * i);
+        let button = noa_gpui_core::PointerButton::Primary;
+        for event in [
+            Event::PointerDown {
+                pos: row(1.5),
+                button,
+            },
+            Event::PointerMove { pos: row(1.0) },
+            Event::PointerMove { pos: row(0.1) },
+            Event::PointerUp {
+                pos: row(0.1),
+                button,
+            },
+        ] {
+            catalog.dispatch(event, &mut text);
+            settle(&mut catalog, &mut text, tall);
+        }
+        let texts = texts_below(&catalog.tree, section_of(&catalog, "Table view"));
+        assert!(
+            texts.iter().any(|t| t.starts_with("moved 1 to place 1: ")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
     fn a_quantity_typed_moves_the_stepper_its_line_reports() {
         use noa_gpui_core::widgets::TextField;
         let (mut catalog, mut text, viewport) = catalog_at(1280.0);
