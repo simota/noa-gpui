@@ -2,6 +2,11 @@
 # the CI cache (Swatinem/rust-cache) takes this file into its key and not the workspace's
 # Cargo.toml: a profile changed there would be compiled again in every run and never saved.
 
+# Backtraces keep their file and line, and test binaries are less than half the size to
+# write and link. For a debugger that shows variables: CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 # Tests spend most of their time shaping and laying out text; with these crates
 # unoptimized, the demo's tests take about three times as long. They change only with
 # Cargo.lock, so they are compiled once. Debug assertions and overflow checks stay on.
