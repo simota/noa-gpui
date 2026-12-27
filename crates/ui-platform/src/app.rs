@@ -1213,6 +1213,13 @@ impl ApplicationHandler<Wake> for App {
         {
             window.request_redraw();
         }
+        // The text area and the web views move with the canvas on the next redraw.
+        #[cfg(target_arch = "wasm32")]
+        if self.web_ime.as_ref().is_some_and(|i| i.take_canvas_moved())
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
         // A web view reported something: its widget gets it on the next frame.
         if self.web_views.as_ref().is_some_and(|w| w.has_reports())
             && let Some(window) = &self.window
