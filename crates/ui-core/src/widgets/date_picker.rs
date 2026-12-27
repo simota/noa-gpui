@@ -486,9 +486,22 @@ impl DatePicker {
         self.value
     }
 
-    /// Set the value (clamped to the range) without emitting.
+    /// Set the value (clamped to the range) without emitting. In a range selection,
+    /// another day than the value's becomes the only one selected.
     pub fn set_value(&mut self, cx: &mut UpdateCx, value: DateTime) {
-        self.value = self.clamp(value);
+        let value = self.clamp(value);
+        let same_day = day_key(value) == day_key(self.value);
+        let moved = |picker: &Self, day| {
+            if same_day {
+                picker.at_time_of(day, value)
+            } else {
+                value
+            }
+        };
+        self.anchor = moved(self, self.anchor);
+        self.days_range =
+            (self.days_range).map(|(start, end)| (moved(self, start), moved(self, end)));
+        self.value = value;
         self.shown = self.value.first_of_month();
         cx.request_layout();
     }

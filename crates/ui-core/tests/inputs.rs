@@ -1861,3 +1861,36 @@ fn assistive_technology_moves_a_range_of_days_as_the_arrows_do() {
         assert_eq!(picker.date_range(), Some((day, day)));
     }
 }
+
+#[test]
+fn setting_the_value_of_a_range_selection_selects_that_day() {
+    let mut h = Harness::new();
+    let id = h.add(
+        DatePicker::new(date(2026, 11, 12))
+            .style(DatePickerStyle::Graphical)
+            .range_selection(true),
+    );
+    let set = |h: &mut Harness, value| {
+        (h.tree).update::<DatePicker, _>(id, |p, cx| p.set_value(cx, value));
+        h.prepare();
+    };
+    let range = |h: &Harness| h.get::<DatePicker>(id).date_range();
+    h.tree.update::<DatePicker, _>(id, |p, cx| {
+        p.set_date_range(cx, date(2026, 11, 10), date(2026, 11, 17));
+    });
+    let nine = |day| DateTime {
+        hour: 9,
+        ..date(2026, 11, day)
+    };
+    set(&mut h, nine(17));
+    assert_eq!(range(&h), Some((nine(10), nine(17))), "only the time");
+    set(&mut h, nine(20));
+    assert_eq!(range(&h), Some((nine(20), nine(20))));
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    h.tree.set_focus(Some(id));
+    h.key_with(Key::ArrowRight, shift);
+    assert_eq!(range(&h), Some((nine(20), nine(21))), "extended from it");
+}
