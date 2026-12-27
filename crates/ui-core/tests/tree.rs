@@ -2361,6 +2361,36 @@ fn accessibility_actions_ignore_widgets_hidden_since_the_previous_update() {
 }
 
 #[test]
+fn accessibility_actions_do_not_reach_behind_a_modal_overlay() {
+    use noa_gpui_core::accesskit;
+    let (mut tree, mut text, behind, modal, item) = tree_with_overlay(OverlayOptions::MODAL);
+    let menu = tree.open_overlay(
+        Container::new(fixed(80.0, 50.0)),
+        Placement::At(Point::new(300.0, 200.0)),
+        OverlayOptions::MENU,
+    );
+    let above = tree.insert(Some(menu), Button::new("Above"));
+    tree.prepare(VIEWPORT, &mut text);
+    tree.set_focus(Some(item));
+    let clicked = |tree: &mut UiTree, text: &mut TextStore, id| {
+        let request = accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: noa_gpui_core::access_id(id),
+            data: None,
+        };
+        tree.accessibility_action(&request, text);
+        tree.take_messages().len()
+    };
+    assert_eq!(clicked(&mut tree, &mut text, behind), 0);
+    assert_eq!(tree.focused(), Some(item));
+    assert_eq!(clicked(&mut tree, &mut text, item), 1);
+    assert_eq!(clicked(&mut tree, &mut text, above), 1);
+    tree.close_overlay(modal, &mut text);
+    assert_eq!(clicked(&mut tree, &mut text, behind), 1);
+}
+
+#[test]
 fn accessibility_item_actions_reject_a_reused_widget_slot() {
     use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
     use noa_gpui_core::widgets::RadioGroup;

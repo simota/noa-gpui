@@ -924,7 +924,7 @@ impl UiTree {
         let Some(id) = self.widget_for_access_id(request.target_node) else {
             return;
         };
-        if !self.is_enabled(id) || self.is_hidden(id) {
+        if !self.is_enabled(id) || self.is_hidden(id) || self.is_behind_modal(id) {
             return;
         }
         self.tab_continues_from = None;
@@ -2829,6 +2829,19 @@ impl UiTree {
 
     fn modal_child(&self, scope: WidgetId) -> Option<WidgetId> {
         modal_child_of(&self.slots, self.node(scope)?)
+    }
+
+    /// Whether a modal overlay, or a widget modal within a scope `id` is in, takes the
+    /// input meant for `id`.
+    fn is_behind_modal(&self, id: WidgetId) -> bool {
+        let behind_overlay = (self.overlays.iter().rposition(|o| o.options.modal))
+            .is_some_and(|modal| self.overlay_of(id).is_none_or(|own| own < modal));
+        let path: Vec<WidgetId> = self.ancestors(id).collect();
+        behind_overlay
+            || path.windows(2).any(|pair| {
+                self.node(pair[1]).is_some_and(|n| n.widget.focus_scope())
+                    && self.modal_child(pair[1]).is_some_and(|m| m != pair[0])
+            })
     }
 
     fn focus_scope_root(&self) -> Option<WidgetId> {
