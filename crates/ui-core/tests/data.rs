@@ -5515,6 +5515,17 @@ fn remote_rows_keep_a_bounded_number_of_pages() {
 }
 
 #[test]
+fn a_remote_page_loaded_again_is_not_the_oldest_one() {
+    let rows = RemoteRows::new(1_000, 10).cached_pages(2);
+    rows.fulfill(0, remote_page(0..10));
+    rows.fulfill(1, remote_page(10..20));
+    rows.fulfill(0, remote_page(0..10));
+    rows.fulfill(2, remote_page(20..30));
+    assert!(rows.is_loaded(0) && rows.is_loaded(20));
+    assert!(!rows.is_loaded(10));
+}
+
+#[test]
 fn an_outline_or_collection_disabled_mid_drag_moves_nothing_on_a_later_release() {
     // Outline: Cat dragged towards Birds.
     let mut h = Harness::new();

@@ -159,9 +159,10 @@ impl RemoteRows {
         s.pending.retain(|&p| p != page);
         let mut rows = rows;
         rows.truncate(s.page_rows(page).len());
-        if s.pages.insert(page, rows).is_none() {
-            s.loaded.push_back(page);
+        if s.pages.insert(page, rows).is_some() {
+            s.loaded.retain(|&loaded| loaded != page);
         }
+        s.loaded.push_back(page);
         while s.loaded.len() > s.max_pages {
             if let Some(old) = s.loaded.pop_front() {
                 s.pages.remove(&old);
