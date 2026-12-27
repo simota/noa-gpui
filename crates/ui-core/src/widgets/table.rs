@@ -6561,6 +6561,10 @@ impl Widget for TableView {
         self.editor.input_area()
     }
 
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.editor.ime_context(text)
+    }
+
     fn accessibility_role(&self) -> Option<accesskit::Role> {
         Some(accesskit::Role::Table)
     }

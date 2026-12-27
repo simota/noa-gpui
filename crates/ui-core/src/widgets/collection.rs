@@ -881,6 +881,10 @@ impl Widget for CollectionView {
         self.renamer.input_area()
     }
 
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.renamer.ime_context(text)
+    }
+
     fn accessibility_role(&self) -> Option<accesskit::Role> {
         Some(accesskit::Role::Grid)
     }

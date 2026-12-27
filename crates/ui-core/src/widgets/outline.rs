@@ -2178,6 +2178,10 @@ impl Widget for OutlineView {
         self.renamer.input_area()
     }
 
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.renamer.ime_context(text)
+    }
+
     /// The [`OutlineView::item_menu`] of the row under `local`, remembered as the
     /// [`OutlineView::menu_item`] until the menu closes.
     fn context_menu(&self, local: Point) -> Option<Vec<MenuItem>> {

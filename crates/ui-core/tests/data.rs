@@ -7285,3 +7285,38 @@ fn releasing_another_button_during_a_press_on_a_list_is_no_click_or_drop() {
     h.click(cancel);
     assert!(h.tree.overlays().next().is_none());
 }
+
+#[test]
+fn names_and_cells_edited_in_place_answer_the_input_method_and_convert_again() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(
+            vec![TableColumn::new("Name", 160.0).editable(true)],
+            named(&["日本"]),
+        )
+        .cell_selection(true)
+        .height(TEN_ROWS),
+    );
+    let o = h.add(OutlineView::new(vec![OutlineItem::new("日本")]).renamable(true));
+    let c = h.add(CollectionView::new(vec![CollectionItem::new("日本")]).renamable(true));
+    for id in [t, o, c] {
+        h.tree.set_focus(Some(id));
+        assert_eq!(h.tree.ime_context(&h.text), None, "nothing is edited");
+        h.tree.update::<TableView, _>(id, |v, cx| {
+            v.edit_cell(cx, 0, 0);
+        });
+        h.tree
+            .update::<OutlineView, _>(id, |v, cx| v.rename_item(cx, 0));
+        h.tree
+            .update::<CollectionView, _>(id, |v, cx| v.rename_item(cx, 0));
+        h.prepare();
+        let context = h.tree.ime_context(&h.text);
+        let context = context.unwrap_or_else(|| panic!("widget {id:?} has none"));
+        assert_eq!((context.text.as_str(), context.selection), ("日本", 0..6));
+        h.tree.dispatch(Event::ImeSelect(0..3), &mut h.text);
+        h.type_text("二");
+        let context = h.tree.ime_context(&h.text).unwrap();
+        assert_eq!(context.text, "二本");
+        h.key(Key::Escape);
+    }
+}

@@ -500,6 +500,10 @@ impl Renamer {
         Some(editor)
     }
 
+    pub fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        self.active.as_ref()?.1.ime_context(text)
+    }
+
     pub fn input_area(&self) -> Option<Rect> {
         self.active.as_ref().map(|(_, editor)| editor.input_area())
     }
@@ -528,9 +532,10 @@ impl Renamer {
                 }
                 (editor.event(cx, event), false)
             }
-            Event::KeyDown { .. } | Event::Text(_) | Event::Composition { .. } => {
-                (editor.event(cx, event), false)
-            }
+            Event::KeyDown { .. }
+            | Event::Text(_)
+            | Event::Composition { .. }
+            | Event::ImeSelect(_) => (editor.event(cx, event), false),
             _ => return RenameStep::Ignored,
         };
         let name = match outcome {
