@@ -1092,3 +1092,26 @@ fn a_first_digit_below_the_range_does_not_change_the_other_fields() {
         DateTime::new(2026, 3, 15, 12, 45).unwrap()
     );
 }
+
+#[test]
+fn a_slider_stays_inside_its_bounds_whatever_it_is_set_to() {
+    let mut h = Harness::new();
+    let slider = h.add(Slider::new(0.0, 100.0, 40.0));
+    h.tree
+        .update::<Slider, _>(slider, |s, cx| s.set_value(cx, f64::NAN));
+    let value = |h: &Harness, id| h.tree.get::<Slider>(id).unwrap().value();
+    assert_eq!(value(&h, slider), 0.0);
+    h.tree.set_focus(Some(slider));
+    h.key(Key::ArrowRight);
+    assert_eq!(value(&h, slider), 5.0);
+
+    // -2 + (-0.9 - -2) is a little more than -0.9.
+    let ticks = h.add(
+        Slider::new(-2.0, -0.9, -2.0)
+            .tick_marks(3)
+            .snap_to_ticks(true),
+    );
+    h.tree.set_focus(Some(ticks));
+    h.key(Key::End);
+    assert_eq!(value(&h, ticks), -0.9);
+}

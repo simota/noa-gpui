@@ -126,7 +126,7 @@ impl LevelIndicator {
     }
 
     fn constrain(&self, value: f64) -> f64 {
-        let value = value.clamp(self.min, self.max);
+        let (_, _, value) = super::ordered_range(self.min, self.max, value);
         if self.whole_units() {
             value.round()
         } else {

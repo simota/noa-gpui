@@ -160,13 +160,13 @@ impl Slider {
     }
 
     fn constrain(&self, value: f64) -> f64 {
-        let value = value.clamp(self.min, self.max);
+        let (_, _, value) = super::ordered_range(self.min, self.max, value);
         if !self.snapping() || self.max <= self.min {
             return value;
         }
         let intervals = (self.ticks - 1) as f64;
         let t = ((value - self.min) / (self.max - self.min) * intervals).round() / intervals;
-        self.min + t * (self.max - self.min)
+        (self.min + t * (self.max - self.min)).min(self.max)
     }
 
     /// Position of the value in `0..=1`.

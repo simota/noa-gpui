@@ -438,3 +438,17 @@ fn a_level_with_bounds_the_wrong_way_around_or_not_a_number_does_not_panic() {
         );
     }
 }
+
+#[test]
+fn a_level_set_to_no_number_is_at_its_minimum() {
+    let mut h = Harness::new();
+    let level = h.add(LevelIndicator::new(
+        LevelStyle::ContinuousCapacity,
+        10.0,
+        20.0,
+        15.0,
+    ));
+    h.tree
+        .update::<LevelIndicator, _>(level, |l, cx| l.set_value(cx, f64::NAN));
+    assert_eq!(h.tree.get::<LevelIndicator>(level).unwrap().value(), 10.0);
+}
