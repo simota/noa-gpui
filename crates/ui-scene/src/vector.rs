@@ -813,9 +813,10 @@ mod svg {
         }
     }
 
-    const SKIPPED: [&str; 8] = [
+    const SKIPPED: [&str; 9] = [
         "defs",
         "clipPath",
+        "marker",
         "mask",
         "symbol",
         "linearGradient",
@@ -1441,5 +1442,15 @@ mod layer_tests {
             <path d="M0 0H4" fill="transparent" stroke="black"/>
         </svg>"##;
         assert_eq!(paints(svg), [IconPaint::Stroke(1.0)]);
+    }
+
+    #[test]
+    fn what_is_drawn_only_by_reference_is_not_drawn_where_it_is_defined() {
+        for name in ["marker", "symbol", "clipPath", "mask", "pattern"] {
+            let svg = format!(
+                r#"<svg viewBox="0 0 4 4"><{name} id="a"><path d="M0 0h4v4H0z"/></{name}><path d="M0 0H4" fill="none" stroke="black"/></svg>"#
+            );
+            assert_eq!(paints(&svg), [IconPaint::Stroke(1.0)], "{name}");
+        }
     }
 }
