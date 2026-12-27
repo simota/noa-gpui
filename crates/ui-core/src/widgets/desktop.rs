@@ -825,6 +825,8 @@ impl Desktop {
     fn set_dock(&mut self, cx: &mut UpdateCx, items: Vec<String>) {
         if items != self.dock {
             self.dock = items;
+            // The place pressed may hold another window now.
+            self.pressed = None;
             cx.request_paint();
         }
     }

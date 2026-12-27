@@ -1084,3 +1084,22 @@ fn a_drag_ended_by_disabling_the_window_leaves_no_preview_and_no_frame_behind() 
     h.drag(grab, Point::new(grab.x + 10.0, grab.y));
     assert_eq!(h.rect(a).width, wider.width + 10.0);
 }
+
+#[test]
+fn a_dock_item_replaced_by_another_while_pressed_is_not_the_one_clicked() {
+    let mut h = Harness::new();
+    let a = h.open("Same", Rect::new(40.0, 40.0, 300.0, 200.0));
+    let b = h.open("Late", Rect::new(200.0, 120.0, 300.0, 200.0));
+    h.manager.minimize(&mut h.tree, a);
+    h.prepare();
+    let desktop = h.manager.desktop();
+    let item = (h.tree.get::<Desktop>(desktop).unwrap())
+        .dock_item_rect(0)
+        .unwrap();
+    let pos = Point::new(item.x + 6.0, item.y + 6.0);
+    h.down(pos);
+    h.manager.minimize(&mut h.tree, b);
+    h.prepare();
+    h.up(pos);
+    assert!(h.manager.is_minimized(a) && h.manager.is_minimized(b));
+}
