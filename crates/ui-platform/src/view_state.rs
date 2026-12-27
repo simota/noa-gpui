@@ -103,6 +103,9 @@ pub struct MainWindowState {
 impl MainWindowState {
     /// The smallest size restored: anything smaller is taken as a mistake.
     pub const MIN_SIZE: (f64, f64) = (200.0, 150.0);
+    /// The largest size restored, the longest side of an X11 window: anything larger is
+    /// taken as a mistake.
+    pub const MAX_SIZE: (f64, f64) = (32767.0, 32767.0);
 
     pub fn to_value(&self) -> String {
         let mut out = format!("size:{},{}", self.size.0.round(), self.size.1.round());
@@ -128,7 +131,9 @@ impl MainWindowState {
             (a.is_finite() && b.is_finite()).then_some((a, b))
         };
         let size = pair(field("size")?)?;
-        if size.0 < Self::MIN_SIZE.0 || size.1 < Self::MIN_SIZE.1 {
+        let restored = (Self::MIN_SIZE.0..=Self::MAX_SIZE.0).contains(&size.0)
+            && (Self::MIN_SIZE.1..=Self::MAX_SIZE.1).contains(&size.1);
+        if !restored {
             return None;
         }
         let position = field("position").and_then(|p| {
@@ -320,5 +325,7 @@ mod tests {
         assert_eq!(MainWindowState::parse("size:10,10"), None);
         assert_eq!(MainWindowState::parse("size:inf,600"), None);
         assert_eq!(MainWindowState::parse("position:1,2"), None);
+        assert_eq!(MainWindowState::parse("size:1e300,1e300"), None);
+        assert_eq!(MainWindowState::parse("size:1280,40000"), None);
     }
 }
