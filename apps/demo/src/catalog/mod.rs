@@ -6669,4 +6669,23 @@ mod tests {
             says(&catalog, "Stepper", &format!("Stepper: {stands_at}"));
         }
     }
+
+    #[test]
+    fn the_guides_active_section_is_the_one_its_list_highlights() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        catalog.scroll_to(section_titled("Anchor navigation").unwrap());
+        settle(&mut catalog, &mut text, viewport);
+        says(&catalog, "Anchor navigation", "Active section: Overview");
+        let page = first_in::<ScrollView>(&catalog, "Anchor navigation");
+        let pos = crate::bench::center_of(&catalog.tree, page);
+        let delta = Point::new(0.0, -400.0);
+        let glide = false;
+        catalog.dispatch(Event::Wheel { pos, delta, glide }, &mut text);
+        settle(&mut catalog, &mut text, viewport);
+        catalog.dispatch(Event::PointerMove { pos }, &mut text);
+        let nav = first_in::<AnchorNav>(&catalog, "Anchor navigation");
+        let highlighted = catalog.tree.get::<AnchorNav>(nav).unwrap().active();
+        assert_eq!(highlighted, Some(2));
+        says(&catalog, "Anchor navigation", "Active section: Configure");
+    }
 }

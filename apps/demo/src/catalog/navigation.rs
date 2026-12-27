@@ -246,6 +246,7 @@ const CHAPTERS: [(&str, Role); 4] = [
 
 struct AnchorDemo {
     nav: WidgetId,
+    section_named: usize,
     status: WidgetId,
 }
 
@@ -256,15 +257,19 @@ impl Demo for AnchorDemo {
         }
         if let Some(&AnchorSelected(i)) = message.downcast_ref() {
             AnchorNav::scroll_to(cx.tree, self.nav, i);
-            if let Some(&(title, _)) = CHAPTERS.get(i) {
-                set_result(cx.tree, self.status, "Active section", title);
-            }
         }
         true
     }
 
     fn after_input(&mut self, tree: &mut UiTree) {
         AnchorNav::sync(tree, self.nav);
+        let highlighted = tree.get::<AnchorNav>(self.nav).and_then(AnchorNav::active);
+        if let Some(section) = highlighted
+            && section != self.section_named
+        {
+            self.section_named = section;
+            set_result(tree, self.status, "Active section", CHAPTERS[section].0);
+        }
     }
 }
 
@@ -338,7 +343,11 @@ fn anchors(kit: &mut Kit) -> Box<dyn Demo> {
     let nav = kit.tree.insert(Some(nav_box), nav);
     kit.tree.set_accessible_label(nav, "Guide");
     let status = result_label(kit.tree, card, "Active section", "Overview");
-    Box::new(AnchorDemo { nav, status })
+    Box::new(AnchorDemo {
+        nav,
+        section_named: 0,
+        status,
+    })
 }
 
 struct RailDemo {
