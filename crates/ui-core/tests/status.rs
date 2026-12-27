@@ -500,3 +500,29 @@ fn a_discrete_level_of_many_units_draws_segments_that_fit_and_fills_its_share() 
     assert!(segments(1000.0, 1.0)[0].1);
     assert!(!segments(1000.0, 999.0).last().unwrap().1);
 }
+
+#[test]
+fn an_indicator_that_learns_its_total_stops_drawing_frames() {
+    let mut h = Harness::new();
+    let bar = h.add(ProgressBar::new(200.0).indeterminate());
+    let spinner = h.add(Spinner::new());
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.start_animation(cx));
+    h.tree
+        .update::<Spinner, _>(spinner, |s, cx| s.start_animation(cx));
+    h.frame(0.1);
+    assert!(h.tree.wants_animation_frame());
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.set_value(cx, 1.0, 4.0));
+    h.tree
+        .update::<Spinner, _>(spinner, |s, cx| s.set_value(cx, 1.0, 4.0));
+    h.prepare();
+    h.frame(0.2);
+    assert!(!h.tree.wants_animation_frame());
+    // Back to unknown: it goes on, having never been stopped.
+    h.tree
+        .update::<ProgressBar, _>(bar, |b, cx| b.set_indeterminate(cx));
+    h.prepare();
+    h.frame(0.3);
+    assert!(h.tree.wants_animation_frame());
+}

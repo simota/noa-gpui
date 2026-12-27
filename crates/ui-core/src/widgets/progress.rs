@@ -22,7 +22,7 @@ enum Mode {
 
 /// The animation runs only between [`ProgressBar::start_animation`] and
 /// [`ProgressBar::stop_animation`] (likewise for the spinner), and only while the
-/// indicator is visible: the tree withholds frames from widgets scrolled out of view
+/// indicator is indeterminate and visible: the tree withholds frames from widgets scrolled out of view
 /// or clipped away, so a hidden busy indicator costs nothing.
 #[derive(Debug)]
 struct Progress {
@@ -82,9 +82,18 @@ impl Progress {
         cx.request_paint();
     }
 
+    fn set_indeterminate(&mut self, cx: &mut UpdateCx) {
+        self.mode = Mode::Indeterminate;
+        if self.animating {
+            cx.request_animation_frame();
+        }
+        cx.request_paint();
+    }
+
     fn frame(&mut self, cx: &mut EventCx, event: &Event) {
         if let Event::AnimationFrame { now } = event
             && self.animating
+            && self.mode == Mode::Indeterminate
         {
             self.now = *now;
             cx.request_paint();
@@ -150,8 +159,7 @@ impl ProgressBar {
     }
 
     pub fn set_indeterminate(&mut self, cx: &mut UpdateCx) {
-        self.progress.mode = Mode::Indeterminate;
-        cx.request_paint();
+        self.progress.set_indeterminate(cx);
     }
 
     pub fn start_animation(&mut self, cx: &mut UpdateCx) {
