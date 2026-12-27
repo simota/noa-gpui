@@ -1424,6 +1424,36 @@ fn a_menu_closes_when_the_window_gets_too_narrow_for_its_widget() {
 }
 
 #[test]
+fn an_overlay_with_percentage_sizes_grows_with_its_content() {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    tree.insert(None, Container::new(column()));
+    let overlay = tree.open_overlay(
+        Container::new(column()),
+        Placement::At(Point::new(20.0, 20.0)),
+        OverlayOptions::PASSIVE,
+    );
+    let row = tree.insert(
+        Some(overlay),
+        Container::new(Style {
+            size: LayoutSize {
+                width: percent(1.0),
+                height: length(20.0),
+            },
+            flex_shrink: 0.0,
+            ..Default::default()
+        })
+        .clip(true),
+    );
+    let label = tree.insert(Some(row), Label::new("x"));
+    tree.prepare(VIEWPORT, &mut text);
+    tree.update::<Label, _>(label, |l, cx| l.set_text(cx, "a longer label"));
+    tree.prepare(VIEWPORT, &mut text);
+    let width = |id| tree.layout(id).unwrap().rect.width;
+    assert_eq!(width(row), width(label));
+    assert_eq!(width(overlay), width(label));
+}
+
+#[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);
     assert_eq!(tree.hit_test(center(&tree, anchor)), Some(overlay));

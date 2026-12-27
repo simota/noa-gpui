@@ -16,7 +16,7 @@ pub mod style {
 
 pub use taffy::{AvailableSpace, NodeId as LayoutId, Style};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use noa_gpui_scene::{Rect, Size};
@@ -122,6 +122,9 @@ pub struct LayoutTree<K> {
     /// The measure keys of measured leaves. Kept here rather than as Taffy's node
     /// contexts, which it looks up through a SipHash map.
     keys: HashMap<LayoutId, K, BuildHasherDefault<IdHasher>>,
+    /// Roots last laid out at their content size: there is nothing their own
+    /// percentages could be of.
+    fitted: HashSet<LayoutId, BuildHasherDefault<IdHasher>>,
 }
 
 impl<K> Default for LayoutTree<K> {
@@ -134,6 +137,7 @@ impl<K> Default for LayoutTree<K> {
         Self {
             taffy,
             keys: HashMap::default(),
+            fitted: HashSet::default(),
         }
     }
 }
@@ -175,6 +179,7 @@ impl<K> LayoutTree<K> {
     pub fn remove(&mut self, node: LayoutId) {
         self.taffy.remove(node).expect("live layout node");
         self.keys.remove(&node);
+        self.fitted.remove(&node);
     }
 
     /// Invalidate `node`'s cached layout and that of its ancestors.
@@ -199,6 +204,7 @@ impl<K> LayoutTree<K> {
             width: AvailableSpace::Definite(available.width),
             height: AvailableSpace::Definite(available.height),
         };
+        self.fitted.remove(&root);
         self.compute_in(root, space, measure);
     }
 
@@ -213,6 +219,7 @@ impl<K> LayoutTree<K> {
             width: AvailableSpace::MaxContent,
             height: AvailableSpace::MaxContent,
         };
+        self.fitted.insert(root);
         self.compute_in(root, space, measure);
     }
 
@@ -222,7 +229,7 @@ impl<K> LayoutTree<K> {
         space: taffy::Size<AvailableSpace>,
         mut measure: impl FnMut(&mut K, MeasureInput) -> Size,
     ) {
-        let Self { taffy, keys } = self;
+        let Self { taffy, keys, .. } = self;
         taffy
             .compute_layout_with_measure(root, space, |inputs, node, _, style| {
                 let key = keys.get_mut(&node);
@@ -301,7 +308,10 @@ impl<K> LayoutTree<K> {
             D::Length(_) => true,
             D::Percent(_) => {
                 in_flow.is_none_or(|p| self.area_fixed(p, axis))
-                    && parent.is_none_or(|p| self.fixed(p, axis, depth + 1))
+                    && match parent {
+                        Some(parent) => self.fixed(parent, axis, depth + 1),
+                        None => !self.fitted.contains(&node),
+                    }
             }
             D::Auto => in_flow
                 .is_some_and(|p| self.stretched(node, p, axis) && self.fixed(p, axis, depth + 1)),
