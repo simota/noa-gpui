@@ -144,3 +144,35 @@ fn a_boundary_sized_by_its_content_box_keeps_its_size_when_laid_out_alone() {
     tree.compute_subtree(node, size, |_, _| leaf);
     assert_eq!(tree.layout(node).rect.width, 70.0);
 }
+
+#[test]
+fn a_share_of_a_grid_track_as_large_as_its_content_depends_on_the_content() {
+    let grid = |column: GridTemplateComponent<String>, row: GridTemplateComponent<String>| Style {
+        display: Display::Grid,
+        flex_shrink: 0.0,
+        grid_template_columns: vec![column.clone(), column],
+        grid_template_rows: vec![row],
+        ..window()
+    };
+    let cell = Style {
+        size: Size {
+            width: percent(1.0),
+            height: percent(1.0),
+        },
+        ..Default::default()
+    };
+    let content = || GridTemplateComponent::Single(auto());
+    let share = || GridTemplateComponent::Single(minmax(length(0.0), fr(1.0)));
+    for (columns, rows) in [
+        (content(), share()),
+        (share(), content()),
+        (share(), share()),
+    ] {
+        let (tree, node, [before, after]) = grow_leaf(
+            &[window(), grid(columns, rows), cell.clone()],
+            Viewport::new(10.0, 10.0),
+            Viewport::new(500.0, 500.0),
+        );
+        assert_eq!(tree.is_boundary(node), before == after);
+    }
+}

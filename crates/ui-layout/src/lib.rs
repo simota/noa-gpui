@@ -299,11 +299,47 @@ impl<K> LayoutTree<K> {
         }
         match axis.of(style.size).expand() {
             D::Length(_) => true,
-            D::Percent(_) => parent.is_none_or(|p| self.fixed(p, axis, depth + 1)),
+            D::Percent(_) => {
+                in_flow.is_none_or(|p| self.area_fixed(p, axis))
+                    && parent.is_none_or(|p| self.fixed(p, axis, depth + 1))
+            }
             D::Auto => in_flow
                 .is_some_and(|p| self.stretched(node, p, axis) && self.fixed(p, axis, depth + 1)),
             _ => false,
         }
+    }
+
+    /// Whether what a percentage of an item in `container` refers to is a part of the
+    /// container's size alone. A grid's areas are not when a track (one of its template
+    /// or one added for more items) is as large as its content.
+    fn area_fixed(&self, container: LayoutId, axis: Axis) -> bool {
+        let style = self.style(container);
+        if style.display != taffy::Display::Grid {
+            return true;
+        }
+        let (tracks, across, adds_tracks_along) = match axis {
+            Axis::X => (
+                &style.grid_template_columns,
+                &style.grid_template_rows,
+                taffy::AbsoluteAxis::Vertical,
+            ),
+            Axis::Y => (
+                &style.grid_template_rows,
+                &style.grid_template_columns,
+                taffy::AbsoluteAxis::Horizontal,
+            ),
+        };
+        let items = self.taffy.children(container).expect("live layout node");
+        items.len() <= MAX_FLEX_SIBLINGS
+            && tracks.iter().all(track_fixed)
+            && !tracks.is_empty()
+            && (style.grid_auto_flow.primary_axis() != adds_tracks_along
+                || items.len() <= tracks.len() * across.len().max(1))
+            && items.iter().all(|&item| {
+                let style = self.style(item);
+                style.grid_row == Style::<String>::DEFAULT.grid_row
+                    && style.grid_column == Style::<String>::DEFAULT.grid_column
+            })
     }
 
     /// Cross-axis stretch: the size comes from the flex container, not the content.
@@ -398,6 +434,14 @@ impl<K> LayoutTree<K> {
             ),
         }
     }
+}
+
+fn track_fixed(track: &taffy::GridTemplateComponent<String>) -> bool {
+    let taffy::GridTemplateComponent::Single(track) = track else {
+        return false;
+    };
+    let (min, max) = (track.min_sizing_function(), track.max_sizing_function());
+    !min.is_intrinsic() && !max.is_intrinsic()
 }
 
 /// Whether an item's main size may be other than its `size`: it flexes, or a basis
