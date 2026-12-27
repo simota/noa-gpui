@@ -148,12 +148,12 @@ impl Echo {
         self.items.push((source, label));
     }
 
-    fn describe(message: &Message) -> Option<String> {
+    fn describe(message: &Message, glyphs: bool) -> Option<String> {
         if let Some(ValueChanged(v)) = message.downcast_ref() {
             Some(format!("ValueChanged({v})"))
         } else if let Some(ShortcutChanged(s)) = message.downcast_ref() {
             Some(match s {
-                Some(s) => format!("ShortcutChanged({})", s.label(true)),
+                Some(s) => format!("ShortcutChanged({})", s.label(glyphs)),
                 None => "ShortcutChanged(None)".into(),
             })
         } else if let Some(LabelEdited(t)) = message.downcast_ref() {
@@ -182,7 +182,7 @@ impl Demo for Echo {
         let Some(&(_, label)) = self.items.iter().find(|(s, _)| *s == message.source) else {
             return false;
         };
-        let Some(text) = Self::describe(message) else {
+        let Some(text) = Self::describe(message, cx.tree.shortcut_glyphs()) else {
             return false;
         };
         set_result(cx.tree, label, "Last event", text);

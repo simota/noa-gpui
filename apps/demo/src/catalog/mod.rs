@@ -6627,4 +6627,27 @@ mod tests {
         assert_eq!(field.text(), "AB1ガ2CD");
         assert_eq!(field.caret(), "AB1ガ2".len());
     }
+
+    #[test]
+    fn a_recorded_shortcut_is_written_as_the_platform_writes_it() {
+        use noa_gpui_core::widgets::ShortcutRecorder;
+        for (glyphs, written) in [(true, "⌥⌘J"), (false, "Ctrl+Alt+J")] {
+            let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+            catalog.tree.set_shortcut_glyphs(glyphs);
+            let recorder = first_in::<ShortcutRecorder>(&catalog, "Shortcut recorder");
+            catalog.tree.set_focus(Some(recorder));
+            press(&mut catalog, &mut text, Key::Space, viewport);
+            let modifiers = noa_gpui_core::Modifiers {
+                command: true,
+                meta: true,
+                alt: true,
+                command_is_meta: true,
+                ..Default::default()
+            };
+            let key = Key::Char('j');
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+            let line = format!("Last event: ShortcutChanged({written})");
+            says(&catalog, "Shortcut recorder", &line);
+        }
+    }
 }
