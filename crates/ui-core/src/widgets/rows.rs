@@ -242,6 +242,17 @@ impl Selection {
         self.lead = id;
     }
 
+    pub fn anchor(&self) -> Option<usize> {
+        self.anchor
+    }
+
+    /// Where the next Shift range starts, if `id` is one of the ids.
+    pub fn set_anchor(&mut self, id: usize) {
+        if id < self.marks.len() {
+            self.anchor = Some(id);
+        }
+    }
+
     /// Select `ids` (in Multiple mode; only the last one otherwise).
     pub fn set_many(&mut self, ids: impl IntoIterator<Item = usize>) {
         let ids: Vec<usize> = ids

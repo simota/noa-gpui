@@ -2437,8 +2437,8 @@ impl TableView {
     }
 
     /// Replace the rows like [`TableView::set_data`] but keep the selection: a row of the
-    /// new data stays selected (and the lead stays the lead) when `key` gives it the same
-    /// key as a row selected before. The scroll position is kept.
+    /// new data stays selected (and the lead stays the lead, and a Shift range goes on from
+    /// where it started) when `key` gives it the same key as a row selected before. The scroll position is kept.
     pub fn set_data_keeping_selection<K: Eq + Hash>(
         &mut self,
         cx: &mut UpdateCx,
@@ -2452,6 +2452,7 @@ impl TableView {
             .map(|row| key(&*self.data, row))
             .collect();
         let lead = self.selection.lead.map(|row| key(&*self.data, row));
+        let anchor = (self.selection.anchor()).map(|row| key(&*self.data, row));
         self.set_data(cx, data);
         if selected.is_empty() {
             return;
@@ -2465,12 +2466,15 @@ impl TableView {
             })
             .collect();
         self.selection.set_many(kept);
-        if let Some(lead) = lead {
-            let new_lead = (0..rows)
-                .find(|&row| self.selection.is_selected(row) && key(&*self.data, row) == lead);
-            if new_lead.is_some() {
-                self.selection.lead = new_lead;
-            }
+        let selected_row = |table: &Self, wanted: K| {
+            (0..rows)
+                .find(|&row| table.selection.is_selected(row) && key(&*table.data, row) == wanted)
+        };
+        if let Some(row) = lead.and_then(|key| selected_row(self, key)) {
+            self.selection.lead = Some(row);
+        }
+        if let Some(row) = anchor.and_then(|key| selected_row(self, key)) {
+            self.selection.set_anchor(row);
         }
     }
 

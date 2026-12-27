@@ -6843,3 +6843,24 @@ fn arrow_keys_go_on_past_the_only_row_left_selected() {
     h.key(Key::ArrowLeft);
     assert_eq!(coll(&h, c).selected_items(), [0]);
 }
+
+#[test]
+fn a_range_goes_on_from_its_anchor_after_the_data_was_replaced_by_key() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c", "d", "e", "f"]))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.click(row(&h, t, 3));
+    h.click_with(row(&h, t, 1), SHIFT);
+    assert_eq!(get(&h, t).selected_rows(), [1, 2, 3]);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        let rows = named(&["new", "a", "b", "c", "d", "e", "f"]);
+        table.set_data_keeping_selection(cx, rows, by_name)
+    });
+    h.prepare();
+    assert_eq!(get(&h, t).selected_rows(), [2, 3, 4]);
+    h.key_with(Key::ArrowDown, SHIFT);
+    assert_eq!(get(&h, t).selected_rows(), [3, 4], "from \"d\", its anchor");
+}
