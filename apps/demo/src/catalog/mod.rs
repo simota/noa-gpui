@@ -6563,4 +6563,32 @@ mod tests {
         let full = format!("Count: {} (shown as 99+)", u32::MAX);
         says(&catalog, "Badge and tag", &full);
     }
+
+    #[test]
+    fn the_logs_status_counts_the_lines_it_holds() {
+        use noa_gpui_core::widgets::LogView;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let log = first_in::<LogView>(&catalog, "Log view");
+        press_control(&mut catalog, &mut text, "Add 100 lines", viewport);
+        says(&catalog, "Log view", "Status: 2100 lines");
+        let add = first_button_in(&catalog, "Log view");
+        assert_eq!(
+            catalog.tree.get::<Button>(add).unwrap().label(),
+            "Add 100 lines"
+        );
+        catalog.tree.set_focus(Some(add));
+        for _ in 0..80 {
+            let (key, modifiers) = (Key::Space, Default::default());
+            catalog.dispatch(Event::KeyDown { key, modifiers }, &mut text);
+        }
+        assert_eq!(
+            catalog.tree.get::<LogView>(log).unwrap().line_count(),
+            10_000
+        );
+        says(&catalog, "Log view", "Status: 10000 lines");
+        press_control(&mut catalog, &mut text, "Copy all", viewport);
+        let copied = catalog.tree.clipboard().read_text().unwrap();
+        assert_eq!(copied.lines().count(), 10_000);
+        says(&catalog, "Log view", "Status: copied 10000 lines");
+    }
 }
