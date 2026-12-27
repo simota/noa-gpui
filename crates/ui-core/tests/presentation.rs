@@ -1338,3 +1338,27 @@ fn a_press_outside_a_drawer_closes_it_but_not_a_sheet() {
     h.run(0.5);
     assert!(h.tree.contains(sheet), "a sheet waits for its answer");
 }
+
+#[test]
+fn a_panel_title_longer_than_the_panel_is_cut_at_its_edge() {
+    let mut h = Harness::new();
+    let panel = Panel::new("Adjustments for the selected layers and their masks")
+        .width(160.0)
+        .open(&mut h.tree, Point::new(100.0, 60.0));
+    h.prepare();
+    let edge = h.rect(panel).right();
+    let mut clips: Vec<Rect> = Vec::new();
+    let mut seen = Vec::new();
+    for c in h.tree.display_list().commands() {
+        match c {
+            DrawCommand::PushClip { rect } => clips.push(*rect),
+            DrawCommand::PopClip => drop(clips.pop()),
+            DrawCommand::Text { rect, .. } => {
+                seen.push(clips.iter().fold(rect.right(), |r, c| r.min(c.right())));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0] <= edge, "{seen:?} past {edge}");
+}

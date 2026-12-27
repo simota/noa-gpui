@@ -167,7 +167,10 @@ impl Widget for Panel {
         if let Some(layout) = self.title_text.layout() {
             let x = ((bounds.width - size.width) / 2.0).max(Self::close_rect().right() + 6.0);
             let y = (PANEL_TITLE_BAR - size.height) / 2.0;
+            let room = (bounds.width - 8.0 - x).max(0.0);
+            cx.push_clip(Rect::new(x, 0.0, room, PANEL_TITLE_BAR));
             cx.text(Rect::new(x, y, size.width, size.height), layout, ink);
+            cx.pop_clip();
         }
         let close = Self::close_rect();
         let fill = match (self.hud(), self.close_hovered && self.close_pressed) {
