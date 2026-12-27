@@ -94,6 +94,8 @@ pub(crate) struct Editable {
     pub text_color: Option<crate::theme::Paint>,
     /// `Some` when the reading of the text is captured from the IME.
     pub reading: Option<Reading>,
+    /// An event edited the text, if only to what it was, since the owner cleared this.
+    pub edited: bool,
 }
 
 impl Editable {
@@ -125,6 +127,7 @@ impl Editable {
             base_style: style,
             text_color: None,
             reading: None,
+            edited: false,
         }
     }
 
@@ -506,6 +509,7 @@ impl Editable {
         };
         cx.request_layout();
         if changed {
+            self.edited = true;
             cx.emit(TextChanged(self.editor.text().to_owned()));
             if let Some(reading) = &mut self.reading {
                 let before = reading.text.clone();

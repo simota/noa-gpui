@@ -1894,3 +1894,33 @@ fn setting_the_value_of_a_range_selection_selects_that_day() {
     h.key_with(Key::ArrowRight, shift);
     assert_eq!(range(&h), Some((nine(20), nine(21))), "extended from it");
 }
+
+#[test]
+fn the_number_already_shown_is_taken_when_it_is_typed() {
+    let mut h = Harness::new();
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    let value = |h: &Harness| h.get::<NumberInput>(id).value();
+    assert_eq!(h.get::<NumberInput>(id).text(), "3");
+    h.focus(Some(id));
+    h.type_text("3");
+    h.key(Key::Enter);
+    assert_eq!(value(&h), 3.0);
+    assert_eq!(values::<ValueChanged>(&h.messages()), [ValueChanged(3.0)]);
+    h.focus(None);
+    assert!(values::<ValueChanged>(&h.messages()).is_empty());
+
+    // Typing taken back is no edit.
+    let id = h.add(NumberInput::new(0.0, 10.0, 2.6));
+    h.focus(Some(id));
+    h.type_text("4");
+    h.key_with(
+        Key::Char('z'),
+        Modifiers {
+            command: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(h.get::<NumberInput>(id).text(), "3");
+    h.focus(None);
+    assert_eq!(h.get::<NumberInput>(id).value(), 2.6);
+}

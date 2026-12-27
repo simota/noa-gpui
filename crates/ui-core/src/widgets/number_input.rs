@@ -201,6 +201,7 @@ impl NumberInput {
         if text != self.line.edit.editor.text() {
             self.line.edit.editor.set_text(&text);
         }
+        self.line.edit.edited = false;
     }
 
     fn apply(&mut self, cx: &mut EventCx, value: f64) {
@@ -213,9 +214,10 @@ impl NumberInput {
         cx.request_layout();
     }
 
-    /// Whether the text is another than the one shown for the value.
+    /// Whether a number was typed over the one shown for the value, which has its
+    /// decimals rounded: the same digits typed again are another number.
     fn is_edited(&self) -> bool {
-        self.text() != format_number(self.value, self.decimals)
+        self.line.edit.edited && self.line.edit.editor.can_undo()
     }
 
     fn commit(&mut self, cx: &mut EventCx) {
