@@ -2344,3 +2344,26 @@ fn lines_selected_in_a_log_at_its_end_stay_in_view_as_lines_arrive() {
     h.prepare();
     assert!(log(&h, id).visible_lines().contains(&1));
 }
+
+#[test]
+fn a_log_at_its_end_keeps_following_when_it_gets_lower() {
+    let mut h = Harness::new();
+    let id = h.add(LogView::new().fill_height().lines(log_lines(100)));
+    let end = |h: &Harness| {
+        100.0 * log(h, id).line_height() - (h.tree.window_rect(id).unwrap().height - 2.0)
+    };
+    h.tree.prepare(Size::new(400.0, 200.0), &mut h.text);
+    assert_eq!(log(&h, id).scroll_y(), end(&h));
+    let middle = h.at(id, 50.0, 50.0);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos: middle,
+            delta: Point::new(0.0, 100.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    let y = log(&h, id).scroll_y();
+    h.tree.prepare(Size::new(400.0, 100.0), &mut h.text);
+    assert_eq!(log(&h, id).scroll_y(), y, "scrolled up, it stays");
+}

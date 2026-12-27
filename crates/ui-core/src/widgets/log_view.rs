@@ -513,9 +513,16 @@ impl LogView {
     }
 
     fn sync(&mut self, size: Size) {
+        let lowered = size.height < self.size.height;
+        let follows = lowered && self.follows_tail && self.at_bottom();
         self.size = size;
         let (viewport, content) = (self.viewport(), self.content());
         lay_out(&mut self.scroller, viewport, content);
+        if follows {
+            let max = self.scroller.max();
+            self.scroller
+                .set_offset(Point::new(self.scroller.offset.x, max.y));
+        }
         if std::mem::take(&mut self.to_bottom) {
             let max = self.scroller.max();
             self.scroller.set_offset(Point::new(0.0, max.y));
