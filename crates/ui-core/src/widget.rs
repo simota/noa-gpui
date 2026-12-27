@@ -105,6 +105,12 @@ pub trait Widget: Any {
         false
     }
 
+    /// The top-left corner of a child laid out at `child` in this widget of `size`, both
+    /// in this widget's coordinates before [`Widget::child_offset`].
+    fn place_child(&self, child: Rect, _size: Size) -> Point {
+        Point::new(child.x, child.y)
+    }
+
     /// How far children are shifted up/left (a scroll position).
     fn child_offset(&self) -> Point {
         Point::default()

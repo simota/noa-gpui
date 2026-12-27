@@ -1,4 +1,4 @@
-use noa_gpui_core::style::{Size as LayoutSize, length};
+use noa_gpui_core::style::{Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
     Alert, AlertResponse, Button, ButtonClicked, Container, DESKTOP_DOCK, Desktop, InnerWindow,
     Sheet, SheetClosed, TextField, WINDOW_MIN_SIZE, WINDOW_TITLE_BAR, WindowEvent, WindowManager,
@@ -1207,4 +1207,57 @@ fn a_window_dragged_to_a_side_of_the_desktop_shows_more_than_its_buttons() {
             "{design:?}"
         );
     }
+}
+
+#[test]
+fn a_window_stays_reachable_when_the_desktop_shrinks_and_goes_back_when_it_grows() {
+    let mut text = store();
+    let mut tree = UiTree::new();
+    let fill = Style {
+        size: LayoutSize {
+            width: percent(1.0),
+            height: percent(1.0),
+        },
+        ..Default::default()
+    };
+    let root = tree.insert(None, Container::new(fill.clone()));
+    let mut manager = WindowManager::new(&mut tree, root, fill);
+    let frame = Rect::new(700.0, 500.0, 300.0, 200.0);
+    let window = manager.open(&mut tree, "Notes", Some(frame));
+    let near = manager.open(&mut tree, "Near", Some(Rect::new(20.0, 10.0, 200.0, 100.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.window_rect(window), Some(frame));
+
+    let small = Size::new(400.0, 300.0);
+    tree.prepare(small, &mut text);
+    let shown = tree.window_rect(window).unwrap();
+    assert_eq!((shown.width, shown.height), (300.0, 200.0));
+    assert!(shown.x + 100.0 <= small.width, "{shown:?}");
+    let floor = small.height - DESKTOP_DOCK;
+    assert!(shown.y + WINDOW_TITLE_BAR <= floor, "{shown:?}");
+    assert_eq!(tree.window_origin(near), Some(Point::new(20.0, 10.0)));
+
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.window_rect(window), Some(frame), "there is room again");
+
+    // It is dragged from where it is shown.
+    tree.prepare(small, &mut text);
+    let press = Point::new(shown.x + 90.0, shown.y + WINDOW_TITLE_BAR / 2.0);
+    let button = PointerButton::Primary;
+    let to = Point::new(press.x - 80.0, press.y - 60.0);
+    for event in [
+        Event::PointerDown { pos: press, button },
+        Event::PointerMove { pos: to },
+        Event::PointerUp { pos: to, button },
+    ] {
+        tree.dispatch(event, &mut text);
+        for message in tree.take_messages() {
+            manager.handle(&mut tree, &mut text, &message);
+        }
+        tree.prepare(small, &mut text);
+    }
+    assert_eq!(
+        tree.window_origin(window),
+        Some(Point::new(shown.x - 80.0, shown.y - 60.0))
+    );
 }

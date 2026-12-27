@@ -2420,6 +2420,7 @@ impl UiTree {
                 &mut self.stats,
                 resized,
             );
+            place_in_parent(&mut self.slots, boundary, child);
         }
         update_subtree_bounds(&mut self.slots, boundary);
 
@@ -3835,6 +3836,7 @@ fn read_back(
             .expect("alive")
             .children[i];
         read_back(slots, layout, child, force, stats, resized);
+        place_in_parent(slots, id, child);
     }
 
     let node = node_at(slots, id);
@@ -3845,6 +3847,14 @@ fn read_back(
         resized.push(id);
     }
     update_subtree_bounds(slots, id);
+}
+
+fn place_in_parent(slots: &mut [Slot], parent: WidgetId, child: WidgetId) {
+    let node = node_at(slots, parent);
+    let size = Size::new(node.layout.rect.width, node.layout.rect.height);
+    let origin = (node.widget).place_child(node_at(slots, child).layout.rect, size);
+    let child = slots[child.index as usize].node.as_mut().expect("alive");
+    (child.layout.rect.x, child.layout.rect.y) = (origin.x, origin.y);
 }
 
 /// Where `node`'s first child that is not hidden was laid out.

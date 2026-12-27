@@ -988,6 +988,14 @@ impl Widget for Desktop {
         true
     }
 
+    /// A window the desktop shrank away from stays within reach.
+    fn place_child(&self, child: Rect, size: Size) -> Point {
+        if Rect::from_origin_size(Point::default(), size).is_empty() {
+            return Point::new(child.x, child.y);
+        }
+        reachable_origin(child, above_the_dock(size))
+    }
+
     fn accessibility_role(&self) -> Option<accesskit::Role> {
         Some(accesskit::Role::Group)
     }
@@ -1097,7 +1105,7 @@ impl WindowManager {
             .windows
             .iter()
             .filter(|w| !w.minimized)
-            .filter_map(|w| self.frame(tree, w.id))
+            .filter_map(|w| self.shown_frame(tree, w.id))
             .collect();
         Self::place_window(size, area, &windows, avoid, self.opened)
     }
@@ -1482,11 +1490,15 @@ impl WindowManager {
     }
 
     fn area(&self, tree: &UiTree) -> Size {
+        above_the_dock(self.size(tree))
+    }
+
+    fn size(&self, tree: &UiTree) -> Size {
         let rect = tree
             .layout(self.desktop)
             .map(|l| l.rect)
             .unwrap_or_default();
-        Size::new(rect.width, (rect.height - DESKTOP_DOCK).max(0.0))
+        Size::new(rect.width, rect.height)
     }
 
     /// Desktop coordinates, as laid out.
@@ -1495,6 +1507,18 @@ impl WindowManager {
             return Some(frame);
         }
         tree.layout(window).map(|l| l.rect)
+    }
+
+    /// [`WindowManager::frame`], where the desktop shows it.
+    fn shown_frame(&self, tree: &UiTree, window: WidgetId) -> Option<Rect> {
+        let frame = self.frame(tree, window)?;
+        let origin = tree
+            .get::<Desktop>(self.desktop)?
+            .place_child(frame, self.size(tree));
+        Some(Rect::from_origin_size(
+            origin,
+            Size::new(frame.width, frame.height),
+        ))
     }
 
     fn place(&mut self, tree: &mut UiTree, window: WidgetId, placement: WindowPlacement) {
@@ -1553,7 +1577,7 @@ impl WindowManager {
         let start = match self.start.filter(|&(id, _)| id == window) {
             Some((_, start)) => start,
             None => {
-                let current = self.frame(tree, window).unwrap_or_default();
+                let current = self.shown_frame(tree, window).unwrap_or_default();
                 // A maximized or half window comes off at its earlier size, under the
                 // pointer at the same fraction of its width.
                 let start = match self.earlier_frame(tree, index) {
@@ -1618,13 +1642,8 @@ impl WindowManager {
                 others.iter().map(|o| (o.y, o.bottom())),
             );
         }
-        frame.x = frame.x.clamp(
-            (KEEP_VISIBLE - frame.width).min(0.0),
-            (area.width - KEEP_VISIBLE).max(0.0),
-        );
-        frame.y = frame
-            .y
-            .clamp(0.0, (area.height - WINDOW_TITLE_BAR).max(0.0));
+        let origin = reachable_origin(frame, area);
+        (frame.x, frame.y) = (origin.x, origin.y);
         self.place(tree, window, WindowPlacement::Frame(frame));
     }
 
@@ -1636,7 +1655,7 @@ impl WindowManager {
         let start = match self.start.filter(|&(id, _)| id == window) {
             Some((_, start)) => start,
             None => {
-                let start = self.frame(tree, window).unwrap_or_default();
+                let start = self.shown_frame(tree, window).unwrap_or_default();
                 self.start = Some((window, start));
                 self.windows[index].restore = None;
                 start
@@ -1646,6 +1665,23 @@ impl WindowManager {
         let frame = resize_rect(start, edges, delta, WINDOW_MIN_SIZE, unlimited, Some(area));
         self.place(tree, window, WindowPlacement::Frame(frame));
     }
+}
+
+fn above_the_dock(desktop: Size) -> Size {
+    Size::new(desktop.width, (desktop.height - DESKTOP_DOCK).max(0.0))
+}
+
+/// The origin nearest to `frame`'s that keeps its title bar within reach in `area`.
+fn reachable_origin(frame: Rect, area: Size) -> Point {
+    Point::new(
+        frame.x.clamp(
+            (KEEP_VISIBLE - frame.width).min(0.0),
+            (area.width - KEEP_VISIBLE).max(0.0),
+        ),
+        frame
+            .y
+            .clamp(0.0, (area.height - WINDOW_TITLE_BAR).max(0.0)),
+    )
 }
 
 /// How far to shift a span `near..far` so that one of its ends meets the start or end

@@ -1493,7 +1493,9 @@ fn a_long_suppression_label_stays_below_the_text_above_it() {
 fn a_popover_closes_with_the_widget_it_was_opened_from() {
     for remove in [false, true] {
         let mut h = Harness::new();
-        let group = h.tree.insert(Some(h.root), Container::new(Style::default()));
+        let group = h
+            .tree
+            .insert(Some(h.root), Container::new(Style::default()));
         let sizes = h.tree.insert(Some(group), Button::new("Sizes"));
         h.prepare();
         let popover = Popover::new().open_from(&mut h.tree, sizes, Edge::Bottom);
