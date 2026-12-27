@@ -1277,6 +1277,83 @@ fn a_toast_shown_over_a_popover_does_not_keep_it_open() {
     assert!(tree.contains(alert));
 }
 
+/// Opens a menu when activated and closes it when text is typed.
+struct Opener;
+
+impl noa_gpui_core::Widget for Opener {
+    fn style(&self) -> Style {
+        fixed(40.0, 20.0)
+    }
+    fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+        match event {
+            Event::KeyDown {
+                key: Key::Space, ..
+            } => {
+                let items = vec![MenuItem::new("Item")];
+                let at = Placement::Below(cx.window_rect());
+                cx.open_menu(items, at, 0.0, None);
+                cx.set_handled();
+            }
+            Event::Text(_) => cx.close_child_menus(),
+            _ => {}
+        }
+    }
+}
+
+fn tree_with_opener() -> (UiTree, TextStore, WidgetId, WidgetId) {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    let root = tree.insert(None, Container::new(column()));
+    let before = tree.insert(Some(root), Button::new("Before"));
+    let opener = tree.insert(Some(root), Opener);
+    tree.prepare(VIEWPORT, &mut text);
+    (tree, text, before, opener)
+}
+
+#[test]
+fn a_widget_closing_its_menu_leaves_a_toast_shown_since() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    let menu = tree.overlays().next().unwrap();
+    let toast = Toast::new("Saved").show(&mut tree);
+    tree.set_focus(Some(opener));
+    tree.dispatch(Event::Text("x".into()), &mut text);
+    assert!(!tree.contains(menu));
+    assert!(tree.contains(toast));
+}
+
+#[test]
+fn a_menu_closes_with_the_widget_or_the_overlay_it_was_opened_from() {
+    let (mut tree, mut text, before, opener) = tree_with_opener();
+    tree.set_focus(Some(before));
+    let panel = tree.open_overlay(
+        Container::new(column()),
+        Placement::At(Point::new(100.0, 100.0)),
+        OverlayOptions::PASSIVE,
+    );
+    let inside = tree.insert(Some(panel), Opener);
+    tree.prepare(VIEWPORT, &mut text);
+    tree.set_focus(Some(inside));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 2);
+    tree.close_overlay(panel, &mut text);
+    assert_eq!(tree.overlays().count(), 0);
+    assert_eq!(tree.focused(), Some(before));
+
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Space, false);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 1);
+    tree.remove(opener, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(tree.overlays().count(), 0);
+}
+
 #[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);

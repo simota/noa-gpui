@@ -1430,13 +1430,17 @@ impl UiTree {
     }
 
     fn close_overlays_owned_by(&mut self, owner: WidgetId, text: &mut TextStore) {
-        let Some(index) = self.overlays.iter().position(|o| o.owner == Some(owner)) else {
-            return;
-        };
-        while self.overlays.len() > index {
-            let root = self.overlays.last().expect("len > index").root;
+        while let Some(root) = self.topmost_overlay(|_, o| o.owner == Some(owner)) {
             self.close_owned_overlay(root, None, text);
         }
+    }
+
+    fn topmost_overlay(&self, matches: impl Fn(&Self, &Overlay) -> bool) -> Option<WidgetId> {
+        self.overlays
+            .iter()
+            .rev()
+            .find(|o| matches(self, o))
+            .map(|o| o.root)
     }
 
     fn context_menu_at(
@@ -1483,7 +1487,13 @@ impl UiTree {
         self.overlays.iter().position(|o| o.root == top)
     }
 
+    /// The overlays opened from inside it close first.
     fn close_owned_overlay(&mut self, root: WidgetId, chosen: Option<usize>, text: &mut TextStore) {
+        while let Some(inner) = self.topmost_overlay(|tree, o| {
+            (o.owner).is_some_and(|owner| tree.ancestors(owner).any(|a| a == root))
+        }) {
+            self.close_owned_overlay(inner, None, text);
+        }
         let Some(overlay) = self.overlays.iter().find(|o| o.root == root) else {
             return;
         };
@@ -1494,10 +1504,11 @@ impl UiTree {
             overlay.keeps_focus,
         );
         self.remove(root, text);
+        let owner = owner.filter(|&o| self.contains(o));
         if owner.is_none() && self.focused.is_none() {
             self.return_focus(previous.filter(|&p| self.contains(p)));
         }
-        if let Some(owner) = owner.filter(|&o| self.contains(o)) {
+        if let Some(owner) = owner {
             let takes_focus = self.node(owner).is_some_and(|n| n.widget.focusable());
             let focus = if takes_focus {
                 Some(owner)
@@ -3376,9 +3387,15 @@ impl UiTree {
         }
     }
 
-    /// Close the tooltip and hover card of a widget removed or hidden since they opened:
-    /// nothing else closes them until the pointer moves.
+    /// Close the tooltip and hover card of a widget removed or hidden since they opened
+    /// (nothing else closes them until the pointer moves), and the menus and popovers of
+    /// a widget removed.
     fn close_orphaned_popups(&mut self, text: &mut TextStore) {
+        while let Some(root) =
+            self.topmost_overlay(|tree, o| o.owner.is_some_and(|owner| !tree.contains(owner)))
+        {
+            self.close_owned_overlay(root, None, text);
+        }
         let gone = |tree: &Self, id: WidgetId| !tree.contains(id) || tree.is_hidden_in_path(id);
         if let Some((source, _)) = &self.tooltip.source
             && gone(self, *source)
