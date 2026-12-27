@@ -1594,13 +1594,10 @@ impl UiTree {
         modifiers: crate::event::Modifiers,
         text: &mut TextStore,
     ) -> bool {
-        let Some(scope) = self.modal_overlay().or(self.root) else {
-            return false;
-        };
         // The overlay and the scope (an inner window) with the focus are searched first;
         // other scopes never.
         let current = self.focus_scope_of_focus();
-        let mut stack = vec![scope];
+        let mut stack = Vec::from_iter(self.modal_overlay().or(self.root));
         if let Some(focused) = self.focused.filter(|&f| !self.is_behind_modal_overlay(f)) {
             stack.extend(self.overlay_of(focused).map(|i| self.overlays[i].root));
             stack.extend(self.focus_scope_root());
@@ -2167,7 +2164,6 @@ impl UiTree {
         self.deliver_focus_changes(text);
         self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
-        let root = self.root?;
         let resized = self.viewport != Some(viewport);
         if resized {
             self.pending |= Dirty::LAYOUT | Dirty::COMPOSITE;
@@ -2186,7 +2182,7 @@ impl UiTree {
             return None;
         }
         if self.pending.contains(Dirty::LAYOUT) {
-            self.run_layout(root, viewport, resized, text);
+            self.run_layout(viewport, resized, text);
         }
         if std::mem::take(&mut self.reveal_focus) {
             self.reveal_focused();
@@ -2194,7 +2190,7 @@ impl UiTree {
         if self.pending.contains(Dirty::PAINT) {
             self.run_paint(text);
         }
-        self.assemble(root, viewport);
+        self.assemble(viewport);
         self.pending = Dirty::NONE;
         Some(&self.list)
     }
@@ -2208,7 +2204,7 @@ impl UiTree {
         self.stats
     }
 
-    fn run_layout(&mut self, root: WidgetId, viewport: Size, resized: bool, text: &mut TextStore) {
+    fn run_layout(&mut self, viewport: Size, resized: bool, text: &mut TextStore) {
         self.viewport = Some(viewport);
         let mut changed = Vec::new();
         // Hiding a child can restyle (it loses focus or hover) and so queue more layout:
@@ -2245,35 +2241,37 @@ impl UiTree {
         });
         if !contained {
             self.stats.partial_layouts = 0;
-            let root_layout = self.node(root).expect("root is alive").layout_id;
-            let Self {
-                slots,
-                layout,
-                stats,
-                ..
-            } = self;
-            layout.compute(root_layout, viewport, |id, input| {
-                stats.measured += 1;
-                let node = slots[id.index as usize]
-                    .node
-                    .as_mut()
-                    .expect("measured widget is alive");
-                node.widget.measure(
-                    &mut MeasureCx {
-                        text: &mut *text,
-                        style: node.resolved_style.as_deref().unwrap_or(&StylePatch::EMPTY),
-                    },
-                    input,
-                )
-            });
-            read_back(
-                &mut self.slots,
-                &self.layout,
-                root,
-                resized,
-                &mut self.stats,
-                &mut resized_widgets,
-            );
+            if let Some(root) = self.root {
+                let root_layout = self.node(root).expect("root is alive").layout_id;
+                let Self {
+                    slots,
+                    layout,
+                    stats,
+                    ..
+                } = self;
+                layout.compute(root_layout, viewport, |id, input| {
+                    stats.measured += 1;
+                    let node = slots[id.index as usize]
+                        .node
+                        .as_mut()
+                        .expect("measured widget is alive");
+                    node.widget.measure(
+                        &mut MeasureCx {
+                            text: &mut *text,
+                            style: node.resolved_style.as_deref().unwrap_or(&StylePatch::EMPTY),
+                        },
+                        input,
+                    )
+                });
+                read_back(
+                    &mut self.slots,
+                    &self.layout,
+                    root,
+                    resized,
+                    &mut self.stats,
+                    &mut resized_widgets,
+                );
+            }
             self.layout_overlays(resized, text, &mut resized_widgets);
         }
         for id in resized_widgets {
@@ -2521,18 +2519,20 @@ impl UiTree {
         }
     }
 
-    fn assemble(&mut self, root: WidgetId, viewport: Size) {
+    fn assemble(&mut self, viewport: Size) {
         self.list.clear();
         let window = Rect::new(0.0, 0.0, viewport.width, viewport.height);
-        emit(
-            &self.slots,
-            root,
-            Point::default(),
-            window,
-            1.0,
-            &mut self.list,
-            &mut self.stats,
-        );
+        if let Some(root) = self.root {
+            emit(
+                &self.slots,
+                root,
+                Point::default(),
+                window,
+                1.0,
+                &mut self.list,
+                &mut self.stats,
+            );
+        }
         let modal = self.modal_overlay();
         for overlay in &self.overlays {
             if Some(overlay.root) == modal {
@@ -2580,7 +2580,6 @@ impl UiTree {
     }
 
     fn hit_test_with(&self, pos: Point, disabled: bool) -> Option<WidgetId> {
-        let root = self.root?;
         let viewport = self.viewport?;
         let window = Rect::new(0.0, 0.0, viewport.width, viewport.height);
         for overlay in self.overlays.iter().rev() {
@@ -2601,7 +2600,14 @@ impl UiTree {
                 return Some(overlay.root);
             }
         }
-        hit(&self.slots, root, Point::default(), window, pos, disabled)
+        hit(
+            &self.slots,
+            self.root?,
+            Point::default(),
+            window,
+            pos,
+            disabled,
+        )
     }
 
     /// In window coordinates.

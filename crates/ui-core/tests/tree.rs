@@ -3419,7 +3419,8 @@ fn a_hidden_overlay_is_not_there_for_input() {
         assert_eq!(tree.hit_test(at), Some(button), "{options:?}");
         click(&mut tree, &mut text, at);
         let clicked = |tree: &mut UiTree| {
-            (tree.take_messages().iter()).any(|m| m.source == button && m.downcast_ref::<ButtonClicked>().is_some())
+            (tree.take_messages().iter())
+                .any(|m| m.source == button && m.downcast_ref::<ButtonClicked>().is_some())
         };
         assert!(clicked(&mut tree), "{options:?}: the pointer");
         tree.set_focus(None);
@@ -3438,4 +3439,47 @@ fn a_hidden_overlay_is_not_there_for_input() {
             "{options:?}"
         );
     }
+}
+
+#[test]
+fn a_tree_without_a_root_settles_after_one_empty_frame() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Button::new("Save"));
+    tree.prepare(VIEWPORT, &mut text);
+    let shown = tree.display_list().len();
+    assert!(shown > 0);
+
+    tree.remove(root, &mut text);
+    assert!(tree.needs_update(VIEWPORT));
+    let list = tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(list.map(|l| l.len()), Some(0), "the button is gone");
+    assert!(!tree.needs_update(VIEWPORT), "nothing asks for a frame");
+    assert!(tree.prepare(VIEWPORT, &mut text).is_none());
+
+    let wide = Size::new(800.0, 600.0);
+    assert!(tree.needs_update(wide));
+    tree.prepare(wide, &mut text);
+    assert!(!tree.needs_update(wide));
+
+    let root = tree.insert(None, Button::new("Save"));
+    assert!(tree.needs_update(wide));
+    tree.prepare(wide, &mut text);
+    assert_eq!(tree.display_list().len(), shown);
+    assert_eq!(tree.hit_test(center(&tree, root)), Some(root));
+}
+
+#[test]
+fn an_overlay_is_shown_and_takes_input_without_a_root() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let overlay = tree.open_overlay(
+        Button::new("Save"),
+        Placement::Center,
+        OverlayOptions::PASSIVE,
+    );
+    assert!(tree.prepare(VIEWPORT, &mut text).is_some());
+    assert!(!tree.display_list().is_empty());
+    assert_eq!(tree.hit_test(center(&tree, overlay)), Some(overlay));
+    assert!(!tree.needs_update(VIEWPORT));
 }
