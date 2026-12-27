@@ -14,6 +14,9 @@ debug = "line-tables-only"
 cosmic-text.opt-level = 3
 font-types.opt-level = 3
 harfrust.opt-level = 3
+# Taffy's algorithms are generic and are compiled where they are called: in this crate of
+# the workspace, small and seldom changed (see `compute_layout` there).
+noa-gpui-layout.opt-level = 3
 read-fonts.opt-level = 3
 skrifa.opt-level = 3
 taffy.opt-level = 3

@@ -452,7 +452,13 @@ mod tests {
             assert!(Instant::now() < deadline, "no pid in {out:?}");
             std::thread::sleep(Duration::from_millis(10));
         };
-        let alive = |pid: i32| std::path::Path::new(&format!("/proc/{pid}")).exists();
+        // Its shell gone, the job is reaped by the system's first process, which may take
+        // seconds to get to it: until then it is listed, as a zombie, but has ended.
+        let alive = |pid: i32| {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let state = stat.rsplit(')').next().unwrap_or_default().trim_start();
+            !state.is_empty() && !state.starts_with(['Z', 'X'])
+        };
         if !std::path::Path::new("/proc/self").exists() {
             return; // Nothing to look the job up in (macOS).
         }
