@@ -812,7 +812,10 @@ impl Widget for Toolbar {
                     cx.request_paint();
                 }
             }
-            Event::KeyDown { .. } | Event::Text(_) | Event::Composition { .. }
+            Event::KeyDown { .. }
+            | Event::Text(_)
+            | Event::Composition { .. }
+            | Event::ImeSelect(_)
                 if cx.is_focused() && self.searching =>
             {
                 self.forward(cx, event);
@@ -846,6 +849,11 @@ impl Widget for Toolbar {
         }
         let origin = self.search_origin()?;
         Some(self.search.as_ref()?.edit.input_area(origin))
+    }
+
+    fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
+        let search = self.search.as_ref().filter(|_| self.searching)?;
+        search.edit.ime_context(text, self.search_origin()?)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

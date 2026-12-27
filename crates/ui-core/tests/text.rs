@@ -2,8 +2,8 @@ use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, length, percent};
 use noa_gpui_core::widgets::{
     ComboBox, Container, FindAction, FindBar, FindOptions, InlineEditableLabel, Label, LogLine,
     LogView, Menu, ReadingChanged, SearchField, SearchSubmitted, SecureTextField, SelectionChanged,
-    TextArea, TextChanged, TextField, TextSubmitted, TextView, TokenField, TokensChanged,
-    Truncation,
+    TextArea, TextChanged, TextField, TextSubmitted, TextView, TokenField, TokensChanged, Toolbar,
+    ToolbarItem, Truncation,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id, accesskit,
@@ -1602,7 +1602,17 @@ type Insert = fn(&mut UiTree, WidgetId) -> WidgetId;
 #[test]
 fn every_field_the_input_method_reads_takes_a_reconversion() {
     use noa_gpui_core::widgets::NumberInput;
-    let cases: [(&str, Insert, &str, &str, &str); 4] = [
+    let cases: [(&str, Insert, &str, &str, &str); 5] = [
+        (
+            "toolbar",
+            |t, p| {
+                let search = ToolbarItem::search("", 240.0, 100.0);
+                t.insert(Some(p), Toolbar::new(vec![search]))
+            },
+            "にほんご です",
+            "にほんご",
+            "日本語",
+        ),
         (
             "search",
             |t, p| t.insert(Some(p), SearchField::new("", 240.0)),
@@ -2286,6 +2296,7 @@ fn every_input_that_composes_answers_the_input_method_about_its_text() {
         h.add(SearchField::new("", 300.0)),
         h.add(FindBar::new()),
         h.add(InlineEditableLabel::new("名前")),
+        h.add(Toolbar::new(vec![ToolbarItem::search("", 200.0, 100.0)])),
     ];
     for id in ids {
         h.focus(id);
