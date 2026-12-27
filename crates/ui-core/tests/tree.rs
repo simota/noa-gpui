@@ -2981,6 +2981,65 @@ fn a_drag_ended_by_the_tree_ends_its_sources_capture() {
 }
 
 #[test]
+fn a_widget_moved_to_another_tree_loses_the_hover_and_the_focus_and_keeps_its_timers() {
+    struct Mover(Log);
+    impl noa_gpui_core::Widget for Mover {
+        fn style(&self) -> Style {
+            fixed(20.0, 20.0)
+        }
+        fn paint(&mut self, _cx: &mut noa_gpui_core::PaintCx) {}
+        fn focusable(&self) -> bool {
+            true
+        }
+        fn event(&mut self, cx: &mut noa_gpui_core::EventCx, event: &Event) {
+            self.0.borrow_mut().push(match event {
+                Event::Activate => {
+                    cx.request_animation_frame();
+                    cx.request_timer(2.0);
+                    return;
+                }
+                Event::HoverChanged(true) => "hover",
+                Event::HoverChanged(false) => "leave",
+                Event::FocusChanged(true) => "focus",
+                Event::FocusChanged(false) => "blur",
+                Event::AnimationFrame { .. } => "frame",
+                Event::Timer { .. } => "timer",
+                _ => return,
+            });
+        }
+    }
+    let (log, mut text) = (Log::default(), text_store());
+    let mut tree = UiTree::new();
+    tree.set_now(100.0);
+    let id = tree.insert(None, Mover(log.clone()));
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = Point::new(10.0, 10.0);
+    tree.dispatch(Event::PointerMove { pos }, &mut text);
+    tree.set_focus(Some(id));
+    let request = noa_gpui_core::accesskit::ActionRequest {
+        action: noa_gpui_core::accesskit::Action::Click,
+        target_tree: noa_gpui_core::accesskit::TreeId::ROOT,
+        target_node: noa_gpui_core::access_id(id),
+        data: None,
+    };
+    tree.accessibility_action(&request, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["hover", "focus"]);
+
+    let subtree = tree.take_subtree(id).unwrap();
+    assert_eq!(tree.next_timer(), None);
+    let mut other = UiTree::new();
+    other.set_now(5.0);
+    other.insert_subtree(None, subtree);
+    other.prepare(VIEWPORT, &mut text);
+    assert_eq!(take(&log), ["leave", "blur"]);
+    assert!(other.wants_animation_frame());
+    assert_eq!(other.next_timer(), Some(7.0));
+    other.animate(7.0, &mut text);
+    assert_eq!(take(&log), ["timer", "frame"]);
+}
+
+#[test]
 fn a_widget_disabled_mid_press_and_moved_before_a_frame_is_told_in_its_new_tree() {
     for hide in [false, true] {
         let (mut tree, mut text, id, log, pos) = grip(true);

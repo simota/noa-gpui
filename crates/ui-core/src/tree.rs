@@ -150,6 +150,14 @@ pub struct Subtree {
     /// The widget held the pointer capture when it was taken out: it gets
     /// [`Event::CaptureLost`] in the tree it is inserted into.
     lost_capture: bool,
+    /// Likewise for the hover and the keyboard focus, with [`Event::HoverChanged`] and
+    /// [`Event::FocusChanged`].
+    lost_hover: bool,
+    lost_focus: bool,
+    /// It waited for an [`Event::AnimationFrame`].
+    animating: bool,
+    /// Seconds until the timer it asked for.
+    timer: Option<f64>,
 }
 
 struct Slot {
@@ -537,6 +545,18 @@ impl UiTree {
         let queued = self.capture_lost.len();
         self.capture_lost.retain(|&lost| lost != id);
         let lost_capture = self.captured == Some(id) || self.capture_lost.len() != queued;
+        let queued = self.hover_lost.len();
+        self.hover_lost.retain(|&lost| lost != id);
+        let lost_hover = self.hovered == Some(id) || self.hover_lost.len() != queued;
+        let queued = self.focus_events.len();
+        self.focus_events.retain(|&(changed, _)| changed != id);
+        let lost_focus = self.focused == Some(id) || self.focus_events.len() != queued;
+        let animating = self.animating.contains(&id);
+        self.animating.retain(|&waiting| waiting != id);
+        let timer = (self.timers.iter())
+            .find(|&&(_, waiting)| waiting == id)
+            .map(|&(at, _)| at - self.now);
+        self.timers.retain(|&(_, waiting)| waiting != id);
         for state in [&mut self.focused, &mut self.hovered, &mut self.captured] {
             if *state == Some(id) {
                 *state = None;
@@ -553,6 +573,10 @@ impl UiTree {
             enabled: node.enabled,
             hidden: node.hidden,
             lost_capture,
+            lost_hover,
+            lost_focus,
+            animating,
+            timer,
         }
     }
 
@@ -570,10 +594,26 @@ impl UiTree {
             enabled,
             hidden,
             lost_capture,
+            lost_hover,
+            lost_focus,
+            animating,
+            timer,
         } = subtree;
         let id = self.insert_node(parent, widget);
         if lost_capture {
             self.capture_lost.push(id);
+        }
+        if lost_hover {
+            self.hover_lost.push(id);
+        }
+        if lost_focus {
+            self.focus_events.push((id, false));
+        }
+        if animating {
+            self.request_animation(id);
+        }
+        if let Some(left) = timer {
+            self.set_timer(id, self.now + left);
         }
         self.node_mut(id).expect("just inserted").access_label = access_label;
         if let Some(name) = autosave {
