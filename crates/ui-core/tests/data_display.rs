@@ -2735,3 +2735,49 @@ fn a_line_through_values_outside_a_fixed_range_keeps_its_slope() {
     assert!(from.x < r.x + r.width * 0.6, "{segment:?} in {r:?}");
     assert!(to.x > r.x + r.width * 0.9 && from.y > to.y);
 }
+
+#[test]
+fn a_chart_draws_the_largest_and_the_smallest_numbers() {
+    let tiny = f64::from_bits(1);
+    for values in [
+        vec![f64::MIN, f64::MAX],
+        vec![f64::MAX, f64::MAX],
+        vec![0.0, f64::MAX],
+        vec![0.0, tiny],
+        vec![-tiny, tiny],
+        vec![f64::MAX, f64::INFINITY, f64::NAN],
+    ] {
+        for kind in [ChartKind::Line, ChartKind::Bar] {
+            for stacked in [false, true] {
+                let mut h = Harness::new();
+                let id = h.add(
+                    Chart::new(kind, days(values.len()))
+                        .series(ChartSeries::new("A", values.clone()))
+                        .series(ChartSeries::new("B", values.clone()))
+                        .stacked(stacked)
+                        .width(300.0)
+                        .height(160.0),
+                );
+                let (lo, hi, step) = chart(&h, id).ticks();
+                assert!(
+                    lo.is_finite() && hi.is_finite() && step.is_finite(),
+                    "{values:?}"
+                );
+                assert!(lo < hi && step > 0.0, "{values:?}: {lo} {hi} {step}");
+                assert!(everything_drawn_is_finite(&h), "{values:?} {kind:?}");
+            }
+        }
+    }
+}
+
+fn everything_drawn_is_finite(h: &Harness) -> bool {
+    let finite = |r: Rect| [r.x, r.y, r.width, r.height].iter().all(|n| n.is_finite());
+    h.tree.display_list().commands().iter().all(|c| match c {
+        DrawCommand::Quad { rect, .. } | DrawCommand::Text { rect, .. } => finite(*rect),
+        DrawCommand::Shape {
+            shape: Shape::Line { from, to, .. },
+            ..
+        } => [from.x, from.y, to.x, to.y].iter().all(|n| n.is_finite()),
+        _ => true,
+    })
+}

@@ -84,16 +84,23 @@ pub fn nice_ticks(min: f64, max: f64, count: usize) -> (f64, f64, f64) {
         let pad = min.abs() * 0.5;
         (min - pad, max + pad)
     };
-    let raw = (max - min) / count.max(1) as f64;
+    let (min, max) = (min.max(f64::MIN), max.min(f64::MAX));
+    let raw = (half_span(min, max) / count.max(1) as f64 * 2.0).clamp(f64::MIN_POSITIVE, f64::MAX);
     let magnitude = 10f64.powf(raw.log10().floor());
     let step = [1.0, 2.0, 2.5, 5.0, 10.0]
         .iter()
         .map(|m| m * magnitude)
         .find(|&s| s >= raw)
-        .unwrap_or(10.0 * magnitude);
-    let lo = (min / step).floor() * step;
-    let hi = (max / step).ceil() * step;
+        .unwrap_or(10.0 * magnitude)
+        .min(f64::MAX);
+    let lo = ((min / step).floor() * step).max(f64::MIN);
+    let hi = ((max / step).ceil() * step).min(f64::MAX);
     (lo, hi, step)
+}
+
+/// Half of `hi - lo`, which may itself be more than an `f64` holds.
+fn half_span(lo: f64, hi: f64) -> f64 {
+    hi / 2.0 - lo / 2.0
 }
 
 /// The default text of a value: whole numbers without decimals, others with as few
@@ -474,7 +481,7 @@ impl Chart {
 
     /// The y of `value`, above or below the plot when it is out of range.
     fn y_free(plot: Rect, value: f64, lo: f64, hi: f64) -> f32 {
-        let t = ((value - lo) / (hi - lo)) as f32;
+        let t = (half_span(lo, value) / half_span(lo, hi)) as f32;
         plot.bottom() - plot.height * t
     }
 
@@ -753,8 +760,10 @@ impl Widget for Chart {
 
             // Value axis labels: the widest sets the plot's left edge.
             // A fixed range need not be a whole number of steps: no line past its top.
-            let count = ((hi - lo) / step + 1e-6).floor().max(1.0) as usize;
-            let ticks: Vec<f64> = (0..=count).map(|k| lo + step * k as f64).collect();
+            let count = (half_span(lo, hi) / step * 2.0 + 1e-6).floor().max(1.0) as usize;
+            let ticks: Vec<f64> = (0..=count)
+                .map(|k| (lo / 2.0 + step / 2.0 * k as f64) * 2.0)
+                .collect();
             let shaped: Vec<_> = ticks
                 .iter()
                 .enumerate()
