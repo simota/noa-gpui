@@ -1552,6 +1552,11 @@ impl Widget for TabView {
         }
         let n = self.titles.len();
         match event {
+            Event::CaptureLost => {
+                if std::mem::replace(&mut self.press, TabPress::None) != TabPress::None {
+                    cx.request_paint();
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -1560,12 +1565,14 @@ impl Widget for TabView {
                 if let Some(i) = self.tabs.iter().position(|r| r.contains(p)) {
                     self.press = TabPress::Segment(i);
                     cx.request_focus();
+                    cx.capture_pointer();
                     cx.request_paint();
                     cx.set_handled();
                 }
             }
             Event::PointerUp { pos, .. } => {
                 if let TabPress::Segment(i) = std::mem::replace(&mut self.press, TabPress::None) {
+                    cx.release_pointer();
                     cx.request_paint();
                     if self.tabs[i].contains(cx.local(*pos)) {
                         self.select(cx, i);
