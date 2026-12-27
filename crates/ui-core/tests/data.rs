@@ -7202,3 +7202,22 @@ fn a_press_on_a_row_number_the_new_data_does_not_select_ends_quietly() {
     h.up(row(&h, t, 1));
     assert_eq!(get(&h, t).selected_rows(), [] as [usize; 0], "a heading");
 }
+
+#[test]
+fn new_items_under_a_namesake_of_their_old_parent_are_not_the_old_ones() {
+    let mut h = Harness::new();
+    let file = || OutlineItem::new("Notes");
+    let folder = || OutlineItem::new("New Folder");
+    let o = h.add(OutlineView::new(vec![folder().expanded(true).child(file())]).width(300.0));
+    h.tree.update::<OutlineView, _>(o, |view, cx| {
+        view.select_item(cx, Some(1));
+        view.set_items(cx, vec![folder(), folder().child(file())]);
+    });
+    h.prepare();
+    assert_eq!(outline(&h, o).visible_items(), [0, 1]);
+    assert_eq!(
+        outline(&h, o).selected_items(),
+        [] as [usize; 0],
+        "a file in a folder never opened"
+    );
+}

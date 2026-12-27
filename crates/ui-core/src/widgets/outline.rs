@@ -770,10 +770,14 @@ impl OutlineView {
             mut titles: Vec<String>,
             view: &OutlineView,
             before: &mut std::collections::HashMap<String, usize>,
+            parent: Option<usize>,
         ) {
             titles.push(d.node.title.clone());
             let path = view_state::join_path(titles.iter().map(String::as_str));
-            if let Some(old) = before.remove(&path) {
+            let old = (before.get(&path).copied())
+                .filter(|&old| titles.len() == 1 || parent == view.nodes[old].parent);
+            if let Some(old) = old {
+                before.remove(&path);
                 d.old = Some(old);
                 if !view.nodes[old].children.is_empty() {
                     d.node.expanded = view.nodes[old].expanded;
@@ -782,12 +786,12 @@ impl OutlineView {
                 d.node.expanded = true;
             }
             for c in &mut d.children {
-                walk(c, titles.clone(), view, before);
+                walk(c, titles.clone(), view, before, d.old);
             }
         }
         let mut drafts: Vec<Draft> = items.into_iter().map(Draft::new).collect();
         for d in &mut drafts {
-            walk(d, Vec::new(), self, &mut before);
+            walk(d, Vec::new(), self, &mut before, None);
         }
         self.adopt(drafts);
         cx.request_paint();
