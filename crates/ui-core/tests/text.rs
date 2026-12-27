@@ -2202,6 +2202,22 @@ fn text_pasted_while_a_token_is_selected_is_what_backspace_edits_next() {
 }
 
 #[test]
+fn text_pasted_over_as_much_beside_a_selected_token_is_edited_next() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 300.0).with_tokens(["one", "two"]));
+    h.focus(field);
+    h.type_text("abc");
+    h.command('a');
+    h.press(h.at(field, 15.0, 12.0));
+    assert_eq!(h.tree.get::<TokenField>(field).unwrap().selected(), Some(0));
+    h.set_clipboard("xyz");
+    h.command('v');
+    h.key(Key::Backspace);
+    let field = h.tree.get::<TokenField>(field).unwrap();
+    assert_eq!((field.input(), field.tokens().len()), ("xy", 2));
+}
+
+#[test]
 fn a_recent_search_chosen_is_the_one_its_menu_showed() {
     let mut h = Harness::new();
     let search = h.add(SearchField::new("", 240.0).with_recents(["one", "two"]));
