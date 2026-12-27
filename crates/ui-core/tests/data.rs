@@ -7357,3 +7357,33 @@ fn a_table_whose_columns_are_all_hidden_focuses_no_cell() {
     assert_eq!(get(&h, t).focused_cell(), None);
     assert!(values::<CellSelectionChanged>(&h.messages()).is_empty());
 }
+
+#[test]
+fn a_final_sigma_is_found_as_any_other_sigma() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["ΟΔΟΣΑ", "οδος", "Οδοσα", "άλλο"]))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    for query in ["ΟΔΟΣ", "οδος", "οδοσ"] {
+        filter(&mut h, t, query);
+        assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2], "{query}");
+    }
+    filter(&mut h, t, "");
+    h.tree.set_focus(Some(t));
+    h.click(row(&h, t, 0));
+    for letter in ["Ο", "Δ", "Ο", "Σ"] {
+        h.type_text(letter);
+    }
+    assert_eq!(get(&h, t).selected_rows(), [1], "typed to select");
+
+    let rule = |operator, value: &str| Rule {
+        field: 0,
+        operator,
+        value: value.to_owned(),
+    };
+    assert!(rule(RuleOperator::Contains, "ΟΔΟΣ").test("ΟΔΟΣΑ"));
+    assert!(rule(RuleOperator::BeginsWith, "οδος").test("Οδοσα"));
+    assert!(rule(RuleOperator::Is, "οδοσ").test("ΟΔΟΣ"));
+}

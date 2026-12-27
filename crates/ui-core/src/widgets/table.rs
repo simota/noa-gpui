@@ -14,8 +14,8 @@ use super::find::{FOUND, FOUND_CURRENT, FindAction, FindError, FindOptions, Find
 use super::find::{compile, regex_found, regex_matches, regex_replace};
 use super::inline_label::{RenameStep, Renamer};
 use super::rows::{
-    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, lay_out, pinned_group,
-    reveal_rect, step,
+    Selection, SelectionMode, TextCache, TextQuery, contains_ignoring_case, fold_case, lay_out,
+    pinned_group, reveal_rect, step,
 };
 use super::scroller::Scroller;
 use super::toggles::{CheckState, paint_check_box};
@@ -4024,7 +4024,7 @@ impl TableView {
                 return false;
             }
         }
-        self.typed.push_str(&text.to_lowercase());
+        self.typed.push_str(&fold_case(text));
         self.typed_at = now;
         let n = self.order.len();
         if n == 0 || self.columns.is_empty() {
@@ -4044,12 +4044,7 @@ impl TableView {
         let found = (0..n).map(|i| (start + i) % n).find(|&pos| {
             let id = self.order[pos];
             !self.groups[id]
-                && self
-                    .data
-                    .cell(id, column)
-                    .trim_start()
-                    .to_lowercase()
-                    .starts_with(&self.typed)
+                && fold_case(self.data.cell(id, column).trim_start()).starts_with(&self.typed)
         });
         if let Some(pos) = found {
             if self.selection.step_to(&self.order, pos, false) {

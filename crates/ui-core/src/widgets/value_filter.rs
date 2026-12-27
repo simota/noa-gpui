@@ -12,7 +12,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 use super::CachedText;
 use super::appear::shadow;
 use super::editable::Editable;
-use super::rows::contains_ignoring_case;
+use super::rows::{contains_ignoring_case, fold_case};
 use super::table::leading_number;
 use super::toggles::{CheckState, paint_check_box};
 use crate::event::{Event, Key, PointerButton};
@@ -59,7 +59,7 @@ pub(crate) fn count_values<'a>(
     query: &str,
     limit: usize,
 ) -> (Vec<ColumnValue>, bool) {
-    let word = query.to_lowercase();
+    let word = fold_case(query);
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut complete = true;
     for text in cells {
@@ -278,7 +278,7 @@ impl ValueFilterPanel {
     /// List the values containing the search text.
     fn relist(&mut self) {
         let query = self.search.editor.text().trim().to_owned();
-        let word = query.to_lowercase();
+        let word = fold_case(&query);
         self.shown = (0..self.values.len())
             .filter(|&i| {
                 let value = &self.values[i];
@@ -456,9 +456,7 @@ impl ValueFilterPanel {
         if query == self.query {
             return;
         }
-        let narrower = query
-            .to_lowercase()
-            .contains(&self.listed_for.to_lowercase());
+        let narrower = fold_case(&query).contains(&fold_case(&self.listed_for));
         self.highlight = 0;
         self.first = 0;
         self.relist();
