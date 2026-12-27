@@ -1083,6 +1083,9 @@ impl TableView {
         let mut scroller = Scroller::new();
         scroller.horizontal = true;
         let groups = (0..rows).map(|r| data.is_group_row(r)).collect();
+        // Every row in the data's order. A copy is much cheaper than counting again
+        // where a table has a million rows.
+        let order: Vec<usize> = (0..rows).collect();
         let mut table = Self {
             data: Box::new(data),
             titles: (0..columns.len()).map(|_| CachedText::default()).collect(),
@@ -1107,8 +1110,9 @@ impl TableView {
             content_inset: 0.0,
             cell_pad: TABLE_CELL_PADDING,
             hits: Vec::new(),
-            order: (0..rows).collect(),
-            all: (0..rows).collect(),
+            all: order.clone(),
+            position: order.clone(),
+            order,
             filter: RowFilter::default(),
             groups,
             group_at: Vec::new(),
@@ -1138,7 +1142,6 @@ impl TableView {
             last_click: None,
             size: Size::default(),
             pending_reveal: None,
-            position: Vec::new(),
             cell_mode: false,
             cell_focus: None,
             cell_anchor: None,
@@ -1161,7 +1164,7 @@ impl TableView {
         };
         table.column_order = (0..table.columns.len()).collect();
         table.column_places = table.column_order.clone();
-        table.index_groups();
+        table.find_group_rows();
         table
     }
 
@@ -2927,8 +2930,12 @@ impl TableView {
         for (pos, &id) in self.order.iter().enumerate() {
             self.position[id] = pos;
         }
+        self.find_group_rows();
+    }
+
+    fn find_group_rows(&mut self) {
         self.group_at.clear();
-        if self.groups.iter().any(|&g| g) {
+        if self.groups.contains(&true) {
             let groups = &self.groups;
             self.group_at.extend(
                 self.order
