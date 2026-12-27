@@ -2148,6 +2148,7 @@ impl UiTree {
             || !self.capture_lost.is_empty()
             || !self.hover_lost.is_empty()
             || self.orphaned_overlay().is_some()
+            || self.unanchored_overlay().is_some()
             || self.has_orphaned_tooltip()
             || self.has_orphaned_hover_card()
     }
@@ -3510,6 +3511,9 @@ impl UiTree {
         while let Some(root) = self.orphaned_overlay() {
             self.close_owned_overlay(root, None, text);
         }
+        while let Some(root) = self.unanchored_overlay() {
+            self.dismiss_overlay(root, text);
+        }
         if self.has_orphaned_tooltip() {
             self.hide_tooltip(false, text);
         }
@@ -3524,6 +3528,10 @@ impl UiTree {
 
     fn orphaned_overlay(&self) -> Option<WidgetId> {
         self.topmost_overlay(|tree, o| o.owner.is_some_and(|owner| tree.is_gone(owner)))
+    }
+
+    fn unanchored_overlay(&self) -> Option<WidgetId> {
+        self.topmost_overlay(|tree, o| o.anchor.is_some_and(|anchor| tree.is_gone(anchor)))
     }
 
     fn has_orphaned_tooltip(&self) -> bool {

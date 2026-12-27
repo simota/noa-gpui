@@ -1488,3 +1488,31 @@ fn a_long_suppression_label_stays_below_the_text_above_it() {
     assert!((gaps[1] - 14.0).abs() < 1.0, "{gaps:?}");
     assert!(gaps[2] >= 14.0, "{gaps:?}");
 }
+
+#[test]
+fn a_popover_closes_with_the_widget_it_was_opened_from() {
+    for remove in [false, true] {
+        let mut h = Harness::new();
+        let group = h.tree.insert(Some(h.root), Container::new(Style::default()));
+        let sizes = h.tree.insert(Some(group), Button::new("Sizes"));
+        h.prepare();
+        let popover = Popover::new().open_from(&mut h.tree, sizes, Edge::Bottom);
+        h.tree.insert(Some(popover), Label::new("Small"));
+        h.prepare();
+        assert_eq!(h.overlays(), [popover]);
+
+        if remove {
+            h.tree.remove(group, &mut h.text);
+        } else {
+            h.tree.set_hidden(group, true);
+        }
+        h.prepare();
+        assert_eq!(h.overlays(), [], "remove: {remove}");
+        assert_eq!(
+            find::<OverlayDismissed>(&h.messages()).map(|m| m.0),
+            Some(popover),
+            "remove: {remove}"
+        );
+        assert!(!h.tree.needs_update(VIEWPORT), "remove: {remove}");
+    }
+}
