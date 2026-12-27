@@ -880,6 +880,9 @@ impl TabView {
             view.modified.remove(index);
             view.icons.remove(index);
             view.stale.push(view.shaped.remove(index));
+            if index < view.tabs.len() {
+                view.tabs.remove(index);
+            }
             if index < view.selected || view.selected >= view.titles.len() {
                 view.selected = view.selected.saturating_sub(1);
             }

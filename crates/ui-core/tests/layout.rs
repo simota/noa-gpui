@@ -430,6 +430,25 @@ fn closing_the_pressed_tab_of_a_segmented_tab_view_cancels_the_press() {
     assert!(view.selected() < 2, "{}", view.selected());
 }
 
+#[test]
+fn a_segmented_tab_pressed_before_a_closed_one_leaves_the_screen_is_the_one_drawn_there() {
+    let mut h = Harness::new(500.0, 400.0);
+    let tabs = h.add(TabView::new(["One", "Two", "Six"]).width(400.0));
+    for i in 0..3 {
+        h.add_to(tabs, Label::new(format!("Page {i}")));
+    }
+    let last = {
+        let (r, tab) = (h.rect(tabs), tab_view(&h, tabs).tab_rect(2).unwrap());
+        Point::new(r.x + tab.x + 4.0, r.y + 13.0)
+    };
+    assert!(TabView::close_tab(&mut h.tree, &mut h.text, tabs, 0));
+    h.click(last);
+    assert_eq!(
+        tab_view(&h, tabs).titles()[tab_view(&h, tabs).selected()],
+        "Six"
+    );
+}
+
 /// A 600-pixel-wide document tab view with a "+" button and three pages: each tab is
 /// 188 pixels wide from x = 4.
 fn document_tabs(h: &mut Harness) -> (WidgetId, Vec<WidgetId>) {
