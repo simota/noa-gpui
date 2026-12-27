@@ -1,9 +1,10 @@
-use noa_gpui_layout::{MeasureInput, Style};
+use noa_gpui_layout::{AvailableSpace, MeasureInput, Style};
 use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
 use super::rows::fold_case;
+use super::scroller::Scroller;
 use crate::event::{Event, Key};
 use crate::overlay::Placement;
 use crate::shortcut::Shortcut;
@@ -181,8 +182,13 @@ pub struct Menu {
     hints: Vec<Option<String>>,
     min_width: f32,
     highlighted: Option<usize>,
-    /// Top of each row (layout coordinates) from the last measure.
+    /// Top of each row from the last measure, before scrolling.
     tops: Vec<f32>,
+    /// All of the rows, taller than the menu in a window too small for them.
+    content: Size,
+    scroller: Scroller,
+    /// The highlighted row is still to be scrolled into view.
+    reveal: bool,
     width: f32,
     submenu: bool,
     bar: bool,
@@ -204,6 +210,8 @@ impl Menu {
         }
         let n = items.len();
         let hints = items.iter().map(|i| i.hint(false)).collect();
+        let mut scroller = Scroller::new();
+        scroller.elastic = false;
         Self {
             items,
             labels: (0..n).map(|_| CachedText::default()).collect(),
@@ -212,6 +220,9 @@ impl Menu {
             min_width,
             highlighted: checked,
             tops: Vec::new(),
+            content: Size::default(),
+            scroller,
+            reveal: true,
             width: 0.0,
             submenu: false,
             bar: false,
@@ -262,7 +273,49 @@ impl Menu {
         if item.separator { SEPARATOR } else { ROW }
     }
 
+    /// Take the menu's size, which layout may have kept to the window's.
+    fn sync_scroller(&mut self, size: Size) {
+        self.scroller
+            .set_geometry(Rect::new(0.0, 0.0, size.width, size.height), self.content);
+        if self.scroller.offset.y > self.scroller.max().y {
+            self.scroller.set_offset(self.scroller.offset);
+        }
+        if std::mem::take(&mut self.reveal)
+            && let Some(i) = self.highlighted
+            && let Some(&top) = self.tops.get(i)
+        {
+            self.scroller
+                .reveal(Rect::new(0.0, top - PAD, 0.0, ROW + 2.0 * PAD));
+        }
+    }
+
+    fn highlight(&mut self, cx: &mut EventCx, row: Option<usize>) {
+        self.highlighted = row;
+        self.reveal = true;
+        cx.request_paint();
+    }
+
+    fn point_at(&mut self, cx: &mut EventCx, pos: Point) {
+        let Some(i) = self
+            .row_at(cx.local(pos).y)
+            .filter(|&i| self.items[i].selectable())
+        else {
+            return;
+        };
+        if !self.items[i].submenu.is_empty() {
+            self.open_child(cx, i, false);
+        } else if self.open.is_some() {
+            self.close_child(cx);
+        }
+        if self.highlighted != Some(i) {
+            self.highlighted = Some(i);
+            cx.request_paint();
+        }
+    }
+
+    /// `y` is in the menu's coordinates.
     fn row_at(&self, y: f32) -> Option<usize> {
+        let y = y + self.scroller.offset.y;
         self.tops.iter().enumerate().find_map(|(i, &top)| {
             (y >= top && y < top + Self::row_height(&self.items[i])).then_some(i)
         })
@@ -315,7 +368,7 @@ impl Menu {
             .then(|| items.iter().position(MenuItem::selectable))
             .flatten();
         let origin = cx.window_rect();
-        let top = self.tops.get(i).copied().unwrap_or(0.0);
+        let top = self.tops.get(i).copied().unwrap_or(0.0) - self.scroller.offset.y;
         let anchor = Rect::new(origin.x, origin.y + top - PAD, origin.width - 2.0, ROW);
         cx.open_menu_request(MenuRequest {
             items,
@@ -366,8 +419,7 @@ impl Menu {
         if let Some(i) = (0..n).map(|k| (start + k) % n).find(|&i| {
             self.items[i].selectable() && fold_case(&self.items[i].label).starts_with(&prefix)
         }) {
-            self.highlighted = Some(i);
-            cx.request_paint();
+            self.highlight(cx, Some(i));
         }
     }
 }
@@ -381,7 +433,7 @@ impl Widget for Menu {
         true
     }
 
-    fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
+    fn measure(&mut self, cx: &mut MeasureCx, input: MeasureInput) -> Size {
         let style = TextStyle::new(14.0);
         let mut label_width: f32 = 0.0;
         let mut shortcut_width: f32 = 0.0;
@@ -415,11 +467,17 @@ impl Widget for Menu {
         };
         self.width = (CHECK_COLUMN + label_width + gap + shortcut_width + chevron + RIGHT_PAD)
             .max(self.min_width);
-        Size::new(self.width, y + PAD)
+        self.content = Size::new(self.width, y + PAD);
+        let height = match input.available.height {
+            AvailableSpace::Definite(room) => self.content.height.min(room),
+            _ => self.content.height,
+        };
+        Size::new(self.width, height)
     }
 
     fn paint(&mut self, cx: &mut PaintCx) {
         let bounds = cx.bounds();
+        self.sync_scroller(cx.size());
         let fill = cx.color(Role::Surface);
         let border = Border {
             width: 1.0,
@@ -428,8 +486,15 @@ impl Widget for Menu {
         let radius = cx.corner(Corner::Container, 8.0, bounds.height);
         cx.floating_surface(bounds, radius, fill, border);
         let row_radius = cx.corner(Corner::Inner, 5.0, ROW);
+        let scrolls = self.scroller.max().y > 0.0;
+        if scrolls {
+            cx.push_clip(bounds);
+        }
         for (i, item) in self.items.iter().enumerate() {
-            let top = self.tops.get(i).copied().unwrap_or(0.0);
+            let top = self.tops.get(i).copied().unwrap_or(0.0) - self.scroller.offset.y;
+            if top + ROW < 0.0 || top > bounds.height {
+                continue;
+            }
             if item.separator {
                 let color = cx.color(Role::Separator);
                 cx.fill_rect(
@@ -487,30 +552,32 @@ impl Widget for Menu {
                 cx.text(Rect::new(x, y, size.width, size.height), layout, hint);
             }
         }
+        if scrolls {
+            self.scroller.paint(cx);
+            cx.pop_clip();
+        }
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
+        self.sync_scroller(cx.size());
         match event {
+            Event::Wheel { pos, .. } => {
+                if self.scroller.event(cx, event) {
+                    self.close_child(cx);
+                    self.point_at(cx, *pos);
+                }
+                cx.set_handled();
+            }
+            Event::AnimationFrame { .. } => {
+                self.scroller.event(cx, event);
+            }
             Event::PointerMove { pos } => {
                 if self.opening_press.is_some_and(|press| {
                     (pos.x - press.x).abs() > DRAG_SLOP || (pos.y - press.y).abs() > DRAG_SLOP
                 }) {
                     self.opening_press = None;
                 }
-                let row = self
-                    .row_at(cx.local(*pos).y)
-                    .filter(|&i| self.items[i].selectable());
-                if let Some(i) = row {
-                    if !self.items[i].submenu.is_empty() {
-                        self.open_child(cx, i, false);
-                    } else if self.open.is_some() {
-                        self.close_child(cx);
-                    }
-                    if self.highlighted != Some(i) {
-                        self.highlighted = Some(i);
-                        cx.request_paint();
-                    }
-                }
+                self.point_at(cx, *pos);
                 cx.set_handled();
             }
             Event::PointerDown { .. } => {
@@ -529,8 +596,8 @@ impl Widget for Menu {
             Event::KeyDown { key, .. } => {
                 match key {
                     Key::ArrowDown | Key::ArrowUp => {
-                        self.highlighted = self.step(*key == Key::ArrowDown);
-                        cx.request_paint();
+                        let row = self.step(*key == Key::ArrowDown);
+                        self.highlight(cx, row);
                     }
                     Key::ArrowRight => match self.highlighted {
                         Some(i) if !self.items[i].submenu.is_empty() => {
@@ -626,7 +693,7 @@ impl Widget for Menu {
                 if let Some(hint) = &self.hints[i] {
                     node.set_keyboard_shortcut(hint.clone());
                 }
-                let top = self.tops.get(i).copied().unwrap_or(0.0);
+                let top = self.tops.get(i).copied().unwrap_or(0.0) - self.scroller.offset.y;
                 node.set_bounds(accesskit::Rect {
                     x0: f64::from(PAD),
                     y0: f64::from(top),

@@ -215,9 +215,29 @@ impl<K> LayoutTree<K> {
         root: LayoutId,
         measure: impl FnMut(&mut K, MeasureInput) -> Size,
     ) {
+        self.fit_content(root, AvailableSpace::MaxContent, measure);
+    }
+
+    /// [`LayoutTree::compute_fit_content`], with `height` offered to the measured leaves
+    /// ([`MeasureInput::available`]), which may have a way to do with less.
+    pub fn compute_fit_content_in_height(
+        &mut self,
+        root: LayoutId,
+        height: f32,
+        measure: impl FnMut(&mut K, MeasureInput) -> Size,
+    ) {
+        self.fit_content(root, AvailableSpace::Definite(height), measure);
+    }
+
+    fn fit_content(
+        &mut self,
+        root: LayoutId,
+        height: AvailableSpace,
+        measure: impl FnMut(&mut K, MeasureInput) -> Size,
+    ) {
         let space = taffy::Size {
             width: AvailableSpace::MaxContent,
-            height: AvailableSpace::MaxContent,
+            height,
         };
         self.fitted.insert(root);
         self.compute_in(root, space, measure);

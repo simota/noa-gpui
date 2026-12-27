@@ -2297,7 +2297,7 @@ impl UiTree {
                 stats,
                 ..
             } = self;
-            let measure = |id: &mut WidgetId, input| {
+            let mut measure = |id: &mut WidgetId, input| {
                 stats.measured += 1;
                 let node = slots[id.index as usize]
                     .node
@@ -2313,7 +2313,13 @@ impl UiTree {
             };
             match area {
                 Some(area) => layout.compute(root_layout, area, measure),
-                None => layout.compute_fit_content(root_layout, measure),
+                None => {
+                    layout.compute_fit_content(root_layout, &mut measure);
+                    let height = layout.layout(root_layout).rect.height;
+                    if let Some(viewport) = self.viewport.filter(|v| v.height < height) {
+                        layout.compute_fit_content_in_height(root_layout, viewport.height, measure);
+                    }
+                }
             }
             read_back(
                 &mut self.slots,

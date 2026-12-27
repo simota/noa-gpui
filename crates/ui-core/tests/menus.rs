@@ -5,10 +5,10 @@ use noa_gpui_core::widgets::{
     ToolbarItemClicked, ToolbarSymbol, menu_index, menu_item,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Shortcut, Style, UiTree, WidgetId, access_id,
-    access_item_id, accesskit,
+    Event, Key, Message, Modifiers, PointerButton, Role, Shortcut, Style, UiTree, WidgetId,
+    access_id, access_item_id, accesskit,
 };
-use noa_gpui_scene::{Point, Rect, Size};
+use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
 
 const VIEWPORT: Size = Size::new(900.0, 600.0);
@@ -1114,4 +1114,93 @@ fn a_press_on_a_field_inside_a_toolbar_does_not_keep_a_later_tab_from_searching(
     assert_eq!(h.tree.focused(), Some(t));
     h.type_text("owl");
     assert_eq!(tb(&h, t).search_text(), "owl");
+}
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_to_its_items() {
+    let mut h = Harness::new();
+    h.viewport = Size::new(400.0, 200.0);
+    let items: Vec<MenuItem> = (0..40)
+        .map(|i| MenuItem::new(format!("Item {i:02}")))
+        .collect();
+    let popup = h.add(ContextMenuArea::new(
+        Style {
+            size: LayoutSize {
+                width: length(100.0),
+                height: length(50.0),
+            },
+            ..Default::default()
+        },
+        items,
+    ));
+    let open = |h: &mut Harness| {
+        h.right_click(center(h.rect(popup)));
+        let menu = h.menus()[0];
+        let r = h.rect(menu);
+        assert!(r.y >= 0.0 && r.bottom() <= 200.0, "{r:?} is in the window");
+        (menu, r)
+    };
+    let chosen = |h: &mut Harness| {
+        values::<MenuChosen>(&h.messages())
+            .into_iter()
+            .map(|c| c.0)
+            .collect::<Vec<_>>()
+    };
+
+    // With the wheel, to the last item, chosen where it is seen.
+    let (menu, r) = open(&mut h);
+    h.tree.dispatch(
+        Event::Wheel {
+            pos: center(r),
+            delta: Point::new(0.0, -10_000.0),
+            glide: false,
+        },
+        &mut h.text,
+    );
+    h.prepare();
+    let bounds = h.tree.accessibility_update(1.0);
+    let last = bounds
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == access_item_id(menu, 39))
+        .and_then(|(_, node)| node.bounds())
+        .unwrap();
+    assert!(last.y1 <= f64::from(r.height), "{last:?} in {r:?}");
+    h.click(Point::new(r.x + 40.0, r.bottom() - PAD - ROW / 2.0));
+    assert_eq!(chosen(&mut h), [39]);
+
+    // With the keyboard, the highlighted item is in view.
+    let (menu, r) = open(&mut h);
+    for step in 0..40 {
+        h.key(Key::ArrowDown);
+        assert_eq!(h.menu(menu).highlighted(), Some(step));
+        let highlight = highlighted_row(&h, r);
+        assert!(
+            highlight.y >= r.y && highlight.bottom() <= r.bottom(),
+            "{highlight:?} in {r:?}"
+        );
+    }
+    h.key(Key::ArrowDown);
+    let first = highlighted_row(&h, r);
+    assert_eq!(first.y, r.y + PAD, "back at the top");
+
+    // It has its whole height again in a taller window.
+    h.viewport = Size::new(400.0, 2000.0);
+    h.prepare();
+    assert_eq!(h.rect(menu).height, 40.0 * ROW + 2.0 * PAD);
+}
+
+/// The accent-colored row drawn in the menu at `menu`.
+fn highlighted_row(h: &Harness, menu: Rect) -> Rect {
+    let accent = h.tree.theme().color(Role::Accent);
+    (h.tree.display_list().commands().iter())
+        .find_map(|command| match command {
+            DrawCommand::Quad { rect, color, .. }
+                if *color == accent && rect.width == menu.width - 2.0 * PAD =>
+            {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .expect("a highlighted row")
 }
