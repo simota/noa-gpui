@@ -7010,3 +7010,22 @@ fn collapsing_the_items_over_a_rename_ends_it() {
     h.prepare();
     assert_eq!(outline(&h, o).renaming(), None);
 }
+
+#[test]
+fn a_table_squeezed_to_nothing_while_a_column_is_dragged_still_draws() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(5))
+            .reorderable_columns(true)
+            .height(TEN_ROWS),
+    );
+    let (from, to) = (header(&h, t, 30.0), header(&h, t, 250.0));
+    h.down(from);
+    h.move_to(to);
+    for width in [2.5, 0.5] {
+        h.tree.prepare(Size::new(width, 600.0), &mut h.text);
+    }
+    h.prepare();
+    h.up(to);
+    assert_eq!(get(&h, t).column_order(), [1, 0, 2]);
+}

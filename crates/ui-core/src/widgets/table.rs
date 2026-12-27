@@ -1515,7 +1515,7 @@ impl TableView {
                     .find(|&c| !self.columns[c].hidden)
                     .map_or(v.right(), |c| spans[c].1)
             };
-            let edge = edge.clamp(v.x + 1.0, v.right() - 1.0);
+            let edge = edge.clamp(v.x + 1.0, (v.right() - 1.0).max(v.x + 1.0));
             cx.fill_rect(Rect::new(edge - 1.0, 0.0, 2.0, v.bottom()), accent);
         }
         let (left, right) = spans[column];
