@@ -7338,3 +7338,22 @@ fn a_right_click_on_the_first_row_of_a_table_without_a_header_opens_no_header_me
     h.key(Key::ContextMenu);
     assert_eq!(menu_items(&h).len(), 3, "the key still reaches the columns");
 }
+
+#[test]
+fn a_table_whose_columns_are_all_hidden_focuses_no_cell() {
+    let mut h = Harness::new();
+    let hidden = columns().into_iter().map(|c| c.hidden(true)).collect();
+    let t = h.add(
+        TableView::new(hidden, Generated::new(5))
+            .cell_selection(true)
+            .height(TEN_ROWS),
+    );
+    h.tree.set_focus(Some(t));
+    for key in [Key::ArrowDown, Key::ArrowRight, Key::PageDown] {
+        h.key(key);
+        assert_eq!(get(&h, t).focused_cell(), None, "{key:?}");
+    }
+    h.tree.dispatch(Event::ActivateItem(0), &mut h.text);
+    assert_eq!(get(&h, t).focused_cell(), None);
+    assert!(values::<CellSelectionChanged>(&h.messages()).is_empty());
+}

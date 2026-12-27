@@ -4079,9 +4079,9 @@ impl TableView {
         }
         let n = self.order.len();
         let columns = self.columns.len();
-        if n == 0 || columns == 0 {
+        let Some(first_column) = self.first_visible().filter(|_| n > 0) else {
             return false;
-        }
+        };
         let current = self.cell_focus.map(|(id, c)| (self.position[id], c));
         match key {
             Key::Char('c') if command => self.copy(cx),
@@ -4141,7 +4141,7 @@ impl TableView {
                     ),
                     // Nothing is focused yet: either key starts at the first cell.
                     None => match self.skip_groups(0, true) {
-                        Some(pos) => (pos, self.first_visible().unwrap_or(0)),
+                        Some(pos) => (pos, first_column),
                         None => return true,
                     },
                 };
@@ -4153,7 +4153,7 @@ impl TableView {
                     return true;
                 };
                 let c = if key == Key::Home {
-                    self.first_visible().unwrap_or(0)
+                    first_column
                 } else {
                     (self.visible_from(columns - 1, false))
                         .unwrap_or(self.column_order[columns - 1])
@@ -4163,7 +4163,7 @@ impl TableView {
             }
             Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::PageUp | Key::PageDown => {
                 let page = (self.viewport().height / self.row_height) as usize;
-                let column = current.map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
+                let column = current.map_or(first_column, |(_, c)| c);
                 let down = matches!(key, Key::ArrowDown | Key::PageDown | Key::Home);
                 let target = step(key, current.map(|(pos, _)| pos), n, page).and_then(|pos| {
                     self.skip_groups(pos, down)
@@ -6473,10 +6473,11 @@ impl Widget for TableView {
             }
             Event::ActivateItem(i) if self.cell_mode => {
                 let pos = self.visible_rows().start + i;
-                if pos < self.order.len() && !self.is_group_at(pos) {
-                    let column = self
-                        .cell_focus
-                        .map_or_else(|| self.first_visible().unwrap_or(0), |(_, c)| c);
+                let focused = self.cell_focus.map(|(_, c)| c);
+                if pos < self.order.len()
+                    && !self.is_group_at(pos)
+                    && let Some(column) = focused.or_else(|| self.first_visible())
+                {
                     self.focus_cell(cx, pos, column, false);
                 }
             }
