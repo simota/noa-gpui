@@ -312,7 +312,7 @@ impl Editable {
                 cx.set_handled();
                 false
             }
-            Event::PointerMove { pos } if self.dragging => {
+            Event::PointerMove { pos } if self.dragging && self.preedit.is_empty() => {
                 let index = self.hit(cx, *pos, origin);
                 self.editor.move_to(index, true);
                 false

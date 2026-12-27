@@ -2148,3 +2148,25 @@ fn a_field_made_read_only_while_composing_drops_the_composition() {
     h.command('c');
     assert_eq!(h.clipboard().as_deref(), Some("text"));
 }
+
+#[test]
+fn dragging_during_a_composition_leaves_the_text_it_replaces_alone() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 300.0));
+    h.focus(field);
+    h.type_text("some words");
+    let button = PointerButton::Primary;
+    let pos = h.at(field, 290.0, 14.0);
+    h.tree
+        .dispatch(Event::PointerDown { pos, button }, &mut h.text);
+    h.compose("か");
+    let pos = h.at(field, 12.0, 14.0);
+    h.tree.dispatch(Event::PointerMove { pos }, &mut h.text);
+    h.tree
+        .dispatch(Event::PointerUp { pos, button }, &mut h.text);
+    h.type_text("か");
+    assert_eq!(
+        h.tree.get::<TextField>(field).unwrap().text(),
+        "some wordsか"
+    );
+}
