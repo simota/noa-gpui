@@ -4,6 +4,7 @@ use noa_gpui_text::TextStore;
 
 use super::completion::{Completed, Completer};
 use super::editable::SingleLine;
+use super::rows::fold_case;
 use super::text_field::{measure_field, paint_field_box};
 use super::{MenuItem, SelectionChanged, TextChanged};
 use crate::event::{Cursor, Event, Key, PointerButton};
@@ -564,12 +565,12 @@ impl ComboBox {
         if typed.is_empty() || editor.caret() != typed.len() || editor.has_selection() {
             return;
         }
-        let lower = typed.to_lowercase();
+        let folded = fold_case(&typed);
         // Compare the item's own first bytes: lowercasing can change the length ("İ"
         // is two characters lowercased), which would cut the rest in the wrong place.
         let Some(rest) = self.items.iter().find_map(|i| {
             let rest = i.get(typed.len()..).filter(|rest| !rest.is_empty())?;
-            (i[..typed.len()].to_lowercase() == lower).then_some(rest)
+            (fold_case(&i[..typed.len()]) == folded).then_some(rest)
         }) else {
             return;
         };

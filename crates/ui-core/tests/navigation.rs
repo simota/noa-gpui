@@ -867,6 +867,29 @@ fn the_palette_opens_from_its_shortcuts_with_focus() {
 }
 
 #[test]
+fn a_command_is_found_whichever_sigma_it_is_spelt_with() {
+    let mut h = Harness::new();
+    let commands = vec![
+        PaletteCommand::new("Νέα οδός"),
+        PaletteCommand::new("Street").keywords("οδος"),
+    ];
+    let id = CommandPalette::new(commands).open(&mut h.tree);
+    h.prepare();
+    h.type_text("ΟΔΌΣ");
+    assert_eq!(palette(&h, id).matches(), [0]);
+    h.dispatch(Event::KeyDown {
+        key: Key::Char('a'),
+        modifiers: Modifiers {
+            command: true,
+            meta: true,
+            ..Default::default()
+        },
+    });
+    h.type_text("ΟΔΟΣ");
+    assert_eq!(palette(&h, id).matches(), [1]);
+}
+
+#[test]
 fn typing_filters_by_fuzzy_match_and_return_chooses() {
     let mut h = Harness::new();
     let id = CommandPalette::new(commands()).open(&mut h.tree);

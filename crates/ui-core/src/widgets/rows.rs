@@ -978,7 +978,7 @@ impl TextQuery {
 
 /// The letters `c` is compared as in any letter case: its lowercase, with one form for a
 /// sigma at the end of a word and elsewhere.
-fn fold_char(c: char) -> impl Iterator<Item = char> {
+pub(crate) fn fold_char(c: char) -> impl Iterator<Item = char> {
     c.to_lowercase().map(|c| if c == 'ς' { 'σ' } else { c })
 }
 

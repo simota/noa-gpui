@@ -720,6 +720,11 @@ fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
     h.type_text("İs");
     let c = h.tree.get::<ComboBox>(combo).unwrap();
     assert_eq!((c.text(), c.selection()), ("İstanbul", 3..9));
+    let combo = h.add(ComboBox::new(["ΟΔΟΣΑ"], 200.0));
+    h.focus(combo);
+    h.type_text("οδοσ");
+    let c = h.tree.get::<ComboBox>(combo).unwrap();
+    assert_eq!((c.text(), c.selection()), ("οδοσΑ", 8..10));
 }
 
 #[test]

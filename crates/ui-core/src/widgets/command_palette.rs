@@ -10,6 +10,7 @@ use super::kbd::{KEYCAP_HEIGHT, keycaps_width, paint_keycaps, shape_keycaps};
 use super::label::{CandidateSizes, Truncation, fit_measured_line};
 use super::menu::MenuItem;
 use super::menu_bar::{MenuBarChosen, MenuBarMenu};
+use super::rows::{fold_case, fold_char};
 use super::tone::{grounds_painted_since, opaque_on_dark};
 use super::{CachedText, Icon};
 use crate::event::{Cursor, Event, Key, PointerButton};
@@ -181,7 +182,7 @@ enum Letters {
 fn best_match(pattern: &str, text: &str, letters: Letters) -> Option<FuzzyMatch> {
     // One character for each one, as for `text` below: some letters have a lowercase
     // of several characters, which would never line up with the text's.
-    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let fold = |c: char| fold_char(c).next().unwrap_or(c);
     let pattern: Vec<char> = pattern
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -433,7 +434,7 @@ fn better(best: QueryMatch, other: QueryMatch) -> QueryMatch {
 }
 
 fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
-    let typed = query.trim().to_lowercase();
+    let typed = fold_case(query.trim());
     let title = fuzzy_match(query, &c.title).map(|m| {
         let gaps = m.ranges.len().saturating_sub(1) as i32;
         // A title holding the query's letters side by side, whichever of the two has
@@ -441,7 +442,7 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
         // asked for: the matcher drops spaces, so the title's own spaces would count
         // as gaps and let a keyword spelt without them ("OutlineView") win.
         let unspaced = |text: &str| text.replace(char::is_whitespace, "");
-        let (title, typed) = (unspaced(&c.title.to_lowercase()), unspaced(&typed));
+        let (title, typed) = (unspaced(&fold_case(&c.title)), unspaced(&typed));
         let bonus = if typed.is_empty() || !title.contains(&typed) {
             0
         } else if title == typed {
@@ -470,7 +471,7 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
             Some((m.score - penalty, m.ranges, k))
         })
         .reduce(|best, k| {
-            let spells = |word: &str| word.to_lowercase() == typed;
+            let spells = |word: &str| fold_case(word) == typed;
             if (k.0, spells(k.2)) > (best.0, spells(best.2)) {
                 k
             } else {
@@ -486,7 +487,7 @@ fn match_query(query: &str, c: &PaletteCommand) -> Option<QueryMatch> {
     Some(QueryMatch {
         score,
         ranges,
-        only_starts_keyword: keyword.is_some_and(|k| k.to_lowercase() != typed),
+        only_starts_keyword: keyword.is_some_and(|k| fold_case(k) != typed),
         keyword: keyword.map(str::to_owned),
     })
 }
@@ -524,7 +525,7 @@ struct WordStart {
 }
 
 fn word_start(word: &str, text: &str) -> Option<WordStart> {
-    let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let fold = |c: char| fold_char(c).next().unwrap_or(c);
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let starts_word = |i: usize| {
         i == 0 || {
@@ -598,7 +599,7 @@ fn match_other_number(form: &str, c: &PaletteCommand) -> Option<QueryMatch> {
     Some(QueryMatch {
         score,
         ranges: vec![range],
-        only_starts_keyword: keyword.is_some_and(|k| k.to_lowercase() != form.to_lowercase()),
+        only_starts_keyword: keyword.is_some_and(|k| fold_case(k) != fold_case(form)),
         keyword: keyword.map(str::to_owned),
     })
 }

@@ -3,6 +3,7 @@ use noa_gpui_scene::{Border, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
+use super::rows::fold_case;
 use crate::event::{Event, Key};
 use crate::overlay::Placement;
 use crate::shortcut::Shortcut;
@@ -350,7 +351,7 @@ impl Menu {
         if now - self.typed.1 > TYPE_SELECT {
             self.typed.0.clear();
         }
-        self.typed.0.push_str(&input.to_lowercase());
+        self.typed.0.push_str(&fold_case(input));
         self.typed.1 = now;
         let prefix = self.typed.0.clone();
         // Repeating one letter cycles through the items starting with it; longer text
@@ -363,7 +364,7 @@ impl Menu {
         };
         let n = self.items.len();
         if let Some(i) = (0..n).map(|k| (start + k) % n).find(|&i| {
-            self.items[i].selectable() && self.items[i].label.to_lowercase().starts_with(&prefix)
+            self.items[i].selectable() && fold_case(&self.items[i].label).starts_with(&prefix)
         }) {
             self.highlighted = Some(i);
             cx.request_paint();

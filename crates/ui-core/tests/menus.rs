@@ -489,6 +489,21 @@ fn typing_jumps_to_items_and_repeating_a_letter_cycles() {
 }
 
 #[test]
+fn typing_jumps_to_an_item_that_ends_in_sigma() {
+    let mut h = Harness::new();
+    let items = ["ΟΔΟΝ", "ΟΔΟΣ"].map(MenuItem::new).to_vec();
+    let area = h.add(ContextMenuArea::new(Style::default(), items));
+    let button = h.add_to(area, Button::new("Inside"));
+    h.tree.set_focus(Some(button));
+    h.key(Key::ContextMenu);
+    let root = h.menus()[0];
+    for letter in ["Ο", "Δ", "Ο", "Σ"] {
+        h.type_text(letter);
+    }
+    assert_eq!(h.menu(root).highlighted(), Some(1));
+}
+
+#[test]
 fn menu_items_are_exposed_to_assistive_technology() {
     let mut h = Harness::new();
     let (area, button) = area(&mut h);
