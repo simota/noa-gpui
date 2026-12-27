@@ -2222,3 +2222,50 @@ fn an_arrow_key_after_typing_before_a_layout_moves_from_the_new_line() {
     let caret = h.tree.get::<TextArea>(area).unwrap().caret();
     assert!((2..=4).contains(&caret), "{caret}");
 }
+
+#[test]
+fn the_end_of_a_wrapped_line_is_on_that_line() {
+    let mut h = Harness::new();
+    let text = "あいうえお".repeat(8);
+    let area = area_with(&mut h, 116.0, &text);
+    let top = h.tree.window_rect(area).unwrap().y;
+    // The line the caret is drawn on, and whether it is in its right half.
+    let drawn = |h: &Harness| {
+        let caret = h.tree.text_input_area().unwrap();
+        (((caret.y - top) / 19.0) as usize, caret.x > 60.0)
+    };
+    let select = |h: &mut Harness, at: usize| {
+        h.tree
+            .update::<TextArea, _>(area, |a, cx| a.select(cx, at..at));
+        h.prepare();
+    };
+    let caret = |h: &Harness| h.tree.get::<TextArea>(area).unwrap().caret();
+
+    select(&mut h, 0);
+    h.key(Key::End);
+    let end = caret(&h);
+    assert_eq!(drawn(&h), (0, true));
+    h.key(Key::End);
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::ArrowDown);
+    assert_eq!(drawn(&h), (1, true));
+    h.key(Key::ArrowDown);
+    h.key(Key::ArrowUp);
+    h.key(Key::ArrowUp);
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::Home);
+    assert_eq!(caret(&h), 0);
+
+    // The same byte reached from before it is the start of the next line.
+    select(&mut h, end);
+    assert_eq!(drawn(&h), (1, false));
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowRight);
+    assert_eq!((caret(&h), drawn(&h)), (end, (1, false)));
+
+    h.press(h.at(area, 110.0, 12.0));
+    assert_eq!((caret(&h), drawn(&h)), (end, (0, true)));
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowRight);
+    assert_eq!((caret(&h), drawn(&h)), (end, (1, false)));
+}

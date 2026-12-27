@@ -306,6 +306,16 @@ impl TextLayouts {
     /// Caret geometry before byte `index` of the text (all lines; positions past the end
     /// map to the end). At a soft wrap the caret goes to the start of the next line.
     pub fn caret(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.caret_around_wrap(id, index, false)
+    }
+
+    /// Like [`TextLayouts::caret`], but at a soft wrap the caret stays at the end of the
+    /// line above it, where the End key or a click past that line's text puts it.
+    pub fn caret_above_wrap(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.caret_around_wrap(id, index, true)
+    }
+
+    fn caret_around_wrap(&self, id: TextLayoutId, index: usize, above: bool) -> CaretPosition {
         let layout = self.get(id);
         let cursor = layout.cursor(index);
         let line_height = layout.buffer.metrics().line_height;
@@ -318,8 +328,8 @@ impl TextLayouts {
             if run.line_i != cursor.line {
                 continue;
             }
-            // A cursor at the end of a wrapped run also matches the next run's start;
-            // prefer the later run, except at the very end of the paragraph.
+            // A cursor at the end of a wrapped run also matches the next run's start,
+            // which `above` does not go on to.
             let ends_here = text_end(&run) == Some(cursor.index);
             if let Some(x) = run.cursor_position(&cursor) {
                 found = Some(CaretPosition {
@@ -327,7 +337,7 @@ impl TextLayouts {
                     top: run.line_top,
                     height: run.line_height,
                 });
-                if !ends_here {
+                if above || !ends_here {
                     break;
                 }
             }
@@ -986,6 +996,10 @@ impl TextStore {
 
     pub fn caret(&self, id: TextLayoutId, index: usize) -> CaretPosition {
         self.layouts.caret(id, index)
+    }
+
+    pub fn caret_above_wrap(&self, id: TextLayoutId, index: usize) -> CaretPosition {
+        self.layouts.caret_above_wrap(id, index)
     }
 
     pub fn hit(&self, id: TextLayoutId, x: f32, y: f32) -> usize {

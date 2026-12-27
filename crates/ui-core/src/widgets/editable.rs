@@ -2,7 +2,7 @@ use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{
     Dimension, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
-use noa_gpui_scene::{Point, Rect, Size};
+use noa_gpui_scene::{Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{CaretPosition, TextStore, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -77,6 +77,9 @@ pub(crate) struct Editable {
     wrap: Option<f32>,
     /// Geometry of the last [`Editable::shape`], in text layout coordinates.
     caret: CaretPosition,
+    /// The caret when it was put at the end of a line that wraps there: it is drawn on
+    /// that line, not at the start of the next, while it stays at this byte.
+    above_wrap: Option<usize>,
     selection: Vec<Rect>,
     preedit_spans: Vec<Rect>,
     clause_spans: Vec<Rect>,
@@ -110,6 +113,7 @@ impl Editable {
                 top: 0.0,
                 height: style.line_height,
             },
+            above_wrap: None,
             selection: Vec::new(),
             preedit_spans: Vec::new(),
             clause_spans: Vec::new(),
@@ -233,7 +237,6 @@ impl Editable {
             };
             return size;
         }
-        let caret = self.editor.caret();
         if self.preedit.is_empty() && !self.secure {
             let len = self.editor.text().len();
             let current = self.finder.current();
@@ -250,7 +253,7 @@ impl Editable {
             }
         }
         if self.preedit.is_empty() {
-            self.caret = store.caret(layout, self.shown_index(caret));
+            self.caret = self.caret_in(store, layout);
             if self.editor.has_selection() {
                 let range = self.editor.selection();
                 let (start, end) = (self.shown_index(range.start), self.shown_index(range.end));
@@ -271,6 +274,31 @@ impl Editable {
             }
         }
         size
+    }
+
+    /// Where `layout`, of the committed text, has the caret.
+    fn caret_in(&self, store: &TextStore, layout: TextLayoutId) -> CaretPosition {
+        let caret = self.editor.caret();
+        if self.above_wrap == Some(caret) {
+            store.caret_above_wrap(layout, self.shown_index(caret))
+        } else {
+            store.caret(layout, self.shown_index(caret))
+        }
+    }
+
+    /// Move the caret to where `layout` has the point `(x, y)`.
+    fn move_to_point(
+        &mut self,
+        store: &TextStore,
+        layout: TextLayoutId,
+        (x, y): (f32, f32),
+        extend: bool,
+    ) {
+        let shown = store.hit(layout, x, y);
+        self.editor.move_to(self.content_index(shown), extend);
+        // The start of the line below, for a point past the text of a wrapped line.
+        let wraps_there = store.caret(layout, shown).top > y;
+        self.above_wrap = wraps_there.then_some(self.editor.caret());
     }
 
     /// `origin` is the text layout's origin in widget coordinates. Emits [`TextChanged`]
@@ -307,7 +335,7 @@ impl Editable {
                     }
                     _ => {
                         let extend = cx.is_focused() && cx.modifiers().shift;
-                        self.editor.move_to(index, extend);
+                        self.move_to_pointer(cx, *pos, origin, extend);
                     }
                 }
                 self.goal_x = None;
@@ -317,8 +345,7 @@ impl Editable {
                 false
             }
             Event::PointerMove { pos } if self.dragging && self.preedit.is_empty() => {
-                let index = self.hit(cx, *pos, origin);
-                self.editor.move_to(index, true);
+                self.move_to_pointer(cx, *pos, origin, true);
                 false
             }
             Event::PointerUp {
@@ -436,7 +463,11 @@ impl Editable {
                     cx.request_layout();
                     return;
                 }
+                let caret = self.editor.caret();
                 let outcome = self.editor.handle_key(*key, *modifiers, cx.clipboard());
+                if self.editor.caret() != caret {
+                    self.above_wrap = None;
+                }
                 if let Some(vertical) = outcome.vertical {
                     let key = if vertical.down {
                         Key::ArrowDown
@@ -498,10 +529,14 @@ impl Editable {
             return;
         };
         let store = cx.text_store();
-        let caret = store.caret(layout, self.editor.caret());
+        let caret = self.caret_in(store, layout);
         let middle = caret.top + caret.height / 2.0;
-        let target = match key {
-            Key::ArrowUp if caret.top <= 0.0 => 0,
+        let point = match key {
+            Key::ArrowUp if caret.top <= 0.0 => {
+                self.above_wrap = None;
+                self.editor.move_to(0, extend);
+                return;
+            }
             Key::ArrowUp | Key::ArrowDown => {
                 let x = *self.goal_x.get_or_insert(caret.x);
                 let y = if key == Key::ArrowUp {
@@ -509,20 +544,25 @@ impl Editable {
                 } else {
                     middle + caret.height
                 };
-                let size = store.size(layout);
-                if y > size.height {
-                    self.editor.text().len()
-                } else {
-                    store.hit(layout, x, y)
-                }
+                (x, y)
             }
-            Key::Home => store.hit(layout, 0.0, middle),
-            _ => store.hit(layout, f32::MAX / 4.0, middle),
+            Key::Home => (0.0, middle),
+            _ => (f32::MAX / 4.0, middle),
         };
         if matches!(key, Key::Home | Key::End) {
             self.goal_x = None;
         }
-        self.editor.move_to(target, extend);
+        self.move_to_point(store, layout, point, extend);
+    }
+
+    fn move_to_pointer(&mut self, cx: &mut EventCx, pos: Point, origin: Point, extend: bool) {
+        let Some(layout) = self.shaped.layout().filter(|_| !self.showing_placeholder()) else {
+            self.editor.move_to(0, extend);
+            return;
+        };
+        let local = cx.local(pos);
+        let point = (local.x - origin.x, local.y - origin.y);
+        self.move_to_point(cx.text_store(), layout, point, extend);
     }
 
     fn hit(&self, cx: &mut EventCx, pos: Point, origin: Point) -> usize {
