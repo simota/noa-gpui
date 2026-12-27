@@ -3,8 +3,8 @@ use noa_gpui_core::widgets::{
     AnchorNav, AnchorSelected, COMMAND_PALETTE_SHORTCUTS, CommandChosen, CommandPalette, Container,
     DIVIDER, Menu, MenuBarChosen, MenuBarMenu, MenuItem, OUTLINE_RAIL_WIDTH, OutlineItem,
     OutlineView, PaletteCommand, PanesChanged, PathControl, PathItem, PathItemClicked,
-    PathSeparator, RAIL_DURATION, RecentCommands, ScrollView, SplitPane, SplitView, menu_commands,
-    menu_item,
+    PathSeparator, PathStyle, RAIL_DURATION, RecentCommands, ScrollView, SplitPane, SplitView,
+    menu_commands, menu_item,
 };
 use noa_gpui_core::{
     Event, Key, Message, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style, UiTree,
@@ -2137,5 +2137,72 @@ fn nothing_is_highlighted_above_the_first_section_when_asked() {
         AnchorNav::sync(&mut h.tree, idle);
         AnchorNav::sync(&mut h.tree, usual);
         assert_eq!((active(&h, idle), active(&h, usual)), (expected, Some(0)));
+    }
+}
+
+#[test]
+fn a_component_replaced_while_pressed_or_listed_in_a_menu_is_not_chosen() {
+    let mut h = Harness::new();
+    let path = h.add(PathControl::new(["Home", "Notes"]));
+    let set = |h: &mut Harness, path, items: &[&str]| {
+        h.tree
+            .update::<PathControl, _>(path, |p, cx| p.set_items(cx, items.iter().copied()));
+        h.prepare();
+    };
+    let press = |h: &mut Harness, down: bool| {
+        let (pos, button) = (h.at(path, 10.0, 10.0), PointerButton::Primary);
+        h.dispatch(if down {
+            Event::PointerDown { pos, button }
+        } else {
+            Event::PointerUp { pos, button }
+        });
+    };
+    press(&mut h, true);
+    set(&mut h, path, &["Trash", "Notes"]);
+    press(&mut h, false);
+    assert_eq!(values::<PathItemClicked>(&h.messages()), []);
+    // The same path given again is still pressed.
+    press(&mut h, true);
+    set(&mut h, path, &["Trash", "Notes"]);
+    press(&mut h, false);
+    assert_eq!(
+        values::<PathItemClicked>(&h.messages()),
+        [PathItemClicked(0)]
+    );
+
+    for style in [PathStyle::PopUp, PathStyle::Standard] {
+        let mut h = Harness::new();
+        let column = h.add(Harness::sized(160.0, 60.0));
+        let path = h.add_to(column, PathControl::new(DEEP).style(style));
+        h.tree.set_focus(Some(path));
+        if style == PathStyle::Standard {
+            assert!(
+                !h.tree
+                    .get::<PathControl>(path)
+                    .unwrap()
+                    .collapsed()
+                    .is_empty()
+            );
+            h.key(Key::ArrowLeft);
+        }
+        h.key(Key::Space);
+        assert_eq!(h.tree.overlays().count(), 1);
+        set(&mut h, path, &["Home"]);
+        h.key(Key::ArrowDown);
+        h.key(Key::Enter);
+        assert_eq!(h.tree.overlays().count(), 0);
+        assert_eq!(values::<PathItemClicked>(&h.messages()), [], "{style:?}");
+        // A menu opened after that chooses again.
+        set(&mut h, path, &DEEP);
+        h.key(Key::Space);
+        if style == PathStyle::PopUp {
+            h.key(Key::Enter);
+        }
+        let last = PathItemClicked(DEEP.len() - 1);
+        assert_eq!(
+            values::<PathItemClicked>(&h.messages()),
+            [last],
+            "{style:?}"
+        );
     }
 }
