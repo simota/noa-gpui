@@ -335,7 +335,12 @@ fn acquire(
 ) -> Result<wgpu::SurfaceTexture, AcquireError> {
     match surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame) => Ok(frame),
-        wgpu::CurrentSurfaceTexture::Suboptimal(_) | wgpu::CurrentSurfaceTexture::Outdated => {
+        wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+            drop(frame);
+            surface.configure(device, config);
+            Err(AcquireError::Retry)
+        }
+        wgpu::CurrentSurfaceTexture::Outdated => {
             surface.configure(device, config);
             Err(AcquireError::Retry)
         }
