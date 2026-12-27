@@ -51,7 +51,21 @@ impl ImageStore {
             width <= max && height <= max,
             "image {width}x{height} exceeds the device limit of {max}"
         );
+        let image = self.upload(device, queue, layout, width, height, rgba);
+        self.images.push(image);
+        ImageId(self.images.len() as u32 - 1)
+    }
 
+    /// An image that is not kept here.
+    pub fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> GpuImage {
         let size = wgpu::Extent3d {
             width,
             height,
@@ -98,12 +112,11 @@ impl ImageStore {
             ],
         });
 
-        self.images.push(GpuImage {
+        GpuImage {
             bind_group,
             width,
             height,
-        });
-        ImageId(self.images.len() as u32 - 1)
+        }
     }
 
     /// # Panics

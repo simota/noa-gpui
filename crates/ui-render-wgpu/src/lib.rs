@@ -6,6 +6,7 @@
 
 mod backdrop;
 mod buffers;
+mod faded;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod golden;
 pub mod gpu;

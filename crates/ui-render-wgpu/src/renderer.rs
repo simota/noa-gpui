@@ -3,8 +3,8 @@ use std::mem::size_of;
 use std::ops::Range;
 
 use glyphon::{
-    AttrsList, Buffer, BufferLine, Cache, ColorMode, FontSystem, Resolution, SwashCache, TextArea,
-    TextAtlas, TextBounds, TextRenderer,
+    Cache, CacheKey, ColorMode, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
+    TextRenderer,
 };
 use noa_gpui_scene::{
     BatchKind, Batcher, Color, Direction, DisplayList, DrawCommand, ImageId, Rect, Shape, Size,
@@ -13,6 +13,7 @@ use noa_gpui_text::TextStore;
 
 use crate::backdrop::{Backdrop, BackdropPass};
 use crate::buffers::{Globals, IconInstance, ImageInstance, InstanceBuffer, QuadInstance};
+use crate::faded::{EmojiStore, FadedText, Placement, Upload, depth};
 use crate::icons::IconAtlas;
 use crate::images::ImageStore;
 use crate::pipelines::Pipelines;
@@ -86,6 +87,8 @@ enum DrawOp {
     Images(ImageId, Range<u32>),
     Icons(Range<u32>),
     Text(usize),
+    /// A color glyph of a fading text.
+    Emoji(CacheKey, Range<u32>),
     /// Index into the backdrop list (drawn by [`Renderer::encode`] only).
     Backdrop(usize),
 }
@@ -96,6 +99,7 @@ struct TextState {
     swash: SwashCache,
     /// One renderer per text batch, so text interleaves correctly with other batches.
     renderers: Vec<TextRenderer>,
+    emoji: EmojiStore,
 }
 
 pub struct Renderer {
@@ -160,6 +164,7 @@ impl Renderer {
             viewport: glyphon::Viewport::new(device, &cache),
             swash: SwashCache::new(),
             renderers: Vec::new(),
+            emoji: EmojiStore::default(),
         };
 
         let backdrop = BackdropPass::new(
@@ -242,6 +247,7 @@ impl Renderer {
         self.prepared = None;
         // Every text batch is prepared again: no glyph of an earlier frame is in use.
         self.text.atlas.trim();
+        self.text.emoji.begin_frame();
         if !self.prepare_frame(device, queue, list, text_store, viewport)? {
             // The icon atlas filled up: start it over with this frame's icons only.
             self.icons.clear();
@@ -249,6 +255,7 @@ impl Renderer {
                 log::warn!("the icons of one frame do not fit the icon atlas");
             }
         }
+        self.text.emoji.end_frame();
         self.prepared = Some(key);
         Ok(())
     }
@@ -283,8 +290,16 @@ impl Renderer {
             text,
             stats,
             backdrop,
+            images,
+            pipelines,
             ..
         } = self;
+        let upload = Upload {
+            device,
+            queue,
+            layout: &pipelines.image_layout,
+            images,
+        };
         quad_data.clear();
         image_data.clear();
         icon_data.clear();
@@ -348,6 +363,7 @@ impl Renderer {
                         image_data.push(ImageInstance {
                             rect: rect_array(rect),
                             uv: [0.0, 0.0, 1.0, 1.0],
+                            opacity: 1.0,
                         });
                     }
                     DrawOp::Images(id, start..image_data.len() as u32)
@@ -389,14 +405,44 @@ impl Renderer {
                         bottom: (scissor.y + scissor.height) as i32,
                     };
                     let scale = viewport.scale_factor;
-                    let faded: Vec<Option<Buffer>> = (items.clone())
+                    let faded: Vec<Option<FadedText>> = (items.clone())
                         .map(|command| match command {
-                            DrawCommand::Text { layout, color, .. } => {
-                                faded_spans(layouts.buffer(*layout), color.a, font_system)
-                            }
+                            DrawCommand::Text {
+                                rect,
+                                layout,
+                                color,
+                            } => text.emoji.fade(
+                                layouts.buffer(*layout),
+                                color.a,
+                                Placement {
+                                    left: rect.x * scale,
+                                    top: rect.y * scale,
+                                    scale,
+                                    rows: (bounds.top, bounds.bottom),
+                                },
+                                &upload,
+                                font_system,
+                                &mut text.swash,
+                            ),
                             _ => None,
                         })
                         .collect();
+                    let start = image_data.len();
+                    let mut emoji = Vec::new();
+                    for (command, faded) in items.clone().zip(&faded) {
+                        let (DrawCommand::Text { color, .. }, Some(faded)) = (command, faded)
+                        else {
+                            continue;
+                        };
+                        for placed in &faded.emoji {
+                            image_data.push(ImageInstance {
+                                rect: placed.rect.map(|v| v / scale),
+                                uv: [0.0, 0.0, 1.0, 1.0],
+                                opacity: color.a,
+                            });
+                            emoji.push(placed.key);
+                        }
+                    }
                     let areas = items.zip(&faded).map(|(command, faded)| {
                         let DrawCommand::Text {
                             rect,
@@ -408,7 +454,8 @@ impl Renderer {
                         };
                         stats.texts += 1;
                         TextArea {
-                            buffer: faded.as_ref().unwrap_or_else(|| layouts.buffer(*layout)),
+                            buffer: (faded.as_ref())
+                                .map_or_else(|| layouts.buffer(*layout), |f| &f.buffer),
                             left: rect.x * scale,
                             top: rect.y * scale,
                             scale,
@@ -427,7 +474,7 @@ impl Renderer {
                         ));
                     }
                     text.renderers[text_batches]
-                        .prepare(
+                        .prepare_with_depth(
                             device,
                             queue,
                             font_system,
@@ -435,10 +482,18 @@ impl Renderer {
                             &text.viewport,
                             areas,
                             &mut text.swash,
+                            depth,
                         )
                         .map_err(RenderError::TextPrepare)?;
                     text_batches += 1;
-                    DrawOp::Text(text_batches - 1)
+                    ops.push((scissor, DrawOp::Text(text_batches - 1)));
+                    ops.extend(
+                        emoji
+                            .into_iter()
+                            .zip(start as u32..)
+                            .map(|(key, i)| (scissor, DrawOp::Emoji(key, i..i + 1))),
+                    );
+                    continue;
                 }
                 BatchKind::Backdrop => {
                     let Some(DrawCommand::Backdrop {
@@ -503,6 +558,7 @@ impl Renderer {
             viewport: glyphon::Viewport::new(device, &cache),
             swash: SwashCache::new(),
             renderers: Vec::new(),
+            emoji: EmojiStore::default(),
         };
         self.icons.clear();
         self.prepared = None;
@@ -533,15 +589,10 @@ impl Renderer {
                     pass.draw(0..4, 0..range.len() as u32);
                 }
                 DrawOp::Images(id, range) => {
-                    pass.set_pipeline(&self.pipelines.image);
-                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                    pass.set_bind_group(1, &self.images.get(*id).bind_group, &[]);
-                    pass.set_vertex_buffer(
-                        0,
-                        self.image_buffer
-                            .slice(range.clone(), size_of::<ImageInstance>() as u64),
-                    );
-                    pass.draw(0..4, 0..range.len() as u32);
+                    self.draw_image(pass, &self.images.get(*id).bind_group, range);
+                }
+                DrawOp::Emoji(key, range) => {
+                    self.draw_image(pass, self.text.emoji.bind_group(key), range);
                 }
                 DrawOp::Icons(range) => {
                     pass.set_pipeline(&self.pipelines.icon);
@@ -561,6 +612,23 @@ impl Renderer {
             }
         }
         Ok(())
+    }
+
+    fn draw_image(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        image: &wgpu::BindGroup,
+        range: &Range<u32>,
+    ) {
+        pass.set_pipeline(&self.pipelines.image);
+        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+        pass.set_bind_group(1, image, &[]);
+        pass.set_vertex_buffer(
+            0,
+            self.image_buffer
+                .slice(range.clone(), size_of::<ImageInstance>() as u64),
+        );
+        pass.draw(0..4, 0..range.len() as u32);
     }
 
     pub fn encode(
@@ -659,32 +727,6 @@ fn rect_array(rect: &Rect) -> [f32; 4] {
 fn glyphon_color(color: Color) -> glyphon::Color {
     let [r, g, b, a] = color.to_rgba8();
     glyphon::Color::rgba(r, g, b, a)
-}
-
-/// `buffer` with the opacity of its spans' own colors multiplied by `opacity`, which
-/// glyphon applies only to text without one. `None` when that changes nothing.
-fn faded_spans(buffer: &Buffer, opacity: f32, fonts: &mut FontSystem) -> Option<Buffer> {
-    let colored = |line: &BufferLine| {
-        (line.attrs_list().spans_iter()).any(|(_, attrs)| attrs.color_opt.is_some())
-    };
-    if opacity >= 1.0 || !buffer.lines.iter().any(colored) {
-        return None;
-    }
-    let mut buffer = buffer.clone();
-    for line in &mut buffer.lines {
-        let mut faded = AttrsList::new(&line.attrs_list().defaults());
-        for (range, attrs) in line.attrs_list().spans_iter() {
-            let mut attrs = attrs.as_attrs();
-            attrs.color_opt = attrs.color_opt.map(|color| {
-                let [r, g, b, a] = color.as_rgba();
-                glyphon::Color::rgba(r, g, b, (f32::from(a) * opacity).round() as u8)
-            });
-            faded.add_span(range.clone(), &attrs);
-        }
-        line.set_attrs_list(faded);
-    }
-    buffer.shape_until_scroll(fonts, false);
-    Some(buffer)
 }
 
 /// Convert a logical clip rectangle to whole physical pixels inside the target.

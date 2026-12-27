@@ -6,11 +6,13 @@
 struct Instance {
     @location(0) rect: vec4<f32>,  // x, y, width, height (logical px)
     @location(1) uv: vec4<f32>,    // u0, v0, u1, v1
+    @location(2) opacity: f32,
 };
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) opacity: f32,
 };
 
 @vertex
@@ -19,11 +21,13 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32, instance: Instance) -> Vert
     var out: VertexOutput;
     out.position = to_clip(instance.rect.xy + corner * instance.rect.zw);
     out.uv = mix(instance.uv.xy, instance.uv.zw, corner);
+    out.opacity = instance.opacity;
     return out;
 }
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // The texture's format already matches the target's encoding.
-    return textureSample(image_texture, image_sampler, in.uv);
+    let color = textureSample(image_texture, image_sampler, in.uv);
+    return vec4<f32>(color.rgb, color.a * in.opacity);
 }

@@ -948,3 +948,113 @@ fn colored_spans_fade_with_their_text() {
         .count();
     assert!(count > 20, "red at half: {count}");
 }
+
+/// Inter under the family name "Intez", with a color glyph for `glyph`: its own outline
+/// in red.
+fn color_font(glyph: u16) -> Vec<u8> {
+    let inter = include_bytes!("../../ui-text/assets/fonts/Inter.ttf");
+    let u32_at = |i: usize| u32::from_be_bytes(inter[i..i + 4].try_into().unwrap()) as usize;
+    let count = usize::from(u16::from_be_bytes([inter[4], inter[5]]));
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..count)
+        .map(|i| 12 + i * 16)
+        .map(|at| {
+            let (offset, length) = (u32_at(at + 8), u32_at(at + 12));
+            let tag = inter[at..at + 4].try_into().unwrap();
+            (tag, inter[offset..offset + length].to_vec())
+        })
+        .collect();
+    let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_be_bytes).collect() };
+    let name = tables.iter_mut().find(|(tag, _)| tag == b"name").unwrap();
+    for (from, to) in [
+        (utf16("Inter"), utf16("Intez")),
+        (b"Inter".to_vec(), b"Intez".to_vec()),
+    ] {
+        for at in 0..name.1.len() - from.len() {
+            if name.1[at..].starts_with(&from) {
+                name.1[at..at + to.len()].copy_from_slice(&to);
+            }
+        }
+    }
+    let words = |words: &[u16]| -> Vec<u8> { words.iter().flat_map(|w| w.to_be_bytes()).collect() };
+    let colr = words(&[0, 1, 0, 14, 0, 20, 1, glyph, 0, 1, glyph, 0]);
+    let cpal = [words(&[0, 1, 1, 1, 0, 14, 0]), vec![0, 0, 255, 255]].concat();
+    tables.extend([(*b"COLR", colr), (*b"CPAL", cpal)]);
+    tables.sort();
+    let mut font = [vec![0, 1, 0, 0], words(&[tables.len() as u16, 0, 0, 0])].concat();
+    let mut offset = 12 + tables.len() * 16;
+    for (tag, data) in &tables {
+        font.extend(tag);
+        font.extend([0; 4]);
+        font.extend((offset as u32).to_be_bytes());
+        font.extend((data.len() as u32).to_be_bytes());
+        offset += data.len().next_multiple_of(4);
+    }
+    for (_, data) in &tables {
+        font.extend(data);
+        font.resize(font.len().next_multiple_of(4), 0);
+    }
+    font
+}
+
+fn assert_drawn_as_in_software(gpu: &Gpu, list: &DisplayList, text: &mut TextStore) -> Vec<u8> {
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let data = render(gpu, &mut renderer, list, text);
+    let viewport = Viewport {
+        width: SIZE,
+        height: SIZE,
+        scale_factor: 1.0,
+    };
+    let reference = SoftwareRenderer::new().render(list, text, viewport, Color::WHITE);
+    for (x, y) in (0..SIZE * SIZE).map(|i| (i % SIZE, i / SIZE)) {
+        let (gpu, cpu) = (pixel(&data, x, y), reference.pixel(x, y));
+        assert!(
+            gpu.iter().zip(cpu).all(|(a, b)| a.abs_diff(b) <= 3),
+            "({x}, {y}): {gpu:?} vs {cpu:?}"
+        );
+    }
+    data
+}
+
+#[test]
+fn color_glyphs_fade_with_their_text() {
+    let gpu = gpu();
+    let mut text = text_store();
+    let plain = text.create("■", TextStyle::new(24.0), None);
+    let glyph = (text.layouts().buffer(plain).layout_runs().next())
+        .unwrap()
+        .glyphs[0]
+        .glyph_id;
+    text.load_font(color_font(glyph));
+    let family = text.font_family("Intez");
+    let layout = text.create("I■I", TextStyle::new(24.0).family(family), None);
+    let rect = Rect::from_origin_size(Point::new(2.0, 2.0), text.size(layout));
+    for (alpha, red) in [(1.0, [253, 22, 22, 255]), (0.5, [255, 188, 188, 255])] {
+        let mut list = DisplayList::new();
+        list.text(rect, layout, Color::BLACK.with_alpha(alpha));
+        let data = assert_drawn_as_in_software(&gpu, &list, &mut text);
+        let count = (0..SIZE * SIZE)
+            .filter(|i| close(pixel(&data, i % SIZE, i / SIZE), red))
+            .count();
+        assert!(count > 20, "red at {alpha}: {count}");
+    }
+}
+
+#[test]
+fn the_lines_in_view_of_a_long_fading_text_are_where_they_were() {
+    let gpu = gpu();
+    let mut text = text_store();
+    let lines: Vec<String> = (0..200).map(|i| format!("{i} wraps twice\n")).collect();
+    let source = lines.concat();
+    let spans: Vec<TextSpan> = (source.match_indices("wraps"))
+        .map(|(at, word)| TextSpan::new(at..at + word.len()).color(Color::hex(0xff0000)))
+        .collect();
+    let layout = text.create_rich(&source, &spans, TextStyle::new(13.0), Some(60.0));
+    let size = text.size(layout);
+    for y in [0.0, -size.height * 0.37, 20.5 - size.height] {
+        let mut list = DisplayList::new();
+        let rect = Rect::from_origin_size(Point::new(2.0, y), size);
+        list.text(rect, layout, Color::BLACK.with_alpha(0.5));
+        let data = assert_drawn_as_in_software(&gpu, &list, &mut text);
+        assert!(data.chunks(4).any(|p| p != WHITE), "{y}");
+    }
+}
