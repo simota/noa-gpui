@@ -1378,6 +1378,28 @@ fn a_popup_that_was_clicked_gives_the_focus_back_when_it_closes() {
 }
 
 #[test]
+fn the_focus_returns_past_an_overlay_closed_before_the_one_above_it() {
+    let (mut tree, mut text, field, _) = tree_with_opener();
+    tree.set_focus(Some(field));
+    let mut open = |tree: &mut UiTree| {
+        let overlay = tree.open_overlay(
+            Container::new(Style::default()),
+            Placement::Center,
+            OverlayOptions::MODAL,
+        );
+        let button = tree.insert(Some(overlay), Button::new("OK"));
+        tree.prepare(VIEWPORT, &mut text);
+        tree.set_focus(Some(button));
+        overlay
+    };
+    let lower = open(&mut tree);
+    let upper = open(&mut tree);
+    tree.close_overlay(lower, &mut text);
+    tree.close_overlay(upper, &mut text);
+    assert_eq!(tree.focused(), Some(field));
+}
+
+#[test]
 fn modal_overlays_block_input_below_and_keep_tab_inside() {
     let (mut tree, mut text, anchor, overlay, item) = tree_with_overlay(OverlayOptions::MODAL);
     assert_eq!(tree.hit_test(center(&tree, anchor)), Some(overlay));

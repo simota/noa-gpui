@@ -1549,6 +1549,13 @@ impl UiTree {
         );
         let had_focus =
             (self.focused).is_some_and(|focused| self.ancestors(focused).any(|a| a == root));
+        for i in 0..self.overlays.len() {
+            let inside = (self.overlays[i].previous_focus)
+                .is_some_and(|focus| self.ancestors(focus).any(|a| a == root));
+            if inside {
+                self.overlays[i].previous_focus = previous;
+            }
+        }
         self.remove(root, text);
         let owner = owner.filter(|&o| self.contains(o));
         if owner.is_none() && self.focused.is_none() {
