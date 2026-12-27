@@ -1269,8 +1269,14 @@ impl TabView {
         let n = self.titles.len();
         match event {
             Event::CaptureLost => {
-                if std::mem::replace(&mut self.press, TabPress::None) != TabPress::None {
+                let press = std::mem::replace(&mut self.press, TabPress::None);
+                if press != TabPress::None {
                     cx.request_paint();
+                }
+                if let TabPress::Tab { at, from, .. } = press
+                    && at != from
+                {
+                    cx.emit(TabMoved { from, to: at });
                 }
             }
             Event::PointerDown {

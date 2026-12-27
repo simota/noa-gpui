@@ -816,6 +816,22 @@ fn dragging_a_document_tab_moves_it_with_its_page() {
 }
 
 #[test]
+fn a_tab_drag_cut_short_still_says_where_the_tab_went() {
+    let mut h = Harness::new(700.0, 400.0);
+    let (tabs, _) = document_tabs(&mut h);
+    h.down(doc_tab(&h, tabs, 0));
+    h.move_to(doc_tab(&h, tabs, 1));
+    assert_eq!(tab_view(&h, tabs).titles()[1], "Notes.txt");
+    messages(&mut h);
+    h.tree.set_enabled(tabs, false);
+    h.prepare();
+    assert_eq!(
+        values::<TabMoved>(&messages(&mut h)),
+        [TabMoved { from: 0, to: 1 }]
+    );
+}
+
+#[test]
 fn document_tabs_describe_unsaved_changes_and_clear_the_description_after_saving() {
     let mut h = Harness::new(700.0, 400.0);
     let (tabs, _) = document_tabs(&mut h);
