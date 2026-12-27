@@ -6939,3 +6939,20 @@ fn ranges_and_select_all_leave_the_headings_of_a_sidebar_out() {
     h.key_with(Key::Char('a'), CMD);
     assert_eq!(outline(&h, s).selected_items(), [1, 2, 4]);
 }
+
+#[test]
+fn a_group_sums_up_its_finite_numbers_only() {
+    let rows: Vec<Vec<String>> = ["10", "NaN", "inf", "4"]
+        .map(|n| vec!["East".to_owned(), "Tokyo".to_owned(), n.to_owned()])
+        .to_vec();
+    for (aggregate, shown) in [
+        (Aggregate::Sum, "14"),
+        (Aggregate::Average, "7"),
+        (Aggregate::Min, "4"),
+        (Aggregate::Max, "10"),
+        (Aggregate::Count, "4"),
+    ] {
+        let data = Grouping::by(0).aggregate(2, aggregate).apply(rows.clone());
+        assert_eq!(data.cell(0, 2), shown, "{aggregate:?}");
+    }
+}
