@@ -92,6 +92,9 @@ struct Node {
     dirty: Dirty,
     /// Layout results under this node may have changed in the current layout pass.
     layout_touched: bool,
+    /// Its own style changed in the current layout pass, which can move everything in it
+    /// while every size stays.
+    contents_restyled: bool,
     /// A widget is enabled only if all its ancestors are.
     enabled: bool,
     hidden: bool,
@@ -453,6 +456,7 @@ impl UiTree {
             painted_first_child: None,
             dirty: Dirty::PAINT,
             layout_touched: true,
+            contents_restyled: false,
             enabled: true,
             hidden: false,
             hidden_by_parent,
@@ -2212,6 +2216,11 @@ impl UiTree {
                 {
                     node.dirty.remove(Dirty::LAYOUT);
                     let (layout_id, style) = (node.layout_id, node.layout_style());
+                    if self.layout.restyles_contents(layout_id, &style)
+                        && let Some(node) = self.node_mut(id)
+                    {
+                        node.contents_restyled = true;
+                    }
                     self.layout.set_style(layout_id, style);
                     self.layout.mark_dirty(layout_id);
                     changed.push(id);
@@ -3825,8 +3834,11 @@ fn read_back(
     }
     node.layout = new;
     // Taffy only re-lays out a clean subtree when its available space changes, which
-    // shows up as a size change here, or when its padding is a share of its parent's
-    // size. Otherwise the subtree's relative layout is intact.
+    // shows up as a size change here, when its padding is a share of its parent's size,
+    // or when the style of a node around it changed. Otherwise the subtree's relative
+    // layout is intact.
+    let restyled = std::mem::take(&mut node.contents_restyled);
+    let force = force || restyled;
     let descend =
         force || node.layout_touched || size_changed || layout.depends_on_parent(node.layout_id);
     node.layout_touched = false;

@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
     TabView, TextField, Toggled, VisualEffectView,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Style, UiTree, WidgetId, access_id,
+    Event, Key, Message, Modifiers, PointerButton, Style, StylePatch, UiTree, WidgetId, access_id,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -1514,4 +1514,48 @@ fn a_scroll_view_disabled_mid_thumb_drag_does_not_scroll_on_a_later_hover() {
     h.move_to(Point::new(thumb.x, thumb.y + 50.0));
     h.up(Point::new(thumb.x, thumb.y + 50.0));
     assert!(h.tree.get::<ScrollView>(scroll).unwrap().offset() > 0.0);
+}
+
+#[test]
+fn a_box_deep_inside_a_restyled_one_moves_though_nothing_around_it_changes_size() {
+    let mut text = TextStore::new(FontOptions {
+        locale: "en-US".into(),
+        load_system_fonts: false,
+    });
+    let build = |tree: &mut UiTree| {
+        let mut parent = None;
+        let mut boxes = Vec::new();
+        for _ in 0..4 {
+            parent = Some(tree.insert(parent, Container::new(Style::default())));
+            boxes.extend(parent);
+        }
+        let half = Container::new(Style {
+            size: LayoutSize {
+                width: length(60.0),
+                height: length(10.0),
+            },
+            max_size: LayoutSize {
+                width: percent(0.5),
+                height: noa_gpui_core::style::auto(),
+            },
+            ..Default::default()
+        });
+        boxes.push(tree.insert(parent, half));
+        boxes
+    };
+    let mut grid = StylePatch::default();
+    grid.display = Some(noa_gpui_core::style::Display::Grid);
+    let viewport = Size::new(200.0, 200.0);
+    let (mut tree, mut fresh) = (UiTree::new(), UiTree::new());
+    let boxes = build(&mut tree);
+    tree.prepare(viewport, &mut text);
+    tree.set_inline_style(boxes[1], grid.clone());
+    tree.prepare(viewport, &mut text);
+
+    let fresh_boxes = build(&mut fresh);
+    fresh.set_inline_style(fresh_boxes[1], grid);
+    fresh.prepare(viewport, &mut text);
+    for (i, (&a, &b)) in boxes.iter().zip(&fresh_boxes).enumerate() {
+        assert_eq!(tree.window_rect(a), fresh.window_rect(b), "box {i}");
+    }
 }

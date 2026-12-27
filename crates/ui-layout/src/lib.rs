@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 use noa_gpui_scene::{Rect, Size};
-use taffy::TaffyTree;
+use taffy::{TaffyTree, TraversePartialTree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct NodeLayout {
@@ -175,6 +175,19 @@ impl<K> LayoutTree<K> {
             self.height_limited.remove(&node);
         }
         self.taffy.set_style(node, style).expect("live layout node");
+    }
+
+    /// Whether what is in `node` can be laid out differently with `style`, even at the same
+    /// size: any style but where the node itself goes. A percentage inside may have had
+    /// nothing fixed to refer to in the old style.
+    pub fn restyles_contents(&self, node: LayoutId, style: &Style) -> bool {
+        let anywhere = |style: Style| Style {
+            inset: Style::<String>::DEFAULT.inset,
+            margin: Style::<String>::DEFAULT.margin,
+            ..style
+        };
+        self.taffy.child_count(node) > 0
+            && anywhere(self.style(node).clone()) != anywhere(contain_absolute(style.clone()))
     }
 
     pub fn set_children(&mut self, node: LayoutId, children: &[LayoutId]) {
