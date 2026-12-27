@@ -224,6 +224,9 @@ pub struct UiTree {
     focus_events: Vec<(WidgetId, bool)>,
     /// Widgets owed [`Event::CaptureLost`], oldest first.
     capture_lost: Vec<WidgetId>,
+    /// Widgets that stopped being hovered by being disabled or hidden, owed
+    /// [`Event::HoverChanged`].
+    hover_lost: Vec<WidgetId>,
     reveal_focus: bool,
     tab_continues_from: Option<WidgetId>,
     reduce_motion: bool,
@@ -312,6 +315,7 @@ impl Default for UiTree {
             timers: Vec::new(),
             focus_events: Vec::new(),
             capture_lost: Vec::new(),
+            hover_lost: Vec::new(),
             reveal_focus: false,
             tab_continues_from: None,
             reduce_motion: false,
@@ -920,7 +924,7 @@ impl UiTree {
         text: &mut TextStore,
     ) {
         // An action is input too: presses interrupted since end first.
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         let Some(id) = self.widget_for_access_id(request.target_node) else {
             return;
         };
@@ -1198,7 +1202,7 @@ impl UiTree {
     /// passed.
     pub fn animate(&mut self, now: f64, text: &mut TextStore) {
         self.now = now;
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         if self.tooltip.due.is_some_and(|due| due <= now) {
             self.show_tooltip();
         }
@@ -1786,14 +1790,19 @@ impl UiTree {
         }
     }
 
-    /// Tell the widgets whose capture was taken away (see [`Event::CaptureLost`]),
-    /// before anything else reaches them.
-    fn deliver_capture_losses(&mut self, text: &mut TextStore) {
+    /// Tell the widgets whose capture (see [`Event::CaptureLost`]) or hover was taken
+    /// away, before anything else reaches them.
+    fn deliver_losses(&mut self, text: &mut TextStore) {
         for id in std::mem::take(&mut self.capture_lost) {
             // A widget that got the capture back since (pressed again) is not told: its
             // new press is under way.
             if self.captured != Some(id) && self.contains(id) {
                 self.deliver(id, &Event::CaptureLost, text);
+            }
+        }
+        for id in std::mem::take(&mut self.hover_lost) {
+            if self.hovered != Some(id) && self.contains(id) {
+                self.deliver(id, &Event::HoverChanged(false), text);
             }
         }
     }
@@ -1898,7 +1907,7 @@ impl UiTree {
                 self.set_focus(None);
             }
             if self.hovered.is_some_and(|h| subtree.contains(&h)) {
-                self.set_hovered(None);
+                self.lose_hover();
             }
             if self.captured.is_some_and(|c| subtree.contains(&c)) {
                 self.set_captured(None);
@@ -1979,7 +1988,7 @@ impl UiTree {
             self.set_focus(None);
         }
         if self.hovered.is_some_and(|h| subtree.contains(&h)) {
-            self.set_hovered(None);
+            self.lose_hover();
         }
         if self.captured.is_some_and(|c| subtree.contains(&c)) {
             self.set_captured(None);
@@ -2077,6 +2086,7 @@ impl UiTree {
             || self.viewport != Some(viewport)
             || !self.focus_events.is_empty()
             || !self.capture_lost.is_empty()
+            || !self.hover_lost.is_empty()
             || self.has_orphaned_tooltip()
             || self.has_orphaned_hover_card()
     }
@@ -2084,7 +2094,7 @@ impl UiTree {
     /// `viewport` is in logical pixels. Returns `None` when nothing changed since the last
     /// call.
     pub fn prepare(&mut self, viewport: Size, text: &mut TextStore) -> Option<&DisplayList> {
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.deliver_focus_changes(text);
         self.close_orphaned_popups(text);
         self.stats = UpdateStats::default();
@@ -2944,6 +2954,12 @@ impl UiTree {
         }
     }
 
+    /// The hovered widget can no longer be: it learns when the tree next runs.
+    fn lose_hover(&mut self) {
+        self.hover_lost.extend(self.hovered);
+        self.set_hovered(None);
+    }
+
     fn set_hovered(&mut self, id: Option<WidgetId>) {
         if id != self.hovered {
             let old = std::mem::replace(&mut self.hovered, id);
@@ -2963,9 +2979,9 @@ impl UiTree {
         {
             steps.push(step);
         }
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.dispatch_event(event, text);
-        self.deliver_capture_losses(text);
+        self.deliver_losses(text);
         self.deliver_focus_changes(text);
     }
 

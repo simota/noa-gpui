@@ -2,8 +2,8 @@ use noa_gpui_core::style::{
     FlexDirection, Rect as LayoutRect, Size as LayoutSize, length, percent,
 };
 use noa_gpui_core::widgets::{
-    Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, ScrollView, Sheet,
-    TextArea, TextChanged, TextField, Toast,
+    Button, ButtonClicked, Container, HoverCard, Label, Menu, MenuItem, Popover, Pressable,
+    ScrollView, Sheet, TextArea, TextChanged, TextField, Toast,
 };
 use noa_gpui_core::{
     Design, DragData, Edge, Event, Key, Modifiers, OverlayDismissed, OverlayOptions, Placement,
@@ -1420,6 +1420,48 @@ fn hover_animates_over_frames_and_stops_asking_for_frames_when_done() {
     tree.animate(20.5, &mut text);
     assert_eq!(amount(&tree), 0.0);
     assert!(!tree.wants_animation_frame());
+}
+
+/// A [`Pressable`] under the pointer, fully highlighted.
+fn hovered_pressable() -> (UiTree, TextStore, WidgetId) {
+    let (mut text, mut tree) = (text_store(), UiTree::new());
+    let root = tree.insert(None, Container::new(column()));
+    let id = tree.insert(Some(root), Pressable::new(fixed(80.0, 40.0)));
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = center(&tree, id);
+    tree.dispatch(Event::PointerMove { pos }, &mut text);
+    tree.animate(1.0, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert_eq!(highlight(&tree, id), 1.0);
+    (tree, text, id)
+}
+
+fn highlight(tree: &UiTree, id: WidgetId) -> f32 {
+    tree.get::<Pressable>(id).unwrap().hover_amount()
+}
+
+#[test]
+fn a_widget_disabled_or_hidden_under_the_pointer_loses_its_highlight() {
+    for hide in [false, true] {
+        let (mut tree, mut text, id) = hovered_pressable();
+        if hide {
+            tree.set_hidden(id, true);
+        } else {
+            tree.set_enabled(id, false);
+        }
+        assert!(tree.needs_update(VIEWPORT));
+        tree.prepare(VIEWPORT, &mut text);
+        let pos = Point::new(300.0, 200.0);
+        tree.dispatch(Event::PointerMove { pos }, &mut text);
+        tree.set_hidden(id, false);
+        tree.set_enabled(id, true);
+        for now in [2.0, 3.0] {
+            tree.prepare(VIEWPORT, &mut text);
+            tree.animate(now, &mut text);
+        }
+        assert_eq!(highlight(&tree, id), 0.0, "hide: {hide}");
+        assert!(!tree.wants_animation_frame());
+    }
 }
 
 #[test]
