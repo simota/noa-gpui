@@ -780,13 +780,14 @@ impl Widget for ValueFilterPanel {
                 cx.request_paint();
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.pressed.is_some() => {
+            Event::PointerUp { pos, button } if self.pressed.is_some() => {
                 let pressed = self.pressed.take();
                 let p = cx.local(*pos);
-                if let Some(button) = pressed
-                    && self.button_at(p) == Some(button)
+                if let Some(pressed) = pressed
+                    && *button == PointerButton::Primary
+                    && self.button_at(p) == Some(pressed)
                 {
-                    self.press(cx, button);
+                    self.press(cx, pressed);
                 }
                 cx.request_paint();
                 cx.set_handled();

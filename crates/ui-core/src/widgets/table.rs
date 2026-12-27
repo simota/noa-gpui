@@ -6271,7 +6271,10 @@ impl Widget for TableView {
                 self.hover_to(cx, Some(p));
             }
             Event::PointerLeave | Event::HoverChanged(false) => self.hover_to(cx, None),
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let p = cx.local(*pos);
                 self.autoscroll = None;
                 match std::mem::replace(&mut self.press, Press::None) {

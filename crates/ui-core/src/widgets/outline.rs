@@ -2109,7 +2109,10 @@ impl Widget for OutlineView {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } => {
                 let p = cx.local(*pos);
                 self.autoscroll.stop();
                 let Some(drag) = self.drag.take() else { return };

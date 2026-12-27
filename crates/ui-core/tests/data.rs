@@ -7221,3 +7221,67 @@ fn new_items_under_a_namesake_of_their_old_parent_are_not_the_old_ones() {
         "a file in a folder never opened"
     );
 }
+
+#[test]
+fn releasing_another_button_during_a_press_on_a_list_is_no_click_or_drop() {
+    fn with_another_button(h: &mut Harness, from: Point, to: Point) {
+        let button = PointerButton::Secondary;
+        h.down(from);
+        h.move_to(to);
+        h.tree
+            .dispatch(Event::PointerDown { pos: to, button }, &mut h.text);
+        h.tree
+            .dispatch(Event::PointerUp { pos: to, button }, &mut h.text);
+        h.up(to);
+    }
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .reorderable(true)
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let title = h.at(t, 30.0, TABLE_HEADER / 2.0);
+    with_another_button(&mut h, title, title);
+    dismiss(&mut h);
+    assert_eq!(get(&h, t).sort_column(), None);
+    let (from, to) = (row(&h, t, 0), row(&h, t, 2));
+    with_another_button(&mut h, from, to);
+    assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
+    h.tree.remove(t, &mut h.text);
+
+    let items = ["a", "b", "c"].map(OutlineItem::new).to_vec();
+    let o = h.add(OutlineView::new(items).reorderable(true).width(300.0));
+    let (from, to) = (outline_row(&h, o, 0, 120.0), h.at(o, 120.0, 1.0 + 65.0));
+    with_another_button(&mut h, from, to);
+    assert!(values::<ItemsMoved>(&h.messages()).is_empty());
+    h.tree.remove(o, &mut h.text);
+
+    let items = (0..4).map(|i| CollectionItem::new(format!("Item {i}")));
+    let c = h.add(
+        CollectionView::new(items.collect())
+            .reorderable(true)
+            .width(450.0),
+    );
+    let (from, to) = (coll_item(&h, c, 0), coll_item(&h, c, 3));
+    with_another_button(&mut h, from, to);
+    assert!(values::<RowsMoved>(&h.messages()).is_empty());
+    h.tree.remove(c, &mut h.text);
+
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .value_filters(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    // The filter button of the first column, then Cancel in its panel.
+    h.click(h.at(t, 1.0 + 160.0 - 14.0, TABLE_HEADER / 2.0));
+    let panel = h.tree.overlays().next().expect("the panel opens");
+    let r = h.rect(panel);
+    let cancel = Point::new(r.x + 142.0, r.bottom() - 23.0);
+    with_another_button(&mut h, cancel, cancel);
+    assert!(h.tree.overlays().next().is_some(), "not cancelled");
+    h.click(cancel);
+    assert!(h.tree.overlays().next().is_none());
+}

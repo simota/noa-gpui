@@ -808,7 +808,10 @@ impl Widget for CollectionView {
                 }
                 cx.set_handled();
             }
-            Event::PointerUp { pos, .. } if self.drag.is_some() => {
+            Event::PointerUp {
+                pos,
+                button: PointerButton::Primary,
+            } if self.drag.is_some() => {
                 let p = cx.local(*pos);
                 self.autoscroll.stop();
                 let Some(drag) = self.drag.take() else { return };
