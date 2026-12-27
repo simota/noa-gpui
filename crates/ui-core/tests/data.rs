@@ -7079,3 +7079,126 @@ fn rows_a_shown_column_brings_back_do_not_join_the_selected_cells() {
     assert_eq!(get(&h, t).displayed_rows(), [0, 1, 2]);
     assert!(!get(&h, t).is_cell_selected(1, 0), "it was not selected");
 }
+
+#[test]
+fn a_cell_menu_names_its_row_or_nothing_after_the_data_was_replaced() {
+    let menu_on = |h: &mut Harness| {
+        let t = h.add(
+            TableView::new(columns(), named(&["a", "b", "c"]))
+                .cell_menu(|_, _| vec![MenuItem::new("Open"), MenuItem::new("Delete")])
+                .width(400.0)
+                .height(TEN_ROWS),
+        );
+        let at = row(h, t, 1);
+        right_click(h, at);
+        assert_eq!(get(h, t).menu_cell(), Some((1, 0)));
+        t
+    };
+    let mut h = Harness::new();
+    let t = menu_on(&mut h);
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["new", "a", "b"]), by_name)
+    });
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [CellMenuChosen {
+            row: 2,
+            column: 0,
+            index: 1
+        }]
+    );
+
+    let mut h = Harness::new();
+    let t = menu_on(&mut h);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, named(&["x"])));
+    h.prepare();
+    choose(&mut h, 1);
+    assert_eq!(
+        values::<CellMenuChosen>(&h.messages()),
+        [],
+        "the row it was opened for is gone"
+    );
+}
+
+/// Named rows with a button each.
+struct Restartable(Vec<Vec<String>>);
+
+impl TableData for Restartable {
+    fn row_count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn cell(&self, row: usize, _column: usize) -> Cow<'_, str> {
+        Cow::Borrowed(&self.0[row][0])
+    }
+
+    fn cell_look(&self, _row: usize, column: usize) -> CellLook {
+        match column {
+            2 => CellLook::Button,
+            _ => CellLook::Text,
+        }
+    }
+}
+
+#[test]
+fn a_button_pressed_before_the_data_was_replaced_by_key_is_still_its_rows() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Restartable(named(&["a", "b", "c"])))
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let pressed = cell(&h, t, 1, 2);
+    for (names, clicked) in [
+        (["new", "a", "b"], None),
+        (
+            ["new", "b", "c"],
+            Some(CellButtonClicked { row: 1, column: 2 }),
+        ),
+    ] {
+        let set = |h: &mut Harness, names| {
+            h.tree.update::<TableView, _>(t, |table, cx| {
+                table.set_data_keeping_selection(cx, Restartable(named(names)), by_name)
+            });
+            h.prepare();
+        };
+        set(&mut h, &["a", "b", "c"]);
+        h.down(pressed);
+        set(&mut h, &names);
+        h.up(pressed);
+        let clicks = values::<CellButtonClicked>(&h.messages());
+        assert_eq!(clicks.first().copied(), clicked, "{names:?}");
+    }
+}
+
+#[test]
+fn a_press_on_a_row_number_the_new_data_does_not_select_ends_quietly() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), named(&["a", "b", "c"]))
+            .reorderable(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    h.click(row(&h, t, 2));
+    h.down(row(&h, t, 2));
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, named(&["a"])));
+    h.tree.update::<TableView, _>(t, |table, cx| {
+        table.set_data_keeping_selection(cx, named(&["a", "b", "c"]), by_name)
+    });
+    h.prepare();
+    h.up(row(&h, t, 2));
+
+    h.click(row(&h, t, 1));
+    h.down(row(&h, t, 1));
+    let grouped = Listing(vec![("a", "x"), ("group", ""), ("b", "x")]);
+    h.tree
+        .update::<TableView, _>(t, |table, cx| table.set_data(cx, grouped));
+    h.prepare();
+    h.up(row(&h, t, 1));
+    assert_eq!(get(&h, t).selected_rows(), [] as [usize; 0], "a heading");
+}

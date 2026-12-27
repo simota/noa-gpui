@@ -905,6 +905,31 @@ enum Press {
     FilterButton(usize),
 }
 
+impl Press {
+    /// The data row pressed.
+    fn row(self) -> Option<usize> {
+        match self {
+            Press::Row { row, .. } | Press::Button { row, .. } | Press::Action { row, .. } => {
+                Some(row)
+            }
+            Press::Check(row) => row,
+            _ => None,
+        }
+    }
+
+    /// The same press on data row `to`.
+    fn on_row(mut self, to: usize) -> Self {
+        match &mut self {
+            Press::Row { row, .. }
+            | Press::Button { row, .. }
+            | Press::Action { row, .. }
+            | Press::Check(Some(row)) => *row = to,
+            _ => {}
+        }
+        self
+    }
+}
+
 /// Rows of cells under column headers (`NSTableView`).
 ///
 /// Only the rows inside the view are drawn and only their cells' text is shaped, so
@@ -2442,7 +2467,9 @@ impl TableView {
 
     /// Replace the rows like [`TableView::set_data`] but keep the selection: a row of the
     /// new data stays selected (and the lead stays the lead, and a Shift range goes on from
-    /// where it started) when `key` gives it the same key as a row selected before. The scroll position is kept.
+    /// where it started) when `key` gives it the same key as a row selected before. A press
+    /// or an open [`TableView::cell_menu`] stays with its row, or ends when the row is
+    /// gone. The scroll position is kept.
     pub fn set_data_keeping_selection<K: Eq + Hash>(
         &mut self,
         cx: &mut UpdateCx,
@@ -2457,7 +2484,19 @@ impl TableView {
             .collect();
         let lead = self.selection.lead.map(|row| key(&*self.data, row));
         let anchor = (self.selection.anchor()).map(|row| key(&*self.data, row));
+        let pressed = (self.press.row())
+            .filter(|&row| self.groups.get(row) == Some(&false))
+            .map(|row| key(&*self.data, row));
+        let menu = (self.menu_cell.get()).map(|(row, column)| (key(&*self.data, row), column));
         self.set_data(cx, data);
+        let row_of = |wanted: K| {
+            (0..self.groups.len()).find(|&row| !self.groups[row] && key(&*self.data, row) == wanted)
+        };
+        let menu = menu.and_then(|(key, column)| Some((row_of(key)?, column)));
+        if let Some(key) = pressed {
+            self.press = row_of(key).map_or(Press::None, |row| self.press.on_row(row));
+        }
+        self.menu_cell.set(menu);
         if selected.is_empty() {
             return;
         }
@@ -2876,6 +2915,9 @@ impl TableView {
     fn index_groups(&mut self) {
         // The buttons drawn last are of rows that may be elsewhere or gone now.
         self.hits.clear();
+        if (self.menu_cell.get()).is_some_and(|(row, _)| self.groups.get(row) != Some(&false)) {
+            self.menu_cell.set(None);
+        }
         self.position.clear();
         self.position.resize(self.groups.len(), HIDDEN);
         for (pos, &id) in self.order.iter().enumerate() {
@@ -6270,7 +6312,10 @@ impl Widget for TableView {
                             // changed since it last moved.
                             self.move_selected(cx, self.drop_position(p.y));
                             cx.request_paint();
-                        } else if click && let Some(pos) = self.shown_at(row) {
+                        } else if click
+                            && let Some(pos) = self.shown_at(row)
+                            && !self.is_group_at(pos)
+                        {
                             // A plain click on a selected row selects only it.
                             if self.selection.click(&self.order, pos, cx.modifiers()) {
                                 self.changed(cx);
