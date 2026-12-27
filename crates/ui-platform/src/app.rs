@@ -686,7 +686,7 @@ impl App {
         let frame = match gfx.ctx.acquire() {
             Ok(frame) => frame,
             Err(AcquireError::Retry) => {
-                window.request_redraw();
+                retry_unless_occluded(&window);
                 return;
             }
             Err(AcquireError::SurfaceLost) => {
@@ -1157,6 +1157,16 @@ fn visibility_change(hidden: bool, request: Option<bool>) -> Option<bool> {
     request.filter(|&visible| visible == hidden)
 }
 
+/// Redraw a window whose surface gave no frame. Metal gives an occluded window (covered,
+/// minimized, hidden) none until it shows, which [`WindowEvent::Occluded`] reports.
+pub(crate) fn retry_unless_occluded(window: &Window) {
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    if crate::titlebar::is_occluded(window) {
+        return;
+    }
+    window.request_redraw();
+}
+
 /// Whether a frame must deliver animation frames or a due timer to `tree`.
 pub(crate) fn wants_frame(tree: &noa_gpui_core::UiTree, now: f64) -> bool {
     tree.wants_animation_frame() || tree.next_timer().is_some_and(|t| t <= now)
@@ -1290,6 +1300,11 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::Occluded(false) => {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             // The page was hidden (another tab, a minimized browser) or is being left:
             // it may not run again.
             #[cfg(target_arch = "wasm32")]
