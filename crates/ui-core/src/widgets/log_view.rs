@@ -263,6 +263,7 @@ impl LogView {
         lines: impl IntoIterator<Item = L>,
     ) {
         self.drop_front(self.lines.len());
+        self.dragging = false;
         self.widest = 0.0;
         self.longest = 0;
         self.scroller.set_offset(Point::default());
@@ -749,6 +750,8 @@ impl Widget for LogView {
                 if let Some(line) = self.line_at(Point::new(p.x, y))
                     && self.lead != Some(line)
                 {
+                    // The line pressed was dropped: the first one left comes after it.
+                    self.anchor.get_or_insert(0);
                     self.lead = Some(line);
                     self.reveal_line(line);
                     cx.request_paint();

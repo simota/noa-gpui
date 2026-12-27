@@ -2367,3 +2367,36 @@ fn a_log_at_its_end_keeps_following_when_it_gets_lower() {
     h.tree.prepare(Size::new(400.0, 100.0), &mut h.text);
     assert_eq!(log(&h, id).scroll_y(), y, "scrolled up, it stays");
 }
+
+#[test]
+fn a_drag_over_a_log_goes_on_when_the_line_pressed_is_dropped() {
+    let mut h = Harness::new();
+    let id = h.add(
+        LogView::new()
+            .max_lines(5)
+            .follows_tail(false)
+            .height(242.0)
+            .lines(log_lines(5)),
+    );
+    let lh = log(&h, id).line_height();
+    let line = |h: &Harness, i: usize| h.at(id, 50.0, 1.0 + (i as f32 + 0.5) * lh);
+    let button = PointerButton::Primary;
+    let (from, to) = (line(&h, 1), line(&h, 3));
+    let down = Event::PointerDown { pos: from, button };
+    h.tree.dispatch(down, &mut h.text);
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.extend(cx, ["a", "b", "c"]));
+    h.prepare();
+    h.tree.dispatch(Event::PointerMove { pos: to }, &mut h.text);
+    assert_eq!(
+        log(&h, id).selected_lines(),
+        Some(0..4),
+        "from the first line left"
+    );
+    h.tree
+        .update::<LogView, _>(id, |l, cx| l.set_lines(cx, log_lines(5)));
+    h.prepare();
+    h.tree
+        .dispatch(Event::PointerMove { pos: from }, &mut h.text);
+    assert_eq!(log(&h, id).selected_lines(), None, "other lines");
+}
