@@ -108,8 +108,8 @@ impl Demo for ToastDemo {
         if message.downcast_ref::<ButtonClicked>().is_none() {
             return false;
         }
-        self.count += 1;
         let (toast, note) = if message.source == self.plain {
+            self.count += 1;
             let msg = format!("Message {} sent", self.count);
             (Toast::new(&msg), msg)
         } else if message.source == self.undo {

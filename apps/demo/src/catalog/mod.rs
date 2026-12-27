@@ -6528,4 +6528,29 @@ mod tests {
         settle(&mut catalog, &mut text, viewport);
         assert!(!Screen::prepare(&mut catalog, viewport, &mut text));
     }
+
+    fn press_control(catalog: &mut Catalog, text: &mut TextStore, name: &str, viewport: Size) {
+        crate::a11y_audit::press_as_assistive_technology(catalog, text, viewport, name);
+    }
+
+    fn says(catalog: &Catalog, title: &str, line: &str) {
+        let texts = texts_below(&catalog.tree, section_of(catalog, title));
+        assert!(texts.iter().any(|t| t == line), "{line:?} in {texts:?}");
+    }
+
+    fn type_text(catalog: &mut Catalog, text: &mut TextStore, typed: &str, viewport: Size) {
+        catalog.dispatch(Event::Text(typed.into()), text);
+        Screen::prepare(catalog, viewport, text);
+    }
+
+    #[test]
+    fn a_toasts_number_counts_the_messages_sent_and_no_other_button() {
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        for button in ["Disable the group", "Enable the group", "With Undo", "Show"] {
+            press_control(&mut catalog, &mut text, button, viewport);
+        }
+        says(&catalog, "Toast", "Last event: Message 1 sent");
+        press_control(&mut catalog, &mut text, "Show", viewport);
+        says(&catalog, "Toast", "Last event: Message 2 sent");
+    }
 }
