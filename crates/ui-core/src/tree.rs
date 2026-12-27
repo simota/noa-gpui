@@ -2870,7 +2870,15 @@ impl UiTree {
         if node.widget.focusable() {
             out.push(id);
         }
-        for &child in &node.children {
+        let modal = node
+            .widget
+            .focus_scope()
+            .then(|| self.modal_child(id))
+            .flatten();
+        for &child in modal
+            .as_ref()
+            .map_or(&node.children[..], std::slice::from_ref)
+        {
             self.collect_focusable(child, out);
         }
     }

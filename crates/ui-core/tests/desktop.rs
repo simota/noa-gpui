@@ -545,6 +545,26 @@ fn tab_and_the_default_button_stay_inside_the_focused_window() {
 }
 
 #[test]
+fn going_back_to_a_window_whose_sheet_takes_no_focus_does_not_go_behind_it() {
+    let mut h = Harness::new();
+    let a = h.open("A", Rect::new(40.0, 40.0, 320.0, 260.0));
+    h.add(a, Button::new("Behind"));
+    let b = h.open("B", Rect::new(420.0, 40.0, 300.0, 200.0));
+    let b_button = h.add(b, Button::new("In B"));
+    let sheet = h.manager.present_sheet(&mut h.tree, a, Sheet::new(220.0));
+    h.add(sheet, Container::new(desk_style()));
+    h.run(0.5);
+    h.tree.set_focus(Some(b_button));
+    let backwards = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    };
+    h.key_with(Key::Tab, backwards);
+    assert_eq!(h.tree.focused(), Some(a));
+}
+
+#[test]
 fn a_sheet_blocks_its_own_window_only() {
     let mut h = Harness::new();
     let a = h.open("A", Rect::new(40.0, 40.0, 320.0, 260.0));
