@@ -881,6 +881,9 @@ impl Widget for Desktop {
         cx.fill_rect(Rect::new(0.0, top, bounds.width, DESKTOP_DOCK), bar);
         let line = cx.color(Role::Separator);
         cx.fill_rect(Rect::new(0.0, top, bounds.width, 1.0), line);
+        for text in self.dock_texts.iter_mut().skip(self.dock.len()) {
+            text.release(cx.text_store());
+        }
         self.dock_texts
             .resize_with(self.dock.len(), CachedText::default);
         let mut x = 8.0;

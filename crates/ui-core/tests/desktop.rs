@@ -1103,3 +1103,31 @@ fn a_dock_item_replaced_by_another_while_pressed_is_not_the_one_clicked() {
     h.up(pos);
     assert!(h.manager.is_minimized(a) && h.manager.is_minimized(b));
 }
+
+#[test]
+fn the_dock_keeps_no_text_of_windows_that_left_it() {
+    let mut h = Harness::new();
+    let windows: Vec<WidgetId> = ["One", "Two", "Three"]
+        .into_iter()
+        .map(|t| h.open(t, Rect::new(40.0, 40.0, 300.0, 200.0)))
+        .collect();
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        for &w in &windows {
+            h.manager.minimize(&mut h.tree, w);
+        }
+        h.prepare();
+        for &w in &windows {
+            h.manager.activate(&mut h.tree, w);
+            h.prepare();
+        }
+        kept.push(h.text.layouts().len());
+    }
+    assert_eq!(kept[0], kept[1]);
+    assert_eq!(kept[1], kept[2]);
+    h.manager.minimize(&mut h.tree, windows[0]);
+    h.prepare();
+    let root = h.tree.root().unwrap();
+    h.tree.remove(root, &mut h.text);
+    assert_eq!(h.text.layouts().len(), 0);
+}
