@@ -5,7 +5,7 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
 use super::completion::{Completed, Completer};
-use super::editable::Editable;
+use super::editable::{Editable, scrolled_to_caret};
 use super::text_field::paint_field_box;
 use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::text_edit::TextEditor;
@@ -20,6 +20,7 @@ const PAD: f32 = 6.0;
 const GAP: f32 = 4.0;
 const TOKEN_PAD: f32 = 8.0;
 const MIN_INPUT: f32 = 40.0;
+const INPUT_INDENT: f32 = 2.0;
 
 /// Text gathered into tokens, such as tags or recipients (`NSTokenField`). Return or a
 /// comma turns the typed text into a token. Completions leave out tokens already in
@@ -33,6 +34,9 @@ pub struct TokenField {
     width: f32,
     selected: Option<usize>,
     rects: Vec<Rect>,
+    /// Where the input's row starts, and how far the input is scrolled to the left there.
+    input_x: f32,
+    scroll_x: f32,
     input_origin: Point,
     row_height: f32,
     completer: Completer,
@@ -53,6 +57,8 @@ impl TokenField {
             width,
             selected: None,
             rects: Vec::new(),
+            input_x: PAD,
+            scroll_x: 0.0,
             input_origin: Point::default(),
             row_height: 0.0,
             completer: Completer::new(),
@@ -314,7 +320,15 @@ impl Widget for TokenField {
             x = PAD;
             y += self.row_height + GAP;
         }
-        self.input_origin = Point::new(x + 2.0, y + (self.row_height - line) / 2.0);
+        self.input_x = x;
+        let start = x + INPUT_INDENT;
+        self.scroll_x = scrolled_to_caret(
+            self.scroll_x,
+            self.edit.caret().x,
+            input.width,
+            (right - start).max(1.0),
+        );
+        self.input_origin = Point::new(start - self.scroll_x, y + (self.row_height - line) / 2.0);
         Size::new(self.width, y + self.row_height + PAD)
     }
 
@@ -344,7 +358,12 @@ impl Widget for TokenField {
             }
         }
         let size = cx.size();
-        cx.push_clip(Rect::new(0.0, 0.0, size.width, size.height));
+        cx.push_clip(Rect::new(
+            self.input_x,
+            0.0,
+            (size.width - PAD - self.input_x + 1.0).max(0.0),
+            size.height,
+        ));
         self.edit
             .paint(cx, self.input_origin, focused && self.selected.is_none());
         cx.pop_clip();

@@ -707,6 +707,33 @@ fn token_fields_wrap_and_select_tokens_by_click() {
 }
 
 #[test]
+fn input_wider_than_a_token_field_scrolls_to_the_caret() {
+    let mut h = Harness::new();
+    let field = h.add(TokenField::new("", 200.0).with_tokens(["alpha"]));
+    h.focus(field);
+    let long = "a tag much longer than the field it is typed into and then some";
+    h.type_text(long);
+    let caret = |h: &Harness| h.tree.text_input_area().unwrap();
+    let r = h.tree.window_rect(field).unwrap();
+    let inside = |h: &Harness| caret(h).x >= r.x && caret(h).right() <= r.right();
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+
+    // A click goes by the text as scrolled.
+    let middle = Point::new(r.x + 100.0, caret(&h).y + 8.0);
+    h.press(middle);
+    assert!((caret(&h).x - middle.x).abs() < 12.0, "{:?}", caret(&h));
+
+    h.key(Key::Home);
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+    assert!(caret(&h).x < r.x + 20.0);
+    h.key(Key::End);
+    assert!(inside(&h), "{:?} in {r:?}", caret(&h));
+    h.key(Key::Enter);
+    h.type_text("x");
+    assert!(inside(&h) && caret(&h).x < r.x + 40.0, "{:?}", caret(&h));
+}
+
+#[test]
 fn combo_boxes_complete_past_items_whose_lowercase_is_longer() {
     let mut h = Harness::new();
     // "İ" lowercases to two characters: "İstanbul" does not start with "I", "Izmir" does.

@@ -757,6 +757,17 @@ impl Editable {
 
 pub(crate) const FIELD_PAD_Y: f32 = 7.0;
 
+/// The scroll position nearest to `scroll_x` that shows the caret at `caret` of a line of
+/// `width` in `visible`, with no more room after the line than the caret takes.
+pub(crate) fn scrolled_to_caret(scroll_x: f32, caret: f32, width: f32, visible: f32) -> f32 {
+    let scroll_x = if caret - scroll_x > visible - 1.0 {
+        caret - visible + 1.0
+    } else {
+        scroll_x.min(caret)
+    };
+    scroll_x.min((width + 1.0 - visible).max(0.0)).max(0.0)
+}
+
 /// A single-line [`Editable`] that scrolls horizontally to keep the caret visible.
 /// Shared by the text field, secure field, search field and combo box.
 #[derive(Debug)]
@@ -855,16 +866,7 @@ impl SingleLine {
     pub fn measure(&mut self, store: &mut TextStore) -> Size {
         let size = self.edit.shape(store, None);
         let visible = self.visible();
-        let caret = self.edit.caret().x;
-        if caret - self.scroll_x > visible - 1.0 {
-            self.scroll_x = caret - visible + 1.0;
-        } else if caret < self.scroll_x {
-            self.scroll_x = caret;
-        }
-        self.scroll_x = self
-            .scroll_x
-            .min((size.width + 1.0 - visible).max(0.0))
-            .max(0.0);
+        self.scroll_x = scrolled_to_caret(self.scroll_x, self.edit.caret().x, size.width, visible);
         Size::new(size.width.min(visible), self.edit.style.line_height)
     }
 
