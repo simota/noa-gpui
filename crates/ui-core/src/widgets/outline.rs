@@ -1848,7 +1848,7 @@ impl Widget for OutlineView {
     }
 
     fn restore_state(&mut self, cx: &mut UpdateCx, state: &str) {
-        let paths: std::collections::HashMap<String, usize> = (0..self.nodes.len())
+        let mut paths: std::collections::HashMap<String, usize> = (0..self.nodes.len())
             .rev()
             .map(|id| (self.path(id), id))
             .collect();
@@ -1859,7 +1859,10 @@ impl Widget for OutlineView {
                 Some(("-", path)) => (false, path),
                 _ => continue,
             };
-            let Some(&id) = paths.get(path) else { continue };
+            // Of items with the same path the first line is the first item's.
+            let Some(id) = paths.remove(path) else {
+                continue;
+            };
             if self.nodes[id].children.is_empty() || self.nodes[id].expanded == expanded {
                 continue;
             }

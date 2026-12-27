@@ -744,3 +744,26 @@ fn a_table_keeps_the_apps_order_for_state_without_one_or_with_a_broken_one() {
         assert_eq!(view.column_order(), [0, 1, 2], "{state}");
     }
 }
+
+#[test]
+fn an_outline_item_named_like_an_earlier_sibling_does_not_restore_its_state_there() {
+    let items = || {
+        ["New Folder", "New Folder"].map(|title| {
+            OutlineItem::new(title)
+                .expanded(true)
+                .child(OutlineItem::new("File"))
+        })
+    };
+    let mut h = Harness::new();
+    let o = h.add(OutlineView::new(items().to_vec()));
+    h.tree.set_autosave_name(o, "tree");
+    h.tree
+        .update::<OutlineView, _>(o, |v, cx| v.set_expanded(cx, 2, false));
+    let saved = h.saved();
+    let mut next = Harness::new();
+    let o = next.add(OutlineView::new(items().to_vec()));
+    next.tree.restore_view_state(saved);
+    next.tree.set_autosave_name(o, "tree");
+    next.prepare();
+    assert!(next.tree.get::<OutlineView>(o).unwrap().is_expanded(0));
+}
