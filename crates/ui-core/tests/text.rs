@@ -2132,3 +2132,19 @@ fn a_selectable_label_is_laid_out_again_in_a_new_font() {
         assert_eq!(set(&mut h, selectable, size), expected, "{size}");
     }
 }
+
+#[test]
+fn a_field_made_read_only_while_composing_drops_the_composition() {
+    let mut h = Harness::new();
+    let field = h.add(TextField::new("", 200.0));
+    h.focus(field);
+    h.type_text("text");
+    h.compose("か");
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.set_read_only(cx, true));
+    h.prepare();
+    assert_eq!(h.tree.get::<TextField>(field).unwrap().composition(), "");
+    h.command('a');
+    h.command('c');
+    assert_eq!(h.clipboard().as_deref(), Some("text"));
+}

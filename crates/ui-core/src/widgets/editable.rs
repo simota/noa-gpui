@@ -142,6 +142,22 @@ impl Editable {
         &self.preedit
     }
 
+    /// Read-only text takes no composition: one under way is dropped.
+    pub fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+        if read_only {
+            self.cancel_composition();
+        }
+    }
+
+    fn cancel_composition(&mut self) {
+        if let Some(reading) = &mut self.reading {
+            reading.pending = None;
+        }
+        self.preedit.clear();
+        self.preedit_cursor = None;
+    }
+
     pub fn showing_placeholder(&self) -> bool {
         self.editor.text().is_empty() && self.preedit.is_empty()
     }
@@ -259,14 +275,10 @@ impl Editable {
         let reading_before = self.reading.as_ref().map(|r| r.text.len());
         let changed = match event {
             Event::FocusChanged(false) => {
-                if let Some(reading) = &mut self.reading {
-                    reading.pending = None;
-                }
                 if !self.preedit.is_empty() {
-                    self.preedit.clear();
                     cx.request_layout();
                 }
-                self.preedit_cursor = None;
+                self.cancel_composition();
                 self.goal_x = None;
                 if self.dragging {
                     self.dragging = false;
