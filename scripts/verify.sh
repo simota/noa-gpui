@@ -34,7 +34,7 @@ run gpu    cargo test -p noa-gpui-render-wgpu --features native
 # Without an adapter, run the same tests on SwiftShader (software Vulkan, shipped with
 # Playwright's Chromium) when it is installed. It is no real GPU, so the run is named
 # gpu-swiftshader and gpu stays listed under "not covered".
-if [ "${failed[@]: -1}" = gpu ] && grep -q 'a GPU adapter is required' .verify/gpu.log; then
+if [ "${failed[*]: -1}" = gpu ] && grep -q 'a GPU adapter is required' .verify/gpu.log; then
   icd=$(ls /opt/pw-browsers/chromium-*/chrome-linux64/vk_swiftshader_icd.json 2>/dev/null | head -n 1)
   if [ -n "$icd" ]; then
     unset 'failed[${#failed[@]}-1]'
