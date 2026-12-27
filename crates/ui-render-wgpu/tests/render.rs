@@ -887,6 +887,21 @@ fn an_icon_wider_than_its_largest_mask_keeps_its_proportions() {
 }
 
 #[test]
+fn an_icon_as_wide_as_its_rectangle_reaches_its_edges_at_any_size() {
+    let gpu = gpu();
+    let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
+    let mut text = text_store();
+    for size in [600.0, 749.0, 775.0, 801.0, 2999.0] {
+        let mut list = DisplayList::new();
+        push_square_icon(&mut list, Rect::new(0.0, 0.0, size, size), Color::BLACK);
+        let data = render(&gpu, &mut renderer, &list, &mut text);
+        for (x, y) in [(0, 32), (32, 0)] {
+            assert!(!close(pixel(&data, x, y), WHITE), "{size}: ({x}, {y})");
+        }
+    }
+}
+
+#[test]
 fn four_of_the_largest_icons_fit_a_frame() {
     let gpu = gpu();
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);

@@ -9,6 +9,7 @@ use noa_gpui_scene::VectorIcon;
 const ATLAS_SIZE: u32 = 1024;
 /// Empty texels around each mask, so filtering never reads a neighbor.
 const PADDING: u32 = 1;
+const ROUNDING_ERROR: f32 = 0.01;
 
 /// Texture coordinates (u0, v0, u1, v1).
 pub(crate) type Uv = [f32; 4];
@@ -100,7 +101,11 @@ impl IconAtlas {
         let shrink = (max / (vb.width.max(vb.height) * scale)).min(1.0);
         // What is wider than the mask can hold is only space beside the icon, taken off
         // both sides in whole pixels.
-        let cut = |length: f32| ((length - max / shrink) / 2.0).ceil().max(0.0);
+        let cut = |length: f32| {
+            ((length - max / shrink) / 2.0 - ROUNDING_ERROR)
+                .ceil()
+                .max(0.0)
+        };
         let (dx, dy) = (cut(width), cut(height));
         let (width, height) = (width - 2.0 * dx, height - 2.0 * dy);
         let texels = |length: f32| (length * shrink).round().clamp(1.0, max) as u32;
