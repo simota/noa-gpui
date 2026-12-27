@@ -302,27 +302,23 @@ impl Toolbar {
             widths[s] -= shrink;
             used -= shrink;
         }
+        let mut last = n;
+        if used > avail {
+            self.hide_spacing_at_end(&mut shown, &mut last);
+            used = total(&widths, &shown);
+        }
         let overflowing = used > avail;
         let room = if overflowing {
             avail - CHEVRON - GAP
         } else {
             avail
         };
-        let mut last = n;
         while total(&widths, &shown) > room && last > 0 {
             last -= 1;
             shown[last] = false;
         }
-        // No lone separator or space at the end.
-        while last > 0
-            && matches!(
-                self.items[last - 1].kind,
-                Kind::Space | Kind::Separator | Kind::FlexibleSpace
-            )
-            && overflowing
-        {
-            last -= 1;
-            shown[last] = false;
+        if overflowing {
+            self.hide_spacing_at_end(&mut shown, &mut last);
         }
         let used = total(&widths, &shown);
         let flexible: Vec<usize> = (0..n)
@@ -364,6 +360,14 @@ impl Toolbar {
             &mut self.search,
         ) {
             search.width = widths[s];
+        }
+    }
+
+    /// Hide the separators and spaces that end the first `last` items.
+    fn hide_spacing_at_end(&self, shown: &mut [bool], last: &mut usize) {
+        while *last > 0 && !self.items[*last - 1].enabled_kind() {
+            *last -= 1;
+            shown[*last] = false;
         }
     }
 

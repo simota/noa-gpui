@@ -1047,3 +1047,36 @@ fn text_being_composed_in_a_toolbar_search_goes_with_the_focus() {
     h.type_text("x");
     assert_eq!(tb(&h, t).search_text(), "x");
 }
+
+#[test]
+fn a_toolbar_whose_spacing_alone_does_not_fit_has_no_overflow_menu() {
+    let spacing = [
+        ToolbarItem::space,
+        ToolbarItem::flexible_space,
+        ToolbarItem::separator,
+    ];
+    let mut opened = 0;
+    for width in 60..200 {
+        let mut h = Harness::new();
+        let holder = h.add(Container::new(Style {
+            size: LayoutSize {
+                width: length(width as f32),
+                height: length(60.0),
+            },
+            flex_direction: FlexDirection::Column,
+            ..Default::default()
+        }));
+        let mut items = vec![ToolbarItem::button("A"), ToolbarItem::button("B")];
+        items.extend(spacing.map(|new| new()));
+        let t = h.add_to(holder, Toolbar::new(items));
+        let origin = h.rect(t);
+        h.click(Point::new(origin.right() - 8.0 - 13.0, origin.y + 27.0));
+        let overflowing = !tb(&h, t).overflow_items().is_empty();
+        assert_eq!(!h.menus().is_empty(), overflowing, "{width} wide");
+        if let Some(&menu) = h.menus().first() {
+            assert!(!h.menu(menu).items().is_empty(), "{width} wide");
+            opened += 1;
+        }
+    }
+    assert!(opened > 0);
+}
