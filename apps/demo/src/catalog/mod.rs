@@ -6688,4 +6688,44 @@ mod tests {
         assert_eq!(highlighted, Some(2));
         says(&catalog, "Anchor navigation", "Active section: Configure");
     }
+
+    #[test]
+    fn each_inner_window_can_have_a_sheet_of_its_own() {
+        use noa_gpui_core::widgets::InnerWindow;
+        let (mut catalog, mut text, viewport) = catalog_at(1280.0);
+        let sheets = |catalog: &Catalog| {
+            below(&catalog.tree, section_of(catalog, "Inner windows"))
+                .into_iter()
+                .filter(|&id| catalog.tree.get::<Sheet>(id).is_some())
+                .collect::<Vec<_>>()
+        };
+        let first = first_in::<InnerWindow>(&catalog, "Inner windows");
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        assert_eq!(sheets(&catalog).len(), 1);
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        assert_eq!(sheets(&catalog).len(), 1, "one at a time in a window");
+
+        catalog.scroll_to(section_titled("Inner windows").unwrap());
+        Screen::prepare(&mut catalog, viewport, &mut text);
+        let r = rect(&catalog, first);
+        let pos = Point::new(r.x + 100.0, r.y + 10.0);
+        let button = noa_gpui_core::PointerButton::Primary;
+        catalog.dispatch(Event::PointerDown { pos, button }, &mut text);
+        catalog.dispatch(Event::PointerUp { pos, button }, &mut text);
+        press_control(&mut catalog, &mut text, "Sheet in Active Window", viewport);
+        let both = sheets(&catalog);
+        assert_eq!(both.len(), 2, "one in each window");
+
+        for sheet in both {
+            let done = below(&catalog.tree, sheet).into_iter().find(|&id| {
+                let button = catalog.tree.get::<Button>(id);
+                button.is_some_and(|b| b.label() == "Done")
+            });
+            catalog.tree.set_focus(done);
+            press(&mut catalog, &mut text, Key::Space, viewport);
+            says(&catalog, "Inner windows", "Last event: sheet Done");
+        }
+        settle(&mut catalog, &mut text, viewport);
+        assert!(sheets(&catalog).is_empty());
+    }
 }

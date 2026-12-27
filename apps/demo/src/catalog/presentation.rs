@@ -943,6 +943,13 @@ fn standard_panels(kit: &mut Kit) -> Box<dyn Demo> {
     })
 }
 
+#[derive(Clone, Copy)]
+struct WindowSheet {
+    sheet: WidgetId,
+    cancel: WidgetId,
+    done: WidgetId,
+}
+
 struct InnerWindowsDemo {
     manager: WindowManager,
     new_button: WidgetId,
@@ -950,8 +957,7 @@ struct InnerWindowsDemo {
     alert_button: WidgetId,
     status: WidgetId,
     opened: u32,
-    /// The open sheet and its buttons.
-    sheet: Option<(WidgetId, WidgetId, WidgetId)>,
+    sheets: Vec<WindowSheet>,
 }
 
 fn window_content(tree: &mut noa_gpui_core::UiTree, window: WidgetId, note: &str) {
@@ -991,23 +997,20 @@ impl Demo for InnerWindowsDemo {
     fn handle(&mut self, cx: &mut DemoCx, message: &Message) -> bool {
         if let Some(event) = self.manager.handle(cx.tree, cx.text, message) {
             // Closing a window removes its sheet without a SheetClosed.
-            if let Some((sheet, ..)) = self.sheet
-                && !cx.tree.contains(sheet)
-            {
-                self.sheet = None;
-            }
+            self.sheets.retain(|open| cx.tree.contains(open.sheet));
             match event {
                 WindowEvent::Activated(_) | WindowEvent::Closed(_) => {}
                 #[cfg(feature = "native")]
                 WindowEvent::TornOff { window, .. } => {
                     // The sheet's buttons are handled here, not in the torn-off window,
                     // so dismiss it instead of passing it on.
-                    if let Some((sheet, ..)) = self.sheet
-                        && cx.tree.parent(sheet) == Some(window)
-                    {
-                        cx.tree.remove(sheet, cx.text);
-                        self.sheet = None;
-                    }
+                    self.sheets.retain(|open| {
+                        let torn_off = cx.tree.parent(open.sheet) == Some(window);
+                        if torn_off {
+                            cx.tree.remove(open.sheet, cx.text);
+                        }
+                        !torn_off
+                    });
                     if let Some((title, content)) =
                         self.manager.take_window(cx.tree, cx.text, window)
                     {
@@ -1051,7 +1054,7 @@ impl Demo for InnerWindowsDemo {
             .active()
             .filter(|&w| !self.manager.is_blocked(cx.tree, w));
         if clicked(message, self.sheet_button) {
-            if let (Some(window), None) = (active, &self.sheet) {
+            if let Some(window) = active {
                 let sheet = self
                     .manager
                     .present_sheet(cx.tree, window, Sheet::new(240.0));
@@ -1067,7 +1070,11 @@ impl Demo for InnerWindowsDemo {
                     .tree
                     .insert(Some(row), Button::new("Done").default_button(true));
                 cx.tree.set_focus(Some(name));
-                self.sheet = Some((sheet, cancel, done));
+                self.sheets.push(WindowSheet {
+                    sheet,
+                    cancel,
+                    done,
+                });
             }
             return true;
         }
@@ -1084,11 +1091,18 @@ impl Demo for InnerWindowsDemo {
             }
             return true;
         }
-        if let Some((sheet, cancel, done)) = self.sheet {
-            if message.source == sheet && message.downcast_ref::<SheetClosed>().is_some() {
-                self.sheet = None;
-                return true;
-            }
+        if message.downcast_ref::<SheetClosed>().is_some()
+            && let Some(closed) = (self.sheets.iter()).position(|open| open.sheet == message.source)
+        {
+            self.sheets.remove(closed);
+            return true;
+        }
+        for &WindowSheet {
+            sheet,
+            cancel,
+            done,
+        } in &self.sheets
+        {
             if clicked(message, cancel) || clicked(message, done) {
                 let action = if clicked(message, done) {
                     "sheet Done"
@@ -1175,7 +1189,7 @@ fn inner_windows(kit: &mut Kit) -> Box<dyn Demo> {
         alert_button,
         status,
         opened: 2,
-        sheet: None,
+        sheets: Vec::new(),
     })
 }
 
