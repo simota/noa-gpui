@@ -1277,7 +1277,7 @@ fn a_toast_shown_over_a_popover_does_not_keep_it_open() {
     assert!(tree.contains(alert));
 }
 
-/// Opens a menu when activated and closes it when text is typed.
+/// Opens a menu with Space and closes it when text is typed; opens a popup with Return.
 struct Opener;
 
 impl noa_gpui_core::Widget for Opener {
@@ -1296,6 +1296,13 @@ impl noa_gpui_core::Widget for Opener {
                 let items = vec![MenuItem::new("Item")];
                 let at = Placement::Below(cx.window_rect());
                 cx.open_menu(items, at, 0.0, None);
+                cx.set_handled();
+            }
+            Event::KeyDown {
+                key: Key::Enter, ..
+            } => {
+                let at = Placement::Below(cx.window_rect());
+                cx.open_popup(Pressable::new(fixed(40.0, 40.0)), at);
                 cx.set_handled();
             }
             Event::Text(_) => cx.close_child_menus(),
@@ -1352,6 +1359,22 @@ fn a_menu_closes_with_the_widget_or_the_overlay_it_was_opened_from() {
     tree.remove(opener, &mut text);
     tree.prepare(VIEWPORT, &mut text);
     assert_eq!(tree.overlays().count(), 0);
+}
+
+#[test]
+fn a_popup_that_was_clicked_gives_the_focus_back_when_it_closes() {
+    let (mut tree, mut text, _, opener) = tree_with_opener();
+    tree.set_focus(Some(opener));
+    key(&mut tree, &mut text, Key::Enter, false);
+    tree.prepare(VIEWPORT, &mut text);
+    let popup = tree.overlays().next().unwrap();
+    assert_eq!(tree.focused(), Some(opener));
+    let pos = center(&tree, popup);
+    click(&mut tree, &mut text, pos);
+    assert_eq!(tree.focused(), Some(popup));
+    key(&mut tree, &mut text, Key::Escape, false);
+    assert!(!tree.contains(popup));
+    assert_eq!(tree.focused(), Some(opener));
 }
 
 #[test]

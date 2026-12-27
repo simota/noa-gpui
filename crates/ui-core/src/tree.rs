@@ -1547,6 +1547,8 @@ impl UiTree {
             overlay.previous_focus,
             overlay.keeps_focus,
         );
+        let had_focus =
+            (self.focused).is_some_and(|focused| self.ancestors(focused).any(|a| a == root));
         self.remove(root, text);
         let owner = owner.filter(|&o| self.contains(o));
         if owner.is_none() && self.focused.is_none() {
@@ -1559,8 +1561,9 @@ impl UiTree {
             } else {
                 previous.filter(|&p| self.contains(p))
             };
-            // A popup never had the focus: leave it where it is.
-            if !keeps_focus {
+            // A popup was opened without the focus: leave it where it is, unless a press
+            // moved it into the popup.
+            if !keeps_focus || had_focus {
                 self.return_focus(focus);
             }
             let event = if menu {
