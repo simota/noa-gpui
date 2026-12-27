@@ -5,8 +5,8 @@ use noa_gpui_core::widgets::{
     ToolbarItemClicked, ToolbarSymbol, menu_index, menu_item,
 };
 use noa_gpui_core::{
-    Event, Key, Message, Modifiers, PointerButton, Role, Shortcut, Style, UiTree, WidgetId,
-    access_id, access_item_id, accesskit,
+    Event, Key, Message, Modifiers, PointerButton, Role, Shortcut, ShortcutPressed, Style, UiTree,
+    WidgetId, access_id, access_item_id, accesskit,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -1203,4 +1203,54 @@ fn highlighted_row(h: &Harness, menu: Rect) -> Rect {
             _ => None,
         })
         .expect("a highlighted row")
+}
+
+/// The platform reports a key press that types as a key and then its text.
+#[test]
+fn the_space_that_chooses_an_item_is_not_typed_into_the_field_behind_the_menu() {
+    let mut h = Harness::new();
+    let style = Style::default();
+    let area = h.add(ContextMenuArea::new(style, edit_menu()));
+    let field = h.add_to(area, TextField::new("Name", 200.0));
+    h.tree.set_focus(Some(field));
+    h.type_text("kept");
+    h.tree
+        .update::<TextField, _>(field, |f, cx| f.select(cx, 0..4));
+    h.key(Key::ContextMenu);
+    h.key(Key::ArrowDown);
+    h.key(Key::Space);
+    h.type_text(" ");
+    assert_eq!(values::<MenuChosen>(&h.messages()), [MenuChosen(0)]);
+    assert_eq!(h.tree.focused(), Some(field));
+    let text = |h: &Harness| h.tree.get::<TextField>(field).unwrap().text().to_owned();
+    assert_eq!(text(&h), "kept");
+    h.key(Key::Space);
+    h.type_text(" ");
+    assert_eq!(text(&h), " ", "the next one is typed");
+}
+
+#[test]
+fn a_key_that_is_a_shortcut_is_not_typed_into_the_field_it_brings_the_focus_to() {
+    let mut h = Harness::new();
+    let button = h.add(Button::new("List"));
+    let field = h.add(TextField::new("Search", 200.0));
+    let text = |h: &Harness| h.tree.get::<TextField>(field).unwrap().text().to_owned();
+    let find = Shortcut::key(Key::Char('/'));
+    h.tree.add_shortcut(find, button);
+    h.tree.set_focus(Some(button));
+    h.key(Key::Char('/'));
+    assert_eq!(
+        values::<ShortcutPressed>(&h.messages()),
+        [ShortcutPressed(find)]
+    );
+    h.tree.set_focus(Some(field));
+    h.type_text("/");
+    assert_eq!(text(&h), "");
+
+    // A key nothing took is typed where the app moves the focus for it.
+    h.tree.set_focus(Some(button));
+    h.key(Key::Char('a'));
+    h.tree.set_focus(Some(field));
+    h.type_text("a");
+    assert_eq!(text(&h), "a");
 }

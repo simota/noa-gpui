@@ -222,6 +222,7 @@ pub struct UiTree {
     group_focus: Vec<(WidgetId, WidgetId)>,
     clipboard: Box<dyn Clipboard>,
     modifiers: crate::event::Modifiers,
+    taken_key: Option<TakenKey>,
     drag: Option<Drag>,
     drop_accepted: bool,
     shortcut_glyphs: bool,
@@ -318,6 +319,7 @@ impl Default for UiTree {
             group_focus: Vec::new(),
             clipboard: Box::new(MemoryClipboard::default()),
             modifiers: Default::default(),
+            taken_key: None,
             drag: None,
             drop_accepted: false,
             shortcut_glyphs: cfg!(target_vendor = "apple"),
@@ -393,6 +395,26 @@ struct Overlay {
     /// it that dismisses the overlay goes no further, so it toggles the overlay closed
     /// instead of opening it again.
     anchor: Option<WidgetId>,
+}
+
+/// A key press a widget or a shortcut took. The text it types comes as an event of its
+/// own, after the app has acted on the press, and goes nowhere but to that target.
+#[derive(Debug, Clone, Copy)]
+struct TakenKey {
+    key: Key,
+    modifiers: crate::event::Modifiers,
+    target: Option<WidgetId>,
+}
+
+impl TakenKey {
+    fn types(&self, text: &str) -> bool {
+        let command = self.modifiers.ctrl || self.modifiers.meta || self.modifiers.command;
+        match self.key {
+            Key::Space => text == " ",
+            Key::Char(_) => !command && text.chars().count() == 1,
+            _ => false,
+        }
+    }
 }
 
 impl UiTree {
@@ -3262,7 +3284,13 @@ impl UiTree {
             Event::KeyDown { key, modifiers } => {
                 self.modifiers = *modifiers;
                 self.hide_tooltip(true, text);
-                let handled = match self.key_target() {
+                let target = self.key_target();
+                self.taken_key = Some(TakenKey {
+                    key: *key,
+                    modifiers: *modifiers,
+                    target,
+                });
+                let handled = match target {
                     Some(target) => self.bubble(target, &event, text),
                     None => false,
                 };
@@ -3319,10 +3347,19 @@ impl UiTree {
                 {
                     self.messages
                         .push(Message::new(target, Box::new(ShortcutPressed(shortcut))));
+                    return;
                 }
+                self.taken_key = None;
             }
             Event::Text(_) | Event::Composition { .. } | Event::ImeSelect(_) => {
-                if let Some(target) = self.key_target() {
+                let target = self.key_target();
+                if let Some(taken) = self.taken_key.take()
+                    && taken.target != target
+                    && matches!(&event, Event::Text(typed) if taken.types(typed))
+                {
+                    return;
+                }
+                if let Some(target) = target {
                     self.bubble(target, &event, text);
                 }
             }
