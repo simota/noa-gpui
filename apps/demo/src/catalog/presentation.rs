@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
     Slider, Switch, TextField, Toolbar, ToolbarDisplay, ToolbarItem, ToolbarItemClicked,
     ToolbarSymbol, WindowEvent, WindowManager,
 };
-use noa_gpui_core::{Edge, Message, OverlayDismissed, Role, Style, WidgetId};
+use noa_gpui_core::{Edge, Message, OverlayDismissed, Role, Shortcut, Style, WidgetId};
 use noa_gpui_scene::{Color, Point};
 
 use super::kit::{Kit, gap, result_label, row_style, set_result, window_rect};
@@ -570,12 +570,15 @@ impl Demo for TooltipDemo {
 }
 
 fn tooltip(kit: &mut Kit) -> Box<dyn Demo> {
-    let card = kit.card("`Button::new(\"Save\")\n.tooltip(\"Save the document (⌘S)\")`");
-    let buttons_row = row(kit, card);
-    let save = kit.tree.insert(
-        Some(buttons_row),
-        Button::new("Save").tooltip("Save the document (⌘S)"),
+    let saves = format!(
+        "Save the document ({})",
+        kit.written(Shortcut::command('s'))
     );
+    let card = kit.card(&format!("`Button::new(\"Save\")\n.tooltip(\"{saves}\")`"));
+    let buttons_row = row(kit, card);
+    let save = kit
+        .tree
+        .insert(Some(buttons_row), Button::new("Save").tooltip(saves));
     let share = kit.tree.insert(
         Some(buttons_row),
         Button::new("Share").tooltip("Send a copy by Mail, Messages or AirDrop"),

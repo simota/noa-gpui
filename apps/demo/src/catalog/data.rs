@@ -14,7 +14,7 @@ use noa_gpui_core::widgets::{
     TableColumn, TableData, TableView, TextChanged, Tone, ValueFilterChanged, drive_find, from_hsv,
     hex_string,
 };
-use noa_gpui_core::{Message, Role, ShortcutPressed, Style, UiTree, WidgetId};
+use noa_gpui_core::{Message, Role, Shortcut, ShortcutPressed, Style, UiTree, WidgetId};
 use noa_gpui_scene::{Color, ImageId, VectorIcon};
 
 use super::kit::{Kit, fluid_width, gap, row_style};
@@ -1918,9 +1918,8 @@ fn data_grid(kit: &mut Kit) -> Box<dyn Demo> {
     let buttons = kit.tree.insert(Some(card), Container::new(row_style(8.0)));
     let export = kit.tree.insert(Some(buttons), Button::new("Export CSV…"));
     let import = kit.tree.insert(Some(buttons), Button::new("Import CSV…"));
-    let show = kit
-        .tree
-        .insert(Some(buttons), Button::new("Find & Replace… (⌘F)"));
+    let show = format!("Find & Replace… ({})", kit.written(Shortcut::command('f')));
+    let show = kit.tree.insert(Some(buttons), Button::new(show));
     let status = status_label(kit, card, "Click a cell");
     Box::new(GridDemo {
         grid,

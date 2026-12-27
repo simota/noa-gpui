@@ -6671,6 +6671,44 @@ mod tests {
     }
 
     #[test]
+    fn a_section_writes_its_shortcuts_as_the_platform_does() {
+        let mut next = 0;
+        let assets = Assets::generate(|_, _, _| {
+            next += 1;
+            ImageId(next)
+        });
+        let mut written = Vec::new();
+        for spec in GROUPS.iter().flat_map(|(_, specs)| specs.iter()) {
+            let mut tree = UiTree::new();
+            tree.set_shortcut_glyphs(false);
+            let grid = tree.insert(None, Container::column());
+            let mut kit = kit::Kit {
+                tree: &mut tree,
+                assets: &assets,
+                grid,
+                waker: None,
+                captions: Vec::new(),
+                cards: Vec::new(),
+            };
+            (spec.build)(&mut kit);
+            written.append(&mut kit.captions);
+            written.extend(texts_below(&tree, grid));
+            let mut stack = vec![grid];
+            while let Some(id) = stack.pop() {
+                if let Some(button) = tree.get::<Button>(id) {
+                    written.push(button.label().to_owned());
+                }
+                stack.extend(tree.children(id));
+            }
+        }
+        for shortcut in ["Show Find Bar (Ctrl+F)", "Find & Replace… (Ctrl+F)"] {
+            assert!(written.iter().any(|w| w == shortcut), "{shortcut}");
+        }
+        let glyphs: Vec<_> = written.iter().filter(|w| w.contains('⌘')).collect();
+        assert!(glyphs.is_empty(), "{glyphs:?}");
+    }
+
+    #[test]
     fn a_quantity_typed_moves_the_stepper_its_line_reports() {
         use noa_gpui_core::widgets::TextField;
         let (mut catalog, mut text, viewport) = catalog_at(1280.0);

@@ -7,7 +7,7 @@ use noa_gpui_core::widgets::{
     PullDownButton, RadioGroup, SegmentClicked, SegmentMode, SegmentStyle, SegmentedControl,
     SegmentsChanged, SelectionChanged, Switch, Toggled,
 };
-use noa_gpui_core::{Message, Role, Shortcut, Style, WidgetId};
+use noa_gpui_core::{Key, Message, Role, Shortcut, Style, WidgetId};
 
 use super::kit::{Kit, gap, result_label, row_style, set_result};
 use super::{Demo, DemoCx, SectionSpec};
@@ -582,10 +582,13 @@ fn pop_ups(kit: &mut Kit) -> Box<dyn Demo> {
 fn pull_downs(kit: &mut Kit) -> Box<dyn Demo> {
     let items = || {
         vec![
-            MenuItem::new("Duplicate").shortcut("⌘D"),
+            MenuItem::new("Duplicate").key(Shortcut::command('d')),
             MenuItem::new("Rename…"),
             MenuItem::separator(),
-            MenuItem::new("Move to Trash").shortcut("⌘⌫"),
+            MenuItem::new("Move to Trash").key(Shortcut {
+                command: true,
+                ..Shortcut::key(Key::Backspace)
+            }),
             MenuItem::new("Unavailable").enabled(false),
         ]
     };

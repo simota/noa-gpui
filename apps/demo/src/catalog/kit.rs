@@ -36,6 +36,10 @@ pub struct Kit<'a> {
 }
 
 impl Kit<'_> {
+    pub fn written(&self, shortcut: Shortcut) -> String {
+        shortcut.label(self.tree.shortcut_glyphs())
+    }
+
     /// Returns the content box.
     pub fn card(&mut self, caption: &str) -> WidgetId {
         self.wide_card(caption, CARD_WIDTH)

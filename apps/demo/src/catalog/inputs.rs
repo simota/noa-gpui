@@ -503,9 +503,8 @@ fn find(kit: &mut Kit) -> Box<dyn Demo> {
     kit.tree.set_accessible_label(view, "Document");
     kit.tree
         .update::<TextView, _>(view, |v, cx| v.set_text(cx, FIND_TEXT));
-    let show = kit
-        .tree
-        .insert(Some(scope), Button::new("Show Find Bar (⌘F)"));
+    let show = format!("Show Find Bar ({})", kit.written(Shortcut::command('f')));
+    let show = kit.tree.insert(Some(scope), Button::new(show));
     Box::new(FindDemo {
         scope,
         bar,
@@ -832,7 +831,7 @@ mod tests {
                 catalog
                     .tree
                     .get::<Button>(id)
-                    .is_some_and(|b| b.label() == "Show Find Bar (⌘F)")
+                    .is_some_and(|b| b.label().starts_with("Show Find Bar ("))
             })
             .expect("show find bar button");
 
