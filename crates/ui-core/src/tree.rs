@@ -3759,6 +3759,7 @@ fn modal_child_of(slots: &[Slot], node: &Node) -> Option<WidgetId> {
     })
 }
 
+/// The children that may reach into `top..=bottom`, a part of `node`'s content.
 fn children_in_band(slots: &[Slot], node: &Node, top: f32, bottom: f32) -> std::ops::Range<usize> {
     let children = &node.children;
     if !node.children_sorted_y || children.len() < BINARY_SEARCH_MIN_CHILDREN {
@@ -3766,7 +3767,7 @@ fn children_in_band(slots: &[Slot], node: &Node, top: f32, bottom: f32) -> std::
     }
     let first = children.partition_point(|&c| vertical_extent(node_at(slots, c)).1 <= top);
     let count =
-        children[first..].partition_point(|&c| vertical_extent(node_at(slots, c)).0 < bottom);
+        children[first..].partition_point(|&c| vertical_extent(node_at(slots, c)).0 <= bottom);
     first..first + count
 }
 
@@ -3870,12 +3871,7 @@ fn hit(
     if let Some(child_clip) = child_clip {
         let offset = node.widget.child_offset();
         let origin = Point::new(x - offset.x, y - offset.y);
-        let band = children_in_band(
-            slots,
-            node,
-            pos.y - origin.y,
-            pos.y - origin.y + f32::EPSILON,
-        );
+        let band = children_in_band(slots, node, pos.y - origin.y, pos.y - origin.y);
         // A child modal within this scope is the only content that takes the pointer.
         if node.widget.focus_scope()
             && let Some(modal) = modal_child_of(slots, node)

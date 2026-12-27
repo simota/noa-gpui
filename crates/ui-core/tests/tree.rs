@@ -885,6 +885,16 @@ fn padding_that_is_a_share_of_the_parent_follows_a_parent_resized_in_the_window(
 }
 
 #[test]
+fn the_top_edge_of_each_row_of_a_long_list_belongs_to_the_row() {
+    let mut text = text_store();
+    let (tree, _, items) = scrolling_list(&mut text, 100);
+    for (i, &item) in items.iter().take(5).enumerate() {
+        let top = tree.window_origin(item).unwrap().y;
+        assert_eq!(tree.hit_test(Point::new(10.0, top)), Some(item), "row {i}");
+    }
+}
+
+#[test]
 fn reversed_lists_are_culled_and_hit_tested_correctly() {
     // Column-reverse places later children above earlier ones: not sorted top to bottom,
     // so culling and hit testing must not rely on binary search.
