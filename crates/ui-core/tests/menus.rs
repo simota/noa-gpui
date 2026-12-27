@@ -504,6 +504,28 @@ fn typing_jumps_to_an_item_that_ends_in_sigma() {
 }
 
 #[test]
+fn an_item_chosen_from_a_context_menu_that_has_other_items_now_is_not_taken_for_them() {
+    for (now, chosen) in [(["Paste", "Delete"], 0), (["Rename", "Paste"], 1)] {
+        let mut h = Harness::new();
+        let items = |labels: [&str; 2]| labels.map(MenuItem::new).to_vec();
+        let area = h.add(ContextMenuArea::new(
+            Style::default(),
+            items(["Copy", "Paste"]),
+        ));
+        let button = h.add_to(area, Button::new("Inside"));
+        h.tree.set_focus(Some(button));
+        h.key(Key::ContextMenu);
+        h.key(Key::ArrowDown);
+        h.key(Key::ArrowDown);
+        h.tree
+            .update::<ContextMenuArea, _>(area, |a, cx| a.set_items(cx, items(now)));
+        h.key(Key::Enter);
+        assert!(h.menus().is_empty());
+        assert_eq!(values::<MenuChosen>(&h.messages()).len(), chosen, "{now:?}");
+    }
+}
+
+#[test]
 fn menu_items_are_exposed_to_assistive_technology() {
     let mut h = Harness::new();
     let (area, button) = area(&mut h);

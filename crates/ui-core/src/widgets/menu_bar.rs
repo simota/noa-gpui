@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{Size as LayoutSize, length, percent};
 use noa_gpui_scene::{Border, Point, Rect};
@@ -17,17 +19,25 @@ use crate::widget::{EventCx, MenuRequest, PaintCx, UpdateCx, Widget};
 pub struct ContextMenuArea {
     style: Style,
     items: Vec<MenuItem>,
+    /// The items of the menu opened last, as it shows them.
+    shown: RefCell<Vec<MenuItem>>,
 }
 
 impl ContextMenuArea {
     pub fn new(style: Style, items: Vec<MenuItem>) -> Self {
-        Self { style, items }
+        Self {
+            style,
+            items,
+            shown: RefCell::default(),
+        }
     }
 
     pub fn items(&self) -> &[MenuItem] {
         &self.items
     }
 
+    /// An open menu shows the change the next time it opens; choosing an item from it
+    /// that is no longer at its place, or no longer enabled, chooses nothing.
     pub fn set_items(&mut self, _cx: &mut UpdateCx, items: Vec<MenuItem>) {
         self.items = items;
     }
@@ -41,14 +51,23 @@ impl Widget for ContextMenuArea {
     fn paint(&mut self, _cx: &mut PaintCx) {}
 
     fn context_menu(&self, _local: Point) -> Option<Vec<MenuItem>> {
+        self.shown.borrow_mut().clone_from(&self.items);
         Some(self.items.clone())
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if let Event::MenuClosed { chosen: Some(i) } = event {
+        if let Event::MenuClosed { chosen: Some(i) } = event
+            && still_offers(&self.shown.borrow(), &self.items, *i)
+        {
             cx.emit(MenuChosen(*i));
         }
     }
+}
+
+/// Whether `item` of an open menu that shows `shown` is still there in `now`, and enabled.
+fn still_offers(shown: &[MenuItem], now: &[MenuItem], item: usize) -> bool {
+    (menu_item(shown, item).zip(menu_item(now, item)))
+        .is_some_and(|(shown, now)| shown.label() == now.label() && now.is_enabled())
 }
 
 pub const MENU_BAR: f32 = 28.0;
@@ -203,13 +222,6 @@ impl MenuBar {
         cx.request_paint();
     }
 
-    /// Whether `item` of menu `menu` is still the one the open menu shows there.
-    fn still_offers(&self, menu: usize, item: usize) -> bool {
-        let now = (self.menus.get(menu)).and_then(|m| menu_item(&m.items, item));
-        (menu_item(&self.shown, item).zip(now))
-            .is_some_and(|(shown, now)| shown.label() == now.label() && now.is_enabled())
-    }
-
     fn switch_to(&mut self, cx: &mut EventCx, index: usize) {
         if self.open == Some(index) || index >= self.rects.len() {
             return;
@@ -334,7 +346,10 @@ impl Widget for MenuBar {
                     (Some(PREVIOUS_MENU | NEXT_MENU), _) if n == 0 => {}
                     (Some(PREVIOUS_MENU), Some(i)) => self.open(cx, (i + n - 1) % n, true),
                     (Some(NEXT_MENU), Some(i)) => self.open(cx, (i + 1) % n, true),
-                    (Some(item), Some(menu)) if self.still_offers(menu, item) => {
+                    (Some(item), Some(menu))
+                        if (self.menus.get(menu))
+                            .is_some_and(|m| still_offers(&self.shown, &m.items, item)) =>
+                    {
                         cx.emit(MenuBarChosen { menu, item });
                     }
                     _ => {}
