@@ -1834,3 +1834,30 @@ fn a_range_of_days_takes_the_time_set_on_the_clock() {
     let (start, end) = h.get::<DatePicker>(id).date_range().unwrap();
     assert!(start <= end, "{start:?} {end:?}");
 }
+
+#[test]
+fn assistive_technology_moves_a_range_of_days_as_the_arrows_do() {
+    let mut h = Harness::new();
+    let id = h.add(
+        DatePicker::new(date(2026, 11, 12))
+            .style(DatePickerStyle::Graphical)
+            .range_selection(true),
+    );
+    for (action, day) in [
+        (accesskit::Action::Increment, 13),
+        (accesskit::Action::Decrement, 12),
+    ] {
+        let request = accesskit::ActionRequest {
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: access_id(id),
+            data: None,
+        };
+        h.tree.accessibility_action(&request, &mut h.text);
+        h.prepare();
+        let picker = h.get::<DatePicker>(id);
+        let day = date(2026, 11, day);
+        assert_eq!(picker.value(), day);
+        assert_eq!(picker.date_range(), Some((day, day)));
+    }
+}

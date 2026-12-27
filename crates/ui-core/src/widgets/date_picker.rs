@@ -443,20 +443,30 @@ impl DatePicker {
                     Key::PageDown => self.value.add_months(1),
                     _ => return false,
                 };
-                let to = self.clamp(to);
-                if !modifiers.shift {
-                    self.anchor = to;
-                }
-                if (to.year, to.month) != (self.shown.year, self.shown.month) {
-                    self.shown = to.first_of_month();
-                    cx.request_layout();
-                }
-                self.select_days(cx, to);
+                self.move_days(cx, to, modifiers.shift);
                 cx.set_handled();
+                true
+            }
+            Event::Increment | Event::Decrement if self.part == Part::Calendar => {
+                let days = if *event == Event::Increment { 1 } else { -1 };
+                self.move_days(cx, self.value.add_days(days), false);
                 true
             }
             _ => false,
         }
+    }
+
+    /// Move the range to the day `to`, or its moving end with `extend`.
+    fn move_days(&mut self, cx: &mut EventCx, to: DateTime, extend: bool) {
+        let to = self.clamp(to);
+        if !extend {
+            self.anchor = to;
+        }
+        if (to.year, to.month) != (self.shown.year, self.shown.month) {
+            self.shown = to.first_of_month();
+            cx.request_layout();
+        }
+        self.select_days(cx, to);
     }
 
     /// Text styles only.
