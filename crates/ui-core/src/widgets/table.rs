@@ -1048,6 +1048,9 @@ pub struct TableView {
     /// The header menu asked for next comes from the keyboard with no cell focused, so
     /// it names no column.
     header_menu_keys: Cell<bool>,
+    /// The key that asks for a menu is being handled: the header's menu then opens in a
+    /// table that shows no header too.
+    menu_key: Cell<bool>,
     /// The column whose value filter panel is open.
     filter_panel: Option<usize>,
 }
@@ -1153,6 +1156,7 @@ impl TableView {
             value_filters: false,
             header_actions: RefCell::new(Vec::new()),
             header_menu_keys: Cell::new(false),
+            menu_key: Cell::new(false),
             filter_panel: None,
         };
         table.column_order = (0..table.columns.len()).collect();
@@ -5546,6 +5550,7 @@ impl Widget for TableView {
         let pressed = self.pressed_cell.take();
         // Set by the key that asks for this menu, and only for it.
         let any_column = self.header_menu_keys.take();
+        let by_key = self.menu_key.take();
         if let Some(menu) = &self.cell_menu
             && let Some((row, column)) = pressed.or_else(|| {
                 self.menu_cell_at(local)
@@ -5561,7 +5566,7 @@ impl Widget for TableView {
                 items
             });
         }
-        if local.y >= TABLE_HEADER {
+        if local.y >= self.header_height() && !by_key {
             return None;
         }
         // From the keyboard the menu is asked for at the table's top left corner,
@@ -6059,6 +6064,13 @@ impl Widget for TableView {
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         self.sync(cx.size());
         self.pressed_cell.set(None);
+        self.menu_key.set(matches!(
+            event,
+            Event::KeyDown {
+                key: Key::ContextMenu | Key::F10,
+                ..
+            }
+        ));
         // The press or drag is over; the scroll bars below end theirs too.
         if matches!(event, Event::CaptureLost)
             && (!matches!(self.press, Press::None) || self.autoscroll.is_some())

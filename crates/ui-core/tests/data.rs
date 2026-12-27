@@ -7320,3 +7320,21 @@ fn names_and_cells_edited_in_place_answer_the_input_method_and_convert_again() {
         h.key(Key::Escape);
     }
 }
+
+#[test]
+fn a_right_click_on_the_first_row_of_a_table_without_a_header_opens_no_header_menu() {
+    let mut h = Harness::new();
+    let t = h.add(
+        TableView::new(columns(), Generated::new(5))
+            .header(false)
+            .column_chooser(true)
+            .width(400.0)
+            .height(TEN_ROWS),
+    );
+    let first = h.at(t, 60.0, TABLE_ROW / 2.0);
+    right_click(&mut h, first);
+    assert!(h.open_menu().is_none());
+    h.tree.set_focus(Some(t));
+    h.key(Key::ContextMenu);
+    assert_eq!(menu_items(&h).len(), 3, "the key still reaches the columns");
+}
