@@ -19,6 +19,7 @@ use noa_gpui_platform::{FrameReport, Screen};
 
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_GAP: f32 = 4.0;
+const LIST_PAD: f32 = 8.0;
 const CONTROLS_WIDTH: f32 = 280.0;
 const CONTROLS_PAD: f32 = 16.0;
 const PANEL_CONTENT_WIDTH: f32 = CONTROLS_WIDTH - 2.0 * CONTROLS_PAD;
@@ -338,7 +339,7 @@ impl UiDemo {
                     width: zero(),
                     height: length(ROW_GAP),
                 },
-                padding: LayoutRect::length(8.0),
+                padding: LayoutRect::length(LIST_PAD),
                 ..Default::default()
             }),
         );
@@ -579,8 +580,9 @@ impl UiDemo {
             .tree
             .layout(self.ids.scroll)
             .map_or(0.0, |l| l.rect.height);
-        let first = (offset / (ROW_HEIGHT + ROW_GAP)) as usize;
-        let last = ((offset + height) / (ROW_HEIGHT + ROW_GAP)).ceil() as usize;
+        let below_the_row_above_first = offset - LIST_PAD + ROW_GAP;
+        let first = (below_the_row_above_first / (ROW_HEIGHT + ROW_GAP)) as usize;
+        let last = ((offset + height - LIST_PAD) / (ROW_HEIGHT + ROW_GAP)).ceil() as usize;
         first.min(self.ids.values.len())..last.min(self.ids.values.len())
     }
 }
@@ -1323,6 +1325,28 @@ mod tests {
             assert!(status.starts_with("Metal · "), "{width}: {status:?}");
             let r = rect(&demo, labels[shown]);
             assert!(r.right() <= width && r.width > 0.0, "{width}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn change_visible_values_changes_every_row_in_sight() {
+        for offset in [0.0, 40.0, 43.0, 47.0, 100.0] {
+            let (mut demo, mut text, size) = demo_at(1280.0, 800.0);
+            let scroll = demo.ids.scroll;
+            demo.tree
+                .update::<ScrollView, _>(scroll, |s, cx| s.set_offset(cx, offset));
+            demo.prepare(size, &mut text);
+            let in_sight: Vec<usize> = (0..demo.ids.values.len())
+                .filter(|&row| {
+                    let row = demo.tree.parent(demo.ids.values[row]).unwrap();
+                    demo.tree.visible_rect(row).is_some_and(|r| !r.is_empty())
+                })
+                .collect();
+            assert_eq!(
+                demo.visible_rows().collect::<Vec<_>>(),
+                in_sight,
+                "{offset}"
+            );
         }
     }
 }
