@@ -837,6 +837,10 @@ mod svg {
                 rest = after.find("-->").map_or("", |end| &after[end + 3..]);
                 continue;
             }
+            if let Some(after) = rest.strip_prefix("![CDATA[") {
+                rest = after.find("]]>").map_or("", |end| &after[end + 3..]);
+                continue;
+            }
             let close = tag_end(rest).ok_or_else(|| IconError("unclosed tag".into()))?;
             let tag = &rest[..close];
             rest = &rest[close + 1..];
@@ -1400,6 +1404,15 @@ mod layer_tests {
     fn a_bracket_inside_an_attribute_does_not_end_the_tag() {
         let icon = VectorIcon::from_svg(
             r#"<svg viewBox="0 0 4 4" aria-label="a > b"><g id='x">y'><path id="c>d" d="M0 0h4v4H0z"/></g></svg>"#,
+        )
+        .unwrap();
+        assert_eq!(icon.rasterize(2, 2), [255; 4]);
+    }
+
+    #[test]
+    fn a_quote_in_a_cdata_section_does_not_open_an_attribute_value() {
+        let icon = VectorIcon::from_svg(
+            r#"<svg viewBox="0 0 4 4"><style><![CDATA[ /* don't */ g > path {} ]]></style><path d="M0 0h4v4H0z"/></svg>"#,
         )
         .unwrap();
         assert_eq!(icon.rasterize(2, 2), [255; 4]);
