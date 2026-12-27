@@ -327,8 +327,23 @@ impl Selection {
         }
     }
 
-    /// Move the lead to `pos`; `extend` (Shift) grows the range from the anchor.
-    pub fn move_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
+    /// Move the lead to `pos`, as an arrow key does; `extend` (Shift) grows the range from
+    /// the anchor. Returns whether the selection changed: on the only selected row it
+    /// stays, and just the lead and anchor move there.
+    pub fn step_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
+        let changed = self.move_to(order, pos, extend);
+        if !changed
+            && let Some(&id) = order.get(pos)
+            && self.is_selected(id)
+        {
+            self.anchor = Some(id);
+            self.lead = Some(id);
+            self.shown_at(pos);
+        }
+        changed
+    }
+
+    fn move_to(&mut self, order: &[usize], pos: usize, extend: bool) -> bool {
         let Some(&id) = order.get(pos) else {
             return false;
         };

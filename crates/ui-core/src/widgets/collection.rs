@@ -544,7 +544,7 @@ impl CollectionView {
             (Key::End, _) => n - 1,
             _ => return false,
         };
-        if self.selection.move_to(&self.order, next, shift) {
+        if self.selection.step_to(&self.order, next, shift) {
             self.changed(cx);
         }
         if self.reveal(next) {

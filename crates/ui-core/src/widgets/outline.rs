@@ -1392,7 +1392,7 @@ impl OutlineView {
                 _ => return,
             }
         }
-        if self.selection.move_to(&self.visible, pos, extend) {
+        if self.selection.step_to(&self.visible, pos, extend) {
             self.changed(cx);
         }
         if self.reveal(pos) {

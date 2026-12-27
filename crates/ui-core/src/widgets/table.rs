@@ -3998,7 +3998,7 @@ impl TableView {
                     .starts_with(&self.typed)
         });
         if let Some(pos) = found {
-            if self.selection.move_to(&self.order, pos, false) {
+            if self.selection.step_to(&self.order, pos, false) {
                 self.changed(cx);
             }
             if self.reveal(pos) {
@@ -4994,7 +4994,7 @@ impl TableView {
                         .or_else(|| self.skip_groups(pos, !down))
                 });
                 if let Some(pos) = target {
-                    if self.selection.move_to(&self.order, pos, shift) {
+                    if self.selection.step_to(&self.order, pos, shift) {
                         self.drop_group_rows();
                         self.changed(cx);
                     }

@@ -6820,3 +6820,26 @@ fn a_browser_path_set_before_the_first_layout_is_scrolled_into_view() {
     h.click(h.at(b, 40.0, 1.0 + 11.0));
     assert_eq!(browser(&h, b).path(), [90], "ten rows end at the last");
 }
+
+#[test]
+fn arrow_keys_go_on_past_the_only_row_left_selected() {
+    let mut h = Harness::new();
+    let t = table(&mut h, 10);
+    h.click(row(&h, t, 2));
+    h.click_with(row(&h, t, 3), CMD);
+    h.click_with(row(&h, t, 3), CMD);
+    assert_eq!(get(&h, t).selected_rows(), [2]);
+    h.key(Key::ArrowUp);
+    assert_eq!(get(&h, t).lead_row(), Some(2));
+    h.key(Key::ArrowUp);
+    assert_eq!(get(&h, t).selected_rows(), [1]);
+    h.tree.remove(t, &mut h.text);
+
+    let c = collection(&mut h, 10);
+    h.click(coll_item(&h, c, 1));
+    h.click_with(coll_item(&h, c, 2), CMD);
+    h.click_with(coll_item(&h, c, 2), CMD);
+    h.key(Key::ArrowLeft);
+    h.key(Key::ArrowLeft);
+    assert_eq!(coll(&h, c).selected_items(), [0]);
+}
