@@ -427,11 +427,6 @@ impl Editable {
                 cx.set_handled();
                 return;
             }
-            // Keys belong to the IME while composing.
-            Event::KeyDown { .. } if !self.preedit.is_empty() => {
-                cx.set_handled();
-                return;
-            }
             Event::KeyDown { key, modifiers } if self.refuses(*key, *modifiers) => {
                 // Swallow Cmd+C / Cmd+X in a secure field so nothing else copies.
                 if self.secure && modifiers.command {
@@ -695,7 +690,16 @@ impl Editable {
         if self.secure || self.read_only {
             return None;
         }
-        let layout = self.shaped.layout()?;
+        let Some(layout) = self.shaped.layout() else {
+            // Composing before the first layout: only the boxes are missing.
+            return (!self.preedit.is_empty()).then(|| crate::ImeContext {
+                text: self.preedit.clone(),
+                base: self.editor.selection().start,
+                selection: self.preedit.len()..self.preedit.len(),
+                composition: Some(0..self.preedit.len()),
+                ..Default::default()
+            });
+        };
         if self.showing_placeholder() {
             let caret = Rect::new(origin.x, origin.y, 1.0, self.style.line_height);
             return Some(crate::ImeContext {
@@ -924,7 +928,6 @@ impl SingleLine {
         if let Event::KeyDown {
             key: Key::Enter, ..
         } = event
-            && self.edit.composition().is_empty()
         {
             cx.emit(TextSubmitted(self.edit.editor.text().to_owned()));
             return;

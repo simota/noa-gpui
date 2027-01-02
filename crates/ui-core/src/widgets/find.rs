@@ -827,7 +827,7 @@ impl Widget for FindBar {
                 cx.set_handled();
                 return;
             }
-            Event::KeyDown { key, modifiers } if !composing => {
+            Event::KeyDown { key, modifiers } => {
                 let handled = match key {
                     Key::Escape => {
                         self.close(cx);

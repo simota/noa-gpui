@@ -188,6 +188,9 @@ pub trait Widget: Any {
     /// for an input method that converts a selection again or places its candidate
     /// window by character (macOS). Widgets that take [`Event::ImeSelect`] answer it;
     /// `None` leaves the input method with [`Widget::text_input_area`].
+    /// While it has a [`composition`](crate::ImeContext::composition), the keys are the
+    /// input method's: the tree delivers no [`Event::KeyDown`] to the widget or its
+    /// ancestors and matches no shortcut.
     fn ime_context(&self, _text: &TextStore) -> Option<crate::ImeContext> {
         None
     }

@@ -828,7 +828,7 @@ impl Widget for ValueFilterPanel {
                         self.press(cx, Button::Cancel);
                         true
                     }
-                    (Key::Enter, _) if self.search.composition().is_empty() => {
+                    (Key::Enter, _) => {
                         self.press(cx, Button::Ok);
                         true
                     }

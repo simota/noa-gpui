@@ -720,14 +720,6 @@ impl Widget for RuleEditor {
                 key: Key::Tab,
                 modifiers,
             } if cx.is_focused() => {
-                if self
-                    .rows
-                    .get(self.active)
-                    .is_some_and(|row| !row.value.edit.composition().is_empty())
-                {
-                    self.forward(cx, event);
-                    return;
-                }
                 let next = if modifiers.shift {
                     self.active.checked_sub(1)
                 } else {

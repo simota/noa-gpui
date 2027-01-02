@@ -234,6 +234,9 @@ pub struct UiTree {
     timers: Vec<(f64, WidgetId)>,
     /// [`Event::FocusChanged`] not yet delivered, oldest first.
     focus_events: Vec<(WidgetId, bool)>,
+    /// The last [`Event::Composition`] was not the end of one. Only then is a widget
+    /// asked, at a key, whether it composes: its answer copies the text around the caret.
+    composition_sent: bool,
     /// Widgets owed [`Event::CaptureLost`], oldest first.
     capture_lost: Vec<WidgetId>,
     /// Widgets that stopped being hovered by being disabled or hidden, owed
@@ -329,6 +332,7 @@ impl Default for UiTree {
             hover_card: HoverCardState::default(),
             timers: Vec::new(),
             focus_events: Vec::new(),
+            composition_sent: false,
             capture_lost: Vec::new(),
             hover_lost: Vec::new(),
             reveal_focus: false,
@@ -3291,6 +3295,9 @@ impl UiTree {
                     target,
                 });
                 let handled = match target {
+                    // The input method moves, commits and cancels its composition with
+                    // these: to the widgets and the shortcuts they were never pressed.
+                    Some(target) if self.is_composing(target, text) => true,
                     Some(target) => self.bubble(target, &event, text),
                     None => false,
                 };
@@ -3352,6 +3359,9 @@ impl UiTree {
                 self.taken_key = None;
             }
             Event::Text(_) | Event::Composition { .. } | Event::ImeSelect(_) => {
+                if let Event::Composition { text, .. } = &event {
+                    self.composition_sent = !text.is_empty();
+                }
                 let target = self.key_target();
                 if let Some(taken) = self.taken_key.take()
                     && taken.target != target
@@ -3405,6 +3415,15 @@ impl UiTree {
                 Some(modal.unwrap_or(focused))
             }
         }
+    }
+
+    /// Whether an input method composes in the widget, as it says itself.
+    fn is_composing(&self, id: WidgetId, text: &TextStore) -> bool {
+        self.composition_sent
+            && self
+                .node(id)
+                .and_then(|node| node.widget.ime_context(text))
+                .is_some_and(|context| context.composition.is_some())
     }
 
     /// When the next timer is due (seconds on the tree's clock): a pending tooltip or

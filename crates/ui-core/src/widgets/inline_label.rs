@@ -86,17 +86,16 @@ impl InlineEditor {
     }
 
     pub fn event(&mut self, cx: &mut EventCx, event: &Event) -> InlineOutcome {
-        let composing = !self.edit.composition().is_empty();
         match event {
             Event::KeyDown {
                 key: Key::Enter, ..
-            } if !composing => {
+            } => {
                 cx.set_handled();
                 InlineOutcome::Commit(self.text().to_owned())
             }
             Event::KeyDown {
                 key: Key::Escape, ..
-            } if !composing => {
+            } => {
                 cx.set_handled();
                 InlineOutcome::Cancel
             }

@@ -318,7 +318,7 @@ impl Widget for SearchField {
             }
             Event::KeyDown {
                 key: Key::Enter, ..
-            } if !composing => {
+            } => {
                 let search = self.text().to_owned();
                 self.remember(&search);
                 cx.emit(SearchSubmitted(search));
@@ -327,7 +327,7 @@ impl Widget for SearchField {
             }
             Event::KeyDown {
                 key: Key::Escape, ..
-            } if !composing && !self.text().is_empty() => {
+            } if !self.text().is_empty() => {
                 self.clear(cx);
                 cx.set_handled();
                 return;
@@ -643,7 +643,6 @@ impl Widget for ComboBox {
                 return;
             }
             if let Event::KeyDown { key, modifiers } = event
-                && !composing
                 && let Some(done) = self.completer.key(cx, *key, *modifiers)
             {
                 if let Completed::Accept(items) = done {
@@ -680,7 +679,7 @@ impl Widget for ComboBox {
             Event::KeyDown {
                 key: Key::ArrowDown,
                 ..
-            } if !composing => {
+            } => {
                 self.open_list(cx);
                 cx.set_handled();
                 return;

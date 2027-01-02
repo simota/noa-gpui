@@ -395,7 +395,6 @@ impl Toolbar {
         if let Event::KeyDown {
             key: Key::Enter, ..
         } = event
-            && search.edit.composition().is_empty()
         {
             cx.emit(TextSubmitted(search.edit.editor.text().to_owned()));
             cx.set_handled();
