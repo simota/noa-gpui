@@ -1,7 +1,8 @@
 //! Repository rules that used to be prose in AGENTS.md, checked over the source tree:
 //! no silenced lints or ignored tests, WebGL2 as the floor of the renderer, the end of a
-//! press on `Event::CaptureLost`, every public widget in the tests and the catalog, and
-//! paths and commands in docs/feature-map.md that exist.
+//! press on `Event::CaptureLost`, every text input under the rules they share, every public
+//! widget in the tests and the catalog, and paths and commands in docs/feature-map.md that
+//! exist.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -166,6 +167,50 @@ fn pointer_captures_end_on_capture_lost() {
         "these call capture_pointer() but never handle Event::CaptureLost; end the press \
          there and test it by disabling or hiding the widget mid-press:\n{}",
         found.join("\n")
+    );
+}
+
+/// The widgets that say where text is typed into them (`fn text_input_area` in their
+/// `impl Widget`).
+fn text_inputs(sources: &[(String, String)]) -> BTreeSet<String> {
+    let mut inputs = BTreeSet::new();
+    for (_, text) in sources {
+        let mut widget = None;
+        for line in text.lines() {
+            if line.starts_with("impl") {
+                widget = (line.split_once("Widget for "))
+                    .map(|(_, rest)| rest.trim_end_matches(" {").to_owned());
+            } else if line.trim_start().starts_with("fn text_input_area(") {
+                inputs.extend(widget.clone());
+            }
+        }
+    }
+    inputs
+}
+
+/// The text inputs that the list of them in `text_input.rs` leaves out.
+fn unlisted_text_inputs(widgets: &[(String, String)], contract: &str) -> Vec<String> {
+    text_inputs(widgets)
+        .into_iter()
+        .filter(|widget| !contract.contains(&format!("(\"{widget}\", |h|")))
+        .collect()
+}
+
+/// Every widget text is typed into is checked against the rules they share: a new one
+/// joins `HOSTS` in `crates/ui-core/tests/text_input.rs`.
+#[test]
+fn every_text_input_is_held_to_the_shared_rules() {
+    let widgets = files("crates/ui-core/src/widgets", &["rs"]);
+    assert!(
+        text_inputs(&widgets).len() > 12,
+        "{:?}",
+        text_inputs(&widgets)
+    );
+    let contract = fs::read_to_string(root().join("crates/ui-core/tests/text_input.rs")).unwrap();
+    let missing = unlisted_text_inputs(&widgets, &contract);
+    assert!(
+        missing.is_empty(),
+        "add these to HOSTS in crates/ui-core/tests/text_input.rs: {missing:?}"
     );
 }
 
@@ -632,6 +677,18 @@ fn the_checks_catch_what_they_are_for() {
             "fn event() { cx.capture_pointer(); } Event::CaptureLost => {}"
         ))
         .is_empty()
+    );
+    assert_eq!(
+        unlisted_text_inputs(
+            &source(
+                "w.rs",
+                "impl Widget for Listed {\n    fn text_input_area(&self) {}\n}\n\
+                 impl Widget for New {\n    fn text_input_area(&self) {}\n}\n\
+                 impl Widget for Plain {\n}\n",
+            ),
+            "(\"Listed\", |h| {",
+        ),
+        ["New"]
     );
     let widgets = public_widgets(&source(
         "w.rs",

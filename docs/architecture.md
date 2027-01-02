@@ -151,7 +151,22 @@ flowchart TD
 A widget that calls `EventCx::capture_pointer()` and does not release it itself (`EventCx::release_pointer`) receives `Event::CaptureLost` as soon as the capture ends — whether by pointer release (after `PointerUp`), disabling or hiding the widget or an ancestor, moving it to another tree (`take_subtree`), another widget capturing the pointer, or the end of a drag. `CaptureLost` is delivered once before the next input event, animation frame, or layout pass.
 
 - Every widget that holds press or drag state clears it on `Event::CaptureLost` (internal helpers such as `Scroller` receive it forwarded).
-- **Mechanically enforced** by `pointer_captures_end_on_capture_lost` in `crates/ui-core/tests/conventions.rs` (two pre-existing exceptions are tracked in `CAPTURE_LOST_TODO`: `crates/ui-core/src/widgets/editable.rs` and `apps/demo/src/catalog/foundation.rs`; no other file may join the list).
+- **Mechanically enforced** by `pointer_captures_end_on_capture_lost` in `crates/ui-core/tests/conventions.rs`, with no exceptions.
+
+### Widgets that take text
+
+Text is typed into many widgets besides the text fields: a rename in `OutlineView`, a cell of `TableView`, the search of a `Toolbar`. They share `Editable` (`crates/ui-core/src/widgets/editable.rs`: editing, composition, selection by pointer), and `SingleLine` on top of it, which scrolls one line to its caret in a field that is the whole widget or a rectangle inside it (the `_in` methods). Each rule has one owner:
+
+| Rule | Owner |
+| --- | --- |
+| While an input method composes, every key is its own: no widget and no shortcut gets it | `UiTree::dispatch`, which asks the widget with the keys whether its `Widget::ime_context` has a `composition` |
+| A drag over the text ends with the pointer capture | `Editable::event` on `Event::CaptureLost` |
+| A composition ends uncommitted when the focus leaves | `Editable::event` on `Event::FocusChanged(false)` |
+| Where the text of a field is drawn, clipped and hit, and how far it is scrolled | `SingleLine`, given the field's rectangle |
+
+A widget that holds an `Editable` forwards it `FocusChanged(false)`, `CaptureLost`, and the pointer, key, text and composition events meant for it. It answers `text_input_area`, `ime_context`, `cursor` and `accessibility` from it, and never asks whether a composition is under way before it acts on a key.
+
+- **Mechanically enforced** by `crates/ui-core/tests/text_input.rs`, which runs each shared rule over every such widget, and by `every_text_input_is_held_to_the_shared_rules` in `conventions.rs`: a widget that answers `text_input_area` and is not in that list fails.
 
 ### Text Shaping, Rich Text, and Incremental Editing
 
