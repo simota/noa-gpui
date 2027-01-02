@@ -122,6 +122,7 @@ flowchart TD
 - **Pipelines (`crates/ui-render-wgpu/src/`):**
   - **Quad (`quad.wgsl`):** Instanced SDF rounded rectangles, borders, shapes (round-capped lines, triangles, stars, arcs, sRGB-interpolated linear gradients), and closed-form Gaussian soft box shadows (`BoxShadow`, `PaintCx::box_shadow`).
   - **Image (`image.wgsl`) & Vector Icon Atlas (`icon.wgsl`, `icons.rs`):** Texture quads and CPU-rasterized SVG coverage masks packed into one atlas per pixel size.
+  - **Images that change (`images.rs`):** `Renderer::update_image` writes a part of a texture and `replace_image` all of it; a new size makes a new texture under the same `ImageId`. Nothing is prepared again, so a changed image costs its upload and a presented frame. Screens do this in `Screen::update_images`, which runs first in every frame (`crates/ui-platform/src/frame.rs`).
   - **Text (`glyphon`):** Shared glyph atlas with one `TextRenderer` per batch to preserve z-order between text and shapes; renders plain and rich text span colors.
   - **Backdrop (`backdrop.wgsl`, `backdrop.rs`):** When a frame has background blur, renders to an offscreen texture, splits passes at each blur, downscales 2×, applies separable Gaussian blur (within WebGL2), and composites inside the rounded shape.
 - **Clipping:** Rectangular clips use wgpu scissor rects (nested intersections).

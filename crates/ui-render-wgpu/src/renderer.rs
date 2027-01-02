@@ -15,7 +15,7 @@ use crate::backdrop::{Backdrop, BackdropPass};
 use crate::buffers::{Globals, IconInstance, ImageInstance, InstanceBuffer, QuadInstance};
 use crate::faded::{EmojiStore, FadedText, Placement, Upload, depth};
 use crate::icons::IconAtlas;
-use crate::images::ImageStore;
+use crate::images::{ImageRect, ImageStore};
 use crate::pipelines::Pipelines;
 
 /// The render target's size in physical pixels and its scale factor.
@@ -213,6 +213,43 @@ impl Renderer {
             height,
             rgba,
         )
+    }
+
+    /// Give an image other pixels (as for [`Renderer::create_image`]), of any size: `id`
+    /// stays, and display lists that draw it need no change. The next
+    /// [`Renderer::encode`] shows them, with no need to [prepare](Renderer::prepare)
+    /// again.
+    ///
+    /// # Panics
+    ///
+    /// If this renderer did not create `id`, or `rgba` does not hold `width * height`
+    /// pixels.
+    pub fn replace_image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: ImageId,
+        (width, height): (u32, u32),
+        rgba: &[u8],
+    ) {
+        self.images.replace(
+            (device, queue),
+            &self.pipelines.image_layout,
+            id,
+            (width, height),
+            rgba,
+        );
+    }
+
+    /// Give the part `rect` of an image other pixels: only they are uploaded. Otherwise
+    /// as [`Renderer::replace_image`].
+    ///
+    /// # Panics
+    ///
+    /// If this renderer did not create `id`, `rect` reaches outside the image, or `rgba`
+    /// does not hold exactly its pixels.
+    pub fn update_image(&mut self, queue: &wgpu::Queue, id: ImageId, rect: ImageRect, rgba: &[u8]) {
+        self.images.update(queue, id, rect, rgba);
     }
 
     pub fn image_size(&self, id: ImageId) -> (u32, u32) {

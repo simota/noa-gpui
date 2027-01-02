@@ -113,6 +113,13 @@ pub trait Screen {
     /// animations run and the tree is laid out.
     fn before_frame(&mut self, _text: &mut TextStore) {}
 
+    /// Create images and change those on show (a video frame, a device's screen). Called
+    /// at the start of every frame of the window showing this screen, before
+    /// [`Screen::before_frame`]; nothing else makes a frame, so wake the app
+    /// ([`crate::Waker`]) when a new picture is there. A change is presented also when the
+    /// display list stays the same.
+    fn update_images(&mut self, _images: &mut crate::Images<'_>) {}
+
     fn frame_presented(&mut self, _report: &FrameReport<'_>) {}
 
     /// Whether the main window renders every frame, even when nothing changed (a
@@ -386,7 +393,7 @@ fn advance_from(screen: &mut dyn Screen, text: &mut TextStore, size: Size, from:
 
 /// What the app does each frame: animation frames and due timers, then layout.
 fn frame(screen: &mut dyn Screen, text: &mut TextStore, size: Size, now: f64) {
-    if crate::app::wants_frame(screen.tree(), now) {
+    if crate::frame::wants_frame(screen.tree(), now) {
         screen.animate(now, text);
     }
     screen.prepare(size, text);

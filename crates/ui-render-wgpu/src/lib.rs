@@ -29,6 +29,7 @@ pub use gpu::{
     AcquireError, GpuContext, GpuOptions, InitError, SurfaceFormats, WindowSurface, limits_with,
     required_limits, surface_formats,
 };
+pub use images::ImageRect;
 #[cfg(not(target_arch = "wasm32"))]
 pub use offscreen::{OFFSCREEN_FORMAT, OffscreenRenderer};
 pub use pdf::PdfDocument;

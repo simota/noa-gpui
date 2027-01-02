@@ -11,6 +11,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
+use crate::images::Images;
 use crate::input::InputState;
 use crate::screen::Screen;
 use crate::wake::{Wake, Waker};
@@ -637,10 +638,14 @@ impl App {
         if let Some(web_views) = &self.web_views {
             web_views.deliver_reports(screen.tree_mut());
         }
-        screen.before_frame(&mut self.text);
-        let now = self.clock.elapsed().as_secs_f64();
-        if wants_frame(screen.tree(), now) {
-            screen.animate(now, &mut self.text);
+        let mut images = Images::gpu(renderer, &ctx.device, &ctx.queue, viewport);
+        let steps = crate::frame::Steps {
+            main: true,
+            animate: true,
+        };
+        let clock = || self.clock.elapsed().as_secs_f64();
+        if crate::frame::begin(screen.as_mut(), &mut images, &mut self.text, clock, steps) {
+            self.needs_present = true;
         }
         #[cfg(feature = "native")]
         if let Some(accessibility) = &mut self.accessibility {
@@ -1187,11 +1192,6 @@ pub(crate) fn retry_unless_occluded(window: &Window) {
         return;
     }
     window.request_redraw();
-}
-
-/// Whether a frame must deliver animation frames or a due timer to `tree`.
-pub(crate) fn wants_frame(tree: &noa_gpui_core::UiTree, now: f64) -> bool {
-    tree.wants_animation_frame() || tree.next_timer().is_some_and(|t| t <= now)
 }
 
 impl ApplicationHandler<Wake> for App {

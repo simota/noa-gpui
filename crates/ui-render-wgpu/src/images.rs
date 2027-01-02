@@ -1,6 +1,50 @@
 use noa_gpui_scene::ImageId;
 
+/// Part of an image in its own pixels: what [`crate::Renderer::update_image`] replaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ImageRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ImageRect {
+    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// # Panics
+    ///
+    /// Unless the rectangle lies inside an image of `width` by `height` and `rgba` holds
+    /// exactly its pixels.
+    pub(crate) fn check(self, (width, height): (u32, u32), rgba: &[u8]) {
+        let inside = |start: u32, len: u32, end: u32| {
+            start.checked_add(len).is_some_and(|reach| reach <= end)
+        };
+        assert!(
+            inside(self.x, self.width, width) && inside(self.y, self.height, height),
+            "{self:?} is not inside an image of {width}x{height}"
+        );
+        check_pixels(self.width, self.height, rgba);
+    }
+}
+
+pub(crate) fn check_pixels(width: u32, height: u32, rgba: &[u8]) {
+    assert_eq!(
+        rgba.len(),
+        width as usize * height as usize * 4,
+        "image data must be tightly packed RGBA8"
+    );
+}
+
 pub(crate) struct GpuImage {
+    texture: wgpu::Texture,
     pub bind_group: wgpu::BindGroup,
     pub width: u32,
     pub height: u32,
@@ -41,19 +85,36 @@ impl ImageStore {
         height: u32,
         rgba: &[u8],
     ) -> ImageId {
-        assert_eq!(
-            rgba.len(),
-            width as usize * height as usize * 4,
-            "image data must be tightly packed RGBA8"
-        );
-        let max = device.limits().max_texture_dimension_2d;
-        assert!(
-            width <= max && height <= max,
-            "image {width}x{height} exceeds the device limit of {max}"
-        );
+        check_size(device, width, height, rgba);
         let image = self.upload(device, queue, layout, width, height, rgba);
         self.images.push(image);
         ImageId(self.images.len() as u32 - 1)
+    }
+
+    /// Give image `id` other pixels, of any size. A new size needs a new texture.
+    pub fn replace(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        layout: &wgpu::BindGroupLayout,
+        id: ImageId,
+        (width, height): (u32, u32),
+        rgba: &[u8],
+    ) {
+        let image = self.get(id);
+        if (image.width, image.height) == (width, height) {
+            return self.update(queue, id, ImageRect::new(0, 0, width, height), rgba);
+        }
+        check_size(device, width, height, rgba);
+        self.images[id.0 as usize] = self.upload(device, queue, layout, width, height, rgba);
+    }
+
+    pub fn update(&self, queue: &wgpu::Queue, id: ImageId, rect: ImageRect, rgba: &[u8]) {
+        let image = self.get(id);
+        rect.check((image.width, image.height), rgba);
+        if rgba.is_empty() {
+            return;
+        }
+        write(queue, &image.texture, rect, rgba);
     }
 
     /// An image that is not kept here.
@@ -81,21 +142,7 @@ impl ImageStore {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            size,
-        );
+        write(queue, &texture, ImageRect::new(0, 0, width, height), rgba);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("image bind group"),
@@ -113,6 +160,7 @@ impl ImageStore {
         });
 
         GpuImage {
+            texture,
             bind_group,
             width,
             height,
@@ -124,4 +172,39 @@ impl ImageStore {
     pub fn get(&self, id: ImageId) -> &GpuImage {
         &self.images[id.0 as usize]
     }
+}
+
+fn check_size(device: &wgpu::Device, width: u32, height: u32, rgba: &[u8]) {
+    check_pixels(width, height, rgba);
+    let max = device.limits().max_texture_dimension_2d;
+    assert!(
+        width <= max && height <= max,
+        "image {width}x{height} exceeds the device limit of {max}"
+    );
+}
+
+fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, rect: ImageRect, rgba: &[u8]) {
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: rect.x,
+                y: rect.y,
+                z: 0,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(rect.width * 4),
+            rows_per_image: Some(rect.height),
+        },
+        wgpu::Extent3d {
+            width: rect.width,
+            height: rect.height,
+            depth_or_array_layers: 1,
+        },
+    );
 }
