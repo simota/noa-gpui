@@ -257,6 +257,7 @@ impl FindBar {
         let field = |placeholder: &str| {
             let mut line = SingleLine::new(placeholder.into(), 200.0, FIELD_RIGHT);
             line.edit.style = TextStyle::new(TEXT);
+            line.pad_left = FIELD_LEFT;
             line
         };
         Self {
@@ -432,21 +433,6 @@ impl FindBar {
             .find(|&part| self.rect(part).contains(p))
     }
 
-    /// Lay a field's line out as if the field started at the bar's left edge.
-    fn fit_line(line: &mut SingleLine, field: Rect, left: f32, right: f32) {
-        line.width = field.right();
-        line.pad_left = field.x + left;
-        line.pad_right = right;
-    }
-
-    fn text_origin(line: &SingleLine, field: Rect) -> Point {
-        let o = line.origin();
-        Point::new(
-            o.x,
-            field.y + (field.height - line.edit.style.line_height) / 2.0,
-        )
-    }
-
     fn active(&mut self) -> (&mut SingleLine, Rect) {
         if self.in_replace && self.replacing {
             let field = self.replace_field();
@@ -457,14 +443,13 @@ impl FindBar {
         }
     }
 
-    /// The line that has the keyboard and where its text starts.
-    fn active_line(&self) -> (&SingleLine, Point) {
-        let (line, field) = if self.in_replace && self.replacing {
+    /// The line that has the keyboard and its field.
+    fn active_line(&self) -> (&SingleLine, Rect) {
+        if self.in_replace && self.replacing {
             (&self.replace, self.replace_field())
         } else {
             (&self.search, self.search_field())
-        };
-        (line, Self::text_origin(line, field))
+        }
     }
 
     fn emit_search(&mut self, cx: &mut EventCx) {
@@ -590,10 +575,9 @@ impl Widget for FindBar {
                 .width
                 + 8.0
         };
-        let search = self.search_field();
-        let replace = self.replace_field();
-        Self::fit_line(&mut self.search, search, FIELD_LEFT, FIELD_RIGHT + count_w);
-        Self::fit_line(&mut self.replace, replace, FIELD_LEFT, FIELD_RIGHT);
+        self.search.width = self.search_field().width;
+        self.search.pad_right = FIELD_RIGHT + count_w;
+        self.replace.width = self.replace_field().width;
         self.search.measure(cx.text);
         if self.replacing {
             self.replace.measure(cx.text);
@@ -650,15 +634,7 @@ impl Widget for FindBar {
             1.5,
             muted,
         );
-        let origin = Self::text_origin(&self.search, search);
-        cx.push_clip(Rect::new(
-            search.x + FIELD_LEFT - 2.0,
-            search.y,
-            (self.search.width - self.search.pad_left - self.search.pad_right + 4.0).max(0.0),
-            search.height,
-        ));
-        self.search.edit.paint(cx, origin, search_focused);
-        cx.pop_clip();
+        self.search.paint_text_in(cx, search, search_focused);
         if let Some(layout) = self.count.layout().filter(|_| !self.query().is_empty()) {
             let size = self.count.size();
             let ink = if self.status.error.is_some() || self.status.total == 0 {
@@ -677,16 +653,7 @@ impl Widget for FindBar {
             let replace = self.replace_field();
             let replace_focused = focused && self.in_replace;
             self.paint_field(cx, replace, replace_focused);
-            let origin = Self::text_origin(&self.replace, replace);
-            cx.push_clip(Rect::new(
-                replace.x + FIELD_LEFT - 2.0,
-                replace.y,
-                (self.replace.width - self.replace.pad_left - self.replace.pad_right + 4.0)
-                    .max(0.0),
-                replace.height,
-            ));
-            self.replace.edit.paint(cx, origin, replace_focused);
-            cx.pop_clip();
+            self.replace.paint_text_in(cx, replace, replace_focused);
         }
 
         let parts = [
@@ -870,8 +837,7 @@ impl Widget for FindBar {
         }
         let in_replace = self.in_replace && self.replacing;
         let (line, field) = self.active();
-        let origin = Self::text_origin(line, field);
-        line.edit.event(cx, event, origin);
+        line.event_in(cx, event, field);
         if !in_replace && matches!(event, Event::Text(_) | Event::KeyDown { .. }) {
             self.emit_search(cx);
         }
@@ -882,13 +848,13 @@ impl Widget for FindBar {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        let (line, origin) = self.active_line();
-        Some(line.edit.input_area(origin))
+        let (line, field) = self.active_line();
+        Some(line.input_area_in(field))
     }
 
     fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
-        let (line, origin) = self.active_line();
-        line.edit.ime_context(text, origin)
+        let (line, field) = self.active_line();
+        line.ime_context_in(text, field)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

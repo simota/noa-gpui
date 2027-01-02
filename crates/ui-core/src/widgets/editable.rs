@@ -2,7 +2,7 @@ use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{
     Dimension, Rect as LayoutRect, Size as LayoutSize, auto, length, percent,
 };
-use noa_gpui_scene::{Point, Rect, Size, TextLayoutId};
+use noa_gpui_scene::{Color, Point, Rect, Size, TextLayoutId};
 use noa_gpui_text::{CaretPosition, TextStore, TextStyle};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -608,23 +608,20 @@ impl Editable {
         self.content_index(shown)
     }
 
-    /// Draws the caret only when `focused`. `origin` is the text layout's origin.
-    pub fn paint(&self, cx: &mut PaintCx, origin: Point, focused: bool) {
-        let color = cx.color(if self.showing_placeholder() {
+    fn color(&self, cx: &PaintCx) -> Color {
+        cx.color(if self.showing_placeholder() {
             Role::Muted.into()
         } else {
             self.text_color.unwrap_or(Role::Text.into())
-        });
-        self.paint_colored(cx, origin, focused, color);
+        })
     }
 
-    pub fn paint_colored(
-        &self,
-        cx: &mut PaintCx,
-        origin: Point,
-        focused: bool,
-        color: noa_gpui_scene::Color,
-    ) {
+    /// Draws the caret only when `focused`. `origin` is the text layout's origin.
+    pub fn paint(&self, cx: &mut PaintCx, origin: Point, focused: bool) {
+        self.paint_colored(cx, origin, focused, self.color(cx));
+    }
+
+    pub fn paint_colored(&self, cx: &mut PaintCx, origin: Point, focused: bool, color: Color) {
         let at = |r: &Rect| r.translate(origin.x, origin.y);
         if !self.found_spans.is_empty() || !self.current_spans.is_empty() {
             let found = cx.color(super::find::FOUND);
@@ -789,8 +786,9 @@ pub(crate) fn scrolled_to_caret(scroll_x: f32, caret: f32, width: f32, visible: 
     scroll_x.min((width + 1.0 - visible).max(0.0)).max(0.0)
 }
 
-/// A single-line [`Editable`] that scrolls horizontally to keep the caret visible.
-/// Shared by the text field, secure field, search field and combo box.
+/// A single-line [`Editable`] that scrolls horizontally to keep the caret visible. It is
+/// either the whole widget (a text field: [`SingleLine::origin`]) or a field inside a
+/// larger one, which says where the field is (a toolbar's search: the `_in` methods).
 #[derive(Debug)]
 pub(crate) struct SingleLine {
     pub edit: Editable,
@@ -893,16 +891,27 @@ impl SingleLine {
 
     /// The top of the text line: centred in the box as last painted.
     pub fn text_y(&self) -> f32 {
-        self.laid_height.map_or(FIELD_PAD_Y, |height| {
-            ((height - self.edit.style.line_height) / 2.0).max(0.0)
-        })
+        self.origin().y
     }
 
+    /// The text layout's origin in a field that is the whole widget.
     pub fn origin(&self) -> Point {
+        self.origin_in(self.whole())
+    }
+
+    /// The text layout's origin in `field` (widget coordinates).
+    pub fn origin_in(&self, field: Rect) -> Point {
         Point::new(
-            self.pad_left + self.affix_left - self.scroll_x,
-            self.text_y(),
+            field.x + self.pad_left + self.affix_left - self.scroll_x,
+            field.y + ((field.height - self.edit.style.line_height) / 2.0).max(0.0),
         )
+    }
+
+    /// The field when it is the whole widget, as last painted.
+    fn whole(&self) -> Rect {
+        let natural = self.edit.style.line_height + 2.0 * FIELD_PAD_Y;
+        let height = self.laid_height.unwrap_or(natural);
+        Rect::new(0.0, 0.0, self.box_width(), height)
     }
 
     /// Take the box's height for [`SingleLine::text_y`]; called first in `paint`.
@@ -911,14 +920,23 @@ impl SingleLine {
     }
 
     pub fn paint_text(&self, cx: &mut PaintCx, focused: bool) {
-        let size = cx.size();
+        self.paint_text_in(cx, self.whole(), focused);
+    }
+
+    pub fn paint_text_in(&self, cx: &mut PaintCx, field: Rect, focused: bool) {
+        let color = self.edit.color(cx);
+        self.paint_colored_in(cx, field, focused, color);
+    }
+
+    pub fn paint_colored_in(&self, cx: &mut PaintCx, field: Rect, focused: bool, color: Color) {
         cx.push_clip(Rect::new(
-            self.pad_left + self.affix_left - 2.0,
-            0.0,
+            field.x + self.pad_left + self.affix_left - 2.0,
+            field.y,
             self.visible() + 4.0,
-            size.height,
+            field.height,
         ));
-        self.edit.paint(cx, self.origin(), focused);
+        self.edit
+            .paint_colored(cx, self.origin_in(field), focused, color);
         cx.pop_clip();
     }
 
@@ -947,5 +965,19 @@ impl SingleLine {
     pub fn cursor(&self, local: Point) -> Option<Cursor> {
         let inside = local.x >= self.pad_left && local.x < self.box_width() - self.pad_right;
         inside.then_some(Cursor::Text)
+    }
+
+    /// [`Editable::event`] for a field inside a larger widget, which answers Return itself.
+    pub fn event_in(&mut self, cx: &mut EventCx, event: &Event, field: Rect) {
+        let origin = self.origin_in(field);
+        self.edit.event(cx, event, origin);
+    }
+
+    pub fn input_area_in(&self, field: Rect) -> Rect {
+        self.edit.input_area(self.origin_in(field))
+    }
+
+    pub fn ime_context_in(&self, text: &TextStore, field: Rect) -> Option<crate::ImeContext> {
+        self.edit.ime_context(text, self.origin_in(field))
     }
 }

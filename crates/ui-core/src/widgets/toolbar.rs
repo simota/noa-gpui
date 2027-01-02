@@ -375,18 +375,13 @@ impl Toolbar {
         self.items.iter().position(ToolbarItem::is_search)
     }
 
-    /// Where the search text starts (widget coordinates).
-    fn search_origin(&self) -> Option<Point> {
-        let rect = self.item_rect(self.search_index()?)?;
-        let line = self.search.as_ref()?;
-        Some(Point::new(
-            rect.x + line.pad_left - line.scroll_x,
-            rect.y + (rect.height - line.edit.style.line_height) / 2.0,
-        ))
+    /// The search field, when it is shown (widget coordinates).
+    fn search_rect(&self) -> Option<Rect> {
+        self.item_rect(self.search_index()?)
     }
 
     fn forward(&mut self, cx: &mut EventCx, event: &Event) {
-        let Some(origin) = self.search_origin() else {
+        let Some(field) = self.search_rect() else {
             return;
         };
         let Some(search) = &mut self.search else {
@@ -400,7 +395,7 @@ impl Toolbar {
             cx.set_handled();
             return;
         }
-        search.edit.event(cx, event, origin);
+        search.event_in(cx, event, field);
         cx.request_paint();
     }
 
@@ -701,16 +696,7 @@ impl Widget for Toolbar {
                     );
                     if let Some(search) = &mut self.search {
                         search.measure(cx.text_store());
-                    }
-                    if let (Some(origin), Some(search)) = (self.search_origin(), &self.search) {
-                        cx.push_clip(Rect::new(
-                            rect.x + 24.0,
-                            rect.y,
-                            rect.width - 28.0,
-                            rect.height,
-                        ));
-                        search.edit.paint(cx, origin, active);
-                        cx.pop_clip();
+                        search.paint_text_in(cx, rect, active);
                     }
                 }
                 Kind::Separator => {
@@ -851,13 +837,13 @@ impl Widget for Toolbar {
         if !self.searching {
             return None;
         }
-        let origin = self.search_origin()?;
-        Some(self.search.as_ref()?.edit.input_area(origin))
+        let field = self.search_rect()?;
+        Some(self.search.as_ref()?.input_area_in(field))
     }
 
     fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
         let search = self.search.as_ref().filter(|_| self.searching)?;
-        search.edit.ime_context(text, self.search_origin()?)
+        search.ime_context_in(text, self.search_rect()?)
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {
