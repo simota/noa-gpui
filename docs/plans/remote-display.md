@@ -1,6 +1,6 @@
 # Showing and operating an app's window on another machine
 
-Status: in progress. This file fixed the goal and the completion conditions before the work; results are recorded at the end.
+Status: built; conditions 6 and 7 still have to be measured on a machine with a GPU (see [Results](#results)). This file fixed the goal and the completion conditions before the work.
 
 ## The wall
 
@@ -146,4 +146,30 @@ Besides what [AGENTS.md](../../AGENTS.md) lists: a change that breaks the existi
 
 ## Results
 
-None yet.
+Conditions 1–5 are tests: `crates/ui-platform/src/remote/tests.rs` and, for the three demos, `apps/demo/src/remote_tests.rs`. Condition 9, each fault tried once and taken out again:
+
+| Fault | Tests that failed |
+|---|---|
+| The last changed tile left out | 3, among them `the_viewer_shows_what_a_window_on_the_host_would` |
+| Some releases of the button dropped | 5, among them `irregular_delay_changes_nothing` |
+| The clipboard always answered | `copied_text_goes_to_the_viewers_clipboard_and_pasted_text_comes_from_it` |
+| A letter lost on a cut | `a_cut_at_any_byte_loses_nothing`, `a_cut_ends_the_press_and_the_composition_and_keeps_the_rest` |
+| No limit for small messages | `memory_is_taken_as_bytes_arrive_and_never_over_the_limit` |
+
+Conditions 6–8, by `scripts/measure-remote.sh` with its defaults (30 ms, 20 Mbps, 200 tries), on a Linux virtual machine with 4 processors **and no GPU**: both sides drew with SwiftShader, which takes about 15 ms for the window with the text field, 70 ms with the panel and 340 ms with the table.
+
+| | Limit | Measured | Without the host's drawing |
+|---|---|---|---|
+| A key, p95 | 60 ms | arrived 56.9 ms, drawn 139.8 ms | arrived 40.6 ms |
+| A click that shows 1/4 of the window, p95 | 130 ms | arrived 176.9 ms, drawn 268.1 ms | arrived 95.1 ms |
+| Scrolling a table | 15 pictures/s | 2.1 | 7.8 |
+| Still after the last wheel event | 180 ms | 545.6 ms | |
+| At rest for 30 s, connected | 10 ms, nothing sent | 0.26 ms, 0 bytes | |
+| At rest for 30 s, not connected | 10 ms, nothing sent | 0.53 ms, 0 bytes | |
+
+- **Condition 8 is met.**
+- **Conditions 6 and 7 are not shown to be met.** What is not drawing leaves 19 ms (key) and 35 ms (click) for both sides to draw. Scrolling says little here: at 2 pictures a second each one shows most of a new page. Taken apart, a picture of a table scrolled by 31 points took 11 ms to find and code and 3.5 ms to read, and has 23 KB (9 ms on the line). With the round trip that is about 50 ms, which leaves about 15 ms of the 66 ms for drawing and reading back. If a GPU does not manage that, a second picture on its way would raise the rate.
+- **Step 5 was needed.** Before it, a picture of the scrolled table had about 480 KB: 190 ms on the line alone.
+- **The coder alone was not enough** for the click: a quarter of a window full of text has 226 KB in the manner of QOI, 90 ms on the line. `squeeze.rs`, also our own, makes it 75 KB in 10 ms and back in 5 ms. No dependency was added.
+
+Not checked: macOS (a Metal device in a process started over SSH, the first open assumption), a Japanese input method on a real screen, and resizing by hand. On X11 (Xvfb, Mesa's software driver) the demo's `--serve` and `--view` showed the window, took clicks and typing, and dimmed the picture when the host was stopped.

@@ -130,5 +130,9 @@ name = "hello"
 required-features = ["native"]
 
 [[example]]
+name = "remote_bench"
+required-features = ["native"]
+
+[[example]]
 name = "snapshot"
 required-features = ["native"]

@@ -121,9 +121,13 @@ cargo run -p desktop --release -- --scene=catalog --record=session.rec          
 cargo run -p desktop --release -- --scene=catalog --replay=session.rec --snapshot=after.png   # Play it back without a window and write the result
 cargo run -p desktop --release -- --scene=catalog --stylesheet=apps/demo/styles/example.noa.css   # Apply a Noa Style sheet and reapply it on every save
 cargo run -p desktop --release -- --scene=minios --view-state=demo-state.txt   # Save column widths, dividers, window positions, and so on at exit, and restore them at the next launch
+cargo run -p desktop --release -- --scene=catalog --serve=/tmp/noa.sock   # macOS, Linux: run without a window, for a viewer on that socket
+cargo run -p desktop --release -- --view=/tmp/noa.sock            # The window that shows it, here or (through `ssh -L`) on another machine
 ```
 
 In the demo you can click buttons, move focus with Tab / Shift+Tab, activate with Enter / Space, type into text fields (Japanese input through the IME also works, on desktop and the Web), and scroll with the wheel. Frames with no changes are not rendered (0 FPS when idle).
+
+An app can be shown and operated on another machine (macOS and Linux): `App::serve` runs it without a window on a unix socket, and a window with a `RemoteScreen` on the other machine draws its pixels and sends it the input, with the clipboard, files and input method of the machine you sit at. The library does not authenticate; carry the socket through something that does, such as `ssh -L local.sock:remote.sock host`. Assistive technology on the viewer sees only a picture. See [the architecture](docs/architecture.md#appendix-an-app-shown-on-another-machine).
 
 The UI catalog (`--scene=catalog`) has the following 12 groups.
 
