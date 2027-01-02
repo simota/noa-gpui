@@ -10,7 +10,7 @@ use super::inline_label::{ItemRenamed, RenameStep, Renamer};
 use super::rows::{EdgeScroll, Selection, SelectionMode, TextCache, lay_out};
 use super::scroller::Scroller;
 use super::table::{RowActivated, RowsMoved, selection_fill};
-use crate::event::{Event, Key, PointerButton};
+use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::theme::{Corner, Role, mix};
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
 
@@ -877,6 +877,10 @@ impl Widget for CollectionView {
         true
     }
 
+    fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        self.renamer.cursor(local)
+    }
+
     fn text_input_area(&self) -> Option<Rect> {
         self.renamer.input_area()
     }
@@ -891,6 +895,7 @@ impl Widget for CollectionView {
 
     fn accessibility(&self, node: &mut accesskit::Node) {
         self.scroller.accessibility(node);
+        self.renamer.accessibility(node);
     }
 
     fn accessibility_items(&self) -> Vec<accesskit::Node> {

@@ -14,7 +14,7 @@ use super::scroller::Scroller;
 use super::table::{RowActivated, selection_fill_over, stripe_over, table_surface};
 use super::tone::hide_surfaces_behind;
 use super::{Icon, MenuItem, Tone, focus_ring};
-use crate::event::{Event, Key, Modifiers, PointerButton};
+use crate::event::{Cursor, Event, Key, Modifiers, PointerButton};
 use crate::overlay::Placement;
 use crate::theme::{self, AccentWash, Corner, Grounds, Paint, Role, mix};
 use crate::view_state;
@@ -2177,6 +2177,10 @@ impl Widget for OutlineView {
         true
     }
 
+    fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        self.renamer.cursor(local)
+    }
+
     fn text_input_area(&self) -> Option<Rect> {
         self.renamer.input_area()
     }
@@ -2215,6 +2219,7 @@ impl Widget for OutlineView {
 
     fn accessibility(&self, node: &mut accesskit::Node) {
         self.scroller.accessibility(node);
+        self.renamer.accessibility(node);
     }
 
     fn accessibility_items(&self) -> Vec<accesskit::Node> {

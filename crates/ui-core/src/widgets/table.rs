@@ -5621,7 +5621,10 @@ impl Widget for TableView {
             return Some(Cursor::Grabbing);
         }
         let resizing = matches!(self.press, Press::Resize { .. });
-        (resizing || self.resize_edge_at(local).is_some()).then_some(Cursor::ColResize)
+        if resizing || self.resize_edge_at(local).is_some() {
+            return Some(Cursor::ColResize);
+        }
+        self.editor.cursor(local)
     }
 
     fn style(&self) -> Style {
@@ -6588,6 +6591,7 @@ impl Widget for TableView {
         node.set_row_count(self.order.len());
         node.set_column_count(self.visible_columns().len());
         self.scroller.accessibility(node);
+        self.editor.accessibility(node);
         if !self.filter.values.is_empty() {
             let titles: Vec<&str> = (self.filter.values.keys())
                 .map(|&c| self.columns[c].title.as_str())

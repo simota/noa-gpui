@@ -210,7 +210,8 @@ impl TokenField {
         }
         true
     }
-    fn token_input(&mut self, cx: &mut EventCx, event: &Event, composing: bool) {
+    fn token_input(&mut self, cx: &mut EventCx, event: &Event) {
+        let composing = !self.edit.composition().is_empty();
         match event {
             Event::PointerDown {
                 pos,
@@ -224,7 +225,7 @@ impl TokenField {
                 }
                 self.selected = None;
             }
-            Event::KeyDown { key, .. } if !composing && self.selected.is_some() => {
+            Event::KeyDown { key, .. } if self.selected.is_some() => {
                 if self.token_event(cx, *key) {
                     cx.request_layout();
                     cx.set_handled();
@@ -233,7 +234,7 @@ impl TokenField {
             }
             Event::KeyDown {
                 key: Key::Enter, ..
-            } if !composing && !self.input().trim().is_empty() => {
+            } if !self.input().trim().is_empty() => {
                 self.tokenize(cx);
                 cx.request_layout();
                 cx.set_handled();
@@ -242,11 +243,7 @@ impl TokenField {
             Event::KeyDown {
                 key: Key::Backspace | Key::ArrowLeft,
                 modifiers,
-            } if !composing
-                && !modifiers.shift
-                && self.input_empty_at_start()
-                && !self.tokens.is_empty() =>
-            {
+            } if !modifiers.shift && self.input_empty_at_start() && !self.tokens.is_empty() => {
                 self.selected = Some(self.tokens.len() - 1);
                 cx.request_paint();
                 cx.set_handled();
@@ -370,7 +367,6 @@ impl Widget for TokenField {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        let composing = !self.edit.composition().is_empty();
         if let Event::FocusChanged(false) = event {
             self.completer.close(cx);
             self.edit.event(cx, event, self.input_origin);
@@ -383,7 +379,6 @@ impl Widget for TokenField {
             return;
         }
         if let Event::KeyDown { key, modifiers } = event
-            && !composing
             && self.selected.is_none()
             && let Some(done) = self.completer.key(cx, *key, *modifiers)
         {
@@ -393,7 +388,7 @@ impl Widget for TokenField {
             cx.set_handled();
             return;
         }
-        self.token_input(cx, event, composing);
+        self.token_input(cx, event);
         if self.completer.is_enabled()
             && matches!(
                 event,

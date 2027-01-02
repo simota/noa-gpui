@@ -444,7 +444,7 @@ impl Widget for NumberInput {
                 }
                 return;
             }
-            Event::KeyDown { key, modifiers } if !composing => {
+            Event::KeyDown { key, modifiers } => {
                 let big = if modifiers.shift { 10.0 } else { 1.0 };
                 let steps = match key {
                     Key::ArrowUp => big,

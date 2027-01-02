@@ -868,12 +868,8 @@ impl CommandPalette {
         FIELD_H + 1.0 + 2.0 * LIST_PAD + self.rows() as f32 * ROW_H
     }
 
-    fn text_origin(&self) -> Point {
-        let line_height = self.line.edit.style.line_height;
-        Point::new(
-            FIELD_LEFT - self.line.scroll_x,
-            (FIELD_H - line_height) / 2.0,
-        )
+    fn field_rect(&self) -> Rect {
+        Rect::new(0.0, 0.0, self.width, FIELD_H)
     }
 
     fn list_top(&self) -> f32 {
@@ -1189,19 +1185,13 @@ impl Widget for CommandPalette {
         };
         cx.floating_surface(bounds, radius, fill, border);
 
-        let field = Rect::new(0.0, 0.0, self.width, FIELD_H);
+        let field = self.field_rect();
         let list = Rect::new(0.0, FIELD_H, self.width, bounds.height - FIELD_H);
         let field_grounds = grounds_painted_since(cx, painted, field);
         let list_grounds = grounds_painted_since(cx, painted, list);
 
         let muted = cx.color(Role::Muted);
         Self::paint_magnifier(cx, muted);
-        cx.push_clip(Rect::new(
-            FIELD_LEFT - 2.0,
-            0.0,
-            self.width - FIELD_LEFT - FIELD_RIGHT + 4.0,
-            FIELD_H,
-        ));
         let focused = cx.is_focused();
         let typed = if self.line.edit.showing_placeholder() {
             cx.theme().muted_on(&field_grounds)
@@ -1209,8 +1199,7 @@ impl Widget for CommandPalette {
             cx.theme().text
         };
         let typed = cx.color(typed);
-        (self.line.edit).paint_colored(cx, self.text_origin(), focused, typed);
-        cx.pop_clip();
+        self.line.paint_colored_in(cx, field, focused, typed);
         let line = cx.color(Role::Separator);
         cx.fill_rect(Rect::new(0.0, FIELD_H, self.width, 1.0), line);
 
@@ -1272,10 +1261,8 @@ impl Widget for CommandPalette {
             cx.set_handled();
             return;
         }
-        let origin = self.text_origin();
-        let composing = !self.line.edit.composition().is_empty();
         match event {
-            Event::KeyDown { key, .. } if !composing && self.key(cx, *key) => {
+            Event::KeyDown { key, .. } if self.key(cx, *key) => {
                 cx.set_handled();
                 return;
             }
@@ -1326,7 +1313,8 @@ impl Widget for CommandPalette {
             }
             _ => {}
         }
-        self.line.edit.event(cx, event, origin);
+        let field = self.field_rect();
+        self.line.event_in(cx, event, field);
         self.after_edit(cx);
         if matches!(event, Event::KeyDown { .. }) {
             // Every key is the palette's: nothing below acts on one.
@@ -1343,11 +1331,11 @@ impl Widget for CommandPalette {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        Some(self.line.edit.input_area(self.text_origin()))
+        Some(self.line.input_area_in(self.field_rect()))
     }
 
     fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
-        self.line.edit.ime_context(text, self.text_origin())
+        self.line.ime_context_in(text, self.field_rect())
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

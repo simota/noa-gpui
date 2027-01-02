@@ -9,7 +9,7 @@ use super::editable::SingleLine;
 use super::rows::fold_case;
 use super::table::leading_number;
 use super::{CachedText, MenuItem, pressed_tint};
-use crate::event::{Event, Key, PointerButton};
+use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::overlay::Placement;
 use crate::theme::Role;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
@@ -353,14 +353,9 @@ impl RuleEditor {
         }
     }
 
-    /// In widget coordinates.
-    fn value_origin(&self, row: usize) -> Point {
-        let rect = self.row_rects(row)[2];
-        let line = &self.rows[row].value;
-        Point::new(
-            rect.x + line.pad_left - line.scroll_x,
-            rect.y + (CONTROL - line.edit.style.line_height) / 2.0,
-        )
+    /// The field of a row's value, in widget coordinates.
+    fn value_rect(&self, row: usize) -> Rect {
+        self.row_rects(row)[2]
     }
 
     fn open(&mut self, cx: &mut EventCx, popup: Popup) {
@@ -468,8 +463,8 @@ impl RuleEditor {
             return;
         };
         let before = active.value.edit.editor.text().to_owned();
-        let origin = self.value_origin(row);
-        self.rows[row].value.edit.event(cx, event, origin);
+        let field = self.value_rect(row);
+        self.rows[row].value.event_in(cx, event, field);
         if self.rows[row].value.edit.editor.text() != before {
             cx.emit(RulesChanged);
         }
@@ -578,6 +573,12 @@ impl RuleEditor {
 }
 
 impl Widget for RuleEditor {
+    fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        (0..self.rows.len())
+            .any(|row| self.value_rect(row).contains(local))
+            .then_some(Cursor::Text)
+    }
+
     fn style(&self) -> Style {
         Style {
             size: LayoutSize {
@@ -652,15 +653,7 @@ impl Widget for RuleEditor {
             let row = &mut self.rows[r].value;
             row.width = value.width;
             row.measure(cx.text_store());
-            let origin = self.value_origin(r);
-            cx.push_clip(Rect::new(
-                value.x + 4.0,
-                value.y,
-                value.width - 8.0,
-                value.height,
-            ));
-            self.rows[r].value.edit.paint(cx, origin, typing);
-            cx.pop_clip();
+            row.paint_text_in(cx, value, typing);
             self.paint_button(cx, remove, false, self.rows.len() > 1);
             self.paint_button(cx, add, true, true);
         }
@@ -674,7 +667,7 @@ impl Widget for RuleEditor {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         match event {
-            Event::FocusChanged(false) => self.forward(cx, event),
+            Event::FocusChanged(false) | Event::CaptureLost => self.forward(cx, event),
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,
@@ -720,14 +713,6 @@ impl Widget for RuleEditor {
                 key: Key::Tab,
                 modifiers,
             } if cx.is_focused() => {
-                if self
-                    .rows
-                    .get(self.active)
-                    .is_some_and(|row| !row.value.edit.composition().is_empty())
-                {
-                    self.forward(cx, event);
-                    return;
-                }
                 let next = if modifiers.shift {
                     self.active.checked_sub(1)
                 } else {
@@ -755,17 +740,13 @@ impl Widget for RuleEditor {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        self.rows.get(self.active)?;
-        let origin = self.value_origin(self.active);
-        Some(self.rows[self.active].value.edit.input_area(origin))
+        let row = self.rows.get(self.active)?;
+        Some(row.value.input_area_in(self.value_rect(self.active)))
     }
 
     fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
-        self.rows
-            .get(self.active)?
-            .value
-            .edit
-            .ime_context(text, self.value_origin(self.active))
+        let row = self.rows.get(self.active)?;
+        row.value.ime_context_in(text, self.value_rect(self.active))
     }
 
     fn accessibility_role(&self) -> Option<accesskit::Role> {

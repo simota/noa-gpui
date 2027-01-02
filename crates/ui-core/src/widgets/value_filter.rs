@@ -11,12 +11,11 @@ use noa_gpui_text::{TextStore, TextStyle};
 
 use super::CachedText;
 use super::appear::shadow;
-use super::editable::Editable;
+use super::editable::SingleLine;
 use super::rows::{contains_ignoring_case, fold_case};
 use super::table::leading_number;
 use super::toggles::{CheckState, paint_check_box};
 use crate::event::{Event, Key, PointerButton};
-use crate::text_edit::TextEditor;
 use crate::theme::{Corner, Role};
 use crate::widget::{EventCx, MeasureCx, PaintCx, Widget};
 
@@ -218,7 +217,7 @@ pub(crate) struct ValueFilterPanel {
     hidden: BTreeSet<String>,
     /// The column had a filter when the panel opened.
     filtered: bool,
-    search: Editable,
+    search: SingleLine,
     /// The search the list was made for.
     query: String,
     /// Indices into `values` of those listed for `query`.
@@ -242,6 +241,8 @@ impl ValueFilterPanel {
         numeric: bool,
         hidden: BTreeSet<String>,
     ) -> Self {
+        let mut search = SingleLine::new("Search values".to_owned(), WIDTH - 2.0 * PAD, 8.0);
+        search.edit.style = TextStyle::new(13.0);
         let mut panel = Self {
             title: format!("Filter \u{201c}{title}\u{201d}"),
             values: Vec::new(),
@@ -250,11 +251,7 @@ impl ValueFilterPanel {
             numeric,
             filtered: !hidden.is_empty(),
             hidden,
-            search: Editable::new(
-                TextEditor::single_line(),
-                "Search values".to_owned(),
-                TextStyle::new(13.0),
-            ),
+            search,
             query: String::new(),
             shown: Vec::new(),
             highlight: 0,
@@ -278,7 +275,7 @@ impl ValueFilterPanel {
 
     /// List the values containing the search text.
     fn relist(&mut self) {
-        let query = self.search.editor.text().trim().to_owned();
+        let query = self.search.edit.editor.text().trim().to_owned();
         let word = fold_case(&query);
         self.shown = (0..self.values.len())
             .filter(|&i| {
@@ -385,6 +382,15 @@ impl ValueFilterPanel {
         parts
     }
 
+    /// Toggle `row` and give the list the keyboard. The search gives it up as it does when
+    /// the focus leaves: text being composed there is dropped.
+    fn pick(&mut self, cx: &mut EventCx, row: usize) {
+        self.search_event(cx, &Event::FocusChanged(false));
+        self.part = Part::List;
+        self.highlight = row;
+        self.toggle(row);
+    }
+
     fn step_part(&mut self, back: bool) {
         let parts = self.parts();
         let at = parts.iter().position(|&p| p == self.part).unwrap_or(0);
@@ -396,12 +402,9 @@ impl ValueFilterPanel {
         Rect::new(PAD, SEARCH_TOP, WIDTH - 2.0 * PAD, SEARCH_HEIGHT)
     }
 
-    fn search_origin(&self) -> Point {
-        let r = self.search_rect();
-        Point::new(
-            r.x + 8.0,
-            r.y + (SEARCH_HEIGHT - self.search.style.line_height) / 2.0,
-        )
+    fn search_event(&mut self, cx: &mut EventCx, event: &Event) {
+        let field = self.search_rect();
+        self.search.event_in(cx, event, field);
     }
 
     fn list_rect(&self) -> Rect {
@@ -453,7 +456,7 @@ impl ValueFilterPanel {
     /// The search text changed: list again, and ask the table for the values that
     /// contain it unless the list it gave already has every one of them.
     fn searched(&mut self, cx: &mut EventCx) {
-        let query = self.search.editor.text().trim().to_owned();
+        let query = self.search.edit.editor.text().trim().to_owned();
         if query == self.query {
             return;
         }
@@ -556,7 +559,7 @@ impl Widget for ValueFilterPanel {
     }
 
     fn measure(&mut self, cx: &mut MeasureCx, _input: MeasureInput) -> Size {
-        self.search.shape(cx.text, None);
+        self.search.measure(cx.text);
         Size::new(WIDTH, HEIGHT)
     }
 
@@ -609,19 +612,9 @@ impl Widget for ValueFilterPanel {
                 color: outline,
             },
         );
-        cx.push_clip(Rect::new(
-            search.x + 6.0,
-            search.y,
-            search.width - 12.0,
-            search.height,
-        ));
-        self.search.paint(
-            cx,
-            self.search_origin(),
-            focused && self.part == Part::Search,
-        );
-        cx.pop_clip();
-        if focused && self.part == Part::Search {
+        let searching = focused && self.part == Part::Search;
+        self.search.paint_text_in(cx, search, searching);
+        if searching {
             super::focus_ring(cx, search, field_radius);
         }
 
@@ -765,12 +758,9 @@ impl Widget for ValueFilterPanel {
                 let p = cx.local(*pos);
                 if self.search_rect().contains(p) {
                     self.part = Part::Search;
-                    let origin = self.search_origin();
-                    self.search.event(cx, event, origin);
+                    self.search_event(cx, event);
                 } else if let Some(row) = self.row_at(p) {
-                    self.part = Part::List;
-                    self.highlight = row;
-                    self.toggle(row);
+                    self.pick(cx, row);
                 } else if let Some(button) = self.button_at(p)
                     && self.enabled(button)
                 {
@@ -792,13 +782,10 @@ impl Widget for ValueFilterPanel {
                 cx.set_handled();
             }
             Event::PointerMove { .. } | Event::PointerUp { .. } | Event::FocusChanged(false) => {
-                let origin = self.search_origin();
-                self.search.event(cx, event, origin);
+                self.search_event(cx, event);
             }
             Event::CaptureLost => {
-                // The search box's drag ends as when focus goes.
-                let origin = self.search_origin();
-                self.search.event(cx, &Event::FocusChanged(false), origin);
+                self.search_event(cx, event);
                 self.pressed = None;
                 cx.request_paint();
             }
@@ -828,7 +815,7 @@ impl Widget for ValueFilterPanel {
                         self.press(cx, Button::Cancel);
                         true
                     }
-                    (Key::Enter, _) if self.search.composition().is_empty() => {
+                    (Key::Enter, _) => {
                         self.press(cx, Button::Ok);
                         true
                     }
@@ -864,16 +851,14 @@ impl Widget for ValueFilterPanel {
                     (Key::Backspace | Key::Delete, Part::List) => {
                         // Erasing goes on with the search, as typing does.
                         self.part = Part::Search;
-                        let origin = self.search_origin();
-                        self.search.event(cx, event, origin);
+                        self.search_event(cx, event);
                         self.searched(cx);
                         true
                     }
                     (_, Part::Search) => {
                         // The search box takes the rest (editing keys; Escape and
                         // shortcuts it does not use go on to the overlay).
-                        let origin = self.search_origin();
-                        self.search.event(cx, event, origin);
+                        self.search_event(cx, event);
                         self.searched(cx);
                         cx.request_paint();
                         false
@@ -891,16 +876,14 @@ impl Widget for ValueFilterPanel {
                     self.part = Part::Search;
                 }
                 if self.part == Part::Search {
-                    let origin = self.search_origin();
-                    self.search.event(cx, event, origin);
+                    self.search_event(cx, event);
                     self.searched(cx);
                     cx.request_paint();
                 }
             }
             Event::Composition { .. } | Event::ImeSelect(_) => {
                 self.part = Part::Search;
-                let origin = self.search_origin();
-                self.search.event(cx, event, origin);
+                self.search_event(cx, event);
                 self.searched(cx);
                 cx.request_paint();
             }
@@ -910,9 +893,7 @@ impl Widget for ValueFilterPanel {
                 match i.checked_sub(1) {
                     None => self.part = Part::Search,
                     Some(r) if r < rows.len() => {
-                        self.part = Part::List;
-                        self.highlight = rows[r];
-                        self.toggle(rows[r]);
+                        self.pick(cx, rows[r]);
                     }
                     Some(r) => match r - rows.len() {
                         0 => self.press(cx, Button::Clear),
@@ -928,12 +909,12 @@ impl Widget for ValueFilterPanel {
     }
 
     fn text_input_area(&self) -> Option<Rect> {
-        (self.part == Part::Search).then(|| self.search.input_area(self.search_origin()))
+        (self.part == Part::Search).then(|| self.search.input_area_in(self.search_rect()))
     }
 
     fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
         (self.part == Part::Search)
-            .then(|| self.search.ime_context(text, self.search_origin()))
+            .then(|| self.search.ime_context_in(text, self.search_rect()))
             .flatten()
     }
 
@@ -962,7 +943,7 @@ impl Widget for ValueFilterPanel {
         let mut items = Vec::new();
         let mut search = accesskit::Node::new(accesskit::Role::SearchInput);
         search.set_label("Search values");
-        self.search.accessibility(&mut search);
+        self.search.edit.accessibility(&mut search);
         search.set_bounds(bounds(self.search_rect()));
         search.add_action(accesskit::Action::Focus);
         items.push(search);
@@ -1014,7 +995,7 @@ impl Widget for ValueFilterPanel {
     }
 
     fn removed(&mut self, text: &mut TextStore) {
-        self.search.removed(text);
+        self.search.edit.removed(text);
         for cached in self
             .texts
             .iter_mut()
