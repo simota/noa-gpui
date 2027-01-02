@@ -4022,7 +4022,7 @@ impl TableView {
     /// search and may keep the current row; after a pause the search starts over from
     /// the row after it.
     fn type_select(&mut self, cx: &mut EventCx, text: &str) -> bool {
-        let now = cx.now();
+        let now = cx.input_time();
         let fresh = now - self.typed_at > TYPE_SELECT_PAUSE;
         if fresh {
             self.typed.clear();
@@ -6177,7 +6177,7 @@ impl Widget for TableView {
                     return;
                 }
                 let id = self.order[pos];
-                let now = cx.now();
+                let now = cx.input_time();
                 let double = self
                     .last_click
                     .is_some_and(|(t, last)| last == id && now - t <= DOUBLE_CLICK);

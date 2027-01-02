@@ -732,7 +732,7 @@ impl Widget for CollectionView {
                 cx.set_handled();
                 match self.item_at(p) {
                     Some(i) => {
-                        let now = cx.now();
+                        let now = cx.input_time();
                         let double = self
                             .last_click
                             .is_some_and(|(t, last)| last == i && now - t <= DOUBLE_CLICK);

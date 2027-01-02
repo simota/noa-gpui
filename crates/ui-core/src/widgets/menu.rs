@@ -401,7 +401,7 @@ impl Menu {
     }
 
     fn type_select(&mut self, cx: &mut EventCx, input: &str) {
-        let now = cx.now();
+        let now = cx.input_time();
         if now - self.typed.1 > TYPE_SELECT {
             self.typed.0.clear();
         }

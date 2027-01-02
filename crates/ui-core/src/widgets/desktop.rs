@@ -593,13 +593,13 @@ impl Widget for InnerWindow {
                 } else if edges != ResizeEdges::NONE {
                     self.gesture = Some(Gesture::Resize { edges, from: *pos });
                 } else if local.y < WINDOW_TITLE_BAR {
-                    if cx.now() - self.last_title_press < DOUBLE_CLICK {
+                    if cx.input_time() - self.last_title_press < DOUBLE_CLICK {
                         self.last_title_press = f64::MIN;
                         cx.emit(WindowGesture::Zoom);
                         cx.set_handled();
                         return;
                     }
-                    self.last_title_press = cx.now();
+                    self.last_title_press = cx.input_time();
                     self.gesture = Some(Gesture::Drag { from: *pos });
                 } else {
                     return;
