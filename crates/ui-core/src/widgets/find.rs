@@ -289,7 +289,8 @@ impl FindBar {
         self
     }
 
-    /// The replace field's placeholder: "Replace" by default.
+    /// The replace field's placeholder, also the bar's accessible name while the
+    /// replacement is typed: "Replace" by default.
     pub fn replace_placeholder(mut self, text: impl Into<String>) -> Self {
         self.replace.edit.placeholder = text.into();
         self
@@ -862,8 +863,9 @@ impl Widget for FindBar {
     }
 
     fn accessibility(&self, node: &mut accesskit::Node) {
-        node.set_label(self.search.edit.placeholder.clone());
-        self.search.edit.accessibility(node);
+        let (line, _) = self.active_line();
+        node.set_label(line.edit.placeholder.clone());
+        line.edit.accessibility(node);
         let count = self.count_text();
         if !count.is_empty() {
             node.set_description(count);

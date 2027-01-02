@@ -9,7 +9,7 @@ use super::editable::SingleLine;
 use super::rows::fold_case;
 use super::table::leading_number;
 use super::{CachedText, MenuItem, pressed_tint};
-use crate::event::{Event, Key, PointerButton};
+use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::overlay::Placement;
 use crate::theme::Role;
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
@@ -573,6 +573,12 @@ impl RuleEditor {
 }
 
 impl Widget for RuleEditor {
+    fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        (0..self.rows.len())
+            .any(|row| self.value_rect(row).contains(local))
+            .then_some(Cursor::Text)
+    }
+
     fn style(&self) -> Style {
         Style {
             size: LayoutSize {

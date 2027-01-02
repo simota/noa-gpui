@@ -1,11 +1,11 @@
 use noa_gpui_layout::Style;
 use noa_gpui_layout::style::{Size as LayoutSize, length, percent};
-use noa_gpui_scene::{Border, Color, Direction, Point, Rect};
+use noa_gpui_scene::{Border, Color, Direction, Point, Rect, Size};
 use noa_gpui_text::{TextStore, TextStyle};
 
 use super::editable::SingleLine;
 use super::{CachedText, Icon, MenuItem, TextSubmitted, pressed_tint};
-use crate::event::{Event, Key, PointerButton};
+use crate::event::{Cursor, Event, Key, PointerButton};
 use crate::overlay::Placement;
 use crate::theme::{Corner, Role, mix};
 use crate::widget::{EventCx, PaintCx, UpdateCx, Widget};
@@ -557,6 +557,11 @@ impl Widget for Toolbar {
             .find(|&i| self.item_rect(i).is_some_and(|r| r.contains(local)))?;
         let item = &self.items[i];
         (item.is_button() && !item.label.is_empty()).then(|| item.label.clone())
+    }
+
+    fn cursor(&self, local: Point, _size: Size) -> Option<Cursor> {
+        let field = self.search_rect()?;
+        field.contains(local).then_some(Cursor::Text)
     }
 
     fn style(&self) -> Style {

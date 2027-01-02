@@ -134,6 +134,10 @@ impl InlineEditor {
         cx.pop_clip();
     }
 
+    pub fn cursor(&self, local: Point) -> Option<Cursor> {
+        self.rect().contains(local).then_some(Cursor::Text)
+    }
+
     pub fn input_area(&self) -> Rect {
         self.edit.input_area(self.origin())
     }
@@ -493,6 +497,20 @@ impl Renamer {
         let (_, editor) = self.active.as_mut().filter(|(i, _)| *i == item)?;
         self.shown = Some(clip);
         Some(editor)
+    }
+
+    /// The text pointer over the editor where it shows.
+    pub fn cursor(&self, local: Point) -> Option<Cursor> {
+        let (_, editor) = self.active.as_ref()?;
+        self.shown.filter(|area| area.contains(local))?;
+        editor.cursor(local)
+    }
+
+    /// The name being typed is the value of the view, which has the focus.
+    pub fn accessibility(&self, node: &mut accesskit::Node) {
+        if let Some((_, editor)) = &self.active {
+            editor.edit.accessibility(node);
+        }
     }
 
     pub fn ime_context(&self, text: &TextStore) -> Option<crate::ImeContext> {
