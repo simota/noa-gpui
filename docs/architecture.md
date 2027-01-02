@@ -161,7 +161,7 @@ Text is typed into many widgets besides the text fields: a rename in `OutlineVie
 | --- | --- |
 | While an input method composes, every key is its own: no widget and no shortcut gets it | `UiTree::dispatch`, which asks the widget with the keys whether its `Widget::ime_context` has a `composition` |
 | A drag over the text ends with the pointer capture | `Editable::event` on `Event::CaptureLost` |
-| A composition ends uncommitted when the focus leaves | `Editable::event` on `Event::FocusChanged(false)` |
+| A composition ends uncommitted when the focus leaves, or when another part of the widget takes the keyboard (the widget sends the event then) | `Editable::event` on `Event::FocusChanged(false)` |
 | Where the text of a field is drawn, clipped and hit, and how far it is scrolled | `SingleLine`, given the field's rectangle |
 
 A widget that holds an `Editable` forwards it `FocusChanged(false)`, `CaptureLost`, and the pointer, key, text and composition events meant for it. It answers `text_input_area`, `ime_context`, `cursor` and `accessibility` from it, and never asks whether a composition is under way before it acts on a key.

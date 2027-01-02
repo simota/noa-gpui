@@ -3,6 +3,7 @@
 //! it. A widget that answers `Widget::text_input_area` is added to the list
 //! (`every_text_input_is_held_to_the_shared_rules` in `conventions.rs`).
 
+use noa_gpui_core::accesskit::{Action, ActionRequest, TreeId};
 use noa_gpui_core::style::{FlexDirection, Size as LayoutSize, percent};
 use noa_gpui_core::widgets::{
     CollectionItem, CollectionView, ColumnSort, ComboBox, CommandPalette, Container, FindBar,
@@ -12,6 +13,7 @@ use noa_gpui_core::widgets::{
 };
 use noa_gpui_core::{
     Event, Key, Modifiers, PointerButton, Shortcut, ShortcutPressed, Style, UiTree, WidgetId,
+    access_item_id,
 };
 use noa_gpui_scene::{DrawCommand, Point, Rect, Size};
 use noa_gpui_text::{FontOptions, TextStore};
@@ -398,6 +400,61 @@ fn a_composition_cancelled_gives_the_keys_back() {
         h.type_text("5");
         same("text", h.all(), format!("5{}", &TEXT[..TEXT.len() - 1]))
     });
+}
+
+/// Composed text on screen that the widget no longer reports would leave the input
+/// method's keys to the widget. So wherever a press or assistive technology leads, the
+/// composition goes on or is dropped.
+#[test]
+fn turning_to_another_part_keeps_or_drops_what_is_composed() {
+    let mut broken = Vec::new();
+    for (name, start) in HOSTS {
+        // Each from the start: a press may end the typing, or close the widget.
+        let mut check = |what: String, turn: &dyn Fn(&mut Harness, WidgetId)| {
+            let mut h = Harness::new();
+            let id = start(&mut h);
+            h.compose(COMPOSED);
+            assert!(h.draws(COMPOSED), "{name} shows what is composed");
+            turn(&mut h, id);
+            if h.draws(COMPOSED) && h.composition().is_none() {
+                broken.push(format!("{name}: {what}"));
+            }
+        };
+        let mut h = Harness::new();
+        let id = start(&mut h);
+        let bounds = h.tree.window_rect(id).unwrap();
+        let (columns, rows) = (12, (bounds.height / 14.0).ceil() as usize);
+        for i in 0..columns * rows {
+            let at = Point::new(
+                bounds.x + bounds.width * ((i % columns) as f32 + 0.5) / columns as f32,
+                bounds.y + bounds.height * ((i / columns) as f32 + 0.5) / rows as f32,
+            );
+            check(format!("a press at {at:?}"), &|h, _| {
+                h.down(at, PRIMARY);
+                h.up(at, PRIMARY);
+            });
+        }
+        let nodes = h.tree.accessibility_update(1.0).nodes;
+        let items = (0..64).filter(|&item| {
+            let item = access_item_id(id, item);
+            nodes.iter().any(|(node, _)| *node == item)
+        });
+        for item in items {
+            check(format!("item {item} activated"), &|h, id| {
+                h.tree.accessibility_action(
+                    &ActionRequest {
+                        action: Action::Click,
+                        target_tree: TreeId::ROOT,
+                        target_node: access_item_id(id, item),
+                        data: None,
+                    },
+                    &mut h.text,
+                );
+                h.prepare();
+            });
+        }
+    }
+    assert!(broken.is_empty(), "\n{}", broken.join("\n"));
 }
 
 #[test]

@@ -382,6 +382,15 @@ impl ValueFilterPanel {
         parts
     }
 
+    /// Toggle `row` and give the list the keyboard. The search gives it up as it does when
+    /// the focus leaves: text being composed there is dropped.
+    fn pick(&mut self, cx: &mut EventCx, row: usize) {
+        self.search_event(cx, &Event::FocusChanged(false));
+        self.part = Part::List;
+        self.highlight = row;
+        self.toggle(row);
+    }
+
     fn step_part(&mut self, back: bool) {
         let parts = self.parts();
         let at = parts.iter().position(|&p| p == self.part).unwrap_or(0);
@@ -751,9 +760,7 @@ impl Widget for ValueFilterPanel {
                     self.part = Part::Search;
                     self.search_event(cx, event);
                 } else if let Some(row) = self.row_at(p) {
-                    self.part = Part::List;
-                    self.highlight = row;
-                    self.toggle(row);
+                    self.pick(cx, row);
                 } else if let Some(button) = self.button_at(p)
                     && self.enabled(button)
                 {
@@ -886,9 +893,7 @@ impl Widget for ValueFilterPanel {
                 match i.checked_sub(1) {
                     None => self.part = Part::Search,
                     Some(r) if r < rows.len() => {
-                        self.part = Part::List;
-                        self.highlight = rows[r];
-                        self.toggle(rows[r]);
+                        self.pick(cx, rows[r]);
                     }
                     Some(r) => match r - rows.len() {
                         0 => self.press(cx, Button::Clear),
