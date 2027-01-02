@@ -775,16 +775,15 @@ impl Widget for FindBar {
     }
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
-        if let Event::CaptureLost = event {
-            // The press is over.
-            if self.pressed.take().is_some() {
-                cx.request_paint();
-            }
-            return;
-        }
         let composing = !self.search.edit.composition().is_empty()
             || !self.replace.edit.composition().is_empty();
         match event {
+            // The press is over (of the text as well, below).
+            Event::CaptureLost => {
+                if self.pressed.take().is_some() {
+                    cx.request_paint();
+                }
+            }
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,

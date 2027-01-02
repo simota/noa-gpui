@@ -674,7 +674,7 @@ impl Widget for RuleEditor {
 
     fn event(&mut self, cx: &mut EventCx, event: &Event) {
         match event {
-            Event::FocusChanged(false) => self.forward(cx, event),
+            Event::FocusChanged(false) | Event::CaptureLost => self.forward(cx, event),
             Event::PointerDown {
                 pos,
                 button: PointerButton::Primary,

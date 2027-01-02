@@ -144,15 +144,6 @@ fn the_renderer_stays_within_webgl2() {
     );
 }
 
-/// Files that capture the pointer without handling `Event::CaptureLost`, known when
-/// this check was written. Each is a follow-up to fix (with a test that disables or
-/// hides the widget mid-press), not a pattern to copy; the list may only shrink.
-const CAPTURE_LOST_TODO: [&str; 2] = [
-    // A helper: the widgets that own it end its drag on `FocusChanged(false)`.
-    "crates/ui-core/src/widgets/editable.rs",
-    "apps/demo/src/catalog/foundation.rs",
-];
-
 fn captures_without_capture_lost(sources: &[(String, String)]) -> Vec<String> {
     sources
         .iter()
@@ -160,7 +151,6 @@ fn captures_without_capture_lost(sources: &[(String, String)]) -> Vec<String> {
             text.contains("capture_pointer()")
                 && !text.contains("CaptureLost")
                 && !name.contains("/tests/")
-                && !CAPTURE_LOST_TODO.contains(&name.as_str())
         })
         .map(|(name, _)| name.clone())
         .collect()
@@ -170,21 +160,13 @@ fn captures_without_capture_lost(sources: &[(String, String)]) -> Vec<String> {
 /// (docs/architecture.md, "The end of a press").
 #[test]
 fn pointer_captures_end_on_capture_lost() {
-    let sources = rust_sources();
-    let found = captures_without_capture_lost(&sources);
+    let found = captures_without_capture_lost(&rust_sources());
     assert!(
         found.is_empty(),
         "these call capture_pointer() but never handle Event::CaptureLost; end the press \
          there and test it by disabling or hiding the widget mid-press:\n{}",
         found.join("\n")
     );
-    for name in CAPTURE_LOST_TODO {
-        let text = &sources.iter().find(|(n, _)| n == name).unwrap().1;
-        assert!(
-            !text.contains("CaptureLost"),
-            "{name} handles CaptureLost now: remove it from CAPTURE_LOST_TODO"
-        );
-    }
 }
 
 /// The public widget types in `widgets/` (`pub struct X` with `impl Widget for X`).

@@ -793,6 +793,7 @@ impl Widget for Toolbar {
                 if self.pressed.take().is_some() {
                     cx.request_paint();
                 }
+                self.forward(cx, event);
             }
             Event::PointerUp {
                 pos,

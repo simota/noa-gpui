@@ -423,8 +423,6 @@ pub(crate) enum RenameStep {
 #[derive(Debug, Default)]
 pub(crate) struct Renamer {
     active: Option<(usize, InlineEditor)>,
-    /// A press in the editor is being dragged (selecting its text).
-    drag: bool,
     /// The area the editor showed in when its view was last painted: `None` when the
     /// item was not drawn (scrolled out of view), so that a press where the editor
     /// used to be, or on what covers it, is not taken for a press in it.
@@ -439,7 +437,6 @@ impl Renamer {
         if let Some((_, editor)) = self.active.take() {
             self.retired.push(editor);
         }
-        self.drag = false;
     }
 
     /// Start painting the view: release cancelled editors and forget where the editor
@@ -473,7 +470,6 @@ impl Renamer {
             item,
             InlineEditor::new(title, style, Point::default(), f32::MAX / 4.0),
         ));
-        self.drag = false;
         self.shown = None;
     }
 
@@ -522,17 +518,16 @@ impl Renamer {
                 // A press elsewhere ends the rename, then does what it does.
                 (InlineOutcome::Commit(editor.text().to_owned()), true)
             }
-            Event::PointerDown { .. } => {
-                self.drag = true;
-                (editor.event(cx, event), false)
+            Event::PointerMove { .. } | Event::PointerUp { .. } | Event::CaptureLost
+                if !editor.edit.dragging() =>
+            {
+                return RenameStep::Ignored;
             }
-            Event::PointerMove { .. } | Event::PointerUp { .. } if self.drag => {
-                if matches!(event, Event::PointerUp { .. }) {
-                    self.drag = false;
-                }
-                (editor.event(cx, event), false)
-            }
-            Event::KeyDown { .. }
+            Event::PointerDown { .. }
+            | Event::PointerMove { .. }
+            | Event::PointerUp { .. }
+            | Event::CaptureLost
+            | Event::KeyDown { .. }
             | Event::Text(_)
             | Event::Composition { .. }
             | Event::ImeSelect(_) => (editor.event(cx, event), false),
@@ -546,7 +541,6 @@ impl Renamer {
         if let Some((_, mut editor)) = self.active.take() {
             editor.removed(cx.text_store());
         }
-        self.drag = false;
         cx.request_paint();
         RenameStep::Done {
             item,

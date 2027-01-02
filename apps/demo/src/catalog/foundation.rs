@@ -1006,7 +1006,6 @@ impl Widget for DragRow {
             }
             Event::PointerMove { pos } => {
                 if let Some(start) = self.pressed_at
-                    && cx.has_capture()
                     && ((pos.x - start.x).abs() > 4.0 || (pos.y - start.y).abs() > 4.0)
                 {
                     self.pressed_at = None;
@@ -1019,6 +1018,7 @@ impl Widget for DragRow {
                 self.pressed_at = None;
                 cx.release_pointer();
             }
+            Event::CaptureLost => self.pressed_at = None,
             Event::DragOver {
                 pos,
                 data: DragData::Widget(dragged),
@@ -1382,6 +1382,28 @@ mod tests {
         let viewport = Size::new(1280.0, 800.0);
         catalog.tree.prepare(viewport, &mut text);
         (catalog, text, viewport)
+    }
+
+    #[test]
+    fn a_row_disabled_mid_press_is_not_dragged_by_a_later_hover() {
+        let mut tree = UiTree::new();
+        let mut text = TextStore::new(FontOptions {
+            locale: "en-US".into(),
+            load_system_fonts: false,
+        });
+        let row = tree.insert(None, DragRow::new("Inbox"));
+        tree.prepare(Size::new(300.0, 100.0), &mut text);
+        let pressed = |tree: &UiTree| tree.get::<DragRow>(row).unwrap().pressed_at.is_some();
+        let pos = noa_gpui_scene::Point::new(10.0, 10.0);
+        let button = PointerButton::Primary;
+        tree.dispatch(Event::PointerDown { pos, button }, &mut text);
+        assert!(pressed(&tree));
+        tree.set_enabled(row, false);
+        tree.set_enabled(row, true);
+        let pos = noa_gpui_scene::Point::new(60.0, 10.0);
+        tree.dispatch(Event::PointerMove { pos }, &mut text);
+        assert!(!pressed(&tree), "the press ended");
+        assert!(!tree.get::<DragRow>(row).unwrap().dragging);
     }
 
     fn all_ids(tree: &UiTree) -> Vec<WidgetId> {

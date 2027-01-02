@@ -84,6 +84,7 @@ pub(crate) struct Editable {
     preedit_spans: Vec<Rect>,
     clause_spans: Vec<Rect>,
     goal_x: Option<f32>,
+    /// A press in the text holds the pointer capture and selects as it moves.
     dragging: bool,
     /// The search (see [`super::FindBar`]) whose matches are highlighted in the text.
     pub finder: TextFinder,
@@ -146,6 +147,11 @@ impl Editable {
             self.style = style;
             self.shaped.release(store);
         }
+    }
+
+    /// Whether a press in the text is under way, selecting as it moves.
+    pub fn dragging(&self) -> bool {
+        self.dragging
     }
 
     pub fn composition(&self) -> &str {
@@ -377,6 +383,12 @@ impl Editable {
                 self.dragging = false;
                 cx.release_pointer();
                 cx.set_handled();
+                return;
+            }
+            // The press is over without its release: the input was disabled or hidden,
+            // another button was released, or another widget took the pointer.
+            Event::CaptureLost => {
+                self.dragging = false;
                 return;
             }
             Event::Text(_) | Event::Composition { .. } | Event::ImeSelect(_) if self.read_only => {
