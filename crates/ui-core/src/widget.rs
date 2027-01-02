@@ -567,6 +567,7 @@ pub struct EventCx<'a> {
     pub(crate) hovered: bool,
     pub(crate) captured: bool,
     pub(crate) now: f64,
+    pub(crate) input_time: f64,
     pub(crate) reduce_motion: bool,
     pub(crate) modifiers: Modifiers,
     pub(crate) click_count: u8,
@@ -646,6 +647,13 @@ impl EventCx<'_> {
     /// Seconds, for starting animations.
     pub fn now(&self) -> f64 {
         self.now
+    }
+
+    /// When the input being handled happened, in seconds: to be compared with that of
+    /// another input only (see [`crate::UiTree::set_input_time`]). In a window it is
+    /// [`EventCx::now`].
+    pub fn input_time(&self) -> f64 {
+        self.input_time
     }
 
     /// 1 for a single click, 2 for a double click, 3 for a triple click and so on:

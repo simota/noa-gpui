@@ -198,6 +198,18 @@ impl StyleSheetWatcher {
     }
 }
 
+/// Restyle `screen` with the sheet `watcher` loaded since the last call, if it did.
+pub(crate) fn apply(watcher: &StyleSheetWatcher, screen: &mut dyn crate::Screen) {
+    match watcher.take() {
+        Some(Ok(sheet)) => {
+            log::info!("stylesheet loaded from {}", watcher.path().display());
+            screen.tree_mut().set_stylesheet(sheet);
+        }
+        Some(Err(e)) => log::warn!("stylesheet not applied: {e}"),
+        None => {}
+    }
+}
+
 impl Drop for StyleSheetWatcher {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Release);

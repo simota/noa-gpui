@@ -176,7 +176,7 @@ fn screen(config: Config, setup: &mut Setup<'_>) -> Shell {
 }
 
 #[cfg(feature = "native")]
-fn screen_with(config: Config, assets: Assets, waker: Option<Waker>) -> Box<dyn Screen> {
+pub(crate) fn screen_with(config: Config, assets: Assets, waker: Option<Waker>) -> Box<dyn Screen> {
     Box::new(Shell::new(config, assets, waker))
 }
 
@@ -909,6 +909,31 @@ impl Screen for Shell {
     fn widget_count(&self) -> usize {
         self.demo.widget_count()
     }
+}
+
+/// A window that shows the demo another process serves on the socket at `path`.
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+pub fn viewer(path: std::path::PathBuf) -> App {
+    use noa_gpui_platform::{RemoteLabels, RemoteScreen};
+    App::new(options(), move |setup| {
+        let connect = move || std::os::unix::net::UnixStream::connect(&path);
+        let waker = setup.waker.clone();
+        Box::new(RemoteScreen::new(connect, RemoteLabels::default(), waker))
+    })
+}
+
+/// Run `app` without a window for the viewers that connect to a new socket at `path`, until
+/// none was there for ten minutes.
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+pub fn serve(app: App, path: &std::path::Path) -> Result<(), String> {
+    let listener = std::os::unix::net::UnixListener::bind(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let options = noa_gpui_platform::ServeOptions {
+        lease: std::time::Duration::from_secs(600),
+    };
+    let served = app.serve(listener, options).map_err(|e| e.to_string());
+    let _ = std::fs::remove_file(path);
+    served
 }
 
 #[cfg(not(target_arch = "wasm32"))]

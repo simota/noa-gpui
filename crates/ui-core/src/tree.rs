@@ -215,6 +215,8 @@ pub struct UiTree {
     animating: Vec<WidgetId>,
     /// Seconds on the application's clock.
     now: f64,
+    /// See [`UiTree::set_input_time`].
+    input_time: Option<f64>,
     /// Input dispatched since recording started (see [`UiTree::start_recording`]).
     recording: Option<Vec<crate::recording::Step>>,
     shortcuts: Vec<(Shortcut, WidgetId)>,
@@ -317,6 +319,7 @@ impl Default for UiTree {
             overlays: Vec::new(),
             animating: Vec::new(),
             now: 0.0,
+            input_time: None,
             recording: None,
             shortcuts: Vec::new(),
             group_focus: Vec::new(),
@@ -1219,6 +1222,37 @@ impl UiTree {
     /// dispatching events and before [`UiTree::animate`].
     pub fn set_now(&mut self, now: f64) {
         self.now = now;
+    }
+
+    /// Say when the input dispatched next happened (seconds), if that is not now on the
+    /// tree's clock: input from another machine arrives late, and not evenly so. Only the
+    /// time between two inputs is taken from it (the presses of a double click, the speed
+    /// of a wheel), so it needs no origin in common with [`UiTree::set_now`]. It holds
+    /// until it is set again; `None`, the default, is the tree's clock.
+    pub fn set_input_time(&mut self, at: Option<f64>) {
+        self.input_time = at;
+    }
+
+    fn input_time(&self) -> f64 {
+        self.input_time.unwrap_or(self.now)
+    }
+
+    /// End whatever the user is in the middle of, as when the window is taken away from
+    /// under the pointer: a press loses its widget ([`Event::CaptureLost`]), a drag is
+    /// dropped nowhere, a composition goes, no modifier is held and the pointer is nowhere.
+    pub fn cancel_input(&mut self, text: &mut TextStore) {
+        self.end_drag(Point::default(), false, text);
+        self.set_captured(None);
+        self.held_at = None;
+        if self.composition_sent {
+            let end = Event::Composition {
+                text: String::new(),
+                cursor: None,
+            };
+            self.dispatch(end, text);
+        }
+        self.dispatch(Event::ModifiersChanged(Default::default()), text);
+        self.dispatch(Event::PointerLeave, text);
     }
 
     /// Keep every input event dispatched from now on, with the clock (see
@@ -3183,7 +3217,7 @@ impl UiTree {
                 }
             }
             Event::PointerDown { pos, button } => {
-                self.clicks.press(self.now, *pos, *button);
+                self.clicks.press(self.input_time(), *pos, *button);
                 self.held_at = Some(*pos);
                 self.hide_tooltip(true, text);
                 let hit = self.hit_test(*pos);
@@ -3692,6 +3726,7 @@ impl UiTree {
             hovered,
             captured,
             now,
+            input_time,
             modifiers,
             reduce_motion,
             click_count,
@@ -3701,6 +3736,7 @@ impl UiTree {
             self.hovered == Some(id),
             self.captured == Some(id),
             self.now,
+            self.input_time(),
             self.modifiers,
             self.reduce_motion,
             self.clicks.count,
@@ -3723,6 +3759,7 @@ impl UiTree {
             hovered,
             captured,
             now,
+            input_time,
             reduce_motion,
             modifiers,
             click_count,

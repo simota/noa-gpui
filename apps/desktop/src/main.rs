@@ -1,7 +1,8 @@
 //! ```text
 //! noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] [--bench=FRAMES]
 //!          [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] [--view-state=FILE]
-//!          [--record=FILE] [--replay=FILE]
+//!          [--record=FILE] [--replay=FILE] [--serve=SOCKET]
+//! noa-demo --view=SOCKET
 //! ```
 //!
 //! `--snapshot` writes the first frame as a PNG without a window and exits. Without a
@@ -18,12 +19,17 @@
 //! `--view-state` stores view state arranged by hand in that file: the window frame,
 //! column widths and sort orders, dividers, tabs, open groups, the scroll position and
 //! the mini OS's windows. It is read at start and written when the demo ends.
+//!
+//! `--serve` runs the demo without a window and shows it to whoever connects to a new
+//! unix socket at that path, which must not exist yet; `--view` is the window that shows
+//! it. Over SSH, `ssh -L LOCAL:REMOTE host` carries the socket here. macOS and Linux only.
 
 use demo::Config;
 
 const USAGE: &str = "usage: noa-demo [--scene=ui|catalog|minios|showcase|stress] [--count=N] \
                      [--bench=FRAMES] [--snapshot=FILE.png] [--size=WxH] [--stylesheet=FILE.noa.css] \
-                     [--view-state=FILE] [--record=FILE] [--replay=FILE]";
+                     [--view-state=FILE] [--record=FILE] [--replay=FILE] [--serve=SOCKET]\n       \
+                     noa-demo --view=SOCKET";
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -62,6 +68,14 @@ fn main() {
         .iter()
         .find_map(|a| a.strip_prefix("--replay="))
         .map(std::path::PathBuf::from);
+    let serve = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--serve="))
+        .map(std::path::PathBuf::from);
+    let view = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--view="))
+        .map(std::path::PathBuf::from);
     let options = args.iter().filter(|a| {
         !a.starts_with("--snapshot=")
             && !a.starts_with("--stylesheet=")
@@ -69,6 +83,8 @@ fn main() {
             && !a.starts_with("--view-state=")
             && !a.starts_with("--record=")
             && !a.starts_with("--replay=")
+            && !a.starts_with("--serve=")
+            && !a.starts_with("--view=")
     });
     if size.is_some() && snapshot.is_none() {
         eprintln!("error: --size needs --snapshot\n{USAGE}");
@@ -76,6 +92,18 @@ fn main() {
     }
     if replay.is_some() && snapshot.is_none() {
         eprintln!("error: --replay needs --snapshot\n{USAGE}");
+        std::process::exit(2);
+    }
+    if view.is_some() && args.len() > 1 {
+        eprintln!("error: --view takes no other option: the demo is the host's\n{USAGE}");
+        std::process::exit(2);
+    }
+    if let Some(path) = view {
+        run_viewer(path);
+        return;
+    }
+    if serve.is_some() && (snapshot.is_some() || record.is_some()) {
+        eprintln!("error: --serve goes with neither --snapshot nor --record\n{USAGE}");
         std::process::exit(2);
     }
     let config = Config::parse(options.map(String::as_str)).unwrap_or_else(|e| {
@@ -108,7 +136,36 @@ fn main() {
     if let Some(path) = record {
         app = app.record_input(path);
     }
+    if let Some(path) = serve {
+        serve_demo(app, &path);
+        return;
+    }
     app.run().expect("run event loop");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_viewer(path: std::path::PathBuf) {
+    demo::viewer(path).run().expect("run event loop");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn serve_demo(app: demo::App, path: &std::path::Path) {
+    if let Err(e) = demo::serve(app, path) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn run_viewer(_path: std::path::PathBuf) {
+    eprintln!("error: --view needs macOS or Linux");
+    std::process::exit(2);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn serve_demo(_app: demo::App, _path: &std::path::Path) {
+    eprintln!("error: --serve needs macOS or Linux");
+    std::process::exit(2);
 }
 
 /// The largest width or height `--size` takes, in points: a bound on the image drawn.

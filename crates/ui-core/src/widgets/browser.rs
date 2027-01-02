@@ -392,7 +392,7 @@ impl Widget for BrowserView {
                 cx.set_handled();
                 if let Some((c, Some(row))) = self.hit(p) {
                     let id = self.column_items(c)[row];
-                    let now = cx.now();
+                    let now = cx.input_time();
                     let double = self
                         .last_click
                         .is_some_and(|(t, last)| last == id && now - t <= 0.4);

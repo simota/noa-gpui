@@ -15,6 +15,7 @@ use noa_gpui_scene::{
 use noa_gpui_text::TextStore;
 use noa_gpui_text::cosmic_text::{SwashCache, SwashContent};
 
+use crate::images::{ImageRect, check_pixels};
 use crate::renderer::Viewport;
 use crate::rgba::RgbaImage;
 
@@ -67,6 +68,47 @@ impl SoftwareRenderer {
             },
         );
         id
+    }
+
+    /// Give an image other pixels, of any size; `id` stays (see
+    /// [`crate::Renderer::replace_image`]).
+    ///
+    /// # Panics
+    ///
+    /// If this renderer did not create `id`, or `rgba` does not hold `width * height`
+    /// pixels.
+    pub fn replace_image(&mut self, id: ImageId, (width, height): (u32, u32), rgba: &[u8]) {
+        check_pixels(width, height, rgba);
+        let image = self.image_mut(id);
+        (image.width, image.height) = (width, height);
+        image.pixels.clear();
+        image.pixels.extend_from_slice(rgba);
+    }
+
+    /// Give the part `rect` of an image other pixels (see
+    /// [`crate::Renderer::update_image`]).
+    ///
+    /// # Panics
+    ///
+    /// If this renderer did not create `id`, `rect` reaches outside the image, or `rgba`
+    /// does not hold exactly its pixels.
+    pub fn update_image(&mut self, id: ImageId, rect: ImageRect, rgba: &[u8]) {
+        let image = self.image_mut(id);
+        rect.check((image.width, image.height), rgba);
+        if rgba.is_empty() {
+            return;
+        }
+        let row = rect.width as usize * 4;
+        for (y, line) in (rect.y as usize..).zip(rgba.chunks_exact(row)) {
+            let start = (y * image.width as usize + rect.x as usize) * 4;
+            image.pixels[start..start + row].copy_from_slice(line);
+        }
+    }
+
+    fn image_mut(&mut self, id: ImageId) -> &mut RgbaImage {
+        self.images
+            .get_mut(&id)
+            .expect("an image this renderer created")
     }
 
     /// Images not made with [`SoftwareRenderer::create_image`] are left out.
@@ -1104,6 +1146,14 @@ mod tests {
             dark.iter()
                 .all(|&(x, y)| x >= 18 && x <= right && y >= 8 && y <= bottom)
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "is not inside an image of 4x4")]
+    fn a_part_outside_the_image_is_refused() {
+        let mut renderer = SoftwareRenderer::new();
+        let image = renderer.create_image(4, 4, &[0; 64]);
+        renderer.update_image(image, ImageRect::new(3, u32::MAX, 1, 2), &[0; 8]);
     }
 
     #[test]

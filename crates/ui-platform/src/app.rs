@@ -11,6 +11,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
 
+use crate::images::Images;
 use crate::input::InputState;
 use crate::screen::Screen;
 use crate::wake::{Wake, Waker};
@@ -262,6 +263,14 @@ impl InputRecorder {
 }
 
 #[cfg(feature = "native")]
+fn write_view_state(file: &crate::ViewStateFile, state: &noa_gpui_core::ViewState) {
+    match file.save(state) {
+        Ok(()) => log::info!("view state saved to {}", file.path().display()),
+        Err(e) => log::warn!("view state not saved to {}: {e}", file.path().display()),
+    }
+}
+
+#[cfg(feature = "native")]
 fn dispatch_recorded(
     screen: &mut dyn Screen,
     event: noa_gpui_core::Event,
@@ -484,24 +493,13 @@ impl App {
                 state.set(crate::MAIN_WINDOW_KEY, geometry.to_value());
             }
         }
-        match file.save(&state) {
-            Ok(()) => log::info!("view state saved to {}", file.path().display()),
-            Err(e) => log::warn!("view state not saved to {}: {e}", file.path().display()),
-        }
+        write_view_state(file, &state);
     }
 
     #[cfg(feature = "native")]
     fn apply_stylesheet(&mut self) {
-        let (Some(watcher), Some(gfx)) = (&self.stylesheet, &mut self.gfx) else {
-            return;
-        };
-        match watcher.take() {
-            Some(Ok(sheet)) => {
-                log::info!("stylesheet loaded from {}", watcher.path().display());
-                gfx.screen.tree_mut().set_stylesheet(sheet);
-            }
-            Some(Err(e)) => log::warn!("stylesheet not applied: {e}"),
-            None => {}
+        if let (Some(watcher), Some(gfx)) = (&self.stylesheet, &mut self.gfx) {
+            crate::stylesheet::apply(watcher, gfx.screen.as_mut());
         }
     }
 
@@ -526,6 +524,54 @@ impl App {
         #[cfg(all(feature = "native", target_os = "macos"))]
         crate::reopen::install(&self.waker);
         event_loop.run_app(&mut self)
+    }
+
+    /// macOS and Linux: run the application without a window and show it to whoever
+    /// connects to `connections`, each time the newest one, until its screen
+    /// [wants to close](Screen::wants_close) or nobody was connected for
+    /// [`ServeOptions::lease`](crate::ServeOptions::lease). The other side is a
+    /// [`RemoteScreen`](crate::RemoteScreen).
+    ///
+    /// The app neither opens a window nor needs a display, but it needs a GPU. It lives
+    /// on while nobody is connected, without drawing. Whoever can connect can operate
+    /// the app: keep the socket in a directory only its user can enter, and carry it to
+    /// another machine only through something that authenticates, such as SSH.
+    ///
+    /// Clipboard, [`FileTransfer`](crate::FileTransfer)s and alerts are those of the
+    /// viewer's machine. What needs a window here is not shown and named once in the
+    /// log: other windows, web views, system menus, and panels for paths
+    /// ([`Screen::take_file_dialogs`], answered as cancelled). [`App::inspector`] and
+    /// [`App::record_input`] have no effect, and [`App::autosave_view_state`] keeps the
+    /// states of the widgets only.
+    #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+    pub fn serve(
+        mut self,
+        connections: std::os::unix::net::UnixListener,
+        options: crate::ServeOptions,
+    ) -> Result<(), crate::ServeError> {
+        let mut headless =
+            crate::Headless::with_waker(self.waker.clone()).map_err(crate::ServeError::Gpu)?;
+        let build = self.build.take().expect("the screen is built once");
+        let mut screen = build(&mut headless.setup());
+        if let Some((_, state)) = &self.view_state {
+            screen.tree_mut().restore_view_state(state.clone());
+        }
+        let settings = crate::remote::Settings {
+            title: self.options.title,
+            lease: options.lease,
+            stylesheet: self.stylesheet,
+        };
+        let host = crate::remote::Host::new(screen, headless, self.text, self.waker, settings);
+        let (screen, ended) = host.run(connections);
+        if let Some((file, before)) = &self.view_state {
+            let mut state = screen.tree().view_state();
+            // The window's place is kept for when the app has one again.
+            if let Some(window) = before.get(crate::MAIN_WINDOW_KEY) {
+                state.set(crate::MAIN_WINDOW_KEY, window.to_owned());
+            }
+            write_view_state(file, &state);
+        }
+        ended
     }
 
     /// Web: start the application's event loop; it runs after this returns.
@@ -637,10 +683,17 @@ impl App {
         if let Some(web_views) = &self.web_views {
             web_views.deliver_reports(screen.tree_mut());
         }
-        screen.before_frame(&mut self.text);
-        let now = self.clock.elapsed().as_secs_f64();
-        if wants_frame(screen.tree(), now) {
-            screen.animate(now, &mut self.text);
+        let mut images = Images::gpu(renderer, &ctx.device, &ctx.queue, viewport);
+        let steps = crate::frame::Steps {
+            main: true,
+            animate: true,
+        };
+        let clock = || self.clock.elapsed().as_secs_f64();
+        if crate::frame::begin(screen.as_mut(), &mut images, &mut self.text, clock, steps) {
+            self.needs_present = true;
+        }
+        if let Some(title) = screen.take_window_title() {
+            window.set_title(&title);
         }
         #[cfg(feature = "native")]
         if let Some(accessibility) = &mut self.accessibility {
@@ -1187,11 +1240,6 @@ pub(crate) fn retry_unless_occluded(window: &Window) {
         return;
     }
     window.request_redraw();
-}
-
-/// Whether a frame must deliver animation frames or a due timer to `tree`.
-pub(crate) fn wants_frame(tree: &noa_gpui_core::UiTree, now: f64) -> bool {
-    tree.wants_animation_frame() || tree.next_timer().is_some_and(|t| t <= now)
 }
 
 impl ApplicationHandler<Wake> for App {

@@ -3483,3 +3483,97 @@ fn an_overlay_is_shown_and_takes_input_without_a_root() {
     assert_eq!(tree.hit_test(center(&tree, overlay)), Some(overlay));
     assert!(!tree.needs_update(VIEWPORT));
 }
+
+/// Input from another machine comes late, and not evenly so: its own time decides what a
+/// double click is, in the tree and in the widgets that count for themselves.
+#[test]
+fn clicks_count_by_the_time_of_the_input_when_it_is_given() {
+    use noa_gpui_core::widgets::{RowActivated, TableColumn, TableView};
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let field = tree.insert(Some(root), TextField::new("", 300.0));
+    let table = tree.insert(
+        Some(root),
+        TableView::new(
+            vec![TableColumn::new("Name", 200.0)],
+            (0..5).map(|i| vec![format!("row {i}")]).collect::<Vec<_>>(),
+        )
+        .width(300.0)
+        .height(150.0),
+    );
+    tree.set_focus(Some(field));
+    tree.dispatch(Event::Text("one two".into()), &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    let word = {
+        let r = tree.window_rect(field).unwrap();
+        Point::new(r.x + 14.0, r.y + r.height / 2.0)
+    };
+    let row = center(&tree, table);
+    let mut doubles = |arrives: [f64; 2], made: [f64; 2]| {
+        for pos in [word, row] {
+            tree.set_input_time(Some(made[0] - 100.0));
+            click(&mut tree, &mut text, Point::new(390.0, 290.0));
+            for (now, at) in arrives.into_iter().zip(made) {
+                tree.set_now(now);
+                tree.set_input_time(Some(at));
+                click(&mut tree, &mut text, pos);
+            }
+            tree.prepare(VIEWPORT, &mut text);
+            if pos == word {
+                assert_eq!(
+                    tree.get::<TextField>(field).unwrap().selection() == (0..3),
+                    made[1] - made[0] < 0.4,
+                );
+            }
+        }
+        (tree.take_messages().iter()).any(|m| m.downcast_ref::<RowActivated>().is_some())
+    };
+    assert!(doubles([10.0, 11.0], [5.0, 5.2]), "held up on the way");
+    assert!(!doubles([20.0, 20.1], [15.0, 16.0]), "bunched on the way");
+}
+
+#[test]
+fn canceled_input_leaves_no_press_drag_composition_or_modifier() {
+    let mut text = text_store();
+    let mut tree = UiTree::new();
+    let root = tree.insert(None, Container::new(column()));
+    let button = tree.insert(Some(root), Button::new("Save"));
+    let field = tree.insert(Some(root), TextField::new("", 300.0));
+    tree.prepare(VIEWPORT, &mut text);
+    let pos = center(&tree, button);
+    let primary = PointerButton::Primary;
+    tree.dispatch(
+        Event::PointerDown {
+            pos,
+            button: primary,
+        },
+        &mut text,
+    );
+    tree.cancel_input(&mut text);
+    tree.dispatch(
+        Event::PointerUp {
+            pos,
+            button: primary,
+        },
+        &mut text,
+    );
+    assert!(
+        (tree.take_messages().iter()).all(|m| m.downcast_ref::<ButtonClicked>().is_none()),
+        "the press was over"
+    );
+
+    tree.set_focus(Some(field));
+    let composition = Event::Composition {
+        text: "やま".into(),
+        cursor: None,
+    };
+    tree.dispatch(composition, &mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert!(tree.ime_context(&text).unwrap().composition.is_some());
+    tree.cancel_input(&mut text);
+    tree.prepare(VIEWPORT, &mut text);
+    assert!(tree.ime_context(&text).unwrap().composition.is_none());
+    assert_eq!(tree.focused(), Some(field), "focus stays");
+    assert_eq!(tree.hovered(), None);
+}

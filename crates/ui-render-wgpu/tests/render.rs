@@ -1,6 +1,6 @@
 use std::sync::{Mutex, MutexGuard};
 
-use noa_gpui_render_wgpu::{Renderer, SoftwareRenderer, Viewport, wgpu};
+use noa_gpui_render_wgpu::{ImageRect, Renderer, SoftwareRenderer, Viewport, wgpu};
 use noa_gpui_scene::{Border, BoxShadow, Color, DisplayList, Point, Rect};
 use noa_gpui_text::{FontOptions, TextSpan, TextStore, TextStyle};
 
@@ -434,6 +434,57 @@ fn steady_state_frames_allocate_no_gpu_buffers() {
             "{count} quads fit in the existing buffer"
         );
     }
+}
+
+/// The pixels of `color` for `count` pixels.
+fn solid(color: [u8; 4], count: u32) -> Vec<u8> {
+    color.repeat(count as usize)
+}
+
+#[test]
+fn an_image_changes_without_a_new_display_list_or_buffer() {
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    let gpu = gpu();
+    let Gpu { device, queue, .. } = &gpu;
+    let mut renderer = Renderer::new(device, queue, FORMAT);
+    let mut text = text_store();
+    let other = renderer.create_image(device, queue, 4, 4, &solid(GREEN, 16));
+    let image = renderer.create_image(device, queue, SIZE, SIZE, &solid(BLUE, SIZE * SIZE));
+    let mut list = DisplayList::new();
+    list.image(Rect::new(0.0, 0.0, SIZE as f32, SIZE as f32), image);
+    list.image(Rect::new(0.0, 0.0, 4.0, 4.0), other);
+    let before = render(&gpu, &mut renderer, &list, &mut text);
+    assert_eq!(pixel(&before, 20, 20), BLUE);
+
+    // A part, whose rows are not padded to the 256 bytes buffer copies need.
+    let part = ImageRect::new(10, 20, 3, 5);
+    renderer.update_image(queue, image, part, &solid(RED, 15));
+    let after = render(&gpu, &mut renderer, &list, &mut text);
+    let stats = renderer.stats();
+    assert!(stats.cached, "nothing was prepared again");
+    assert_eq!(stats.buffer_allocations, 0);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let expected = match (x, y) {
+                (0..4, 0..4) => GREEN,
+                (10..13, 20..25) => RED,
+                _ => BLUE,
+            };
+            assert_eq!(pixel(&after, x, y), expected, "at {x}, {y}");
+        }
+    }
+
+    // The same size again, then another one: the id stays.
+    renderer.replace_image(device, queue, image, (SIZE, SIZE), &solid(RED, SIZE * SIZE));
+    let replaced = render(&gpu, &mut renderer, &list, &mut text);
+    assert_eq!(pixel(&replaced, 40, 40), RED);
+    renderer.replace_image(device, queue, image, (2, 1), &solid(GREEN, 2));
+    assert_eq!(renderer.image_size(image), (2, 1));
+    let smaller = render(&gpu, &mut renderer, &list, &mut text);
+    assert!(renderer.stats().cached);
+    assert_eq!(pixel(&smaller, 40, 40), GREEN);
 }
 
 #[test]

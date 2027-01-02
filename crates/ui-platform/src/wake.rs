@@ -18,7 +18,16 @@ pub struct Waker(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     pending: AtomicBool,
-    proxy: Mutex<Option<EventLoopProxy<Wake>>>,
+    wakes: Mutex<Option<Wakes>>,
+}
+
+/// What a wake goes to.
+enum Wakes {
+    /// winit's event loop.
+    Loop(EventLoopProxy<Wake>),
+    /// The loop of an app without a window ([`crate::App::serve`]).
+    #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+    Call(Box<dyn Fn() + Send>),
 }
 
 impl std::fmt::Debug for Waker {
@@ -49,16 +58,30 @@ impl Waker {
     }
 
     fn send(&self) {
-        let proxy = self.0.proxy.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(proxy) = proxy.as_ref() {
+        let wakes = self.0.wakes.lock().unwrap_or_else(|e| e.into_inner());
+        match wakes.as_ref() {
             // Fails only once the loop has ended, when there is nothing left to wake.
-            let _ = proxy.send_event(Wake);
+            Some(Wakes::Loop(proxy)) => drop(proxy.send_event(Wake)),
+            #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+            Some(Wakes::Call(call)) => call(),
+            None => {}
         }
     }
 
     /// Send wakes to the event loop of `proxy`, including one that came before.
     pub(crate) fn connect(&self, proxy: EventLoopProxy<Wake>) {
-        *self.0.proxy.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy);
+        self.connect_to(Wakes::Loop(proxy));
+    }
+
+    /// Call `call` for each wake, also for one that came before, from the thread that
+    /// wakes. It must not wake this waker itself.
+    #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+    pub(crate) fn connect_call(&self, call: impl Fn() + Send + 'static) {
+        self.connect_to(Wakes::Call(Box::new(call)));
+    }
+
+    fn connect_to(&self, wakes: Wakes) {
+        *self.0.wakes.lock().unwrap_or_else(|e| e.into_inner()) = Some(wakes);
         if self.0.pending.load(Ordering::Acquire) {
             self.send();
         }

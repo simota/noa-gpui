@@ -43,6 +43,8 @@ pub(crate) struct Scroller {
     /// Whether the last wheel input asked to glide on ([`Event::Wheel`]'s `glide`).
     glide: bool,
     last_wheel: f64,
+    /// [`Self::last_wheel`] as the input's own time.
+    last_wheel_input: f64,
     last_frame: f64,
     animating: bool,
     show_until: f64,
@@ -66,6 +68,7 @@ impl Scroller {
             velocity: Point::default(),
             glide: false,
             last_wheel: f64::NEG_INFINITY,
+            last_wheel_input: f64::NEG_INFINITY,
             last_frame: 0.0,
             animating: false,
             show_until: f64::NEG_INFINITY,
@@ -381,13 +384,15 @@ impl Scroller {
                     if max.y > 0.0 { y } else { y.clamp(0.0, max.y) },
                 );
                 let now = cx.now();
-                let dt = ((now - self.last_wheel) as f32).clamp(1.0 / 120.0, 0.1);
+                let since = cx.input_time() - self.last_wheel_input;
+                self.last_wheel_input = cx.input_time();
+                let dt = (since as f32).clamp(1.0 / 120.0, 0.1);
                 let v = Point::new(
                     (self.offset.x - before.x) / dt,
                     (self.offset.y - before.y) / dt,
                 );
                 // Smooth the estimate; a fresh gesture starts from this event.
-                let fresh = now - self.last_wheel > 0.2;
+                let fresh = since > 0.2;
                 self.velocity = if fresh {
                     v
                 } else {

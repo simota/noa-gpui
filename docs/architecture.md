@@ -69,6 +69,7 @@ Most UI, layout, and rendering code is platform-independent; OS and browser diff
 - **Custom Window Title Bar (`crates/ui-platform/src/titlebar.rs`):** Configured via `AppOptions::titlebar` and `WindowRequest::titlebar`. On macOS, repositions the close/minimize/zoom traffic-light buttons after resize, full-screen transitions, and key-window changes.
 - **Accessibility:** Desktop uses `accesskit_winit` (`crates/ui-platform/src/accessibility.rs`); Web mirrors `TreeUpdate` as ARIA elements inside `<canvas>` (`crates/ui-platform/src/{web_aria,web_a11y}.rs`). See [Appendix: Web Accessibility Support](#appendix-web-accessibility-support).
 - **Embedded WebView (`widgets/webview.rs`, `crates/ui-platform/src/{webview,webview_native,webview_web}.rs`):** Places an OS web view (`wry`: WKWebView on macOS, WebView2 on Windows, WebKitGTK on Linux X11 behind the `webview-linux` feature) or an `<iframe>` on Web over the widget's visible bounds.
+- **An app on another machine (`crates/ui-platform/src/remote/`, macOS and Linux):** `App::serve` runs an app without a window for the `RemoteScreen` of a window elsewhere. See [Appendix: An App Shown on Another Machine](#appendix-an-app-shown-on-another-machine).
 - **Files, Clipboard, and View State:** Content-based `FileTransfer` works identically on desktop and Web; Web clipboard routes through browser clipboard events; `ViewState` persists to disk on desktop (`App::autosave_view_state`) and `localStorage` on Web (`App::autosave_view_state_in_browser`). See the appendices below.
 
 ---
@@ -122,6 +123,7 @@ flowchart TD
 - **Pipelines (`crates/ui-render-wgpu/src/`):**
   - **Quad (`quad.wgsl`):** Instanced SDF rounded rectangles, borders, shapes (round-capped lines, triangles, stars, arcs, sRGB-interpolated linear gradients), and closed-form Gaussian soft box shadows (`BoxShadow`, `PaintCx::box_shadow`).
   - **Image (`image.wgsl`) & Vector Icon Atlas (`icon.wgsl`, `icons.rs`):** Texture quads and CPU-rasterized SVG coverage masks packed into one atlas per pixel size.
+  - **Images that change (`images.rs`):** `Renderer::update_image` writes a part of a texture and `replace_image` all of it; a new size makes a new texture under the same `ImageId`. Nothing is prepared again, so a changed image costs its upload and a presented frame. Screens do this in `Screen::update_images`, which runs first in every frame (`crates/ui-platform/src/frame.rs`).
   - **Text (`glyphon`):** Shared glyph atlas with one `TextRenderer` per batch to preserve z-order between text and shapes; renders plain and rich text span colors.
   - **Backdrop (`backdrop.wgsl`, `backdrop.rs`):** When a frame has background blur, renders to an offscreen texture, splits passes at each blur, downscales 2×, applies separable Gaussian blur (within WebGL2), and composites inside the rounded shape.
 - **Clipping:** Rectangular clips use wgpu scissor rects (nested intersections).
@@ -305,6 +307,18 @@ The Web has no file paths, so path-based `FileDialogRequest` is desktop-only. Cr
 
 - **Write triggers:** Written only when changed on `WindowEvent::Occluded(true)` (`visibilitychange`), `suspended` (bfcache), and `exiting` (`pagehide`). Storage refusals (private mode, full quota) are logged and ignored.
 - **Demo & tests:** Each demo scene uses `noa-gpui-demo.<scene>` (`?view-state=NAME` overrides, `?view-state=off` disables). Tested by `apps/web/tests/view-state.e2e.mjs`.
+
+## Appendix: An App Shown on Another Machine
+
+`App::serve` (the **host**) runs an app without a window on a unix socket; `RemoteScreen` (the **viewer**) is a screen in an ordinary window that shows it and hands the input back. The goal, the conditions and the measurements are in [docs/plans/remote-display.md](plans/remote-display.md).
+
+- **Pixels, not commands.** The host draws with `Headless` at the viewer's size and scale and sends the tiles of 64×64 pixels that changed, lossless (`codec.rs`, in the manner of QOI, then `squeeze.rs`, in the manner of LZMA; both our own). Content that moved up or down is found first and sent as a move (`moves.rs`), so a scrolled table costs its new rows. The viewer needs no fonts or images of the app.
+- **Flow.** One picture is on its way at most; the next is drawn from the newest state once "taken" comes back, so a slow line skips pictures, never input. A frame whose commands equal those of the last picture is not drawn. At rest nothing is sent.
+- **Input time.** Each input carries the time it had on the viewer. Double clicks and typed prefixes count by it (`UiTree::set_input_time`), and `Host::catch_up` plays the frames that lie between two inputs that arrive bunched together, so a delayed line leads to the same state.
+- **Cut lines.** The host outlives its viewer for `ServeOptions::lease`. A cut releases what was pressed and composed (`UiTree::cancel_input`); the next viewer gets the whole picture. The viewer dims the picture, drops input and connects again after 0, 1, 2, … 30 s.
+- **The viewer's machine** answers for the clipboard, `FileTransfer`s, alerts, the double-click interval, the appearance and the input method (`ImeContext` is sent along). The host machine's clipboard is never touched.
+- **Trust.** The library neither authenticates nor encrypts: whoever can open the socket operates the app. Both sides check lengths, sizes and order before taking memory, and hang up on what does not fit.
+- **Not covered.** Assistive technology on the viewer sees one picture, not the app's widgets: the accessibility tree stays on the host. Nor are other windows of the app, web views, system menus, panels for paths, sound, printing and files dropped on the window passed on.
 
 ---
 

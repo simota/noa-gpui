@@ -10,6 +10,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use crate::accessibility::Accessibility;
+use crate::images::Images;
 use crate::input::InputState;
 use crate::screen::{Screen, WindowRequest};
 
@@ -220,8 +221,13 @@ impl SecondaryWindow {
         if let Some(web_views) = &self.web_views {
             web_views.deliver_reports(self.screen.tree_mut());
         }
-        if crate::app::wants_frame(self.screen.tree(), now) {
-            self.screen.animate(now, text);
+        let mut images = Images::gpu(&mut self.renderer, &gpu.device, &gpu.queue, viewport);
+        let steps = crate::frame::Steps {
+            main: false,
+            animate: true,
+        };
+        if crate::frame::begin(self.screen.as_mut(), &mut images, text, || now, steps) {
+            self.needs_present = true;
         }
         self.accessibility.run_actions(self.screen.as_mut(), text);
         let changed = self.screen.prepare(viewport.logical_size(), text);
