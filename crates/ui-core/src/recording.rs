@@ -128,9 +128,9 @@ impl Recording {
                 })?);
                 continue;
             }
-            let step = parse_step(line).map_err(|message| ParseError {
+            let step = parse_step_line(line).map_err(|e| ParseError {
                 line: index + 1,
-                message,
+                ..e
             })?;
             steps.push(step);
         }
@@ -215,6 +215,11 @@ pub fn step_line(step: &Step) -> Option<String> {
         _ => return None,
     }
     Some(line)
+}
+
+/// Read one line [`step_line`] wrote. The line of the error is 1.
+pub fn parse_step_line(line: &str) -> Result<Step, ParseError> {
+    parse_step(line).map_err(|message| ParseError { line: 1, message })
 }
 
 /// Whole numbers without a fraction, others as they are.

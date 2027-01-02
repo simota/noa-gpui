@@ -18,6 +18,12 @@ mod input;
 mod inspector;
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
 mod pty;
+#[cfg(all(
+    test,
+    feature = "native",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod remote;
 #[cfg(all(feature = "native", target_os = "macos"))]
 mod reopen;
 mod screen;

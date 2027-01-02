@@ -357,3 +357,18 @@ fn saved_times_keep_clicks_apart_that_were_apart() {
     // Times that are whole milliseconds keep their short form.
     assert!(text.contains("\n12.250 leave"), "{text}");
 }
+
+#[test]
+fn a_single_line_reads_back_and_a_broken_one_says_why() {
+    use noa_gpui_core::recording::{parse_step_line, step_line};
+    let step = Step {
+        at: 1.0 / 3.0,
+        event: Event::Text("山 \"田\"\n".into()),
+    };
+    assert_eq!(parse_step_line(&step_line(&step).unwrap()), Ok(step));
+    let error = parse_step_line("0.5 hop 1 2").unwrap_err();
+    assert_eq!(
+        (error.line, error.message.as_str()),
+        (1, "unknown event: hop")
+    );
+}
