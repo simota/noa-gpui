@@ -19,6 +19,8 @@ use crate::files::{FileTransfer, FileTransferResult, OpenedFile};
 use crate::screen::{AlertLevel, AlertRequest, AlertResult};
 
 use super::codec::{self, Coder};
+use super::moves::{self, Move};
+use super::squeeze;
 
 pub const VERSION: u32 = 1;
 const MAGIC: &[u8] = b"noa-gpui display";
@@ -34,6 +36,8 @@ pub const SIDE_LIMIT: u32 = 16_384;
 /// The most physical pixels of a picture (an 8K screen has 33 million). Read back from
 /// the GPU they still fit the largest buffer every backend has.
 pub const AREA_LIMIT: u64 = 48 << 20;
+/// The most bytes a pixel is coded as.
+const PIXEL_LIMIT: usize = 5;
 const SCALES: std::ops::RangeInclusive<f32> = 0.25..=16.0;
 
 const GREETING: u8 = 0;
@@ -208,6 +212,10 @@ mod viewer_kind {
     pub const FILE: u8 = 5;
     pub const ALERT: u8 = 6;
 }
+
+/// Messages of the viewer that are only right as the answer to one of the host's.
+pub const CLIPBOARD_ANSWER: u8 = viewer_kind::CLIPBOARD;
+pub const FILE_ANSWER: u8 = viewer_kind::FILE;
 
 impl FromViewer {
     /// `None` for an event that is not input.
@@ -387,25 +395,38 @@ impl FromHost {
 }
 
 /// Picture `number` as a message: what makes `last`, if the viewer holds one of this
-/// size, into `picture`. `None` if nothing does.
+/// size, into `picture`. `None` if nothing does. `last` is of no use afterwards: what
+/// moved is moved in it.
 pub fn write_picture(
     number: u32,
-    last: Option<&RgbaImage>,
+    mut last: Option<&mut RgbaImage>,
     picture: &RgbaImage,
     scale: f32,
 ) -> Option<Vec<u8>> {
     let size = (picture.width, picture.height);
-    let last = last.filter(|last| (last.width, last.height) == size);
+    last = last.filter(|last| (last.width, last.height) == size);
+    let whole = last.is_none();
+    let mut moved = None;
     let tiles = match last {
-        Some(last) => codec::changed_tiles(last, picture),
+        Some(last) => {
+            let tiles = codec::changed_tiles(last, picture);
+            if tiles.is_empty() {
+                return None;
+            }
+            let places: Vec<ImageRect> = (tiles.iter())
+                .map(|&tile| codec::tile_rect(size, tile).expect("a tile of the picture"))
+                .collect();
+            moved = moves::find(last, picture, &places).filter(|moved| moved.apply(last));
+            match moved {
+                Some(_) => codec::changed_tiles(last, picture),
+                None => tiles,
+            }
+        }
         None => {
             let (across, down) = codec::tiles(size.0, size.1);
             (0..across * down).collect()
         }
     };
-    if tiles.is_empty() {
-        return None;
-    }
     let mut w = Writer::new(host_kind::PICTURE);
     w.u32(number)
         .viewport(Viewport {
@@ -413,15 +434,27 @@ pub fn write_picture(
             height: size.1,
             scale_factor: scale,
         })
-        .u8(u8::from(last.is_none()))
+        .u8(u8::from(whole))
+        .option(moved, |w, Move { to, up }| {
+            w.u32(to.x).u32(to.y).u32(to.width).u32(to.height);
+            w.0.extend(up.to_be_bytes());
+        })
         .u32(tiles.len() as u32);
     for &tile in &tiles {
         w.u32(tile);
     }
-    let mut coder = Coder::new();
+    let (mut coder, mut coded) = (Coder::new(), Vec::new());
     for tile in tiles {
         let tile = codec::tile_rect(size, tile).expect("a tile of the picture");
-        coder.encode(picture, tile, &mut w.0);
+        coder.encode(picture, tile, &mut coded);
+    }
+    w.u32(coded.len() as u32);
+    let head = w.0.len();
+    squeeze::squeeze(&coded, &mut w.0);
+    // As many bytes as there were stand for themselves.
+    if w.0.len() - head >= coded.len() {
+        w.0.truncate(head);
+        w.0.extend(coded);
     }
     Some(w.done())
 }
@@ -433,6 +466,11 @@ pub struct Painted {
     pub scale: f32,
     /// The parts that changed, or `None` for a whole new picture.
     pub parts: Option<Vec<ImageRect>>,
+}
+
+/// The number of the picture in `payload`.
+pub fn picture_number(payload: &[u8]) -> Result<u32, Broken> {
+    Reader(payload).u32()
 }
 
 /// Bring `shown` up to date with a picture's payload. `allowed` says whether a picture of
@@ -459,6 +497,15 @@ pub fn read_picture(
     } else if (shown.width, shown.height) != size {
         return bad("a change to a picture that was never sent");
     }
+    let mut parts = Vec::new();
+    if r.flag()? {
+        let to = ImageRect::new(r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+        let up = r.array().map(i32::from_be_bytes)?;
+        if whole || !(Move { to, up }).apply(shown) {
+            return bad("a move outside the picture");
+        }
+        parts.push(to);
+    }
     let count = r.count(4)?;
     let mut tiles = Vec::with_capacity(count);
     for _ in 0..count {
@@ -472,17 +519,36 @@ pub fn read_picture(
         }
         tiles.push((index, tile));
     }
+    let length = r.u32()? as usize;
+    let pixels: usize = (tiles.iter())
+        .map(|(_, tile)| tile.width as usize * tile.height as usize)
+        .sum();
+    if length > pixels * PIXEL_LIMIT {
+        return bad("more bytes than the tiles have room for");
+    }
+    let expanded;
+    let mut coded = r.0;
+    if coded.len() != length {
+        let Ok(bytes) = squeeze::expand(coded, length) else {
+            return bad("tiles that cannot be expanded");
+        };
+        expanded = bytes;
+        coded = &expanded;
+    }
     let mut coder = Coder::new();
     for &(_, tile) in &tiles {
-        if coder.decode(&mut r.0, shown, tile).is_err() {
+        if coder.decode(&mut coded, shown, tile).is_err() {
             return bad("a tile that cannot be read");
         }
     }
-    r.end()?;
+    Reader(coded).end()?;
     Ok(Painted {
         number,
         scale: view.scale_factor,
-        parts: (!whole).then(|| tiles.into_iter().map(|(_, tile)| tile).collect()),
+        parts: (!whole).then(|| {
+            parts.extend(tiles.into_iter().map(|(_, tile)| tile));
+            parts
+        }),
     })
 }
 
@@ -498,7 +564,25 @@ pub struct Frame {
 /// Read one message. `limit` gives the most bytes a message of a kind may have; memory is
 /// taken as they arrive, not as they are announced.
 pub fn read_frame(from: &mut impl Read, limit: impl FnOnce(u8) -> usize) -> Result<Frame, Broken> {
+    let frame = read_frame_if(from, limit, |_| true)?;
+    Ok(frame.expect("every message is wanted"))
+}
+
+/// [`read_frame`], but read over a message of a kind that is not `wanted` when it comes,
+/// keeping nothing of it.
+pub fn read_frame_if(
+    from: &mut impl Read,
+    limit: impl FnOnce(u8) -> usize,
+    wanted: impl FnOnce(u8) -> bool,
+) -> Result<Option<Frame>, Broken> {
     let (kind, len) = read_head(from, limit)?;
+    if !wanted(kind) {
+        let passed = io::copy(&mut from.take(len as u64), &mut io::sink());
+        return match passed.map_err(Broken::Line)? == len as u64 {
+            true => Ok(None),
+            false => Err(Broken::Line(io::ErrorKind::UnexpectedEof.into())),
+        };
+    }
     let mut payload = Vec::new();
     while payload.len() < len {
         let have = payload.len();
@@ -508,7 +592,7 @@ pub fn read_frame(from: &mut impl Read, limit: impl FnOnce(u8) -> usize) -> Resu
         from.read_exact(&mut payload[have..])
             .map_err(Broken::Line)?;
     }
-    Ok(Frame { kind, payload })
+    Ok(Some(Frame { kind, payload }))
 }
 
 fn read_head(from: &mut impl Read, limit: impl FnOnce(u8) -> usize) -> Result<(u8, usize), Broken> {
@@ -556,7 +640,7 @@ pub fn host_limit(kind: u8, pixels: u64) -> usize {
     match kind {
         host_kind::WRITE_CLIPBOARD | host_kind::FILE => CONTENT_LIMIT + AROUND_CONTENT,
         // Five bytes a pixel at worst, and the numbers of the tiles.
-        host_kind::PICTURE => pixels.min(AREA_LIMIT) as usize * 5 + AROUND_CONTENT,
+        host_kind::PICTURE => pixels.min(AREA_LIMIT) as usize * PIXEL_LIMIT + AROUND_CONTENT,
         _ => SMALL_LIMIT,
     }
 }
@@ -704,7 +788,8 @@ impl Frame {
 /// Whether every number of `step` is one a window could have given.
 fn is_possible(step: &Step) -> bool {
     let point = |p: &Point| p.x.is_finite() && p.y.is_finite();
-    step.at.is_finite()
+    // Decades: more would leave no room for the parts of a second that count.
+    step.at.abs() < 1e9
         && match &step.event {
             Event::PointerMove { pos }
             | Event::PointerDown { pos, .. }
@@ -1171,14 +1256,14 @@ mod tests {
         assert_eq!(painted.parts, None);
         assert!(shown == first);
 
-        assert!(write_picture(2, Some(&first), &first, 2.0).is_none());
-        let sent = write_picture(2, Some(&first), &second, 2.0).unwrap();
+        assert!(write_picture(2, Some(&mut first.clone()), &first, 2.0).is_none());
+        let sent = write_picture(2, Some(&mut first.clone()), &second, 2.0).unwrap();
         let change = payload(sent);
         let painted = read_picture(&change, &mut shown, all).unwrap();
         assert_eq!(painted.parts, Some(vec![ImageRect::new(64, 64, 64, 26)]));
         assert!(shown == second);
 
-        let sent = payload(write_picture(3, Some(&second), &smaller, 1.0).unwrap());
+        let sent = payload(write_picture(3, Some(&mut second.clone()), &smaller, 1.0).unwrap());
         let refused = read_picture(&sent, &mut shown, |v| v.width == 150);
         assert!(refused.is_err(), "not the size asked for");
         assert!(shown == second, "and nothing was made of it");

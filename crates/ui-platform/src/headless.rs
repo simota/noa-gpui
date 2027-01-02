@@ -45,9 +45,14 @@ impl Headless {
     /// Open the default GPU adapter. Where there is none (a CI runner or sandbox
     /// without a GPU), this fails with [`InitError::Adapter`].
     pub fn new() -> Result<Self, InitError> {
+        Self::with_waker(Waker::default())
+    }
+
+    /// [`Headless::new`], giving `waker` to what is built with [`Headless::setup`].
+    pub(crate) fn with_waker(waker: Waker) -> Result<Self, InitError> {
         Ok(Self {
             backend: Backend::Gpu(Box::new(pollster::block_on(OffscreenRenderer::new())?)),
-            waker: Waker::default(),
+            waker,
         })
     }
 
@@ -93,6 +98,7 @@ impl Headless {
             device,
             queue,
             renderer,
+            ..
         } = &mut **offscreen;
         Some(Setup {
             renderer,
@@ -151,18 +157,79 @@ impl Headless {
         scale: f32,
     ) -> Result<RgbaImage, RenderError> {
         let viewport = viewport(size, scale);
-        let mut images = match &mut self.backend {
-            Backend::Gpu(o) => Images::gpu(&mut o.renderer, &o.device, &o.queue, viewport),
-            Backend::Software(s) => Images::software(s, viewport),
-        };
+        let mut images = self.images(viewport);
         let steps = Steps {
             main: true,
             animate: false,
         };
         frame::begin(screen, &mut images, text, || 0.0, steps);
         screen.prepare(viewport.logical_size(), text);
-        let background = screen.background();
-        self.render(screen.display_list(), text, viewport, background)
+        self.draw(screen, text, viewport)
+    }
+
+    /// Draw `screen` as it was laid out last.
+    pub(crate) fn draw(
+        &mut self,
+        screen: &dyn Screen,
+        text: &mut TextStore,
+        viewport: Viewport,
+    ) -> Result<RgbaImage, RenderError> {
+        self.render(screen.display_list(), text, viewport, screen.background())
+    }
+
+    /// The images of what this draws, before a frame of `viewport`.
+    pub(crate) fn images(&mut self, viewport: Viewport) -> Images<'_> {
+        match &mut self.backend {
+            Backend::Gpu(o) => Images::gpu(&mut o.renderer, &o.device, &o.queue, viewport),
+            Backend::Software(s) => Images::software(s, viewport),
+        }
+    }
+}
+
+/// What [`crate::App::serve`] draws with.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+impl Headless {
+    /// The most physical pixels along a side of what this can draw.
+    pub(crate) fn largest_side(&self) -> u32 {
+        match &self.backend {
+            Backend::Gpu(o) => o.device.limits().max_texture_dimension_2d,
+            Backend::Software(_) => u32::MAX,
+        }
+    }
+
+    pub(crate) fn backend_name(&self) -> String {
+        match &self.backend {
+            Backend::Gpu(o) => format!("{:?}", o.device.adapter_info().backend),
+            Backend::Software(_) => "CPU".into(),
+        }
+    }
+
+    /// What the last frame took; nothing is counted on the CPU.
+    pub(crate) fn stats(&self) -> noa_gpui_render_wgpu::FrameStats {
+        match &self.backend {
+            Backend::Gpu(o) => o.renderer.stats(),
+            Backend::Software(_) => Default::default(),
+        }
+    }
+
+    /// [`crate::App::serve`] for a screen that is built already, also where there is no
+    /// GPU: the demos' tests run it on the CPU. `waker` is the one `screen` was given.
+    /// Returns the screen as it ended.
+    #[doc(hidden)]
+    pub fn serve(
+        self,
+        screen: Box<dyn Screen>,
+        text: TextStore,
+        waker: Waker,
+        connections: std::os::unix::net::UnixListener,
+        options: crate::ServeOptions,
+    ) -> (Box<dyn Screen>, Result<(), crate::ServeError>) {
+        let settings = crate::remote::Settings {
+            title: String::new(),
+            lease: options.lease,
+            stylesheet: None,
+        };
+        crate::remote::Host::new(screen, self, text, waker, settings).run(connections)
     }
 }
 

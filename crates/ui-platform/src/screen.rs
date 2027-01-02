@@ -220,6 +220,12 @@ pub trait Screen {
     #[cfg(all(feature = "native", target_os = "macos"))]
     fn reopened(&mut self, _text: &mut TextStore) {}
 
+    /// Desktop, main screen: another title for the main window than
+    /// [`crate::AppOptions::title`]. Read at each frame; return each title once.
+    fn take_window_title(&mut self) -> Option<String> {
+        None
+    }
+
     /// Whether the window showing this screen should close. Closing the main window
     /// ends the application.
     fn wants_close(&self) -> bool {

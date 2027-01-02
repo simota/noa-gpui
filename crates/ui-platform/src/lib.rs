@@ -18,11 +18,7 @@ mod input;
 mod inspector;
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
 mod pty;
-#[cfg(all(
-    test,
-    feature = "native",
-    any(target_os = "macos", target_os = "linux")
-))]
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
 mod remote;
 #[cfg(all(feature = "native", target_os = "macos"))]
 mod reopen;
@@ -76,6 +72,8 @@ pub use noa_gpui_render_wgpu::{GpuContext, ImageRect, InitError, wgpu};
 pub use noa_gpui_render_wgpu::{PdfDocument, RgbaImage};
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
 pub use pty::Pty;
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "linux")))]
+pub use remote::{RemoteLabels, RemoteScreen, ServeError, ServeOptions};
 #[cfg(feature = "native")]
 pub use screen::{
     AlertLevel, AlertRequest, AlertResult, Detached, FileDialogRequest, FileDialogResult,

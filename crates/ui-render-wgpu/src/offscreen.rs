@@ -11,6 +11,43 @@ pub struct OffscreenRenderer {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub renderer: Renderer,
+    /// Where the last frame was drawn: the next one of its size is drawn there too.
+    target: Option<Target>,
+}
+
+struct Target {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    /// Bytes of a row of the readback buffer: copies need a multiple of 256.
+    padded: u32,
+}
+
+impl Target {
+    fn new(device: &wgpu::Device, size: wgpu::Extent3d) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen frame"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OFFSCREEN_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let padded = (size.width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        Self {
+            view: texture.create_view(&Default::default()),
+            texture,
+            readback: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("offscreen readback"),
+                size: u64::from(padded) * u64::from(size.height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }),
+            padded,
+        }
+    }
 }
 
 impl OffscreenRenderer {
@@ -36,6 +73,7 @@ impl OffscreenRenderer {
             device,
             queue,
             renderer,
+            target: None,
         })
     }
 
@@ -51,6 +89,7 @@ impl OffscreenRenderer {
             device,
             queue,
             renderer,
+            target,
         } = self;
         let (width, height) = (viewport.width.max(1), viewport.height.max(1));
         let size = wgpu::Extent3d {
@@ -58,35 +97,24 @@ impl OffscreenRenderer {
             height,
             depth_or_array_layers: 1,
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("offscreen frame"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: OFFSCREEN_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
+        if target.as_ref().is_none_or(|t| t.texture.size() != size) {
+            *target = None;
+        }
+        let Target {
+            texture,
+            view,
+            readback,
+            padded,
+        } = target.get_or_insert_with(|| Target::new(device, size));
+        let padded = *padded;
         renderer.prepare(device, queue, list, text, viewport)?;
 
-        // Copies need rows padded to 256 bytes.
-        let row = width * 4;
-        let padded =
-            row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("offscreen readback"),
-            size: u64::from(padded) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.encode(&mut encoder, &view, background)?;
+        renderer.encode(&mut encoder, view, background)?;
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
+                buffer: readback,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(padded),
@@ -106,10 +134,13 @@ impl OffscreenRenderer {
         let mapped = slice
             .get_mapped_range()
             .map_err(|e| RenderError::Readback(e.to_string()))?;
-        let mut pixels = Vec::with_capacity((row * height) as usize);
+        let row = width as usize * 4;
+        let mut pixels = Vec::with_capacity(row * height as usize);
         for line in mapped.chunks_exact(padded as usize) {
-            pixels.extend_from_slice(&line[..row as usize]);
+            pixels.extend_from_slice(&line[..row]);
         }
+        drop(mapped);
+        readback.unmap();
         Ok(RgbaImage {
             width,
             height,
