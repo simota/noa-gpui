@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use noa_gpui_core::clipboard::MemoryClipboard;
 use noa_gpui_core::widgets::{Button, ButtonClicked, Container, Label, TextField};
-use noa_gpui_core::{Event, Key, Message, Modifiers, PointerButton, UiTree, WidgetId};
+use noa_gpui_core::{Event, ImeContext, Key, Message, Modifiers, PointerButton, UiTree, WidgetId};
 use noa_gpui_render_wgpu::{RgbaImage, Viewport};
 use noa_gpui_scene::{Point, Rect};
 use noa_gpui_text::TextStore;
@@ -302,6 +302,8 @@ struct Window {
     size: (u32, u32),
     scale: f32,
     now: f64,
+    /// What a window on macOS would have told the input method.
+    ime: Option<ImeContext>,
 }
 
 impl Window {
@@ -314,15 +316,24 @@ impl Window {
             size: SIZE,
             scale: 1.0,
             now: 0.0,
+            ime: None,
         }
     }
 
     fn draw(&mut self) -> RgbaImage {
         self.screen.tree_mut().set_now(self.now);
         self.screen.woken(&mut self.text);
-        self.headless
+        let before = self.screen.display_list().revision();
+        let drawn = self
+            .headless
             .render_screen(&mut self.screen, &mut self.text, self.size, self.scale)
-            .unwrap()
+            .unwrap();
+        // A window asks for it only after a frame that changed something.
+        if self.screen.display_list().revision() != before {
+            self.ime = self.screen.ime_context(&self.text);
+        }
+        assert_eq!(self.ime, self.screen.ime_context(&self.text));
+        drawn
     }
 
     /// Draw what arrives until `done`.

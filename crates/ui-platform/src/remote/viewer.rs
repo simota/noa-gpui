@@ -363,9 +363,11 @@ impl RemoteScreen {
 
     /// Take over what arrived besides pixels.
     fn take_news(&mut self) {
+        let ime_changed;
         let requests = {
             let mut state = self.shared.lock();
             self.pointing = state.pointing;
+            ime_changed = self.ime != state.ime;
             self.ime.clone_from(&state.ime);
             if self.status != state.status {
                 self.status = state.status.clone();
@@ -375,8 +377,13 @@ impl RemoteScreen {
         };
         self.shared.changed.notify_all();
         let cursor = self.pointing.cursor;
-        self.tree
-            .update(self.stage, |stage: &mut Stage, _| stage.cursor = cursor);
+        self.tree.update(self.stage, |stage: &mut Stage, cx| {
+            stage.cursor = cursor;
+            // A window tells the input method only after a frame that changed something.
+            if ime_changed {
+                cx.request_paint();
+            }
+        });
         self.show_status();
         for (session, request) in requests {
             self.answer(session, request);
